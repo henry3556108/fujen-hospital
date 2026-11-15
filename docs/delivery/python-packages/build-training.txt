@@ -68,8 +68,10 @@ rich==15.0.0
 scikit-learn==1.9.1
 scipy==1.18.1
 setuptools==84.0.0
+shap==0.54.1
 simpleitk==2.5.6
 six==1.17.0
+slicer==0.0.8
 starlette==1.7.0
 statsmodels==0.15.0
 tabular==0.1.0
@@ -77,6 +79,7 @@ tensorflow-cpu==2.21.0
 termcolor==3.3.0
 threadpoolctl==3.7.0
 tomli==2.4.0
+tqdm==4.70.1
 trainer==0.1.0
 typing-extensions==4.16.0
 typing-inspection==0.4.4
