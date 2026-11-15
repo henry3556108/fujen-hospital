@@ -249,3 +249,53 @@ def stats_kaplan_meier(body: KaplanMeierIn, df: pd.DataFrame = Depends(_frame)) 
 @router.post("/datasets/{dataset_id}/stats/cox")
 def stats_cox(body: CoxIn, df: pd.DataFrame = Depends(_frame)) -> dict:
     return stats.cox(preprocess.apply_pipeline(df, body.steps), body.duration, body.event, body.covariates)
+
+
+# ------------------------------------------------------------------ 前處理範本（Recipe）
+# 列出、查看：Project；存成範本、刪除、套用（建模準備，與儲存前處理步驟相同）：Training。
+
+class RecipeIn(BaseModel):
+    name: str
+    steps: list[dict]
+    dataset_id: int
+    description: str = ""
+
+
+class RecipeApplyIn(BaseModel):
+    dataset_id: int
+
+
+@router.get("/recipes")
+def list_recipes(name: str | None = None, ctx: ProjectContext = Depends(read_access)) -> list[dict]:
+    """沒有 name：每個範本一列（最新版本與版本數）；有 name：這個範本的所有版本（新到舊）。"""
+    return service.recipe_versions(ctx, name) if name is not None else service.list_recipes(ctx)
+
+
+@router.get("/recipes/{recipe_id}")
+def get_recipe(recipe_id: int, ctx: ProjectContext = Depends(read_access)) -> dict:
+    return service.recipe_out(service.get_recipe(ctx, recipe_id))
+
+
+@router.post("/recipes", status_code=201)
+def save_recipe(body: RecipeIn, request: Request, ctx: ProjectContext = Depends(training_access),
+                frames: service.FrameCache = Depends(_frames)) -> dict:
+    """存成範本；同名已存在時存成新版本。"""
+    ds = service.get_dataset(ctx, body.dataset_id)
+    row = service.save_recipe(ctx, frames, name=body.name, steps=body.steps, dataset=ds,
+                              description=body.description, source_ip=client_ip(request))
+    return service.recipe_out(row)
+
+
+@router.delete("/recipes/{recipe_id}")
+def delete_recipe(recipe_id: int, request: Request, all_versions: bool = False,
+                  ctx: ProjectContext = Depends(training_access)) -> dict:
+    row = service.get_recipe(ctx, recipe_id)
+    return {"deleted": service.delete_recipe(ctx, row, all_versions=all_versions, source_ip=client_ip(request))}
+
+
+@router.post("/recipes/{recipe_id}/apply")
+def apply_recipe(recipe_id: int, body: RecipeApplyIn, request: Request, ctx: ProjectContext = Depends(training_access),
+                 frames: service.FrameCache = Depends(_frames)) -> dict:
+    row = service.get_recipe(ctx, recipe_id)
+    ds = service.get_dataset(ctx, body.dataset_id)
+    return service.apply_recipe(ctx, frames, row, ds, client_ip(request))
