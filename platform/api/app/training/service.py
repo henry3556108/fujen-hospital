@@ -885,32 +885,64 @@ def _same_label(a: Any, b: str) -> bool:
         return False
 
 
+def factors_text(factors: list[dict] | None, prediction: Any, *, target: str | None, positive: str | None,
+                 classify: bool) -> str:
+    """每位病人的主要因素（推論服務以 SHAP 算出）寫成一句白話，例如
+    「age 72 → 提高 diagnosis＝1 的機率；smoker current → 提高 diagnosis＝1 的機率」。
+    二元分類說陽性的機率，多類別說預測的那一類，迴歸說預測值。沒有解釋（舊模型、無法預測）時是空字串。"""
+    if not factors or prediction is None:
+        return ""
+    what = target or "結果"
+    parts = []
+    for f in factors:
+        up = f.get("direction") == "up"
+        value = f.get("value")
+        shown = f"{f.get('feature')} {value}" if value is not None else f"{f.get('feature')} 缺值"
+        if f.get("missing") and value is not None:
+            shown = f"{f.get('feature')} 缺值（以 {value} 計算）"
+        if positive is not None:
+            effect = f"{'提高' if up else '降低'} {what}＝{positive} 的機率"
+        elif classify:
+            effect = f"{'支持' if up else '不利於'}預測為「{prediction}」"
+        else:
+            effect = f"使預測的 {what} {'升高' if up else '降低'}"
+        parts.append(f"{shown} → {effect}")
+    return "；".join(parts)
+
+
 def _tabular_result(header: list[str], rows: list[list[str]], answer: dict[str, Any], *,
-                    target: str | None = None, positive: str | None = None) -> tuple[bytes, dict]:
+                    target: str | None = None, positive: str | None = None,
+                    classify: bool = True) -> tuple[bytes, dict]:
     """在原始資料後面加預測欄。分類模型另加「預測類別的機率」欄（0～1，`prediction_probability`，意義不變）；
     二元分類（positive 不是 None）再加「陽性類別的機率」欄 `prediction_positive_probability`，放在 `prediction`
     前面，最後三欄維持 `prediction, prediction_probability, prediction_note`（驗收測試與外部程式依賴）。
     陽性的機率由預測類別與其機率換算：預測為陽性時是 p，否則 1 − p（二元分類兩類機率相加為 1）。
     說明欄寫成中文：二元分類「diagnosis＝1 的機率 6%」，多類別「預測為「b」的機率 70%」；無法預測時寫原因。
-    迴歸沒有機率欄。"""
+    迴歸沒有機率欄。推論服務有回傳每位病人的主要因素（SHAP）時，另加「主要因素」欄 `prediction_factors`，
+    同樣放在 `prediction` 前面；舊模型沒有這一欄。"""
     predictions, notes = answer.get("predictions", []), answer.get("notes") or [None] * len(rows)
     if len(predictions) != len(rows):
         raise InferenceError(f"推論服務回傳 {len(predictions)} 筆，輸入是 {len(rows)} 筆")
     probabilities = answer.get("probabilities") or [None] * len(rows)
     with_probability = any(p is not None for p in probabilities)
     binary = with_probability and positive is not None
+    explanations = answer.get("explanations")
+    with_factors = isinstance(explanations, list) and len(explanations) == len(rows)
     column = _prediction_column(header)
-    out_header = (header + ([f"{column}_positive_probability"] if binary else []) + [column]
+    out_header = (header + ([f"{column}_positive_probability"] if binary else [])
+                  + ([f"{column}_factors"] if with_factors else []) + [column]
                   + ([f"{column}_probability"] if with_probability else []) + [f"{column}_note"])
     out_rows = []
-    for row, p, prob, note in zip(rows, predictions, probabilities, notes):
+    for index, (row, p, prob, note) in enumerate(zip(rows, predictions, probabilities, notes)):
+        factors = [factors_text(explanations[index], p, target=target, positive=positive if binary else None,
+                                classify=classify)] if with_factors else []
         chance = None
         if p is not None and prob is not None and binary:
             chance = prob if _same_label(p, positive) else round(1 - prob, 4)
             note = f"{target or '結果'}＝{positive} 的機率 {chance:.0%}" + (f"（{note}）" if note else "")
         elif p is not None and prob is not None:   # 補過缺值的列：機率後面附上補了什麼
             note = f"預測為「{p}」的機率 {prob:.0%}" + (f"（{note}）" if note else "")
-        out_rows.append(row + (["" if chance is None else chance] if binary else []) + ["" if p is None else p]
+        out_rows.append(row + (["" if chance is None else chance] if binary else []) + factors + ["" if p is None else p]
                         + (["" if prob is None else prob] if with_probability else []) + [note or ""])
     unpredicted = sum(1 for p in predictions if p is None)
     extra = {"prediction_column": column, "unpredicted": unpredicted}
@@ -949,7 +981,8 @@ def _run_inference(session: Session, state, backend: InferenceBackend, *, model:
             header, rows = _read_csv(tabular)
             answer = _predict(backend, session, store, model, lambda: backend.predict_tabular(model.id, tabular))
             data, extra = _tabular_result(header, rows, answer, target=(model.card or {}).get("target"),
-                                          positive=positive_label(model))
+                                          positive=positive_label(model),
+                                          classify=model.kind == "tabular_classification")
             fmt, count = "csv", len(rows)
         else:
             answer = _predict(backend, session, store, model, lambda: backend.predict_images(model.id, images))
@@ -1286,6 +1319,9 @@ def online_predict(session: Session, state, *, name: str, user: User, rows: Any 
                "notes": [r[note] or None for r in body]}
         if prob is not None:
             out["probabilities"] = [float(r[prob]) if r[prob] != "" else None for r in body]
+        if f"{column}_factors" in header:      # 每位病人的主要因素（白話）；舊模型沒有
+            at = header.index(f"{column}_factors")
+            out["factors"] = [r[at] or None for r in body]
         positive = f"{column}_positive_probability"
         if row.input.get("positive_label") is not None and positive in header:   # 二元分類：陽性類別的機率
             at = header.index(positive)

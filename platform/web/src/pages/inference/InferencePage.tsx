@@ -400,7 +400,7 @@ export function correctness(result: Table, model: Pick<Model, 'kind' | 'card'>):
 }
 
 /**
- * 結果表的欄位順序：病歷號（第一欄）、實際值、預測結果、機率、預測對／錯、說明，其餘輸入欄位放後面。
+ * 結果表的欄位順序：病歷號（第一欄）、實際值、預測結果、機率、預測對／錯、主要影響因素、說明，其餘輸入欄位放後面。
  * 二元分類的機率欄是陽性類別的機率（表頭「diagnosis＝1 的機率」）；多類別是「預測類別的機率」。
  * 下載的 CSV 仍用英文欄名（prediction、prediction_positive_probability、prediction_probability、prediction_note），
  * 外部程式與驗收測試依賴這些名稱。
@@ -416,7 +416,8 @@ export function tableColumns(result: Table, model: Model): Shown[] {
   const raw = (i: number) => (row: string[]) => row[i] ?? '';
   const prob = result.columns.indexOf(`${p}_probability`);
   const noteAt = result.columns.indexOf(`${p}_note`);
-  const added = new Set([p, `${p}_probability`, `${p}_positive_probability`, `${p}_note`]);
+  const factorsAt = result.columns.indexOf(`${p}_factors`);
+  const added = new Set([p, `${p}_probability`, `${p}_positive_probability`, `${p}_factors`, `${p}_note`]);
   const chance = (row: string[]) => (positive !== null ? positiveChance(row, result.columns, p, positive) : null);
   const actual = check ? result.columns.indexOf(check.column) : -1;
   const lead = [0, ...(actual > 0 ? [actual] : [])].filter((i) => i < at && !added.has(result.columns[i]));
@@ -428,6 +429,8 @@ export function tableColumns(result: Table, model: Model): Shown[] {
       : { key: 'probability', head: '預測類別的機率', important: true, value: (row) => (row[prob] && !Number.isNaN(Number(row[prob])) ? percent(Number(row[prob])) : row[prob] ?? '') });
   }
   if (check) out.push({ key: 'check', head: '預測對／錯', important: true, value: (_, r) => check.marks[r] || '—' });
+  // 每位病人把預測推高／拉低最多的 3 個特徵（SHAP，推論服務算出、平台寫成白話）；舊模型沒有這一欄
+  if (factorsAt >= 0) out.push({ key: 'factors', head: '主要影響因素', important: true, value: (row) => row[factorsAt] ?? '' });
   if (noteAt >= 0) {
     out.push({ key: 'note', head: '說明', important: true,
       value: (row) => (positive !== null && target ? positiveNote(row[noteAt] ?? '', target, positive, chance(row)) : row[noteAt] ?? '') });
@@ -456,7 +459,8 @@ function TableResult({ result, model }: { result: Table; model: Model }) {
     return () => window.removeEventListener('resize', measure);
   }, [result]);
   const names = [`${p}（預測結果）`, ...(positive !== null && model.card.target ? [`${p}_positive_probability（${model.card.target}＝${positive} 的機率）`] : []),
-    ...(result.columns.includes(`${p}_probability`) ? [`${p}_probability（預測類別的機率）`] : []), `${p}_note（說明）`];
+    ...(result.columns.includes(`${p}_probability`) ? [`${p}_probability（預測類別的機率）`] : []),
+    ...(result.columns.includes(`${p}_factors`) ? [`${p}_factors（主要影響因素）`] : []), `${p}_note（說明）`];
   return (
     <>
       <p data-testid="table-summary">{tableSummary(result)}</p>

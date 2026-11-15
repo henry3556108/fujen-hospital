@@ -36,7 +36,7 @@ from app.models import Base, LabelGroup, LabelGroupMember, Project, utcnow
 from app.scheduling.backend import backend_from_env
 from app.scheduling.models import Job
 from app.scheduling.states import TERMINAL, JobStatus
-from app.tabular_api.models import TabularColumnView, TabularDataset, TabularTargetFeature
+from app.tabular_api.models import TabularColumnView, TabularDataset, TabularRecipe, TabularTargetFeature
 from app.training.inference import inference_from_env
 from app.training.models import Deployment, DeploymentTitle, TrainedModel
 
@@ -143,6 +143,7 @@ def stage(session: Session, project_id: int, *, fhir: bool = False, inference: b
         delete(ImagingScope).where(ImagingScope.project_id == project_id),
         delete(TabularTargetFeature).where(TabularTargetFeature.dataset_id.in_(datasets)),
         delete(TabularColumnView).where(TabularColumnView.dataset_id.in_(datasets)),
+        delete(TabularRecipe).where(TabularRecipe.project_id == project_id),
         delete(TabularDataset).where(TabularDataset.project_id == project_id),
         delete(LabelGroupMember).where(LabelGroupMember.group_id.in_(
             select(LabelGroup.id).where(LabelGroup.project_id == project_id))),

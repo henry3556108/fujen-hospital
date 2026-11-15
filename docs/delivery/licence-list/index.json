@@ -193,7 +193,7 @@
     "kind": "image",
     "name": "docker.io/library/platform-trainer:dev",
     "file": "image-docker.io_library_platform-trainer_dev.csv",
-    "components": 187,
+    "components": 190,
     "used_by": [
       "code:api/app/training/service.py:TRAINING_IMAGE",
       "compose:deploy/local/compose.training.yaml#api:TRAINING_IMAGE",
@@ -522,7 +522,7 @@
     "kind": "build",
     "name": "自建映像 training",
     "file": "build-training.csv",
-    "components": 187,
+    "components": 190,
     "used_by": [
       "compose:deploy/local/compose.training.yaml#inference"
     ],
@@ -629,7 +629,7 @@
     "kind": "python",
     "name": "Python 套件 training",
     "file": "python-training.csv",
-    "components": 84,
+    "components": 87,
     "lock": "training/uv.lock"
   },
   {

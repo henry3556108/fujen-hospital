@@ -4,7 +4,7 @@ adduser,3.152,deb,GPL-2.0-only; GPL-2.0-or-later
 annotated-doc,0.0.5,python,MIT
 annotated-types,0.8.0,python,MIT
 anyio,4.15.1,python,MIT
-apt,3.0.3,deb,BSD-3-Clause; Expat; GPL-2.0-only; GPL-2.0-or-later; curl
+apt,3.0.4,deb,BSD-3-Clause; Expat; GPL-2.0-only; GPL-2.0-or-later; curl
 astunparse,1.6.3,python,BSD
 autocommand,2.2.2,python,LGPLv3
 autograd,1.9.1,python,MIT
@@ -14,7 +14,7 @@ base-files,13.8+deb13u7,deb,GPL-2.0-only; GPL-2.0-or-later; verbatim
 base-passwd,3.6.7,deb,GPL-2.0-only; public-domain
 bash,5.2.37-2+b10,deb,BSD-4-Clause-UC; GFDL-1.3-only; GFDL-NIV-1.3; GPL-2.0-only; GPL-2.0-or-later; GPL-3.0-only; GPL-3.0-or-later; Latex2e; MIT-like; permissive
 bsdutils,1:2.41.5-0+deb13u1,deb,BSD-2-Clause; BSD-3-Clause; BSD-4-Clause; BSLA; Expat; GPL-2.0-only; GPL-2.0-or-later; GPL-3.0-only; GPL-3.0-or-later; ISC; LGPL; LGPL-2.0-only; LGPL-2.0-or-later; LGPL-2.1-only; LGPL-2.1-or-later; LGPL-3.0-only; LGPL-3.0-or-later; public-domain
-ca-certificates,20250419,deb,GPL-2.0-only; GPL-2.0-or-later; MPL-2.0
+ca-certificates,20250419+deb13u1,deb,GPL-2.0-only; GPL-2.0-or-later; MPL-2.0
 certifi,2026.7.22,python,MPL-2.0
 charset-normalizer,3.5.1,python,MIT
 cli,UNKNOWN,binary,
@@ -64,7 +64,7 @@ joblib,1.6.0,python,BSD-3-Clause
 keras,3.15.1,python,Apache License 2.0
 kiwisolver,1.5.1,python,sha256:4e89b2eeb82ea10ec61119c814f2ca0bbccdc22b72d0eb4f5542ef08f6a73ed2
 libacl1,2.3.2-2+b1,deb,GPL-2.0-only; GPL-2.0-or-later; LGPL-2.0-or-later; LGPL-2.1-only
-libapt-pkg7.0,3.0.3,deb,BSD-3-Clause; Expat; GPL-2.0-only; GPL-2.0-or-later; curl
+libapt-pkg7.0,3.0.4,deb,BSD-3-Clause; Expat; GPL-2.0-only; GPL-2.0-or-later; curl
 libattr1,1:2.5.2-3,deb,GPL-2.0-only; GPL-2.0-or-later; LGPL-2.0-or-later; LGPL-2.1-only
 libaudit-common,1:4.0.2-2+deb13u1,deb,GPL-1.0-only; GPL-2.0-only; LGPL-2.1-only
 libaudit1,1:4.0.2-2+deb13u1,deb,GPL-1.0-only; GPL-2.0-only; LGPL-2.1-only
@@ -147,7 +147,7 @@ pydantic-core,2.46.5,python,MIT
 pydicom,3.0.2,python,
 pygments,2.21.0,python,BSD-2-Clause
 pyparsing,3.3.3,python,MIT
-python,3.12.15,binary,
+python,3.12.16,binary,
 python-dateutil,2.9.0.post0,python,Dual License
 python-dotenv,1.2.3,python,BSD-3-Clause
 python-multipart,0.0.32,python,Apache-2.0
@@ -159,8 +159,10 @@ scikit-learn,1.9.1,python,BSD-3-Clause
 scipy,1.18.1,python,BSD-3-Clause
 sed,4.9-2+deb13u1,deb,BSD-4-Clause-UC; BSL-1.0; GFDL-1.3-only; GFDL-NIV-1.3+; GPL-3.0-only; GPL-3.0-or-later; ISC; X11; pcre
 setuptools,84.0.0,python,MIT
+shap,0.54.1,python,MIT License
 simpleitk,2.5.6,python,Apache
 six,1.17.0,python,MIT
+slicer,0.0.8,python,MIT
 sqv,1.3.0-3+b2,deb,LGPL-2.0-only; LGPL-2.0-or-later
 starlette,1.7.0,python,BSD-3-Clause
 statsmodels,0.15.0,python,BSD-3-Clause
@@ -171,10 +173,11 @@ tensorflow-cpu,2.21.0,python,Apache 2.0
 termcolor,3.3.0,python,MIT
 threadpoolctl,3.7.0,python,BSD-3-Clause
 tomli,2.4.0,python,MIT
+tqdm,4.70.1,python,MPL-2.0 AND MIT
 trainer,0.1.0,python,
 typing-extensions,4.16.0,python,PSF-2.0
 typing-inspection,0.4.4,python,MIT
-tzdata,2026c-0+deb13u1,deb,public-domain
+tzdata,2026f-0+deb13u1,deb,public-domain
 urllib3,2.8.0,python,MIT
 util-linux,2.41.5-0+deb13u1,deb,BSD-2-Clause; BSD-3-Clause; BSD-4-Clause; BSLA; Expat; GPL-2.0-only; GPL-2.0-or-later; GPL-3.0-only; GPL-3.0-or-later; ISC; LGPL; LGPL-2.0-only; LGPL-2.0-or-later; LGPL-2.1-only; LGPL-2.1-or-later; LGPL-3.0-only; LGPL-3.0-or-later; public-domain
 uvicorn,0.54.0,python,BSD-3-Clause
@@ -185,4 +188,4 @@ wheel,0.46.3,python,MIT
 wheel,0.48.0,python,MIT
 wrapt,2.5.0,python,BSD-2-Clause
 zipp,3.23.0,python,MIT
-zlib1g,1:1.3.dfsg+really1.3.1-1+b1,deb,Zlib
+zlib1g,1:1.3.dfsg+really1.3.1-1+deb13u1,deb,Zlib

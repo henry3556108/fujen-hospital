@@ -1,4 +1,4 @@
-"""結構式資料的業務邏輯：上傳驗證、資料集存取、DataFrame 載入快取、Target／Feature 設定。"""
+"""結構式資料的業務邏輯：上傳驗證、資料集存取、DataFrame 載入快取、Target／Feature 設定、前處理範本（Recipe）。"""
 import io
 import json
 import os
@@ -7,18 +7,19 @@ from threading import Lock
 
 import pandas as pd
 from fastapi import HTTPException
-from sqlalchemy import delete, select
+from sqlalchemy import delete, func, select
 from tabular.errors import TabularError
 from tabular.infer import infer_schema
 from tabular.modeling_config import TargetFeatureConfig
-from tabular.preprocess import apply_pipeline
+from tabular.explore import column_info
+from tabular.preprocess import REGISTRY, apply_pipeline, validate_steps
 from tabular.schema import Schema
 from tabular.validate import load_clean_csv, validate_and_load, validate_csv
 
 from app.audit import AuditCategory, record
 from app.deps import ProjectContext
 from app.storage import ObjectStore
-from app.tabular_api.models import TabularColumnView, TabularDataset, TabularTargetFeature
+from app.tabular_api.models import TabularColumnView, TabularDataset, TabularRecipe, TabularTargetFeature
 
 DEFAULT_MAX_UPLOAD_MB = 50
 
@@ -242,3 +243,136 @@ def save_column_view(ctx: ProjectContext, frames: "FrameCache", ds: TabularDatas
     row.hidden = list(hidden)
     ctx.session.commit()
     return {"hidden": list(row.hidden), "saved": True}
+
+
+# ------------------------------------------------------------------ 前處理範本（Recipe）
+
+RECIPE_NAME_MAX = 128
+
+
+def required_columns(df: pd.DataFrame, steps: list[dict]) -> list[str]:
+    """步驟用到、而且是資料本來就有的欄位（依步驟順序、不重複）。前面步驟產生的欄位（例如 One-Hot 的新欄位、
+    重新命名後的名稱）不算，因為套用時會由前面的步驟產生。順便在這份資料上實際套用一次，失敗就丟 TabularError。"""
+    original = set(df.columns)
+    produced: set[str] = set()
+    needed: list[str] = []
+    out = df
+    for spec in validate_steps(steps):
+        refs = list(spec.get("columns") or [])
+        if spec["id"] == "rename_columns":
+            refs += list((spec.get("params") or {}).get("mapping") or {})
+        for c in refs:
+            if c not in produced and c in original and c not in needed:
+                needed.append(c)
+        before = set(out.columns)
+        out = apply_pipeline(out, [spec])
+        produced |= set(out.columns) - before
+    return needed
+
+
+def recipe_out(row: TabularRecipe, *, versions: int | None = None) -> dict:
+    out = {"id": row.id, "name": row.name, "version": row.version, "description": row.description,
+           "steps": row.steps, "step_names": [REGISTRY[s["id"]].name_zh if s["id"] in REGISTRY else s["id"]
+                                              for s in row.steps],
+           "required_columns": row.required_columns, "source_dataset_id": row.source_dataset_id,
+           "source_dataset_name": row.source_dataset_name, "created_by": row.created_by,
+           "created_at": row.created_at.isoformat()}
+    if versions is not None:
+        out["versions"] = versions
+    return out
+
+
+def list_recipes(ctx: ProjectContext) -> list[dict]:
+    """每個範本名稱一列：最新版本的內容與版本數。"""
+    rows = ctx.session.scalars(select(TabularRecipe).where(TabularRecipe.project_id == ctx.project.id)
+                               .order_by(TabularRecipe.name, TabularRecipe.version)).all()
+    latest: dict[str, TabularRecipe] = {}
+    counts: dict[str, int] = {}
+    for row in rows:
+        latest[row.name] = row
+        counts[row.name] = counts.get(row.name, 0) + 1
+    return [recipe_out(row, versions=counts[name]) for name, row in sorted(latest.items())]
+
+
+def recipe_versions(ctx: ProjectContext, name: str) -> list[dict]:
+    rows = ctx.session.scalars(select(TabularRecipe).where(TabularRecipe.project_id == ctx.project.id,
+                                                           TabularRecipe.name == name)
+                               .order_by(TabularRecipe.version.desc())).all()
+    if not rows:
+        raise HTTPException(404, f"找不到前處理範本「{name}」")
+    return [recipe_out(row) for row in rows]
+
+
+def get_recipe(ctx: ProjectContext, recipe_id: int) -> TabularRecipe:
+    row = ctx.session.get(TabularRecipe, recipe_id)
+    if row is None or row.project_id != ctx.project.id:
+        raise HTTPException(404, f"找不到前處理範本 {recipe_id}")
+    return row
+
+
+def save_recipe(ctx: ProjectContext, frames: "FrameCache", *, name: str, steps: list, dataset: TabularDataset,
+                description: str, source_ip: str | None) -> TabularRecipe:
+    """存成範本：同名已存在時是新版本。步驟先在來源資料集上實際套用一次（失敗時 422），並記下需要的原始欄位。"""
+    name = (name or "").strip()
+    if not name:
+        raise TabularError("請輸入範本名稱", code="invalid_argument")
+    if len(name) > RECIPE_NAME_MAX:
+        raise TabularError(f"範本名稱最多 {RECIPE_NAME_MAX} 個字", code="invalid_argument")
+    normalised = validate_steps(steps)
+    if not normalised:
+        raise TabularError("範本至少要有一個前處理步驟", code="invalid_steps")
+    needed = required_columns(frames.load(dataset), normalised)
+    session = ctx.session
+    version = (session.scalar(select(func.max(TabularRecipe.version)).where(
+        TabularRecipe.project_id == ctx.project.id, TabularRecipe.name == name)) or 0) + 1
+    row = TabularRecipe(project_id=ctx.project.id, name=name, version=version, description=(description or "")[:1000],
+                        steps=json.loads(json.dumps(normalised)), required_columns=needed,
+                        source_dataset_id=dataset.id, source_dataset_name=dataset.name,
+                        created_by=ctx.user.username)
+    session.add(row)
+    session.flush()
+    record(session, actor=ctx.user.username, category=AuditCategory.TRAINING, action="recipe_save",
+           target=f"tabular_recipe:{row.id}", source_ip=source_ip,
+           detail={"project_id": ctx.project.id, "name": name, "version": version,
+                   "steps": [s["id"] for s in normalised], "required_columns": needed,
+                   "source_dataset_id": dataset.id})
+    session.commit()
+    return row
+
+
+def delete_recipe(ctx: ProjectContext, row: TabularRecipe, *, all_versions: bool, source_ip: str | None) -> int:
+    """刪除這個版本，或（all_versions）這個名稱的所有版本；回傳刪了幾個版本。"""
+    session = ctx.session
+    rows = session.scalars(select(TabularRecipe).where(TabularRecipe.project_id == row.project_id,
+                                                       TabularRecipe.name == row.name)).all() if all_versions else [row]
+    versions = sorted(r.version for r in rows)
+    for r in rows:
+        session.delete(r)
+    record(session, actor=ctx.user.username, category=AuditCategory.TRAINING, action="recipe_delete",
+           target=f"tabular_recipe:{row.id}", source_ip=source_ip,
+           detail={"project_id": row.project_id, "name": row.name, "versions": versions})
+    session.commit()
+    return len(versions)
+
+
+def apply_recipe(ctx: ProjectContext, frames: "FrameCache", row: TabularRecipe, dataset: TabularDataset,
+                 source_ip: str | None) -> dict:
+    """把範本套用到資料集：先檢查需要的欄位都在（缺少時 422 並列出缺哪些），再實際套用一次確認可行。
+    回傳步驟與套用後的欄位，由網頁放進前處理設定；儲存仍走原本的 Target／Feature 設定（不自動覆寫）。"""
+    df = frames.load(dataset)
+    missing = [c for c in row.required_columns if c not in df.columns]
+    if missing:
+        record(ctx.session, actor=ctx.user.username, category=AuditCategory.TRAINING, action="recipe_apply",
+               target=f"tabular_dataset:{dataset.id}", result="failure", source_ip=source_ip,
+               detail={"project_id": dataset.project_id, "recipe_id": row.id, "name": row.name,
+                       "version": row.version, "missing_columns": missing})
+        ctx.session.commit()
+        raise TabularError(f"資料集「{dataset.name}」缺少範本「{row.name}」（第 {row.version} 版）需要的欄位："
+                           f"{'、'.join(missing)}", code="recipe_columns_missing", detail={"columns": missing})
+    out = apply_pipeline(df, row.steps)
+    record(ctx.session, actor=ctx.user.username, category=AuditCategory.TRAINING, action="recipe_apply",
+           target=f"tabular_dataset:{dataset.id}", source_ip=source_ip,
+           detail={"project_id": dataset.project_id, "recipe_id": row.id, "name": row.name, "version": row.version})
+    ctx.session.commit()
+    return {"recipe": recipe_out(row), "dataset_id": dataset.id, "steps": row.steps, "row_count": int(len(out)),
+            "columns": column_info(out)}

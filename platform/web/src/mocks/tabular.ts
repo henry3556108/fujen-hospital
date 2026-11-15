@@ -36,6 +36,23 @@ interface State {
   nextId: number;
   /** TC-B04-02 欄位顯示設定：`${datasetId}:${username}` → 隱藏的欄位 */
   columnViews?: Record<string, string[]>;
+  /** 前處理範本（Recipe）：與 API 的 tabular_recipes 相同，每個版本一筆 */
+  recipes?: MockRecipe[];
+}
+
+interface MockRecipe {
+  id: number;
+  project_id: number;
+  name: string;
+  version: number;
+  description: string;
+  steps: Step[];
+  step_names: string[];
+  required_columns: string[];
+  source_dataset_id: number | null;
+  source_dataset_name: string;
+  created_by: string;
+  created_at: string;
 }
 
 class MockError extends Error {
@@ -278,6 +295,31 @@ function histogram(frame: Frame, name: string, bins: number) {
     edges,
     missing: all.length - values.length,
     bins: counts.map((count, i) => ({ start: edges[i], end: edges[i + 1], count })),
+  };
+}
+
+/** 與 explore.boxplot 相同：線性內插的四分位數、1.5×IQR 鬚線、離群值最多 200 點。 */
+function boxplot(frame: Frame, name: string) {
+  const all = numeric(frame, name);
+  const values = all.filter((v): v is number => v !== null).sort((a, b) => a - b);
+  const q = (p: number) => {
+    const at = (values.length - 1) * p;
+    const lo = Math.floor(at);
+    return values[lo] + (values[Math.min(lo + 1, values.length - 1)] - values[lo]) * (at - lo);
+  };
+  const q1 = q(0.25);
+  const q3 = q(0.75);
+  const iqr = q3 - q1;
+  const low = q1 - 1.5 * iqr;
+  const high = q3 + 1.5 * iqr;
+  const inside = values.filter((v) => v >= low && v <= high);
+  const outliers = values.filter((v) => v < low || v > high);
+  return {
+    column: name, count: values.length, missing: all.length - values.length, method: 'linear', whisker_iqr: 1.5,
+    min: values[0], q1, median: q(0.5), q3, max: values[values.length - 1], iqr, lower_fence: low, upper_fence: high,
+    whisker_low: inside[0] ?? q1, whisker_high: inside[inside.length - 1] ?? q3, outlier_count: outliers.length,
+    outliers_low: values.filter((v) => v < low).length, outliers_high: values.filter((v) => v > high).length,
+    outliers: outliers.slice(0, 200), outliers_sampled: outliers.length > 200,
   };
 }
 
@@ -619,7 +661,103 @@ function dataset(request: Request, params: Record<string, unknown>, permission: 
 const query = (request: Request) => new URL(request.url).searchParams;
 const list = (q: URLSearchParams, key: string) => (q.has(key) ? q.getAll(key) : null);
 
+/** 與 API 的 required_columns 相同：步驟用到、而且是資料本來就有的欄位（前面步驟產生的不算）。 */
+function requiredColumns(frame: Frame, steps: Step[]): string[] {
+  const original = new Set(frame.columns);
+  const produced = new Set<string>();
+  const needed: string[] = [];
+  let out = frame;
+  for (const step of steps) {
+    const refs = [...step.columns, ...(step.id === 'rename_columns' ? Object.keys((step.params.mapping as Record<string, string>) ?? {}) : [])];
+    for (const c of refs) if (!produced.has(c) && original.has(c) && !needed.includes(c)) needed.push(c);
+    const before = new Set(out.columns);
+    out = applyPipeline(out, [step]);
+    for (const c of out.columns) if (!before.has(c)) produced.add(c);
+  }
+  return needed;
+}
+
+const recipeOut = (r: MockRecipe, versions?: number) => {
+  const { project_id: _p, ...rest } = r;
+  void _p;
+  return versions === undefined ? rest : { ...rest, versions };
+};
+
+const recipeHandlers = [
+  http.get(`${BASE}/recipes`, ({ request, params }) => {
+    const ctx = requireProject(request, params.pid, 'project');
+    if (ctx instanceof Response) return ctx;
+    const mine = (state().recipes ?? []).filter((r) => r.project_id === ctx.project.id);
+    const name = query(request).get('name');
+    if (name !== null) {
+      const versions = mine.filter((r) => r.name === name).sort((a, b) => b.version - a.version);
+      return versions.length ? json(versions.map((r) => recipeOut(r))) : detail(404, `找不到前處理範本「${name}」`);
+    }
+    const names = [...new Set(mine.map((r) => r.name))].sort();
+    return json(names.map((n) => {
+      const rows = mine.filter((r) => r.name === n);
+      return recipeOut(rows.reduce((a, b) => (b.version > a.version ? b : a)), rows.length);
+    }));
+  }),
+
+  http.post(`${BASE}/recipes`, async ({ request, params }) => {
+    const ctx = requireProject(request, params.pid, 'training');
+    if (ctx instanceof Response) return ctx;
+    const b = await jsonBody(request);
+    const d = find(ctx.project.id, b.dataset_id);
+    if (d instanceof Response) return d;
+    return guarded(() => {
+      const name = String(b.name ?? '').trim();
+      if (!name) throw new MockError('invalid_argument', '請輸入範本名稱');
+      const steps = validateSteps(b.steps ?? []);
+      if (!steps.length) throw new MockError('invalid_steps', '範本至少要有一個前處理步驟');
+      const s = state();
+      const all = s.recipes ?? (s.recipes = []);
+      const version = Math.max(0, ...all.filter((r) => r.project_id === ctx.project.id && r.name === name).map((r) => r.version)) + 1;
+      const row: MockRecipe = {
+        id: s.nextId++, project_id: ctx.project.id, name, version, description: String(b.description ?? ''), steps,
+        step_names: steps.map((st) => catalogue.find((c) => c.id === st.id)?.name_zh ?? st.id),
+        required_columns: requiredColumns(d.frame, steps), source_dataset_id: d.id, source_dataset_name: d.name,
+        created_by: ctx.user.username, created_at: isoNow(),
+      };
+      all.push(row);
+      return recipeOut(row);
+    }, 201);
+  }),
+
+  http.delete(`${BASE}/recipes/:rid`, ({ request, params }) => {
+    const ctx = requireProject(request, params.pid, 'training');
+    if (ctx instanceof Response) return ctx;
+    const s = state();
+    const row = (s.recipes ?? []).find((r) => r.id === Number(params.rid) && r.project_id === ctx.project.id);
+    if (!row) return detail(404, `找不到前處理範本 ${params.rid}`);
+    const all = query(request).get('all_versions') === 'true';
+    const gone = (s.recipes ?? []).filter((r) => (all ? r.project_id === row.project_id && r.name === row.name : r.id === row.id));
+    s.recipes = (s.recipes ?? []).filter((r) => !gone.includes(r));
+    return json({ deleted: gone.length });
+  }),
+
+  http.post(`${BASE}/recipes/:rid/apply`, async ({ request, params }) => {
+    const ctx = requireProject(request, params.pid, 'training');
+    if (ctx instanceof Response) return ctx;
+    const row = (state().recipes ?? []).find((r) => r.id === Number(params.rid) && r.project_id === ctx.project.id);
+    if (!row) return detail(404, `找不到前處理範本 ${params.rid}`);
+    const b = await jsonBody(request);
+    const d = find(ctx.project.id, b.dataset_id);
+    if (d instanceof Response) return d;
+    return guarded(() => {
+      const missing = row.required_columns.filter((c) => !d.frame.columns.includes(c));
+      if (missing.length) {
+        throw new MockError('recipe_columns_missing', `資料集「${d.name}」缺少範本「${row.name}」（第 ${row.version} 版）需要的欄位：${missing.join('、')}`, { columns: missing });
+      }
+      const out = applyPipeline(d.frame, row.steps);
+      return { recipe: recipeOut(row), dataset_id: d.id, steps: row.steps, row_count: out.rows.length, columns: columnInfo(out) };
+    });
+  }),
+];
+
 export const tabularHandlers = [
+  ...recipeHandlers,
   http.get(`${BASE}/preprocessing/catalogue`, ({ request, params }) => {
     const ctx = requireProject(request, params.pid, 'project');
     return ctx instanceof Response ? ctx : json(catalogue);
@@ -722,6 +860,12 @@ export const tabularHandlers = [
     if (r instanceof Response) return r;
     const q = query(request);
     return guarded(() => histogram(r.d.frame, q.get('column') ?? '', Number(q.get('bins') ?? 10)));
+  }),
+
+  http.get(`${DS}/boxplot`, ({ request, params }) => {
+    const r = dataset(request, params);
+    if (r instanceof Response) return r;
+    return guarded(() => boxplot(r.d.frame, query(request).get('column') ?? ''));
   }),
 
   http.get(`${DS}/value-counts`, ({ request, params }) => {

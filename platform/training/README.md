@@ -44,6 +44,16 @@ python train.py --config config.json --data dataset --out out
 - **切分**：影像以研究或病例為單位，同一研究不會同時出現在訓練與測試。結構式以列為單位。
 - **資料增強**：旋轉、長寬位移、Shear、Zoom、水平翻轉、垂直翻轉。影像、遮罩、方框套用同一個變換，只增強訓練資料。
 - **結構式前處理**：在訓練資料上擬合，再套用到驗證、測試與推論資料，見 `libs/tabular` 的 `tabular.fitted`。
+- **結構式演算法**（只用 scikit-learn）：分類有邏輯斯迴歸、隨機森林、梯度提升、直方圖梯度提升、極端隨機樹、SVM（含機率）、KNN、單純貝氏、神經網路（MLP）；
+  迴歸有線性迴歸、Ridge、Lasso、隨機森林、梯度提升、直方圖梯度提升、極端隨機樹、SVM、KNN、MLP。SVM、KNN、MLP、Ridge、Lasso 在 `model.pkl` 的
+  Pipeline 內先標準化（SVM／MLP 迴歸另把目標值標準化，`TransformedTargetRegressor`）；邏輯斯迴歸與線性迴歸維持原樣，與先前的模型檔相同。
+- **SHAP 與學習曲線**（`tabularml.py`，跟著匯出原始碼帶走）：`charts.json` 的 `shap` 以圖表用的資料（測試集，最多 200 人）計算，
+  決策樹類用 `TreeExplainer`、線性類用 `LinearExplainer`、其他用 `PermutationExplainer`（限時 120 秒）；一律以原始特徵呈現（One-Hot 欄位加總回原欄位）。
+  `learning_curve` 依設定的驗證方式（K 折或驗證集；沒有驗證集時 3 折）用 20%～100% 的訓練資料重新訓練，`reading` 是白話判讀代碼。
+  沒有安裝 shap 時略過 SHAP，其餘照常。permutation importance 照舊。
+- **推論時的主要因素**：`preprocess.pkl` 的 `explain` 存方法與參考資料（訓練資料以 KMeans 分群後各群的中位數／最常見值，每群至少約 10 人，不存個別病人）。
+  推論服務與批次推論回傳 `explanations`：每位病人 |SHAP| 最大的 3 個特徵、方向（up／down）與原始值；限時（線上 20 秒、批次 300 秒），
+  來不及的列為 null。舊模型沒有 `explain` 時照常預測、不回傳 `explanations`。`model.pkl` 不變，仍只有 scikit-learn 物件。
 - **平台外使用**：`model.pkl` 只含 scikit-learn 原生物件；`model.h5` 只用 Keras 內建層與損失，以 `keras.models.load_model("model.h5", compile=False)` 載入，不需要任何自訂物件。載入方式寫在各範本開頭的說明。
 
 ## 兩個映像

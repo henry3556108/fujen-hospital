@@ -59,8 +59,8 @@ ENTRYPOINTS = {
 }
 # 訓練映像內有的套件（import 白名單）。用來提早發現「平台沒有這個套件」，不是安全邊界（安全邊界是 Job 的隔離）
 ALLOWED_IMPORTS = {"numpy", "pandas", "scipy", "sklearn", "statsmodels", "lifelines", "keras", "tensorflow", "pydicom",
-                   "nibabel", "SimpleITK", "PIL", "h5py", "tabular", "runtime", "imagekit", "tabularkit", "labels",
-                   "preprocess", "train"}
+                   "nibabel", "SimpleITK", "PIL", "h5py", "shap", "tabular", "runtime", "imagekit", "tabularkit",
+                   "tabularml", "labels", "preprocess", "train"}
 
 
 class StageError(Exception):

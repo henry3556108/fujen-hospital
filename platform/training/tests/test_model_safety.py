@@ -77,7 +77,7 @@ def stage_copy(tmp_path: Path, kind: str, **stage_files: str) -> Path:
     """模擬平台組出的原始碼資料夾：範本、共用模組，加上環節程式（labels.py、preprocess.py）。"""
     work = tmp_path / "work"
     work.mkdir()
-    for name in ("runtime.py", "tabularkit.py", "imagekit.py", f"{kind}.py"):
+    for name in ("runtime.py", "tabularkit.py", "tabularml.py", "imagekit.py", f"{kind}.py"):
         shutil.copy(TEMPLATES / name, work / name)
     for name, code in stage_files.items():
         (work / f"{name}.py").write_text(code, encoding="utf-8")

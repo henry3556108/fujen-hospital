@@ -4,6 +4,7 @@ import { useState, type ReactNode } from 'react';
 import { useResource } from '../../api/useResource';
 import { Alert, ApiErrorAlert } from '../../components/Alert';
 import { BarChart } from '../../components/charts/BarChart';
+import { Beeswarm } from '../../components/charts/Beeswarm';
 import { LineChart } from '../../components/charts/LineChart';
 import { ScatterChart } from '../../components/charts/ScatterChart';
 import { formatNumber } from '../../components/format';
@@ -28,6 +29,8 @@ import {
   headlineNumber,
   confusionCounts,
   countText,
+  curveSentence,
+  shapSentence,
   type Source,
 } from './metrics';
 import { downloadAndSave } from './ModelExport';
@@ -302,6 +305,37 @@ function RunCharts({ run, charts }: { run: TrainingRun; charts: ReturnType<typeo
           <p className="field__hint">
             把一個特徵的值隨機打亂後分數掉越多，代表模型越依賴它。這只代表模型的依賴程度，不代表因果關係；接近 0 代表幾乎沒用到。
           </p>
+        </div>
+      ) : null}
+      {c.shap?.items.length ? (
+        <div className="trn-chart-card" data-testid="shap-chart">
+          <BarChart
+            title="SHAP：各特徵的平均影響"
+            horizontal
+            bars={c.shap.items.slice(0, 15).map((i) => ({ label: i.feature, value: Number(i.mean_abs.toPrecision(3)), detail: i.feature }))}
+            xLabel="平均影響（|SHAP| 的平均）"
+            yLabel="特徵"
+          />
+          <Beeswarm
+            title="SHAP：每位病人的影響"
+            rows={c.shap.items.filter((i) => i.points).slice(0, 15).map((i) => ({ label: i.feature, points: i.points ?? [] }))}
+            xLabel="← 拉低預測　SHAP 值　推高預測 →"
+          />
+          <p className="field__hint">{shapSentence(c.shap, target)}</p>
+        </div>
+      ) : null}
+      {c.learning_curve?.points.length ? (
+        <div className="trn-chart-card" data-testid="learning-curve">
+          <LineChart
+            title="學習曲線"
+            series={[
+              { name: '訓練', points: c.learning_curve.points.filter((p) => p.train !== null).map((p) => [p.size, p.train as number]) },
+              { name: '驗證', points: c.learning_curve.points.filter((p) => p.validation !== null).map((p) => [p.size, p.validation as number]) },
+            ]}
+            xLabel="訓練資料筆數"
+            yLabel={metricLabel(c.learning_curve.metric)}
+          />
+          <p className="field__hint" data-testid="learning-curve-reading">{curveSentence(c.learning_curve)}</p>
         </div>
       ) : null}
       </div>

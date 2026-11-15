@@ -279,6 +279,14 @@ const OVERFIT_ADVICE: Record<string, string> = {
   logistic_regression: '把「正則化強度的倒數（C）」調小（例如 0.1）讓模型簡單一點，或減少 Feature 欄位',
   gradient_boosting: '把「學習率」調低（例如 0.05）、減少「樹的數量」或把「最大深度」設小一點',
   linear_regression: '減少 Feature 欄位，或增加資料',
+  hist_gradient_boosting: '把「學習率」調低（例如 0.05）、減少「樹的數量」，或把「葉節點最少樣本數」調大（例如 30～50）',
+  extra_trees: '把「最大深度」設小一點（例如 3～5）、把「葉節點最少樣本數」調大（例如 5～10），或增加資料',
+  svm: '把「正則化強度的倒數（C）」調小（例如 0.1）讓模型簡單一點，或增加資料',
+  knn: '把「參考的鄰居數（K）」調大（例如 10～20）',
+  naive_bayes: '減少 Feature 欄位，或增加資料',
+  mlp: '把「神經元數量」調小（例如 16）、把「正則化強度」調大（例如 0.01），或增加資料',
+  ridge: '把「正則化強度」調大（例如 10），或減少 Feature 欄位',
+  lasso: '把「正則化強度」調大一點，讓更多沒用的特徵被排除',
 };
 
 export function overfitAdvice(run: TrainingRun): string {
@@ -347,4 +355,32 @@ export function splitFailure(message: string): { reason: string; details: string
     return { reason: match ? match[1].trim() : '訓練程式發生錯誤，請展開技術細節或檢視訓練輸出', details: text };
   }
   return { reason: text, details: '' };
+}
+
+// ---------------------------------------------------------------- SHAP 與學習曲線（charts.json 的 shap、learning_curve）
+
+const SHAP_OUTPUT: Record<string, string> = { probability: '預測機率', log_odds: '模型內部分數（對數勝算）', value: '預測值' };
+
+/** SHAP 圖下的白話：用了幾位病人、單位、影響最大的特徵。 */
+export function shapSentence(shap: { rows: number; partial: boolean; output: string; class: string | null; items: { feature: string }[] }, target: string): string {
+  const unit = SHAP_OUTPUT[shap.output] ?? shap.output;
+  const whom = shap.class === 'predicted' ? '每位病人預測的那一類的' : shap.class !== null ? `${target}＝${shap.class} 的` : '';
+  const top = shap.items.slice(0, 3).map((i) => i.feature).join('、');
+  return `以 ${shap.rows} 位病人計算${shap.partial ? '（時間有限，只算了一部分）' : ''}，單位是${whom}${unit}。`
+    + `平均影響最大的是 ${top}。每個點是一位病人：在中線右邊代表這個特徵把預測推高，左邊是拉低；顏色越紅代表這個特徵的值越高。`
+    + '這只說明模型怎麼用這些特徵，不代表因果關係。';
+}
+
+export const CURVE_READING: Record<string, string> = {
+  more_data: '驗證分數隨資料增加仍在上升：再增加資料可能讓模型更好。',
+  overfit: '訓練分數遠高於驗證分數，而且增加資料後驗證分數不再上升：模型可能只記住了訓練資料，建議把模型設簡單一點。',
+  underfit: '訓練與驗證分數都偏低：模型可能太簡單或特徵不足，只增加資料幫助有限，建議增加有用的特徵或換演算法。',
+  plateau: '兩條線已趨平且差距不大：再增加資料幫助可能不大。',
+};
+
+const CURVE_METHOD: Record<string, string> = { kfold: 'K 折交叉驗證', holdout: '驗證集', cv3: '訓練資料的 3 折交叉驗證' };
+
+/** 學習曲線下的一句白話判讀（代碼由訓練範本依曲線算出）。 */
+export function curveSentence(curve: { method: string; reading: string }): string {
+  return `用不同份量的訓練資料重新訓練，以${CURVE_METHOD[curve.method] ?? curve.method}評分。${CURVE_READING[curve.reading] ?? ''}`;
 }

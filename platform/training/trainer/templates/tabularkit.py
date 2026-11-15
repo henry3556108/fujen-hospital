@@ -32,7 +32,7 @@ from tabular.validate import load_clean_csv
 
 import runtime
 
-LIBRARIES = ["scikit-learn", "pandas", "numpy"]
+LIBRARIES = ["scikit-learn", "pandas", "numpy", "shap"]
 
 
 def load_frame(data_dir: Path, manifest: dict) -> pd.DataFrame:
@@ -74,17 +74,25 @@ def missing_of(config: dict) -> str:
     return value if value in MISSING_STRATEGIES else "drop"
 
 
-def build_model(estimator: Any, x: pd.DataFrame, missing: str = "drop") -> Any:
+def build_model(estimator: Any, x: pd.DataFrame, missing: str = "drop", *, scale: bool = False) -> Any:
     """有文字／類別特徵時，把估計器包成 Pipeline（OneHotEncoder → 估計器）。只用 scikit-learn 的類別，
     所以 model.pkl 在平台外只要 scikit-learn 就能載入；沒看過的類別編成全 0（handle_unknown="ignore"）。
     missing="impute" 時先補值：數字補中位數、文字補最常見的值（SimpleImputer，以訓練資料擬合）。
-    不補值又沒有文字特徵時維持原本的估計器，與先前產出的模型檔相同。"""
+    scale=True（SVM、KNN、神經網路、Ridge、Lasso 這類受數值大小影響的演算法）時，在估計器前面加標準化
+    （StandardScaler，以訓練資料的平均與標準差，在 model.pkl 內），使用者不必先自己標準化。
+    不補值、沒有文字特徵也不標準化時維持原本的估計器，與先前產出的模型檔相同。"""
     cats = categorical_columns(x)
+    from sklearn.pipeline import Pipeline
+
+    tail = [("model", estimator)]
+    if scale:
+        from sklearn.preprocessing import StandardScaler
+
+        tail.insert(0, ("scale", StandardScaler()))
     if missing != "impute" and not cats:
-        return estimator
+        return Pipeline(tail) if scale else estimator
     from sklearn.compose import ColumnTransformer
     from sklearn.impute import SimpleImputer
-    from sklearn.pipeline import Pipeline
     from sklearn.preprocessing import OneHotEncoder
 
     def onehot():
@@ -93,7 +101,7 @@ def build_model(estimator: Any, x: pd.DataFrame, missing: str = "drop") -> Any:
     if missing != "impute":
         encode = ColumnTransformer([("onehot", onehot(), cats)], remainder="passthrough",
                                    verbose_feature_names_out=False)
-        return Pipeline([("encode", encode), ("model", estimator)])
+        return Pipeline([("encode", encode), *tail])
     numbers = [c for c in x.columns if c not in cats]
     parts = []
     if numbers:
@@ -102,7 +110,28 @@ def build_model(estimator: Any, x: pd.DataFrame, missing: str = "drop") -> Any:
         parts.append(("category", Pipeline([("fill", SimpleImputer(strategy="most_frequent", keep_empty_features=True)),
                                             ("onehot", onehot())]), cats))
     prepare = ColumnTransformer(parts, remainder="drop", verbose_feature_names_out=False)
-    return Pipeline([("prepare", prepare), ("model", estimator)])
+    return Pipeline([("prepare", prepare), *tail])
+
+
+# ---------------------------------------------------------------- 演算法的超參數換成 scikit-learn 的參數
+# 訓練設定用醫護人員看得懂的名稱（例如「樹的數量」n_estimators），有些演算法在 scikit-learn 裡叫別的名字。
+
+def hist_gradient_boosting_params(hp: dict) -> dict:
+    """直方圖梯度提升：樹的數量在 scikit-learn 叫 max_iter；不提早停止（結果只跟資料與種子有關）。"""
+    hp = dict(hp)
+    return {"max_iter": hp.pop("n_estimators", 100), "early_stopping": False, **hp}
+
+
+def knn_params(hp: dict) -> dict:
+    hp = dict(hp)
+    weights = "distance" if hp.pop("distance_weighting", False) else "uniform"
+    return {"n_neighbors": 5, **hp, "weights": weights}
+
+
+def mlp_params(hp: dict) -> dict:
+    """神經網路：一層隱藏層，hidden_units 是這層的神經元數。"""
+    hp = dict(hp)
+    return {"hidden_layer_sizes": (int(hp.pop("hidden_units", 64)),), "max_iter": 500, **hp}
 
 
 def fill_values(model: Any) -> dict[str, Any]:
@@ -462,7 +491,8 @@ def charts(config: dict, prepared: dict, model: Any) -> dict:
 
 
 def save(out_dir: Path, *, config: dict, prepared: dict, model: Any, metrics: dict, card: dict,
-         charts: dict | None = None) -> dict:
+         charts: dict | None = None, explain: dict | None = None) -> dict:
+    """explain：推論時說明每位病人主要因素用的資料（tabularml.explain_state），存在 preprocess.pkl，不進 model.pkl。"""
     out_dir = Path(out_dir)
     with open(out_dir / "model.pkl", "wb") as fh:
         pickle.dump(model, fh, protocol=4)
@@ -470,6 +500,8 @@ def save(out_dir: Path, *, config: dict, prepared: dict, model: Any, metrics: di
     preprocess = {"pipeline": prepared["fitted"], "target": spec["target"], "features": spec["features"]}
     if prepared["missing"] == "impute":     # 不補值時與先前的 preprocess.pkl 相同
         preprocess["missing"] = "impute"
+    if explain is not None:
+        preprocess["explain"] = explain
     with open(out_dir / "preprocess.pkl", "wb") as fh:
         pickle.dump(preprocess, fh, protocol=4)
     if charts is not None:
@@ -504,18 +536,23 @@ def needed_columns(preprocess: dict) -> list[str]:
     return [c for c in dict.fromkeys(wanted) if c in raw and c != target]
 
 
-def predict_frame(model: Any, preprocess: dict, frame: pd.DataFrame, *, with_probability: bool = False):
-    """推論：套用訓練時擬合的前處理再預測。含缺值而無法預測的列回傳 None 與原因，不會少列。
-    沒用到的原始欄位（例如病歷號、目標欄）可以不提供。
-    with_probability=True 時另回傳每列「預測類別的機率」（分類模型；迴歸為 None）。"""
+def model_input(preprocess: dict, frame: pd.DataFrame) -> tuple[pd.DataFrame, np.ndarray]:
+    """原始資料 → 模型的輸入（套用訓練時擬合的前處理），以及每一列能不能預測（不補值時特徵不能有缺值）。"""
     pipeline: FittedPipeline = preprocess["pipeline"]
     optional = set(pipeline.input_columns) - set(needed_columns(preprocess))
     out = pipeline.transform(frame, optional=optional)
     if len(out) != len(frame):
         raise TabularError("前處理改變了列數，無法對回原始資料", code="row_count_changed")
     x = feature_matrix(out, preprocess["features"])
+    return x, usable_rows(x, missing=preprocess.get("missing") or "drop").to_numpy()
+
+
+def predict_frame(model: Any, preprocess: dict, frame: pd.DataFrame, *, with_probability: bool = False):
+    """推論：套用訓練時擬合的前處理再預測。含缺值而無法預測的列回傳 None 與原因，不會少列。
+    沒用到的原始欄位（例如病歷號、目標欄）可以不提供。
+    with_probability=True 時另回傳每列「預測類別的機率」（分類模型；迴歸為 None）。"""
+    x, ok = model_input(preprocess, frame)
     missing = preprocess.get("missing") or "drop"
-    ok = usable_rows(x, missing=missing).to_numpy()
     predictions: list = [None] * len(frame)
     probabilities: list[float | None] = [None] * len(frame)
     notes: list[str | None] = [None if good else "特徵含缺值，無法預測" for good in ok]

@@ -206,3 +206,42 @@ def test_json_safe_no_nan_anywhere(patients_df):
     for obj in [describe(patients_df), preview(patients_df, 0, 100), correlation(patients_df)]:
         text = json.dumps(obj, allow_nan=False)
         assert "NaN" not in text
+
+
+def test_boxplot_matches_describe_and_tukey_rule(patients_df):
+    from tabular.explore import boxplot
+
+    result = _strict_json(boxplot(patients_df, "bmi"))
+    col = next(c for c in describe(patients_df)["columns"] if c["name"] == "bmi")
+    assert (result["q1"], result["median"], result["q3"]) == (col["p25"], col["p50"], col["p75"]), \
+        "四分位數與描述性統計（pandas describe）相同"
+    assert (result["min"], result["max"], result["count"], result["missing"]) == (col["min"], col["max"], 94, 6)
+    values = np.sort(patients_df["bmi"].dropna().to_numpy())
+    iqr = result["q3"] - result["q1"]
+    low, high = result["q1"] - 1.5 * iqr, result["q3"] + 1.5 * iqr
+    assert result["whisker_low"] == values[values >= low].min()
+    assert result["whisker_high"] == values[values <= high].max()
+    assert result["outlier_count"] == int(((values < low) | (values > high)).sum())
+    assert result["outliers"] == sorted(values[(values < low) | (values > high)].tolist())
+
+
+def test_boxplot_counts_every_outlier_but_samples_the_points():
+    from tabular.explore import boxplot
+
+    df = pd.DataFrame({"x": [float(v % 10) for v in range(300)] + [float(v) for v in range(100, 150)] + [-50.0]})
+    df.loc[0, "x"] = np.nan
+    result = _strict_json(boxplot(df, "x", max_outliers=10))
+    assert result["count"] == 350 and result["missing"] == 1
+    assert result["outlier_count"] == 51 and result["outliers_low"] == 1
+    assert len(result["outliers"]) == 10 and result["outliers_sampled"]
+    assert result["outliers"][0] == result["min"] or result["outliers"][-1] == result["max"]
+    assert result["outlier_count"] == result["outliers_low"] + result["outliers_high"]
+
+
+def test_boxplot_rejects_text_and_empty_columns():
+    from tabular.explore import boxplot
+
+    with pytest.raises(TabularError):
+        boxplot(pd.DataFrame({"t": ["a", "b"]}), "t")
+    with pytest.raises(TabularError, match="全部是空值"):
+        boxplot(pd.DataFrame({"x": [np.nan, np.nan]}), "x")

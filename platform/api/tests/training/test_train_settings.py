@@ -101,7 +101,7 @@ def test_invalid_image_settings_are_rejected_in_chinese(change, message, client,
 @pytest.mark.parametrize("change,message", [
     ({"tabular": {"target": "diagnosis", "features": []}}, "至少選擇一個特徵"),
     ({"tabular": {"target": "age", "features": ["age"]}}, "不可同時作為特徵"),
-    ({"tabular": {"target": "diagnosis", "features": ["age"], "algorithm": "svm"}}, "可用的演算法"),
+    ({"tabular": {"target": "diagnosis", "features": ["age"], "algorithm": "xgboost"}}, "可用的演算法"),
     ({"tabular": {"target": "diagnosis", "features": ["age"], "steps": [{"id": "nope"}]}}, "找不到前處理方法"),
     ({"hyperparameters": {"epochs": 3}}, "不支援的超參數"),
     ({"augmentation": {"rotation_range": 10}}, "不可帶影像設定或資料增強"),

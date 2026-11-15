@@ -8,7 +8,7 @@
     run_all.py           依序合併各環節的設定、組好程式後訓練
     config.json          合併後的完整設定（training_settings.config）
     stages/import|labels|preprocess|train|deploy/   各環節的 stage.json、設定檔、程式檔
-    lib/                 runtime.py、imagekit.py 或 tabularkit.py、tabular/（結構式）
+    lib/                 runtime.py、imagekit.py 或 tabularkit.py＋tabularml.py、tabular/（結構式）
     dataset/             manifest.json（去識別）、version.json、[blobs/ 只有勾選附資料時]
     tools/build_dataset.py   由自己的 CSV 產生 dataset/（結構式）
 

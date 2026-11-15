@@ -46,6 +46,22 @@ def test_tc_b04_01_histogram_and_value_counts_match(client, dataset, ref):
     assert {i["value"]: i["count"] for i in vc["items"]} == ref["smoker"].value_counts().to_dict()
 
 
+def test_boxplot_matches_pandas_quantiles_and_the_source_values(client, dataset, ref):
+    """盒鬚圖：四分位數與 pandas 的 quantile（線性內插，與 describe 的 25%／50%／75% 相同）差異 0，
+    鬚線與離群值都是來源資料裡實際的值。"""
+    pid, headers, did = dataset
+    box = _get(client, pid, did, "boxplot", headers, column="glucose").json()
+    values = ref["glucose"].dropna()
+    assert (box["q1"], box["median"], box["q3"]) == tuple(values.quantile([0.25, 0.5, 0.75]).tolist())
+    assert (box["min"], box["max"], box["count"], box["missing"]) == (values.min(), values.max(), len(values), 5)
+    low, high = box["q1"] - 1.5 * box["iqr"], box["q3"] + 1.5 * box["iqr"]
+    assert box["whisker_low"] == values[values >= low].min() and box["whisker_high"] == values[values <= high].max()
+    outside = values[(values < low) | (values > high)]
+    assert box["outlier_count"] == len(outside) and box["outliers"] == sorted(outside.tolist())
+    text = _get(client, pid, did, "boxplot", headers, column="sex")
+    assert text.status_code == 422 and "不是數值欄位" in text.json()["detail"]["message"]
+
+
 def test_tc_b04_01_preview_matches_csv(client, dataset, ref):
     pid, headers, did = dataset
     body = _get(client, pid, did, "preview", headers, offset=10, limit=5).json()

@@ -194,3 +194,21 @@ def test_api_without_tables_explains_db_init(pg):
     owner.dispose()
     with pytest.raises(RuntimeError, match="db-init"):
         create_app(database_url=pg["app"].render_as_string(hide_password=False))
+
+
+def test_upgrade_adds_the_recipe_table_without_touching_existing_data(pg):
+    """升級：舊資料庫沒有 tabular_recipes（2026-11 新增的前處理範本表）。再跑一次 db-init 會建立它，
+    既有的資料不動，平台帳號可以讀寫新表。"""
+    owner = _engine(pg["owner"])
+    with owner.begin() as conn:
+        conn.exec_driver_sql("DROP TABLE tabular_recipes")
+        conn.exec_driver_sql("INSERT INTO projects (name, description) VALUES ('既有專案', '')")
+    db_init.run(pg["owner"].render_as_string(hide_password=False), pg["role"], pg["password"])
+    with _engine(pg["app"]).begin() as conn:
+        project = conn.scalar(text("select id from projects where name = '既有專案'"))
+        assert project is not None, "既有資料保留"
+        conn.execute(text("insert into tabular_recipes (project_id, name, version, description, steps, "
+                          "required_columns, source_dataset_name, created_by, created_at) values "
+                          "(:p, '範本', 1, '', '[]', '[]', '', 'pi01', now())"), {"p": project})
+        assert conn.scalar(text("select count(*) from tabular_recipes")) == 1
+    owner.dispose()

@@ -82,6 +82,45 @@ def histogram(df: pd.DataFrame, column: str, bins: int = 10) -> dict[str, Any]:
     })
 
 
+BOXPLOT_MAX_OUTLIERS = 200
+WHISKER_IQR = 1.5
+
+
+def boxplot(df: pd.DataFrame, column: str, max_outliers: int = BOXPLOT_MAX_OUTLIERS) -> dict[str, Any]:
+    """Box plot of a numeric column (non-missing values), Tukey style.
+
+    Quartiles use linear interpolation between order statistics (Hyndman & Fan type 7; the default of
+    ``numpy.quantile`` / ``pandas.Series.quantile``), so ``q1``/``median``/``q3`` are identical to the
+    ``p25``/``p50``/``p75`` of :func:`describe`. Whiskers reach the most extreme data values that are still
+    within ``1.5 × IQR`` of the box; values beyond are outliers. ``outliers`` lists actual data values
+    (sorted; when there are more than ``max_outliers``, an evenly spaced sample including the extremes) and
+    ``outlier_count`` is always the full count.
+    """
+    if not isinstance(max_outliers, int) or isinstance(max_outliers, bool) or max_outliers < 0:
+        raise TabularError("離群值點數上限必須是 0 以上的整數", code="invalid_argument")
+    s = numeric_series(df, column)
+    values = np.sort(s.dropna().astype("float64").to_numpy())
+    out: dict[str, Any] = {"column": column, "count": int(len(values)), "missing": int(s.isna().sum()),
+                           "method": "linear", "whisker_iqr": WHISKER_IQR}
+    q1, median, q3 = (float(v) for v in np.quantile(values, [0.25, 0.5, 0.75], method="linear"))
+    iqr = q3 - q1
+    low, high = q1 - WHISKER_IQR * iqr, q3 + WHISKER_IQR * iqr
+    inside = values[(values >= low) & (values <= high)]
+    outliers = values[(values < low) | (values > high)]
+    shown = outliers
+    if len(outliers) > max_outliers:
+        keep = np.unique(np.linspace(0, len(outliers) - 1, max_outliers).round().astype(int)) if max_outliers else []
+        shown = outliers[keep]
+    return to_jsonable(out | {
+        "min": values[0], "q1": q1, "median": median, "q3": q3, "max": values[-1], "iqr": iqr,
+        "lower_fence": low, "upper_fence": high,
+        "whisker_low": inside[0] if len(inside) else q1, "whisker_high": inside[-1] if len(inside) else q3,
+        "outlier_count": int(len(outliers)), "outliers_low": int((values < low).sum()),
+        "outliers_high": int((values > high).sum()), "outliers": shown,
+        "outliers_sampled": bool(len(shown) < len(outliers)),
+    })
+
+
 def value_counts(df: pd.DataFrame, column: str, limit: int = 50) -> dict[str, Any]:
     """Frequency distribution for categorical/text columns (bar chart data)."""
     require_columns(df, [column])

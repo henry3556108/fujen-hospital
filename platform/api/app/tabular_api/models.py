@@ -48,3 +48,24 @@ class TabularColumnView(Base):
     username: Mapped[str] = mapped_column(String(64))
     hidden: Mapped[list] = mapped_column(JSON)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+
+
+class TabularRecipe(Base):
+    """前處理範本（Recipe）：專案內具名、可重複套用到其他資料集的前處理步驟。同名再存一次是新版本（version 遞增），
+    舊版本保留可查看。required_columns 是步驟用到、而且是原始資料本來就有的欄位（前面步驟產生的欄位不算），
+    套用到其他資料集時用它檢查。來源資料集只記編號與名稱（不設外鍵：刪資料集不影響範本）。
+    新資料表：部署時 db-init 以 create_all 建立，既有資料不受影響。"""
+
+    __tablename__ = "tabular_recipes"
+    __table_args__ = (UniqueConstraint("project_id", "name", "version"),)
+    id: Mapped[int] = mapped_column(primary_key=True)
+    project_id: Mapped[int] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"), index=True)
+    name: Mapped[str] = mapped_column(String(128))
+    version: Mapped[int] = mapped_column(Integer)
+    description: Mapped[str] = mapped_column(String(1000), default="")
+    steps: Mapped[list] = mapped_column(JSON)
+    required_columns: Mapped[list] = mapped_column(JSON)
+    source_dataset_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    source_dataset_name: Mapped[str] = mapped_column(String(256), default="")
+    created_by: Mapped[str] = mapped_column(String(64))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)

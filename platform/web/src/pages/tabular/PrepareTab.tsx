@@ -23,6 +23,7 @@ import {
 import { DataTable } from './DataTable';
 import { useDataset } from './DatasetLayout';
 import { MissingChoiceField } from './MissingChoiceField';
+import { RecipePanel } from './RecipePanel';
 import { StepsEditor, stepSummary } from './StepsEditor';
 import { KIND_LABELS, type CatalogueItem, type Describe, type MissingChoice, type PipelinePreview, type Preview, type Step, type TargetFeature } from './types';
 
@@ -179,6 +180,7 @@ export function PrepareTab() {
   const side = (
     <SidePanel title="前處理步驟" sticky={false}>
       <StepsEditor catalogue={catalogue} columns={dataset.columns} steps={steps} onChange={changeSteps} readOnly={!writable} request={request} />
+      <RecipePanel base={base} datasetId={dataset.id} steps={steps} catalogue={catalogue} writable={writable} onApply={changeSteps} />
       <details>
         <summary data-testid="method-count">
           全部前處理方式：共 {catalogue.length} 種（
