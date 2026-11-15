@@ -8,9 +8,12 @@ from collections import Counter
 from dataclasses import dataclass
 from pathlib import Path
 
+import yaml
+
 from compliance.sbom import Row, Subject
 
 SUMMARY = "第三方授權清單.md"
+WEIGHTS = Path(__file__).resolve().parent.parent / "policy" / "model-weights.yaml"
 LIST_DIR = "licence-list"
 UNKNOWN = "（未標示）"
 
@@ -34,7 +37,26 @@ def index_entry(s: Subject) -> dict:
     return {"kind": s.kind, "name": s.name, "file": f"{s.slug}.csv", "components": len(s.rows), **s.meta}
 
 
-def summary_md(subjects: list[Subject], tools: dict) -> str:
+def load_weights(path: Path = WEIGHTS) -> dict:
+    """映像內建的模型權重（手動維護，掃描工具掃不到）。"""
+    return (yaml.safe_load(path.read_text(encoding="utf-8")) or {}) if path.exists() else {}
+
+
+def weights_md(weights: dict) -> list[str]:
+    if not weights.get("weights"):
+        return []
+    lines = ["", "## 映像內建的模型權重", "",
+             "不是軟體套件，掃描工具掃不到；清單手動維護在 `platform/compliance/policy/model-weights.yaml`，"
+             "映像建置時以 SHA-256 驗證下載的檔案。", "",
+             "| 檔案 | 模型 | 映像 | 來源 | SHA-256 | 授權 |", "|---|---|---|---|---|---|"]
+    for w in weights["weights"]:
+        lines.append(f"| `{w['file']}` | {w['model']} | {w['image']} | {w['url']} | `{w['sha256']}` | {w['licence']} |")
+    if weights.get("note"):
+        lines += ["", "說明：" + "".join(line.strip() for line in str(weights["note"]).splitlines())]
+    return lines
+
+
+def summary_md(subjects: list[Subject], tools: dict, weights: dict | None = None) -> str:
     lines = [
         "# 第三方軟體授權清單", "",
         "本文件由 `python -m compliance licences generate` 產生，請勿手改；內容與實際使用的差異由 "
@@ -42,7 +64,8 @@ def summary_md(subjects: list[Subject], tools: dict) -> str:
         "", f"掃描工具：Syft {tools['syft']['version']}（`{tools['syft']['image']}`）。"
         "完整元件列在 `licence-list/` 下，每個對象一份 CSV（名稱、版本、類型、授權）。",
         "", "涵蓋範圍：容器映像（含作業系統套件與映像內的函式庫）、平台自建映像、各子專案的 Python 與 Node 套件。"
-        "主機作業系統、GPU 驅動、AI 模型與 LLM 權重不在此清單，見 `掃毒與來源檢核說明.md`。",
+        "主機作業系統、GPU 驅動、AI 模型與 LLM 權重不在此清單，見 `掃毒與來源檢核說明.md`；"
+        "例外是映像內建的影像預訓練權重，列在「映像內建的模型權重」。",
         "", "## 容器映像", "",
         "| 映像 | 作業系統 | 架構 | digest | 元件數 | 未標示授權 | 引用位置 |", "|---|---|---|---|---|---|---|",
     ]
@@ -59,6 +82,7 @@ def summary_md(subjects: list[Subject], tools: dict) -> str:
     lines += ["", "## 套件集合", "", "| 對象 | lock 檔 | 套件數 | 未標示授權 |", "|---|---|---|---|"]
     for s in (x for x in subjects if x.kind in ("python", "node")):
         lines.append(f"| {s.name} | `{s.meta.get('lock', '')}` | {len(s.rows)} | {_unknown(s)} |")
+    lines += weights_md(load_weights() if weights is None else weights)
     lines += ["", "## 授權分布（所有對象合計，依元件數）", "", "| 授權 | 元件數 |", "|---|---|"]
     counts = Counter(r[3] or UNKNOWN for s in subjects for r in s.rows)
     for licence, n in sorted(counts.items(), key=lambda kv: (-kv[1], kv[0])):

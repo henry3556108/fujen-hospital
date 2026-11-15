@@ -103,6 +103,7 @@ kind 叢集先以 `platform/deploy/kind/up.sh` 建立，並產生 `kubeconfig.ki
 - [ ] M1 驗收時，M2 模組的佔位頁面是否算「入口點擊成功」（TC-A02-01）
 - [ ] C-03 的「租戶」對應 A-03 的「專案」（目前採用）還是「單位」
 - [ ] 影像訓練一律用 Keras 輸出 H5
+- [ ] 影像訓練預設以 ImageNet 預訓練的骨幹（Keras 官方 DenseNet121、EfficientNetB0、ResNet50 權重，內建於 GPU 訓練映像）微調：Keras 未另外標示權重授權，ImageNet 的使用條款限非商業研究與教育用途，以其訓練的權重是否受同樣限制法律上沒有定論；不能接受時改用不預訓練的「簡易小模型」（超參數 backbone = simple），但準確度會差很多
 - [ ] GPU 訓練映像以 NVIDIA NGC TensorFlow 25.02（TF 2.17，NVIDIA 已停止更新）為基底：受 NVIDIA Deep Learning Container License 規範；官方 TensorFlow 不支援 Blackwell，所以版本比 CPU 映像（TF 2.21）舊；GPU 上的逐位元重現只保證同一張卡、同一映像
 - [ ] MONAI Label 是否算「Clara 等級或同等」（B-03）。2026-10-12 已接上真實 MONAI Label 0.8.5（GPU，`platform/autolabel/README.md`）：經平台 API 推論 4.1 秒、Dice 0.981；仍待甲方書面確認
 - [ ] M1、M2 測試資料基線由甲方提供，還是可用乙方準備的公開或合成資料
