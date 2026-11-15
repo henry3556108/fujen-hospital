@@ -14,6 +14,7 @@ import pandas as pd
 sys.path.insert(0, str(Path(__file__).parent / "templates"))
 import imagekit  # noqa: E402
 import tabularkit  # noqa: E402
+import tabularml  # noqa: E402
 from tabular.schema import Schema  # noqa: E402
 from tabular.validate import validate_and_load  # noqa: E402
 
@@ -130,10 +131,37 @@ def model_check(out_dir: Path) -> dict[str, Any]:
             "deploy_blocked": "自訂程式產生的模型，不能在平台推論或部署，可以下載在平台外使用（" + "；".join(reasons) + "）"}
 
 
+# 每次推論解釋預測（每位病人的主要因素）最多花幾秒；來不及的列沒有解釋，預測照常回傳
+EXPLAIN_SECONDS = 20.0
+
+
 class TabularPredictor:
     def __init__(self, model: bytes, preprocess: bytes, card: dict, schema: dict | None):
         self.model, self.preprocess, self.card = safe_loads(model), safe_loads(preprocess), card
         self.schema = Schema.from_dict(schema) if schema else None
+        self._explainer = None
+
+    def _explain(self, frame: pd.DataFrame, seconds: float) -> list | None:
+        """每位病人的主要因素（tabularml.explain_rows）。舊模型的 preprocess.pkl 沒有 explain、
+        沒有安裝 shap 或計算失敗時回傳 None（預測不受影響）。"""
+        state = self.preprocess.get("explain")
+        if not state:
+            return None
+        try:
+            if self._explainer is None:
+                self._explainer = tabularml.Explainer(self.model, state)
+            x, ok = tabularkit.model_input(self.preprocess, frame)
+            out: list = [None] * len(frame)
+            if ok.any():
+                rows = tabularml.explain_rows(self.model, state, x[ok].reset_index(drop=True),
+                                              frame[ok].reset_index(drop=True), seconds=seconds,
+                                              explainer=self._explainer)
+                for position, factors in zip(np.flatnonzero(ok), rows):
+                    out[position] = factors
+            return out
+        except Exception as exc:  # noqa: BLE001  解釋失敗不影響預測
+            print(f"無法解釋預測：{type(exc).__name__}: {exc}", file=sys.stderr)
+            return None
 
     def _frame(self, data: bytes) -> pd.DataFrame:
         if self.schema is None:
@@ -154,7 +182,7 @@ class TabularPredictor:
             raise InputError(f"第 {first['row'] + 1} 筆資料不符合欄位規格：{first['errors'][0]['message']}")
         return frame
 
-    def predict(self, data: bytes) -> dict[str, Any]:
+    def predict(self, data: bytes, *, explain_seconds: float = EXPLAIN_SECONDS) -> dict[str, Any]:
         frame = self._frame(data)
         missing = [c for c in tabularkit.needed_columns(self.preprocess) if c not in frame.columns]
         if missing:
@@ -164,6 +192,9 @@ class TabularPredictor:
         answer = {"predictions": predictions, "notes": notes}
         if any(p is not None for p in probabilities):
             answer["probabilities"] = probabilities     # 分類：預測類別的機率
+        explanations = self._explain(frame, explain_seconds)
+        if explanations is not None:     # 每位病人把預測推高／拉低最多的特徵（最多 3 個）
+            answer["explanations"] = explanations
         return answer
 
 

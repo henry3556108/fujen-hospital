@@ -26,6 +26,7 @@ import httpx
 from trainer.runner import extract
 
 CHUNK = 32          # 影像一次送進模型的檔案數，限制記憶體用量
+EXPLAIN_SECONDS = 300.0     # 結構式：解釋每位病人主要因素最多花幾秒（批次可以等久一點；來不及的列沒有解釋）
 
 
 class BatchIO:
@@ -63,7 +64,7 @@ def load_predictor(meta: dict, root: Path):
 
 def predict(meta: dict, root: Path, predictor, chunk: int = CHUNK) -> dict[str, Any]:
     if meta["format"] == "pkl":
-        return predictor.predict((root / "input.csv").read_bytes())
+        return predictor.predict((root / "input.csv").read_bytes(), explain_seconds=EXPLAIN_SECONDS)
     images = meta.get("images") or []
     results: list[dict] = []
     for start in range(0, len(images), chunk):

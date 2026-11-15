@@ -19,6 +19,7 @@ dependencies = [
     "uvicorn[standard]>=0.30",
     "python-multipart>=0.0.32",
     "tabular",
+    "shap>=0.48",
 ]
 
 [project.optional-dependencies]
