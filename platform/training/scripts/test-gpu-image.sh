@@ -34,7 +34,8 @@ run --network none "$IMAGE" bash -c 'cd "$PRETRAINED_WEIGHTS_DIR" && ls -l *.h5'
 PYTEST_WHEEL="$(mktemp -d)"
 trap 'rm -rf "$SYNTH" "$PYTEST_WHEEL"' EXIT
 # 測試容器不連網路：pytest 先在有網路的容器下載成 wheel，再掛進去安裝
-run --network host -v "$PYTEST_WHEEL:/wheels" "$IMAGE" pip download -q --root-user-action=ignore -d /wheels pytest
+docker run --rm --network host --user "$(id -u):$(id -g)" -e HOME=/tmp -v "$PYTEST_WHEEL:/wheels" "$IMAGE" \
+  pip download -q -d /wheels pytest
 chmod -R a+rX "$PYTEST_WHEEL"
 OFFLINE="pip install -q --root-user-action=ignore --no-index --find-links /wheels pytest && cd /src/training && python -m pytest -p no:cacheprovider -q"
 run --gpus all --network none -v "$SYNTH:/synth:ro" -v "$PYTEST_WHEEL:/wheels:ro" -e SYNTH_DIR=/synth \
