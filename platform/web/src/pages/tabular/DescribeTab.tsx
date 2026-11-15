@@ -4,6 +4,7 @@ import { useResource } from '../../api/useResource';
 import { useSession } from '../../auth/SessionContext';
 import { ApiErrorAlert } from '../../components/Alert';
 import { BarChart } from '../../components/charts/BarChart';
+import { BoxPlot, type BoxStats } from '../../components/charts/BoxPlot';
 import { formatTick } from '../../components/charts/scale';
 import { formatNumber, formatStat } from '../../components/format';
 import { cellText } from './DataTable';
@@ -23,6 +24,12 @@ function Distribution({ column, numeric }: { column: string; numeric: boolean })
     [base, column, numeric, bins],
   );
   const d = data.data;
+  // 數值欄位另外畫盒鬚圖（與直方圖分開取資料，直方圖的內容不變）
+  const box = useResource<BoxStats | null>(
+    () => (numeric ? api.get<BoxStats>(withQuery(`${base}/boxplot`, { column })) : Promise.resolve(null)),
+    [base, column, numeric],
+  );
+  const b = box.data;
   return (
     <>
       {numeric && (
@@ -38,6 +45,7 @@ function Distribution({ column, numeric }: { column: string; numeric: boolean })
         </div>
       )}
       <ApiErrorAlert error={data.error} />
+      <ApiErrorAlert error={box.error} />
       {d && !data.error && d.column === column && (
         <>
           {'bins' in d ? (
@@ -55,6 +63,12 @@ function Distribution({ column, numeric }: { column: string; numeric: boolean })
               bars={d.items.map((i) => ({ label: cellText(i.value).slice(0, 8), value: i.count, detail: cellText(i.value) }))}
             />
           )}
+          {b && b.column === column ? (
+            <>
+              <BoxPlot title={`${column} 的盒鬚圖`} stats={b} xLabel={column} />
+              <p className="field__hint" data-testid="boxplot-reading">{boxSentence(b)}</p>
+            </>
+          ) : null}
           <p className="text-muted">
             缺值 {d.missing} 筆{'distinct' in d ? `，共 ${d.distinct} 個類別${d.distinct > d.items.length ? `（只顯示前 ${d.items.length} 個）` : ''}` : ''}。
           </p>
@@ -62,6 +76,20 @@ function Distribution({ column, numeric }: { column: string; numeric: boolean })
       )}
     </>
   );
+}
+
+/** 盒鬚圖下的一句白話：中間一半的人落在哪裡、有幾筆離群值。 */
+export function boxSentence(b: BoxStats): string {
+  const v = (x: number) => formatNumber(x, 6);
+  let text = `中間一半的人（Q1～Q3）在 ${v(b.q1)}～${v(b.q3)}，中位數 ${v(b.median)}；鬚線到 ${v(b.whisker_low)}～${v(b.whisker_high)}`
+    + `（盒子往外 1.5 倍盒寬內最遠的值）。`;
+  if (b.outlier_count) {
+    text += `超出鬚線的離群值 ${b.outlier_count} 筆（偏低 ${b.outliers_low}、偏高 ${b.outliers_high}）`
+      + `${b.outliers_sampled ? `，圖上畫出其中 ${b.outliers.length} 筆` : ''}，建議確認是否為輸入錯誤。`;
+  } else {
+    text += '沒有離群值。';
+  }
+  return `${text}四分位數以線性內插計算，與上表的 P25、中位數、P75 相同。`;
 }
 
 /** TC-B04-01 描述性統計與分布；數值與 API（pandas）回傳值相同，只做顯示用的四捨五入。 */

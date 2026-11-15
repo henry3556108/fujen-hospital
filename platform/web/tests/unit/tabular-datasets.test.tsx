@@ -239,5 +239,19 @@ describe('描述性統計與分布', () => {
     const cat = await screen.findByRole('figure', { name: 'smoker 的各類別筆數' });
     expect(bodyRows(within(cat).getByRole('table', { hidden: true })).map((r) => r[0]).sort()).toEqual(['current', 'former', 'never']);
     expect(screen.queryByLabelText('分組數')).toBeNull();
+    expect(screen.queryByRole('figure', { name: /盒鬚圖/ })).toBeNull();
+  });
+
+  it('draws a box plot next to the histogram with the same quartiles as the table', async () => {
+    await renderApp('/data/tabular/2/view?show=describe', 'vw01');
+    const table = await screen.findByRole('table', { name: '描述性統計' });
+    const row = (name: string) => cellsOf(within(table).getByRole('row', { name: new RegExp(`^${name} `) }));
+    const box = await screen.findByRole('figure', { name: 'age 的盒鬚圖' });
+    const cells = Object.fromEntries(bodyRows(within(box).getByRole('table', { hidden: true })).map((r) => [r[0], r[1]]));
+    const p25 = row('age')[8];
+    expect(Number(cells['Q1（第 25 百分位）'])).toBe(Number(p25));
+    expect(Number(cells['中位數'])).toBe(Number(row('age')[9]));
+    expect(Number(cells['最小值'])).toBe(Number(row('age')[7]));
+    expect(screen.getByTestId('boxplot-reading').textContent).toMatch(/^中間一半的人（Q1～Q3）在 .+四分位數以線性內插計算/);
   });
 });
