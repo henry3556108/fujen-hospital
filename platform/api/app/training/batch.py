@@ -274,7 +274,8 @@ def _result(session: Session, store: ObjectStore, row: InferenceRecord, answer: 
             got = len(predictions) if isinstance(predictions, list) else 0
             raise InferenceError(f"批次推論工作回傳 {got} 筆，輸入是 {len(rows)} 筆")
         data, extra = _tabular_result(header, rows, answer, target=(model.card or {}).get("target"),
-                                      positive=positive_label(model))
+                                      positive=positive_label(model),
+                                      classify=model.kind == "tabular_classification")
         return data, "csv", len(rows), extra
     results = answer.get("results")
     if not isinstance(results, list):

@@ -89,6 +89,8 @@ kind 叢集先以 `platform/deploy/kind/up.sh` 建立，並產生 `kubeconfig.ki
   k8s 正式 overlay 只經合規測試檢查，未在真叢集部署。是否算「Clara 等級」見第 2 節
 - [ ] 甲方環境部署（見第四節）
 - [ ] AutoML：暫不導入，之後再評估；評估結果與建議做法（Optuna 搜尋現有 scikit-learn 範本）見 `docs/superpowers/plans/2026-10-03-automl-evaluation.md`
+  - 2026-11-15 再次延後：這次只擴充結構式演算法（共 9 種分類、10 種迴歸，都是 scikit-learn）、SHAP（圖表與推論時每位病人的主要因素）與學習曲線（分支 `feat/tabular-explain-automl`）；
+    AutoML 的「自動選擇」選項與 Optuna 套件依使用者決定先不加，之後要做仍依上述評估文件的建議
 - [ ] GPU 實際運算：依等級分群與張數上限、GPU 訓練映像（LLM 已改用 Ollama，不用 vLLM），見 `docs/superpowers/plans/2026-10-05-gpu-enablement.md`
   - [x] 軌 B 的 B1–B6：GPU 訓練映像 `platform-trainer-gpu`（`platform/training/Dockerfile.gpu`）、Keras 後端可切換、GPU 上的重現性、平台的影像工作改用 GPU 映像、部署腳本與合規清單、A-01 驗收劇本（2026-10-11）
   - [ ] B7：在 K8s 上以真 GPU 跑訓練 Job 並計時（甲方主機，或本機 kind 接真 GPU）

@@ -38,25 +38,49 @@ _IMAGE_HYPER = {
     "filters": ("卷積濾波器數", int, 1, 256, 8),
     "augmentation_copies": ("每張影像的增強份數", int, 0, 10, 1),
 }
+# 結構式演算法（只用 scikit-learn，匯出的 model.pkl 平台外只要 scikit-learn 就能載入，TC-B05-06）。
+# 第一個是沒指定時的預設。
+_FOREST = {"n_estimators": ("樹的數量", int, 1, 2000, 50),
+           "max_depth": ("最大深度", int, 1, 100, None),
+           "min_samples_leaf": ("葉節點最少樣本數", int, 1, 1000, 1)}
+_BOOSTING = {"n_estimators": ("樹的數量", int, 1, 2000, 50),
+             "learning_rate": ("學習率", float, 1e-4, 10.0, 0.1),
+             "max_depth": ("最大深度", int, 1, 32, 3)}
+_HIST_BOOSTING = {"n_estimators": ("樹的數量", int, 1, 2000, 100),
+                  "learning_rate": ("學習率", float, 1e-4, 10.0, 0.1),
+                  "max_depth": ("最大深度", int, 1, 100, None),
+                  "min_samples_leaf": ("葉節點最少樣本數", int, 1, 1000, 20)}
+_EXTRA_TREES = _FOREST | {"n_estimators": ("樹的數量", int, 1, 2000, 100)}
+_KNN = {"n_neighbors": ("參考的鄰居數（K）", int, 1, 200, 5),
+        "distance_weighting": ("越近的鄰居越重要", bool, None, None, False)}
+_MLP = {"hidden_units": ("神經元數量", int, 1, 1024, 64),
+        "alpha": ("正則化強度", float, 0.0, 10.0, 0.0001),
+        "max_iter": ("最大迭代次數", int, 10, 100000, 500)}
 ALGORITHMS = {
     "tabular_classification": {
         "logistic_regression": {"C": ("正則化強度的倒數", float, 1e-6, 1e6, 1.0),
                                 "max_iter": ("最大迭代次數", int, 10, 100000, 1000)},
-        "random_forest": {"n_estimators": ("樹的數量", int, 1, 2000, 50),
-                          "max_depth": ("最大深度", int, 1, 100, None),
-                          "min_samples_leaf": ("葉節點最少樣本數", int, 1, 1000, 1)},
-        "gradient_boosting": {"n_estimators": ("樹的數量", int, 1, 2000, 50),
-                              "learning_rate": ("學習率", float, 1e-4, 10.0, 0.1),
-                              "max_depth": ("最大深度", int, 1, 32, 3)},
+        "random_forest": _FOREST,
+        "gradient_boosting": _BOOSTING,
+        "hist_gradient_boosting": _HIST_BOOSTING,
+        "extra_trees": _EXTRA_TREES,
+        "svm": {"C": ("正則化強度的倒數", float, 1e-6, 1e6, 1.0)},
+        "knn": _KNN,
+        "naive_bayes": {"var_smoothing": ("平滑量", float, 1e-15, 1.0, 1e-9)},
+        "mlp": _MLP,
     },
     "tabular_regression": {
         "linear_regression": {"fit_intercept": ("包含截距", bool, None, None, True)},
-        "random_forest": {"n_estimators": ("樹的數量", int, 1, 2000, 50),
-                          "max_depth": ("最大深度", int, 1, 100, None),
-                          "min_samples_leaf": ("葉節點最少樣本數", int, 1, 1000, 1)},
-        "gradient_boosting": {"n_estimators": ("樹的數量", int, 1, 2000, 50),
-                              "learning_rate": ("學習率", float, 1e-4, 10.0, 0.1),
-                              "max_depth": ("最大深度", int, 1, 32, 3)},
+        "random_forest": _FOREST,
+        "gradient_boosting": _BOOSTING,
+        "ridge": {"alpha": ("正則化強度", float, 0.0, 1e6, 1.0)},
+        "lasso": {"alpha": ("正則化強度", float, 1e-6, 1e6, 0.1)},
+        "hist_gradient_boosting": _HIST_BOOSTING,
+        "extra_trees": _EXTRA_TREES,
+        "svm": {"C": ("正則化強度的倒數", float, 1e-6, 1e6, 1.0),
+                "epsilon": ("容許誤差", float, 0.0, 10.0, 0.1)},
+        "knn": _KNN,
+        "mlp": _MLP,
     },
 }
 HYPERPARAMETERS = {
@@ -93,6 +117,14 @@ PARAM_HELP = {
                   True),
     "min_samples_leaf": ("每個最後分組至少要有幾筆資料。調大可避免被少數特殊個案帶偏；資料多時可設 5～20。", True),
     "fit_intercept": ("一般保持勾選。只有確定所有特徵都是 0 時結果也應該是 0，才取消。", True),
+    "alpha": ("數值越大，模型越保守、越不容易只記住訓練資料（Lasso 還會把沒用的特徵直接排除）。"
+              "一般用預設值；Lasso 的預測都接近平均值時調小。", True),
+    "epsilon": ("預測與實際的差距在這個範圍內就不計較（以目標值的標準差為單位，0.1 約是一成）；一般用預設值。", True),
+    "n_neighbors": ("預測時參考幾位特徵最相近的病人。太少容易被個案帶偏，太多會變得太籠統；常見 5～15。", False),
+    "distance_weighting": ("勾選時，越相近的病人影響越大；不勾選時參考的病人一樣重要。一般不勾選。", True),
+    "var_smoothing": ("避免某個特徵的變化太小時算不出來的保險值；一般用預設值，不需要調整。", True),
+    "hidden_units": ("神經網路的大小。越大越能學複雜的關係，但需要更多資料、也更容易只記住訓練資料；"
+                     "資料只有幾百筆時建議 16～64。", False),
     "rotation_range": ("隨機旋轉影像的最大角度，模擬擺位不同；建議 0～15 度。", False),
     "width_shift_range": ("隨機左右移動影像的最大比例（0.1 = 寬度的 10%）；建議 0～0.1。", False),
     "height_shift_range": ("隨機上下移動影像的最大比例（0.1 = 高度的 10%）；建議 0～0.1。", False),

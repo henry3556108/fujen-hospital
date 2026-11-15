@@ -22,13 +22,14 @@ from app.training.snapshot import blob_key
 MAX_SOURCE_BYTES = 5 * 1024 * 1024
 MAX_SOURCE_FILES = 200
 SOURCE_SUFFIXES = {".py", ".json", ".txt", ".md", ".cfg", ".toml", ".yaml", ".yml"}
-HELPERS = {True: ("runtime.py", "imagekit.py"), False: ("runtime.py", "tabularkit.py")}
+HELPERS = {True: ("runtime.py", "imagekit.py"), False: ("runtime.py", "tabularkit.py", "tabularml.py")}
 # 影像：平台在 GPU 上以 NVIDIA NGC TensorFlow 25.02（TF 2.17、CUDA 12.8）＋ Keras 3.15.1 訓練，CPU 推論服務是 TF 2.21；
 # 這個範圍內都能執行。Blackwell 等新 GPU 官方 TensorFlow 不支援，改用 NGC 容器或 KERAS_BACKEND=torch（README）。
 REQUIREMENTS = {
     True: ["numpy", "scipy", "pydicom", "nibabel", "SimpleITK", "pillow", "h5py", "keras==3.15.1",
            "tensorflow>=2.17,<2.22"],
-    False: ["numpy", "pandas", "scikit-learn", "statsmodels", "lifelines"],
+    # shap：SHAP 圖表與推論時的主要因素（沒裝時略過）
+    False: ["numpy", "pandas", "scikit-learn", "statsmodels", "lifelines", "shap"],
 }
 
 

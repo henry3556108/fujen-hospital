@@ -16,8 +16,26 @@ ALGORITHM_NAMES = {
     "linear_regression": "線性迴歸（Linear Regression）",
     "random_forest": "隨機森林（Random Forest）",
     "gradient_boosting": "梯度提升（Gradient Boosting）",
+    "hist_gradient_boosting": "直方圖梯度提升（HistGradientBoosting）",
+    "extra_trees": "極端隨機樹（Extra Trees）",
+    "svm": "支持向量機（SVM）",
+    "knn": "K 最近鄰（KNN）",
+    "naive_bayes": "單純貝氏（Naive Bayes）",
+    "mlp": "神經網路（多層感知器 MLP）",
+    "ridge": "Ridge 迴歸（L2 正則化線性迴歸）",
+    "lasso": "Lasso 迴歸（L1 正則化線性迴歸）",
     "fake": "快速測試（未真正訓練）",
 }
+SHAP_OUTPUT = {"probability": "預測機率", "log_odds": "模型內部分數（對數勝算）", "value": "預測值"}
+SHAP_METHOD = {"tree": "TreeExplainer（決策樹類模型的精確算法）", "linear": "LinearExplainer（線性模型的精確算法）",
+               "permutation": "Permutation（與演算法無關的近似算法）"}
+CURVE_READING = {
+    "more_data": "驗證分數隨資料增加仍在上升，再增加資料可能讓模型更好。",
+    "overfit": "訓練分數遠高於驗證分數，且增加資料後驗證分數不再上升：模型可能只記住了訓練資料，建議把模型設簡單一點。",
+    "underfit": "訓練與驗證分數都偏低：模型可能太簡單或特徵不足，只增加資料幫助有限，建議增加有用的特徵或換演算法。",
+    "plateau": "兩條線已趨平且差距不大，再增加資料幫助可能不大。",
+}
+CURVE_METHOD = {"kfold": "K 折交叉驗證", "holdout": "驗證集", "cv3": "訓練資料的 3 折交叉驗證"}
 
 # 指標：(顯示名稱, 一句話說明什麼叫好)
 METRICS = {
@@ -229,6 +247,51 @@ def _cv_rows(cv: dict) -> str:
             f"<tbody>{''.join(rows)}</tbody></table>")
 
 
+def shap_svg(items: list[dict]) -> str:
+    """SHAP 蜂群圖：每個特徵一列，每位病人一點；橫軸是 SHAP 值（往右＝推高預測），顏色深淺是特徵值高低。"""
+    items = [i for i in items if i.get("points")][:15]
+    values = [p[0] for i in items for p in i["points"] if p[0] is not None]
+    if not values:
+        return ""
+    span = max(abs(min(values)), abs(max(values))) or 1.0
+    row, left, width = 22, 150, W - 150 - 24
+    height = MT + row * len(items) + 30
+    zero = left + width / 2
+    parts = [f'<svg viewBox="0 0 {W} {height}" width="{W}" height="{height}" role="img" '
+             f'xmlns="http://www.w3.org/2000/svg" font-size="11" fill="{TEXT}">']
+    for n, item in enumerate(items):
+        y = MT + n * row + row / 2
+        parts.append(f'<text x="{left - 6}" y="{y + 4}" text-anchor="end">{_e(item["feature"])}</text>')
+        for k, (value, color) in enumerate(item["points"]):
+            if value is None:
+                continue
+            x = zero + value / span * width / 2
+            jitter = ((k * 37) % 11 - 5) * 1.2
+            fill = "#8c959f" if color is None else f"rgb({int(31 + 200 * color)},{int(95 - 40 * color)},{int(168 - 120 * color)})"
+            parts.append(f'<circle cx="{x:.1f}" cy="{y + jitter:.1f}" r="2.5" fill="{fill}" fill-opacity="0.75"/>')
+    parts.append(f'<line x1="{zero:.1f}" x2="{zero:.1f}" y1="{MT}" y2="{MT + row * len(items)}" stroke="{TEXT}"/>')
+    parts.append(f'<text x="{left + width / 2}" y="{height - 8}" text-anchor="middle">'
+                 f'← 拉低預測　SHAP 值　推高預測 →（藍＝特徵值低、紅＝特徵值高、灰＝文字或缺值）</text></svg>')
+    return "".join(parts)
+
+
+def curve_svg(curve: dict) -> str:
+    points = curve["points"]
+    sizes = [p["size"] for p in points]
+    scores = [v for p in points for v in (p["train"], p["validation"]) if v is not None]
+    plot = _Plot((0, max(sizes)), (min(scores + [0.0]), max(scores + [1.0])), "訓練資料筆數",
+                 METRICS.get(curve["metric"], (curve["metric"],))[0])
+    for key, color, label in (("train", "#6e7781", "訓練"), ("validation", COLOR, "驗證")):
+        line = [(p["size"], p[key]) for p in points if p[key] is not None]
+        path = " ".join(f"{'M' if i == 0 else 'L'}{plot.px(x):.1f},{plot.py(y):.1f}" for i, (x, y) in enumerate(line))
+        plot.parts.append(f'<path d="{path}" fill="none" stroke="{color}" stroke-width="2"/>')
+        if line:
+            x, y = line[-1]
+            plot.parts.append(f'<text x="{plot.px(x) - 4:.1f}" y="{plot.py(y) - 6:.1f}" text-anchor="end" '
+                              f'fill="{color}">{label}</text>')
+    return plot.svg()
+
+
 def _charts(charts: dict | None, target: str) -> str:
     if not charts:
         return "<p>這次訓練沒有圖表資料（影像訓練、快速測試或舊版訓練只提供指標）。</p>"
@@ -253,6 +316,21 @@ def _charts(charts: dict | None, target: str) -> str:
         parts.append("<h3>特徵重要性</h3><p>把一個特徵的值隨機打亂後分數下降越多，代表模型越依賴它。"
                      "這只代表模型的依賴程度，不代表因果關係；接近 0 或負值代表幾乎沒用到。</p>" +
                      importance_svg(importance["items"], importance["metric"]))
+    shap = charts.get("shap")
+    if shap and shap.get("items"):
+        output = SHAP_OUTPUT.get(shap.get("output"), shap.get("output"))
+        whom = ("「" + str(shap["class"]) + "」的" if shap.get("class") not in (None, "predicted") else
+                "每位病人預測的那一類的" if shap.get("class") == "predicted" else "")
+        partial = f"（時間有限，只算了 {shap['rows']} 位）" if shap.get("partial") else ""
+        top = "、".join(f"{_e(i['feature'])}（{_fmt(i['mean_abs'], 3)}）" for i in shap["items"][:5])
+        parts.append(f"<h3>SHAP：每個特徵把預測推高或拉低多少</h3><p>以 {shap['rows']} 位病人{partial}計算，"
+                     f"單位是{whom}{_e(output)}；算法：{_e(SHAP_METHOD.get(shap.get('method'), shap.get('method')))}。"
+                     f"平均影響最大的特徵：{top}。每個點是一位病人，在中線右邊代表這個特徵讓預測變高。"
+                     "這只說明模型怎麼用這些特徵，不代表因果關係。</p>" + shap_svg(shap["items"]))
+    curve = charts.get("learning_curve")
+    if curve and curve.get("points"):
+        parts.append(f"<h3>學習曲線</h3><p>用不同份量的訓練資料重新訓練，以{_e(CURVE_METHOD.get(curve.get('method'), ''))}"
+                     f"評分。{_e(CURVE_READING.get(curve.get('reading'), ''))}</p>" + curve_svg(curve))
     return "".join(parts)
 
 
