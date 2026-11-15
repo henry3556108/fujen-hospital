@@ -313,6 +313,33 @@ export interface Charts {
     sampled: boolean;
     residuals: { start: number; end: number; count: number }[];
   } | null;
+  /** SHAP（tabularml.shap_chart）；舊訓練沒有 */
+  shap?: ShapChart | null;
+  /** 學習曲線（tabularml.learning_curve）；舊訓練沒有 */
+  learning_curve?: LearningCurve | null;
+}
+
+export interface ShapChart {
+  method: 'tree' | 'linear' | 'permutation';
+  output: 'probability' | 'log_odds' | 'value';
+  subset: 'test' | 'validation' | 'train';
+  rows: number;
+  requested: number;
+  partial: boolean;
+  seconds: number;
+  /** 二元分類的陽性類別；多類別是 "predicted"（每位病人預測的那一類）；迴歸是 null */
+  class: string | null;
+  multiclass: boolean;
+  /** 依平均影響由大到小；前 15 個有 points：[SHAP 值, 特徵值高低 0～1（文字或缺值為 null）] */
+  items: { feature: string; mean_abs: number; points?: [number | null, number | null][] }[];
+}
+
+export interface LearningCurve {
+  metric: 'auc' | 'accuracy' | 'r2';
+  method: 'kfold' | 'holdout' | 'cv3';
+  folds: number;
+  points: { size: number; train: number | null; train_std: number | null; validation: number | null; validation_std: number | null }[];
+  reading: 'more_data' | 'overfit' | 'underfit' | 'plateau';
 }
 
 export interface RunCharts {

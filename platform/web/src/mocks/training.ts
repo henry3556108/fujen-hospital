@@ -65,16 +65,46 @@ const BOOSTING: Record<string, Spec> = {
   learning_rate: ['學習率', 'float', 1e-4, 10, 0.1],
   max_depth: ['最大深度', 'int', 1, 32, 3],
 };
+// 與 platform/api/app/training/config.py 的 ALGORITHMS 相同
+const HIST_BOOSTING: Record<string, Spec> = {
+  n_estimators: ['樹的數量', 'int', 1, 2000, 100],
+  learning_rate: ['學習率', 'float', 1e-4, 10, 0.1],
+  max_depth: ['最大深度', 'int', 1, 100, null],
+  min_samples_leaf: ['葉節點最少樣本數', 'int', 1, 1000, 20],
+};
+const EXTRA_TREES: Record<string, Spec> = { ...FOREST, n_estimators: ['樹的數量', 'int', 1, 2000, 100] };
+const KNN: Record<string, Spec> = {
+  n_neighbors: ['參考的鄰居數（K）', 'int', 1, 200, 5],
+  distance_weighting: ['越近的鄰居越重要', 'bool', null, null, false],
+};
+const MLP: Record<string, Spec> = {
+  hidden_units: ['神經元數量', 'int', 1, 1024, 64],
+  alpha: ['正則化強度', 'float', 0, 10, 0.0001],
+  max_iter: ['最大迭代次數', 'int', 10, 100000, 500],
+};
 const ALGORITHMS: Partial<Record<TrainingKind, Record<string, Record<string, Spec>>>> = {
   tabular_classification: {
     logistic_regression: { C: ['正則化強度的倒數', 'float', 1e-6, 1e6, 1], max_iter: ['最大迭代次數', 'int', 10, 100000, 1000] },
     random_forest: FOREST,
     gradient_boosting: BOOSTING,
+    hist_gradient_boosting: HIST_BOOSTING,
+    extra_trees: EXTRA_TREES,
+    svm: { C: ['正則化強度的倒數', 'float', 1e-6, 1e6, 1] },
+    knn: KNN,
+    naive_bayes: { var_smoothing: ['平滑量', 'float', 1e-15, 1, 1e-9] },
+    mlp: MLP,
   },
   tabular_regression: {
     linear_regression: { fit_intercept: ['包含截距', 'bool', null, null, true] },
     random_forest: FOREST,
     gradient_boosting: BOOSTING,
+    ridge: { alpha: ['正則化強度', 'float', 0, 1e6, 1] },
+    lasso: { alpha: ['正則化強度', 'float', 1e-6, 1e6, 0.1] },
+    hist_gradient_boosting: HIST_BOOSTING,
+    extra_trees: EXTRA_TREES,
+    svm: { C: ['正則化強度的倒數', 'float', 1e-6, 1e6, 1], epsilon: ['容許誤差', 'float', 0, 10, 0.1] },
+    knn: KNN,
+    mlp: MLP,
   },
 };
 const HYPER: Partial<Record<TrainingKind, Record<string, Spec>>> = {
@@ -96,6 +126,12 @@ const PARAM_HELP: Record<string, [help: string, advanced: boolean]> = {
   max_depth: ['每棵樹最多連續問幾個問題。越深越能抓細節，但容易只記住訓練集；留白代表不限制，梯度提升建議 2～5。', true],
   min_samples_leaf: ['每個最後分組至少要有幾筆資料。調大可避免被少數特殊個案帶偏；資料多時可設 5～20。', true],
   fit_intercept: ['一般保持勾選。只有確定所有特徵都是 0 時結果也應該是 0，才取消。', true],
+  alpha: ['數值越大，模型越保守、越不容易只記住訓練資料（Lasso 還會把沒用的特徵直接排除）。一般用預設值；Lasso 的預測都接近平均值時調小。', true],
+  epsilon: ['預測與實際的差距在這個範圍內就不計較（以目標值的標準差為單位，0.1 約是一成）；一般用預設值。', true],
+  n_neighbors: ['預測時參考幾位特徵最相近的病人。太少容易被個案帶偏，太多會變得太籠統；常見 5～15。', false],
+  distance_weighting: ['勾選時，越相近的病人影響越大；不勾選時參考的病人一樣重要。一般不勾選。', true],
+  var_smoothing: ['避免某個特徵的變化太小時算不出來的保險值；一般用預設值，不需要調整。', true],
+  hidden_units: ['神經網路的大小。越大越能學複雜的關係，但需要更多資料、也更容易只記住訓練資料；資料只有幾百筆時建議 16～64。', false],
   rotation_range: ['隨機旋轉影像的最大角度，模擬擺位不同；建議 0～15 度。', false],
   width_shift_range: ['隨機左右移動影像的最大比例（0.1 = 寬度的 10%）；建議 0～0.1。', false],
   height_shift_range: ['隨機上下移動影像的最大比例（0.1 = 高度的 10%）；建議 0～0.1。', false],
@@ -414,8 +450,22 @@ export function chartsFor(run: TrainingRun): Charts | null {
     method: 'permutation', metric: run.kind === 'tabular_classification' ? 'accuracy' : 'r2', repeats: 5,
     items: features.map((feature, i) => ({ feature, mean: r4(0.12 / (i + 1)), std: r4(0.01 / (i + 1)) })),
   };
-  const base = { version: 1, kind: run.kind, subset: 'test' as const, rows: 20, feature_importance: importance };
-  if (run.kind === 'tabular_classification') {
+  const classify = run.kind === 'tabular_classification';
+  // SHAP 與學習曲線：形狀照 tabularml.shap_chart()、learning_curve()
+  const shap = {
+    method: 'tree' as const, output: classify ? 'probability' as const : 'value' as const, subset: 'test' as const, rows: 20,
+    requested: 20, partial: false, seconds: 0.1, class: classify ? '1' : null, multiclass: false,
+    items: features.map((feature, i) => ({
+      feature, mean_abs: r4(0.2 / (i + 1)),
+      points: Array.from({ length: 20 }, (_, k): [number, number] => [r4(((k % 7) - 3) * 0.05 / (i + 1)), r4((k % 7) / 6)]),
+    })),
+  };
+  const learning_curve = {
+    metric: classify ? 'auc' as const : 'r2' as const, method: 'holdout' as const, folds: 1, reading: 'more_data' as const,
+    points: [12, 24, 36, 48, 60].map((size, k) => ({ size, train: r4(0.98 - k * 0.01), train_std: 0, validation: r4(0.62 + k * 0.05), validation_std: 0 })),
+  };
+  const base = { version: 1, kind: run.kind, subset: 'test' as const, rows: 20, feature_importance: importance, shap, learning_curve };
+  if (classify) {
     return {
       ...base, regression: null,
       // 與 metricsFor 的測試集敏感度 0.7（7/10）、特異度 0.75（6/8）一致，畫面才會顯示「7 / 10」這類計數

@@ -31,6 +31,30 @@ export const ALGORITHM_NAMES: Record<string, string> = {
   linear_regression: '線性迴歸（Linear Regression）',
   random_forest: '隨機森林（Random Forest）',
   gradient_boosting: '梯度提升（Gradient Boosting）',
+  hist_gradient_boosting: '直方圖梯度提升（HistGradientBoosting）',
+  extra_trees: '極端隨機樹（Extra Trees）',
+  svm: '支持向量機（SVM）',
+  knn: 'K 最近鄰（KNN）',
+  naive_bayes: '單純貝氏（Naive Bayes）',
+  mlp: '神經網路（多層感知器 MLP）',
+  ridge: 'Ridge 迴歸（L2 正則化線性迴歸）',
+  lasso: 'Lasso 迴歸（L1 正則化線性迴歸）',
+};
+
+/** 選演算法時的一句白話：適合什麼資料、要注意什麼。 */
+export const ALGORITHM_HELP: Record<string, string> = {
+  logistic_regression: '最基本、最好解釋的分類方法：每個特徵對結果的影響是固定方向。資料少時建議先用它當基準。',
+  linear_regression: '最基本、最好解釋的數值預測方法：每個特徵對結果的影響是固定方向與大小。',
+  random_forest: '很多棵決策樹投票，穩定、不太需要調參數，能抓到特徵之間的交互作用。一般第一個推薦。',
+  gradient_boosting: '一棵接一棵修正前面的錯誤，準確度通常很好；樹太多或太深時容易只記住訓練資料。',
+  hist_gradient_boosting: '梯度提升的快速版，資料多（數千筆以上）時特別快，準確度通常是這幾種中最好的之一。',
+  extra_trees: '和隨機森林相似但切點更隨機，訓練更快、比較不容易只記住訓練資料。',
+  svm: '找出把兩群分得最開的界線，資料不多（幾千筆以內）時常有好表現；資料很多時會很慢。數值會自動標準化。',
+  knn: '找特徵最相近的幾位病人，看他們的結果來預測；直覺好懂，但特徵很多時效果變差。數值會自動標準化。',
+  naive_bayes: '假設各特徵互相獨立的機率模型，非常快、資料很少時也能用，準確度通常不如其他方法。',
+  mlp: '小型神經網路，能學複雜的關係，但需要較多資料，結果也較難解釋。數值會自動標準化。',
+  ridge: '線性迴歸加上「不要讓係數太大」的限制，特徵彼此相關時比線性迴歸穩定。數值會自動標準化。',
+  lasso: '線性迴歸加上「沒用的特徵係數直接變 0」的限制，可以順便挑出重要的特徵。數值會自動標準化。',
 };
 
 const PROVIDERS: [string, string][] = [
@@ -388,6 +412,7 @@ function AlgorithmField({ catalogue, form, setForm, disabled }: {
           </option>
         ))}
       </select>
+      {ALGORITHM_HELP[form.algorithm] ? <p className="field__hint" data-testid="algorithm-help">{ALGORITHM_HELP[form.algorithm]}</p> : null}
     </div>
   );
 }

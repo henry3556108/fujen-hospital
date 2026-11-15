@@ -181,6 +181,10 @@ describe('B4 結果、B5 步驟條、B6 部署此模型', () => {
     expect(await screen.findByRole('table', { name: '訓練 #1 的混淆矩陣' })).toHaveTextContent('6 人（75%），正確');
     expect(screen.getByText(/ROC 曲線（測試集，陽性＝「1」）/)).toBeInTheDocument();
     expect(screen.getByText('特徵重要性（打亂後分數下降多少）')).toBeInTheDocument();
+    const shap = screen.getByTestId('shap-chart');
+    expect(within(shap).getByRole('figure', { name: 'SHAP：每位病人的影響' })).toBeInTheDocument();
+    expect(shap).toHaveTextContent(/單位是.+＝1 的預測機率。平均影響最大的是/);
+    expect(screen.getByTestId('learning-curve-reading')).toHaveTextContent('再增加資料可能讓模型更好');
     await user.click(screen.getByRole('button', { name: '下載報表（可列印）' }));
     await screen.findByText('已下載 training-run-1-report.html');
     expect(saved).toEqual(['training-run-1-report.html']);
