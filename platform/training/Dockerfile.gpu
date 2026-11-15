@@ -15,6 +15,20 @@ COPY training/constraints-gpu.txt /tmp/req/
 RUN pip install -q -c /tmp/req/constraints-gpu.txt torch==2.8.0 --index-url https://download.pytorch.org/whl/cu128
 COPY training/requirements-gpu.txt /tmp/req/
 RUN pip install -q -c /tmp/req/constraints-gpu.txt -r /tmp/req/requirements-gpu.txt
+# 影像範本的 ImageNet 預訓練權重（keras.applications 的 notop 檔，約 140 MB）：正式機執行時沒有網路，建置時就放進映像。
+# 網址與 SHA-256 釘死（與 trainer/templates/imagekit.py 的 BACKBONES、platform/compliance/policy/model-weights.yaml 相同）；
+# 範本以 PRETRAINED_WEIGHTS_DIR 找檔案，找不到才讓 Keras 從網路下載。
+ARG KERAS_WEIGHTS_URL=https://storage.googleapis.com
+RUN mkdir -p /opt/keras-weights && cd /opt/keras-weights \
+ && curl -fsSL --retry 5 -O "$KERAS_WEIGHTS_URL/tensorflow/keras-applications/densenet/densenet121_weights_tf_dim_ordering_tf_kernels_notop.h5" \
+ && curl -fsSL --retry 5 -O "$KERAS_WEIGHTS_URL/keras-applications/efficientnetb0_notop.h5" \
+ && curl -fsSL --retry 5 -O "$KERAS_WEIGHTS_URL/tensorflow/keras-applications/resnet/resnet50_weights_tf_dim_ordering_tf_kernels_notop.h5" \
+ && printf '%s  %s\n' \
+      acdb8da1b8e1e82feebe6be07ef63ce75e8dcfb302eaa49065b9d0311c089d3e densenet121_weights_tf_dim_ordering_tf_kernels_notop.h5 \
+      0683edcf6151811fb3ddd6f098ac48df644d74592c4919a5acdee1c37554add2 efficientnetb0_notop.h5 \
+      66c8b43daff3fcc15bc4f30e3d2a167e21a14d9c9598a5394e5516471f4af504 resnet50_weights_tf_dim_ordering_tf_kernels_notop.h5 \
+    | sha256sum -c - \
+ && chmod 0444 /opt/keras-weights/*.h5
 COPY libs/tabular /tmp/src/tabular
 RUN pip install -q --no-deps /tmp/src/tabular && rm -rf /tmp/src /tmp/req /root/.cache \
  && useradd --uid 10001 --no-create-home app && mkdir -p /work /app && chown app /work
@@ -22,8 +36,9 @@ WORKDIR /app
 COPY training/trainer ./trainer
 # TF_FORCE_GPU_ALLOW_GROWTH：共享池同一張卡切成多份時間片，TensorFlow 預設會一次佔走整張卡的記憶體，必須按需配置
 # CUBLAS_WORKSPACE_CONFIG：PyTorch 決定性運算的必要設定
+# PRETRAINED_WEIGHTS_DIR：上面放進映像的預訓練權重
 ENV TF_CPP_MIN_LOG_LEVEL=2 TF_FORCE_GPU_ALLOW_GROWTH=true CUBLAS_WORKSPACE_CONFIG=:4096:8 \
-    KERAS_BACKEND=tensorflow PYTHONPATH=/app
+    KERAS_BACKEND=tensorflow PYTHONPATH=/app PRETRAINED_WEIGHTS_DIR=/opt/keras-weights
 USER app
 WORKDIR /work
 ENTRYPOINT []

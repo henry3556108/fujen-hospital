@@ -206,7 +206,9 @@ class ImagePredictor:
         for i, (name, index, image) in enumerate(samples):
             result = {"name": name, "slice": index, "preview": _png(image)}
             kind, output = self.card["kind"], self.card.get("output")
-            if isinstance(out, dict):                                  # 物件偵測
+            if isinstance(out, dict) and "heatmap" in out:             # 物件偵測（CenterNet，預訓練骨幹）
+                result["boxes"] = self._centernet(out["heatmap"][i], out["size"][i], out["offset"][i])
+            elif isinstance(out, dict):                                # 物件偵測（simple：固定位置）
                 result["boxes"] = self._boxes(out["box"][i], out["label"][i])
             elif out.ndim == 4:                                        # 分割：每類像素比例
                 mask = out[i].argmax(axis=-1)
@@ -220,6 +222,17 @@ class ImagePredictor:
                 result["note"] = "fake-trainer 模型，僅輸出分類分數"
             results.append(result)
         return {"results": results}
+
+    def _centernet(self, heatmap: np.ndarray, size: np.ndarray, offset: np.ndarray) -> list[dict]:
+        """heatmap 的局部峰值 → 方框（分數由高到低，最多 max_boxes 個、分數 ≥ 門檻；與訓練時的指標相同）。"""
+        detection = self.card.get("detection") or {}
+        found = imagekit.decode_detections(
+            heatmap, size, offset, self.size, max_boxes=int(self.card.get("max_boxes") or 5),
+            threshold=float(detection.get("score_threshold", 0.3)),
+            stride=int(detection.get("stride", imagekit.DETECTION_STRIDE)))
+        names = self.names if len(self.names) == heatmap.shape[-1] else [f"class_{k}" for k in range(heatmap.shape[-1])]
+        return [{"label": names[b["class"]], "score": round(b["score"], 4), "bbox": [float(v) for v in b["bbox"]]}
+                for b in found]
 
     def _boxes(self, boxes: np.ndarray, labels: np.ndarray) -> list[dict]:
         h, w = self.size

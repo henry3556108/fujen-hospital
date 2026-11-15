@@ -124,3 +124,41 @@ def test_admin_token_and_unknown_model(client):
     assert client.post("/models/1/predict/tabular", headers={"X-Admin-Token": "nope"}, content=b"").status_code == 401
     response = client.post("/models/99/predict/tabular", headers=TOKEN, content=b"a\n1\n")
     assert response.status_code == 404 and response.json()["detail"]["code"] == "model_not_loaded"
+
+
+@pytest.mark.keras
+@pytest.mark.parametrize("kind,fixture,labels,backbone", [
+    ("image_detection", "detection_dataset", ["nodule", "organ"], "resnet50"),
+    ("image_detection", "detection_dataset", ["nodule", "organ"], "simple"),
+    ("image_segmentation", "segmentation_dataset", ["class_1", "class_2"], "efficientnetb0"),
+    ("image_classification", "classification_dataset", ["CT", "MR"], "densenet121"),
+])
+def test_keras_image_models_serve(kind, fixture, labels, backbone, client, synth, tmp_path, request, monkeypatch):
+    """預訓練骨幹（偵測是 CenterNet 的 heatmap／size／offset）與舊的 simple 模型（偵測是固定位置的 box／label）
+    都能由推論服務預測。預訓練骨幹以隨機初始化訓練（只檢查流程）。"""
+    import os
+
+    config = {"version": 1, "kind": kind, "seed": 3, "split": SPLIT,
+              "image": {"resize": [64, 64], "labels": labels}, "augmentation": {},
+              "hyperparameters": {"epochs": 1, "freeze_epochs": 1, "backbone": backbone, "score_threshold": 0.01}}
+    run_template(kind, config, request.getfixturevalue(fixture), tmp_path / "out",
+                 env={**os.environ, "PRETRAINED_WEIGHTS": "random"})
+    push(client, 5, tmp_path / "out", model="model.h5")
+    files = sorted((synth / "dicom").rglob("*.dcm"))[:3]
+    response = client.post("/models/5/predict/images", headers=TOKEN,
+                           files=[("files", (p.name, p.read_bytes())) for p in files],
+                           data={"formats": json.dumps(["dicom"] * 3)})
+    assert response.status_code == 200, response.text
+    results = response.json()["results"]
+    assert len(results) == 3
+    if kind == "image_detection":
+        assert all(isinstance(r["boxes"], list) for r in results)
+        for box in (b for r in results for b in r["boxes"]):
+            assert box["label"] in labels and 0 <= box["score"] <= 1 and len(box["bbox"]) == 4
+        if backbone != "simple":
+            assert all(1 <= len(r["boxes"]) <= 5 for r in results), "門檻 0.01：至少一個方框，最多 max_boxes 個"
+    elif kind == "image_segmentation":
+        assert all(set(r["mask"]) == {"background", *labels} for r in results)
+        assert all(abs(sum(r["mask"].values()) - 1) < 1e-3 for r in results)
+    else:
+        assert all(r["label"] in labels for r in results)
