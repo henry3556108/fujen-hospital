@@ -44,6 +44,7 @@ async function fillImageSetting(user: UserEvent, form: HTMLElement) {
   await user.click(within(form).getByRole('checkbox', { name: '水平翻轉' }));
   await user.click(within(form).getByRole('checkbox', { name: '垂直翻轉' }));
   await fill(user, form, '訓練回合數', '2');
+  await user.selectOptions(within(form).getByLabelText('骨幹網路'), 'efficientnetb0');
 }
 
 function formValues(form: HTMLElement) {
@@ -55,7 +56,7 @@ function formValues(form: HTMLElement) {
     split: [value('訓練集（%）'), value('驗證集（%）'), value('測試集（%）')], seed: value('隨機種子'),
     aug: [value('旋轉角度範圍（度）'), value('寬度位移比例'), value('長度位移比例'), value('Shear 角度範圍（度）'), value('Zoom 比例範圍'),
       checked('水平翻轉'), checked('垂直翻轉')],
-    epochs: value('訓練回合數'),
+    epochs: value('訓練回合數'), backbone: value('骨幹網路'),
   };
 }
 
@@ -82,6 +83,7 @@ describe('建模管理：訓練設定', () => {
       source: { type: 'dicom', label_source: { provider: 'annotations' } },
     });
     expect((saved.source as { studies: string[] }).studies).toHaveLength(2);
+    expect(saved.hyperparameters).toMatchObject({ backbone: 'efficientnetb0', epochs: 2 });
 
     // 「重新載入」：卸載後重新渲染整個 App，打開編輯表單逐欄比對
     first.unmount();
@@ -90,7 +92,7 @@ describe('建模管理：訓練設定', () => {
     const edit = await screen.findByRole('form', { name: '修改訓練設定「胸部 CT 分類」' });
     expect(formValues(edit)).toEqual({
       name: '胸部 CT 分類', kind: 'image_classification', labels: 'nodule, normal', resize: ['64', '48'], split: ['70', '20', '10'], seed: '7',
-      aug: ['15', '0.1', '0.2', '5', '0.3', true, true], epochs: '2',
+      aug: ['15', '0.1', '0.2', '5', '0.3', true, true], epochs: '2', backbone: 'efficientnetb0',
     });
     expect(within(edit).getByRole('radio', { name: '部分影像' })).toBeChecked();
     const studies = within(edit).getByRole('group', { name: '研究清單' });

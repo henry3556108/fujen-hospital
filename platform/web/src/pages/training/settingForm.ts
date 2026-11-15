@@ -54,12 +54,14 @@ const ratio = (v: string) => Math.round(Number(v) * 10) / 1000;
 
 function paramValue(spec: ParamSpec, value: unknown): string | boolean {
   if (spec.type === 'bool') return typeof value === 'boolean' ? value : Boolean(spec.default);
+  if (spec.type === 'choice') return typeof value === 'string' ? value : String(spec.default ?? '');
   if (typeof value === 'number') return String(value);
   return spec.default === null || spec.default === undefined ? '' : String(spec.default);
 }
 
-function paramOut(spec: ParamSpec, value: string | boolean | undefined): number | boolean | undefined {
+function paramOut(spec: ParamSpec, value: string | boolean | undefined): number | boolean | string | undefined {
   if (spec.type === 'bool') return Boolean(value);
+  if (spec.type === 'choice') return typeof value === 'string' && value ? value : undefined;
   if (value === undefined || value === '' || typeof value === 'boolean') return undefined;
   const n = Number(value);
   return Number.isNaN(n) ? (value as unknown as number) : n;
@@ -88,8 +90,8 @@ export function emptyForm(catalogue: Catalogue, kind: TrainingKind = 'image_clas
     inlineSource: null,
     filesFormat: 'nifti',
     cases: '',
-    resizeH: '32',
-    resizeW: '32',
+    resizeH: '224',
+    resizeW: '224',
     labels: '',
     augmentation: Object.fromEntries(catalogue.augmentation.map((a) => [a.name, paramValue(a, undefined)])),
     labelDatasetId: '',
@@ -190,7 +192,7 @@ export function configFromForm(catalogue: Catalogue, form: FormState): TrainingC
   const split = kfold
     ? { train: Math.round((1 - ratio(form.test)) * 1000) / 1000, validation: 0, test: ratio(form.test) }
     : { train: ratio(form.train), validation: ratio(form.validation), test: ratio(form.test) };
-  const hyperparameters: Record<string, number | boolean> = {};
+  const hyperparameters: Record<string, number | boolean | string> = {};
   for (const spec of hyperSpecs(catalogue, form.kind, form.algorithm)) {
     const v = paramOut(spec, form.hyper[spec.name]);
     if (v !== undefined) hyperparameters[spec.name] = v;
@@ -206,7 +208,7 @@ export function configFromForm(catalogue: Catalogue, form: FormState): TrainingC
   }
   const labels = list(form.labels);
   const augmentation: Record<string, number | boolean> = {};
-  for (const spec of catalogue.augmentation) augmentation[spec.name] = paramOut(spec, form.augmentation[spec.name]) ?? 0;
+  for (const spec of catalogue.augmentation) augmentation[spec.name] = (paramOut(spec, form.augmentation[spec.name]) ?? 0) as number | boolean;
   const source: TrainingConfig['source'] =
     form.sourceType === 'files'
       ? { type: 'files', format: form.filesFormat, cases: list(form.cases).length ? list(form.cases) : 'all' }

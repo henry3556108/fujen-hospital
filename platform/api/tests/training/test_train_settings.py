@@ -23,7 +23,7 @@ def test_tc_b05_02_saved_parameters_reload_identically(kind, client, pi, project
     body = body_for(kind, synth, table)
     body["config"] |= {"split": {"train": 0.7, "validation": 0.1, "test": 0.2}, "seed": 20260929}
     if kind in cfg.IMAGE_KINDS:
-        body["config"]["image"]["resize"] = [64, 48]
+        body["config"]["image"]["resize"] = [64, 96]   # 預訓練骨幹（分割、偵測）需要 32 的倍數
         if body["config"]["source"]["type"] == "dicom":
             chosen = sorted(body["config"]["source"]["label_source"].get("values", {"a": 1}))[:5]
             body["config"]["source"]["studies"] = chosen if kind == "image_classification" else "all"
@@ -34,7 +34,7 @@ def test_tc_b05_02_saved_parameters_reload_identically(kind, client, pi, project
     config = saved["config"]
     assert config["seed"] == 20260929 and config["split"] == {"train": 0.7, "validation": 0.1, "test": 0.2}
     if kind in cfg.IMAGE_KINDS:
-        assert config["image"]["resize"] == [64, 48]
+        assert config["image"]["resize"] == [64, 96]
         assert config["image"]["labels"] == body["config"]["image"]["labels"]
         assert config["source"]["type"] == body["config"]["source"]["type"]
     else:

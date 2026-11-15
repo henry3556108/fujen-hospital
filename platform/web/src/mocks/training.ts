@@ -38,7 +38,7 @@ const SOURCE_TYPES: Record<TrainingKind, string[]> = {
   image_classification: ['dicom'], image_detection: ['dicom'], image_segmentation: ['files', 'dicom'],
   tabular_classification: ['tabular'], tabular_regression: ['tabular'],
 };
-type Spec = [title: string, type: 'int' | 'float' | 'bool', min: number | null, max: number | null, def: number | boolean | null];
+type Spec = [title: string, type: 'int' | 'float' | 'bool' | 'choice', min: number | null, max: number | null, def: number | boolean | string | null];
 const AUGMENTATION: Record<string, Spec> = {
   rotation_range: ['旋轉角度範圍（度）', 'float', 0, 180, 0],
   width_shift_range: ['寬度位移比例', 'float', 0, 1, 0],
@@ -48,13 +48,26 @@ const AUGMENTATION: Record<string, Spec> = {
   horizontal_flip: ['水平翻轉', 'bool', null, null, false],
   vertical_flip: ['垂直翻轉', 'bool', null, null, false],
 };
-const IMAGE_HYPER: Record<string, Spec> = {
-  epochs: ['訓練回合數', 'int', 1, 1000, 3],
-  batch_size: ['批次大小', 'int', 1, 1024, 8],
-  learning_rate: ['學習率', 'float', 1e-7, 1, 0.001],
-  filters: ['卷積濾波器數', 'int', 1, 256, 8],
-  augmentation_copies: ['每張影像的增強份數', 'int', 0, 10, 1],
+// 影像的骨幹網路（選項型參數，照 config.py 的 BACKBONE_NAMES）：第一個是該種類的預設值
+const BACKBONE_NAMES: Record<string, string> = {
+  densenet121: 'DenseNet121（ImageNet 預訓練）',
+  efficientnetb0: 'EfficientNetB0（ImageNet 預訓練，較小、較快）',
+  resnet50: 'ResNet50（ImageNet 預訓練）',
+  simple: '簡易小模型（不預訓練，只適合快速測試）',
 };
+const CHOICES: Record<string, string[]> = {};
+function imageHyper(kind: string, backbones: string[], epochs: number, batch: number): Record<string, Spec> {
+  CHOICES[kind] = backbones;
+  return {
+    backbone: ['骨幹網路', 'choice', null, null, backbones[0]!],
+    epochs: ['訓練回合數', 'int', 1, 1000, epochs],
+    batch_size: ['批次大小', 'int', 1, 1024, batch],
+    learning_rate: ['學習率', 'float', 1e-7, 1, 0.0001],
+    freeze_epochs: ['先凍結骨幹的回合數', 'int', 0, 1000, 2],
+    filters: ['卷積濾波器數（簡易小模型）', 'int', 1, 256, 8],
+    augmentation_copies: ['每張影像的增強份數', 'int', 0, 10, 1],
+  };
+}
 const FOREST: Record<string, Spec> = {
   n_estimators: ['樹的數量', 'int', 1, 2000, 50],
   max_depth: ['最大深度', 'int', 1, 100, null],
@@ -78,18 +91,25 @@ const ALGORITHMS: Partial<Record<TrainingKind, Record<string, Record<string, Spe
   },
 };
 const HYPER: Partial<Record<TrainingKind, Record<string, Spec>>> = {
-  image_classification: IMAGE_HYPER,
-  image_segmentation: IMAGE_HYPER,
-  image_detection: { ...IMAGE_HYPER, max_boxes: ['每張影像最多方框數', 'int', 1, 20, 2] },
+  image_classification: imageHyper('image_classification', ['densenet121', 'efficientnetb0', 'resnet50', 'simple'], 20, 16),
+  image_segmentation: imageHyper('image_segmentation', ['resnet50', 'efficientnetb0', 'densenet121', 'simple'], 30, 8),
+  image_detection: {
+    ...imageHyper('image_detection', ['resnet50', 'efficientnetb0', 'densenet121', 'simple'], 40, 8),
+    max_boxes: ['每張影像最多方框數', 'int', 1, 100, 5],
+    score_threshold: ['方框信心門檻', 'float', 0.01, 0.99, 0.3],
+  },
 };
 // 白話說明與是否收在進階設定（照 config.py 的 PARAM_HELP）
 const PARAM_HELP: Record<string, [help: string, advanced: boolean]> = {
+  backbone: ['模型的主體。預訓練網路已經用上百萬張一般照片（ImageNet）學過辨認邊緣、紋理、形狀，再用您的影像微調，資料少時也比從頭訓練好得多。分類建議 DenseNet121（胸部 X 光等常用），分割與偵測建議 ResNet50；EfficientNetB0 較小、較快。「簡易小模型」不預訓練，只適合確認流程。使用預訓練網路時 Resize 建議 224×224 或 256×256（分割與偵測必須是 32 的倍數）。', false],
   epochs: ['模型把全部訓練影像看過幾遍。太少學不會，太多可能只記住訓練集；先用預設值試跑，再視結果調整（常見 10～50）。', false],
   batch_size: ['一次交給模型幾張影像。電腦記憶體不足時調小；一般用預設值即可。', true],
   learning_rate: ['每一步修正模型的幅度。太大學得不穩，太小學得很慢；一般用預設值即可。', true],
-  filters: ['模型的大小（每一層找幾種影像特徵）。越大越能學複雜的影像，但需要更多資料與時間；一般用預設值。', true],
+  filters: ['只用於「簡易小模型」：每一層找幾種影像特徵。越大越能學複雜的影像，但需要更多資料與時間；一般用預設值。', true],
+  freeze_epochs: ['使用預訓練網路時，前幾回合先固定網路主體、只訓練最後新加的部分，之後才整個模型一起微調，避免一開始的大誤差把預訓練學到的特徵破壞掉。一般用預設值 2；設 0 代表一開始就整個微調。', true],
   augmentation_copies: ['每張原始影像另外產生幾份「資料增強」後的影像。資料少時可設 1～3；設 0 代表不增強。', false],
   max_boxes: ['每張影像最多找出幾個方框。請設成一張影像中病灶可能出現的最多數量。', false],
+  score_threshold: ['模型對方框的把握（0～1）高於這個值才畫出來。調低會找到更多方框但誤報變多，調高則相反；一般用 0.3。', true],
   C: ['數值越小，模型越保守、越不容易只記住訓練集；一般用預設值 1。', true],
   max_iter: ['模型最多計算幾輪來找答案。訓練輸出出現「未收斂」時再調大；一般用預設值。', true],
   n_estimators: ['用幾棵決策樹一起判斷。越多通常越穩定但訓練越久；建議 50～300。', false],
@@ -160,15 +180,23 @@ function split(value: unknown) {
   return out;
 }
 
-function hyperparameters(value: unknown, allowed: Record<string, Spec>) {
+function choice(value: unknown, title: string, choices: string[]): string {
+  if (typeof value !== 'string' || !choices.includes(value)) {
+    throw new ConfigError(`「${title}」必須是以下其中之一：${choices.map((c) => `${c}（${BACKBONE_NAMES[c] ?? c}）`).join('、')}`);
+  }
+  return value;
+}
+
+function hyperparameters(value: unknown, allowed: Record<string, Spec>, kind?: string) {
   const raw = dict(value, '超參數');
   const all = { ...allowed, ...FAKE_HYPER };
   const extra = unknownKeys(raw, Object.keys(all));
   if (extra.length) throw new ConfigError(`不支援的超參數：${extra.join('、')}（可用：${Object.keys(all).join('、')}）`);
-  const out: Record<string, number | boolean> = {};
+  const out: Record<string, number | boolean | string> = {};
   for (const [k, [title, type, low, high, def]] of Object.entries(all)) {
-    if (raw[k] !== undefined && raw[k] !== null) out[k] = number(raw[k], type, title, low, high);
-    else if (def !== null && !(k in FAKE_HYPER)) out[k] = def;
+    if (raw[k] !== undefined && raw[k] !== null) {
+      out[k] = type === 'choice' ? choice(raw[k], title, CHOICES[kind ?? ''] ?? []) : number(raw[k], type, title, low, high);
+    } else if (def !== null && !(k in FAKE_HYPER)) out[k] = def;
   }
   return out;
 }
@@ -277,7 +305,7 @@ export function normalise(data: unknown): TrainingConfig {
     if (raw.validation !== undefined && raw.validation !== null) throw new ConfigError('影像訓練目前只支援固定比例分群，不可設定驗證方式（validation）');
     out.image = image(raw.image, kind);
     out.augmentation = augmentation(raw.augmentation);
-    out.hyperparameters = hyperparameters(raw.hyperparameters, HYPER[kind]!);
+    out.hyperparameters = hyperparameters(raw.hyperparameters, HYPER[kind]!, kind);
   } else {
     if (raw.image || raw.augmentation) throw new ConfigError('結構式訓練不可帶影像設定或資料增強');
     out.validation = validation(raw.validation);
@@ -288,17 +316,18 @@ export function normalise(data: unknown): TrainingConfig {
   return out as unknown as TrainingConfig;
 }
 
-const describe = (params: Record<string, Spec>): ParamSpec[] =>
+const describe = (params: Record<string, Spec>, kind?: string): ParamSpec[] =>
   Object.entries(params).map(([name, [title, type, minimum, maximum, def]]) => ({
     name, title, type, minimum, maximum, default: def ?? (type === 'bool' ? false : null),
     help: PARAM_HELP[name]?.[0] ?? '', advanced: PARAM_HELP[name]?.[1] ?? false,
+    ...(type === 'choice' ? { minimum: null, maximum: null, choices: (CHOICES[kind ?? ''] ?? []).map((value) => ({ value, title: BACKBONE_NAMES[value] ?? value })) } : {}),
   }));
 
 export const CATALOGUE: Catalogue = {
   kinds: [...IMAGE_KINDS, ...TABULAR_KINDS].map((kind) => ({
     kind, name: KIND_NAMES[kind], model_format: FORMAT(kind), source_types: SOURCE_TYPES[kind] as ('dicom' | 'files' | 'tabular')[],
     ...(HYPER[kind]
-      ? { hyperparameters: describe(HYPER[kind]!) }
+      ? { hyperparameters: describe(HYPER[kind]!, kind) }
       : {
           algorithms: Object.entries(ALGORITHMS[kind]!).map(([name, p]) => ({ name, hyperparameters: describe(p) })),
           validation_methods: VALIDATION_METHODS,

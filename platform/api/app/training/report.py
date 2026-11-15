@@ -9,7 +9,7 @@ from datetime import datetime, timezone
 from html import escape
 from typing import Any
 
-from app.training.config import KIND_NAMES
+from app.training.config import BACKBONE_NAMES, KIND_NAMES
 
 ALGORITHM_NAMES = {
     "logistic_regression": "邏輯斯迴歸（Logistic Regression）",
@@ -378,6 +378,19 @@ def _step_text(step: dict) -> str:
     return f"{STEP_NAMES.get(step.get('id'), step.get('id', ''))}：{columns}"
 
 
+IMAGE_HEADS = {"image_classification": "分類", "image_segmentation": "U-Net 分割",
+               "image_detection": "CenterNet 物件偵測"}
+
+
+def image_model_text(kind: str, hyper: dict) -> str:
+    """影像模型的說明：卷積神經網路（Keras）＋骨幹網路。舊設定沒有 backbone，是簡易小模型。"""
+    backbone = hyper.get("backbone") or "simple"
+    if backbone == "simple":
+        return "卷積神經網路（Keras）：簡易小模型（不預訓練）"
+    name = BACKBONE_NAMES.get(backbone, backbone)
+    return f"卷積神經網路（Keras）：{name.split('（')[0]} 骨幹（ImageNet 預訓練）＋{IMAGE_HEADS.get(kind, '')}"
+
+
 def build(*, run: dict, charts: dict | None, generated_by: str, now: datetime | None = None,
           title: str | None = None, model_name: str | None = None) -> str:
     """run 為 service.run_out() 的結果；title 是模型分享時取的顯示名稱（沒有分享過為 None），
@@ -388,7 +401,8 @@ def build(*, run: dict, charts: dict | None, generated_by: str, now: datetime | 
     now = now or datetime.now(timezone.utc)
     facts = ([("顯示名稱（分享時取的名稱）", title)] if title else []) + [
         ("訓練種類", KIND_NAMES.get(run["kind"], run["kind"])),
-        ("演算法", ALGORITHM_NAMES.get(tabular.get("algorithm"), tabular.get("algorithm")) if tabular else "卷積神經網路（Keras）"),
+        ("演算法", ALGORITHM_NAMES.get(tabular.get("algorithm"), tabular.get("algorithm")) if tabular
+         else image_model_text(run["kind"], config.get("hyperparameters") or {})),
         ("驗證方式", validation_text(config)),
         ("要預測的結果（Target）", tabular.get("target")),
         ("用來預測的資料（Feature）", "、".join(tabular.get("features") or [])),

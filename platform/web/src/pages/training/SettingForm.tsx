@@ -443,10 +443,15 @@ function ParamFields({ prefix, specs, values, onChange }: {
 function ParamGroup({ prefix, specs, values, onChange }: {
   prefix: string; specs: ParamSpec[]; values: Record<string, string | boolean>; onChange: (v: Record<string, string | boolean>) => void;
 }) {
-  const numbers = specs.filter((s) => s.type !== 'bool');
+  const choices = specs.filter((s) => s.type === 'choice');
+  const numbers = specs.filter((s) => s.type !== 'bool' && s.type !== 'choice');
   const flags = specs.filter((s) => s.type === 'bool');
   return (
     <>
+      {choices.map((s) => (
+        <ChoiceField key={s.name} id={`${prefix}-${s.name}`} spec={s} value={String(values[s.name] ?? '')}
+          onChange={(v) => onChange({ ...values, [s.name]: v })} />
+      ))}
       {numbers.length ? (
         <div className="form-grid">
           {numbers.map((s) => (
@@ -477,8 +482,31 @@ function ParamGroup({ prefix, specs, values, onChange }: {
   );
 }
 
+/** 選項型參數（例如影像的骨幹網路）：下拉選單，下方是白話說明。 */
+function ChoiceField({ id, spec, value, onChange }: { id: string; spec: ParamSpec; value: string; onChange: (v: string) => void }) {
+  const hint = paramHint(spec);
+  return (
+    <div className="field">
+      <label htmlFor={id}>{spec.title}</label>
+      <select id={id} className="select" value={value} aria-describedby={hint ? `${id}-hint` : undefined} onChange={(e) => onChange(e.target.value)}>
+        {(spec.choices ?? []).map((c) => (
+          <option key={c.value} value={c.value}>
+            {c.title}
+          </option>
+        ))}
+      </select>
+      {hint ? (
+        <span id={`${id}-hint`} className="field__hint">
+          {hint}
+        </span>
+      ) : null}
+    </div>
+  );
+}
+
 function paramHint(s: ParamSpec): string | undefined {
-  const def = s.default === null || s.default === undefined ? '不限制' : String(s.default);
+  const fallback = s.default === null || s.default === undefined ? '不限制' : String(s.default);
+  const def = s.type === 'choice' ? (s.choices?.find((c) => c.value === s.default)?.title ?? fallback) : fallback;
   return s.help ? `${s.help}（預設 ${def}）` : undefined;
 }
 
@@ -575,7 +603,8 @@ function ImageSource({ api, form, set, sourceTypes, labelsLocked, preprocessLock
             </span>
           </div>
           <NumberField id="ts-resize-h" label="Resize 高（像素）" value={form.resizeH} onChange={(v) => set('resizeH', v)} min={8} max={1024} step="1" disabled={preprocessLocked} />
-          <NumberField id="ts-resize-w" label="Resize 寬（像素）" value={form.resizeW} onChange={(v) => set('resizeW', v)} min={8} max={1024} step="1" disabled={preprocessLocked} />
+          <NumberField id="ts-resize-w" label="Resize 寬（像素）" value={form.resizeW} onChange={(v) => set('resizeW', v)} min={8} max={1024} step="1" disabled={preprocessLocked}
+            hint="影像訓練前統一縮放的大小。使用預訓練骨幹網路時建議 224×224 或 256×256，至少 32；分割與物件偵測必須是 32 的倍數。" />
         </div>
       </div>
     </fieldset>

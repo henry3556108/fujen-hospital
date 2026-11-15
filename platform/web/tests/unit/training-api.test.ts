@@ -28,13 +28,15 @@ describe('training mock normalisation (config.py)', () => {
   it('fills defaults, sorts study lists and is idempotent', () => {
     const once = normalise(IMAGE);
     expect(once.source).toEqual({ type: 'dicom', studies: ['1.2.2', '1.2.3'], label_source: { provider: 'annotations' } });
-    expect(once.hyperparameters).toEqual({ epochs: 2, batch_size: 8, learning_rate: 0.001, filters: 8, augmentation_copies: 1 });
+    expect(once.hyperparameters).toEqual({ backbone: 'densenet121', epochs: 2, batch_size: 16, learning_rate: 0.0001, freeze_epochs: 2,
+      filters: 8, augmentation_copies: 1 });
     expect(normalise(once)).toEqual(once);
   });
 
   it('rejects out-of-range augmentation and a split that does not add up to 1', () => {
     expect(() => normalise({ ...IMAGE, augmentation: { rotation_range: 200 } })).toThrow('「旋轉角度範圍（度）」必須介於 0 與 180 之間');
     expect(() => normalise({ ...IMAGE, split: { train: 0.5, validation: 0.2, test: 0.2 } })).toThrow('比例總和必須等於 1');
+    expect(() => normalise({ ...IMAGE, hyperparameters: { backbone: 'vgg16' } })).toThrow('「骨幹網路」必須是以下其中之一');
   });
 });
 

@@ -12,13 +12,21 @@ export type TrainingKind = ModelKind;
 export const IMAGE_KINDS: readonly TrainingKind[] = ['image_classification', 'image_segmentation', 'image_detection'];
 export const isImageKind = (kind: TrainingKind) => IMAGE_KINDS.includes(kind);
 
+/** 選項型參數的一個選項（例如影像的骨幹網路） */
+export interface ParamChoice {
+  value: string;
+  title: string;
+}
+
 export interface ParamSpec {
   name: string;
   title: string;
-  type: 'int' | 'float' | 'bool';
+  /** choice：從 choices 中選一個（網頁顯示成下拉選單） */
+  type: 'int' | 'float' | 'bool' | 'choice';
   minimum: number | null;
   maximum: number | null;
-  default: number | boolean | null;
+  default: number | boolean | string | null;
+  choices?: ParamChoice[];
   /** 白話說明與建議值 */
   help?: string;
   /** 不常調整：網頁收在「進階設定」 */
@@ -70,7 +78,7 @@ export type TrainingSource =
   | { type: 'tabular'; dataset_id: number };
 
 export type Augmentation = Record<string, number | boolean>;
-export type Hyperparameters = Record<string, number | boolean>;
+export type Hyperparameters = Record<string, number | boolean | string>;
 
 export interface TrainingConfig {
   version?: number;

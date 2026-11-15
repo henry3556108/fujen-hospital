@@ -95,7 +95,12 @@ describe('B2 超參數說明與 B3 K 折', () => {
     const { user } = await renderApp('/training/settings', 'pi01');
     await user.click(await screen.findByRole('button', { name: '新增訓練設定' }));
     const form = await screen.findByRole('form', { name: '新增訓練設定' });
-    expect(within(form).getByLabelText('訓練回合數')).toHaveAccessibleDescription(/看過幾遍.*預設 3/);
+    expect(within(form).getByLabelText('訓練回合數')).toHaveAccessibleDescription(/看過幾遍.*預設 20/);
+    // 骨幹網路是選項型參數：下拉選單，預設 DenseNet121（ImageNet 預訓練），說明預訓練是什麼
+    const backbone = within(form).getByLabelText('骨幹網路') as HTMLSelectElement;
+    expect(backbone.value).toBe('densenet121');
+    expect(backbone).toHaveAccessibleDescription(/ImageNet.*微調.*預設 DenseNet121/);
+    expect(within(backbone).getAllByRole('option').map((o) => (o as HTMLOptionElement).value)).toEqual(['densenet121', 'efficientnetb0', 'resnet50', 'simple']);
     const advanced = within(form).getByText('進階設定（一般不需要調整）').closest('details')!;
     expect(advanced.open).toBe(false);
     expect(within(advanced).getByLabelText('學習率')).toHaveAccessibleDescription(/修正模型的幅度/);

@@ -31,13 +31,33 @@ AUGMENTATION = {
     "vertical_flip": ("垂直翻轉", bool, None, None),
 }
 
-_IMAGE_HYPER = {
-    "epochs": ("訓練回合數", int, 1, 1000, 3),
-    "batch_size": ("批次大小", int, 1, 1024, 8),
-    "learning_rate": ("學習率", float, 1e-7, 1.0, 0.001),
-    "filters": ("卷積濾波器數", int, 1, 256, 8),
-    "augmentation_copies": ("每張影像的增強份數", int, 0, 10, 1),
+# 影像的骨幹網路（選項型參數）：ImageNet 預訓練的 keras.applications 網路，或不預訓練的極小模型 simple。
+# 第一個是該種類的預設值。名稱與 trainer/templates/imagekit.py 的 BACKBONES 相同。
+BACKBONE_NAMES = {
+    "densenet121": "DenseNet121（ImageNet 預訓練）",
+    "efficientnetb0": "EfficientNetB0（ImageNet 預訓練，較小、較快）",
+    "resnet50": "ResNet50（ImageNet 預訓練）",
+    "simple": "簡易小模型（不預訓練，只適合快速測試）",
 }
+CHOICE_NAMES = dict(BACKBONE_NAMES)
+PRETRAINED_MIN_SIZE = 32    # 預訓練骨幹的最小輸入
+PRETRAINED_STRIDE = 32      # 分割、偵測的預訓練骨幹：Resize 必須是 32 的倍數
+
+
+def _image_hyper(backbones: tuple[str, ...], epochs: int, batch_size: int) -> dict[str, tuple]:
+    """影像的超參數。選項型參數寫成 (名稱, str, 選項, None, 預設值)。"""
+    return {
+        "backbone": ("骨幹網路", str, backbones, None, backbones[0]),
+        "epochs": ("訓練回合數", int, 1, 1000, epochs),
+        "batch_size": ("批次大小", int, 1, 1024, batch_size),
+        "learning_rate": ("學習率", float, 1e-7, 1.0, 0.0001),
+        "freeze_epochs": ("先凍結骨幹的回合數", int, 0, 1000, 2),
+        "filters": ("卷積濾波器數（簡易小模型）", int, 1, 256, 8),
+        "augmentation_copies": ("每張影像的增強份數", int, 0, 10, 1),
+    }
+
+
+_IMAGE_HYPER = _image_hyper(("densenet121", "efficientnetb0", "resnet50", "simple"), 20, 16)
 ALGORITHMS = {
     "tabular_classification": {
         "logistic_regression": {"C": ("正則化強度的倒數", float, 1e-6, 1e6, 1.0),
@@ -61,8 +81,10 @@ ALGORITHMS = {
 }
 HYPERPARAMETERS = {
     "image_classification": _IMAGE_HYPER,
-    "image_segmentation": _IMAGE_HYPER,
-    "image_detection": _IMAGE_HYPER | {"max_boxes": ("每張影像最多方框數", int, 1, 20, 2)},
+    "image_segmentation": _image_hyper(("resnet50", "efficientnetb0", "densenet121", "simple"), 30, 8),
+    "image_detection": _image_hyper(("resnet50", "efficientnetb0", "densenet121", "simple"), 40, 8) | {
+        "max_boxes": ("每張影像最多方框數", int, 1, 100, 5),
+        "score_threshold": ("方框信心門檻", float, 0.01, 0.99, 0.3)},
 }
 _FAKE_HYPER = {"fake_sleep_seconds": ("fake-trainer 等待秒數", float, 0, 600, 0)}
 DEFAULT_SPLIT = {"train": 0.6, "validation": 0.2, "test": 0.2}
@@ -79,13 +101,21 @@ VALIDATION_METHODS = [
 
 # 每個參數的白話說明與建議值；advanced = 不常調整，網頁收在「進階設定」
 PARAM_HELP = {
+    "backbone": ("模型的主體。預訓練網路已經用上百萬張一般照片（ImageNet）學過辨認邊緣、紋理、形狀，"
+                 "再用您的影像微調，資料少時也比從頭訓練好得多。分類建議 DenseNet121（胸部 X 光等常用），"
+                 "分割與偵測建議 ResNet50；EfficientNetB0 較小、較快。「簡易小模型」不預訓練，只適合確認流程。"
+                 "使用預訓練網路時 Resize 建議 224×224 或 256×256（分割與偵測必須是 32 的倍數）。", False),
     "epochs": ("模型把全部訓練影像看過幾遍。太少學不會，太多可能只記住訓練資料；先用預設值試跑，再視結果調整（常見 10～50）。",
                False),
     "batch_size": ("一次交給模型幾張影像。電腦記憶體不足時調小；一般用預設值即可。", True),
     "learning_rate": ("每一步修正模型的幅度。太大學得不穩，太小學得很慢；一般用預設值即可。", True),
-    "filters": ("模型的大小（每一層找幾種影像特徵）。越大越能學複雜的影像，但需要更多資料與時間；一般用預設值。", True),
+    "filters": ("只用於「簡易小模型」：每一層找幾種影像特徵。越大越能學複雜的影像，但需要更多資料與時間；一般用預設值。", True),
+    "freeze_epochs": ("使用預訓練網路時，前幾回合先固定網路主體、只訓練最後新加的部分，之後才整個模型一起微調，"
+                      "避免一開始的大誤差把預訓練學到的特徵破壞掉。一般用預設值 2；設 0 代表一開始就整個微調。", True),
     "augmentation_copies": ("每張原始影像另外產生幾份「資料增強」後的影像。資料少時可設 1～3；設 0 代表不增強。", False),
     "max_boxes": ("每張影像最多找出幾個方框。請設成一張影像中病灶可能出現的最多數量。", False),
+    "score_threshold": ("模型對方框的把握（0～1）高於這個值才畫出來。調低會找到更多方框但誤報變多，調高則相反；一般用 0.3。",
+                        True),
     "C": ("數值越小，模型越保守、越不容易只記住訓練資料；一般用預設值 1。", True),
     "max_iter": ("模型最多計算幾輪來找答案。訓練輸出出現「未收斂」時再調大；一般用預設值。", True),
     "n_estimators": ("用幾棵決策樹一起判斷。越多通常越穩定但訓練越久；建議 50～300。", False),
@@ -127,6 +157,18 @@ def _number(value: Any, kind: type, title: str, low, high) -> Any:
     if (low is not None and value < low) or (high is not None and value > high):
         raise ConfigError(f"「{title}」必須介於 {low} 與 {high} 之間")
     return value
+
+
+def _choice(value: Any, title: str, choices: tuple[str, ...]) -> str:
+    if not isinstance(value, str) or value not in choices:
+        names = "、".join(f"{c}（{CHOICE_NAMES.get(c, c)}）" for c in choices)
+        raise ConfigError(f"「{title}」必須是以下其中之一：{names}")
+    return value
+
+
+def _param(value: Any, kind: type, title: str, low, high) -> Any:
+    """超參數的值：選項型（kind 是 str，low 是選項）或數值、是否。"""
+    return _choice(value, title, low) if kind is str else _number(value, kind, title, low, high)
 
 
 def _dict(value: Any, title: str) -> dict:
@@ -190,7 +232,7 @@ def normalise_hyperparameters(value: Any, allowed: dict[str, tuple], *, fill: bo
     out = {}
     for key, (title, kind, low, high, default) in allowed.items():
         if key in raw and raw[key] is not None:
-            out[key] = _number(raw[key], kind, title, low, high)
+            out[key] = _param(raw[key], kind, title, low, high)
         elif fill and default is not None and key not in _FAKE_HYPER:
             out[key] = default
     return out
@@ -224,6 +266,19 @@ def normalise_image(value: Any, kind: str) -> dict[str, Any]:
     if kind == "image_classification" and labels is not None and len(labels) < 2:
         raise ConfigError("影像分類至少需要 2 種 Label")
     return {"resize": resize, "labels": labels}
+
+
+def check_backbone_size(kind: str, backbone: str | None, resize: list[int]) -> None:
+    """預訓練骨幹對 Resize 的要求（訓練範本也會再檢查一次）。"""
+    if backbone in (None, "simple"):
+        return
+    name = BACKBONE_NAMES.get(backbone, backbone).split("（")[0]
+    if min(resize) < PRETRAINED_MIN_SIZE:
+        raise ConfigError(f"使用預訓練骨幹（{name}）時，Resize 的高與寬至少要 {PRETRAINED_MIN_SIZE}，"
+                          f"目前是 {resize[0]}×{resize[1]}；建議 224×224 或 256×256")
+    if kind != "image_classification" and (resize[0] % PRETRAINED_STRIDE or resize[1] % PRETRAINED_STRIDE):
+        raise ConfigError(f"{KIND_NAMES[kind]}使用預訓練骨幹（{name}）時，Resize 的高與寬必須是 {PRETRAINED_STRIDE} 的倍數"
+                          f"（例如 224、256、512），目前是 {resize[0]}×{resize[1]}；或把骨幹網路改成「簡易小模型」")
 
 
 def _selection(value: Any, title: str) -> str | list[str]:
@@ -326,6 +381,7 @@ def normalise(data: Any) -> dict[str, Any]:
         out["augmentation"] = normalise_augmentation(data.get("augmentation"))
         out["hyperparameters"] = normalise_hyperparameters(data.get("hyperparameters"), HYPERPARAMETERS[kind],
                                                            fill=True)
+        check_backbone_size(kind, out["hyperparameters"].get("backbone"), out["image"]["resize"])
     else:
         if data.get("image") or data.get("augmentation"):
             raise ConfigError("結構式訓練不可帶影像設定或資料增強")
@@ -345,9 +401,16 @@ def job_config(setting: dict[str, Any], *, executor: str, label_names: list[str]
 
 
 def _describe(params: dict[str, tuple]) -> list[dict]:
-    return [{"name": k, "title": v[0], "type": v[1].__name__, "minimum": v[2], "maximum": v[3],
-             "default": v[4] if len(v) > 4 else (False if v[1] is bool else 0),
-             "help": PARAM_HELP[k][0], "advanced": PARAM_HELP[k][1]} for k, v in params.items()]
+    out = []
+    for k, v in params.items():
+        entry = {"name": k, "title": v[0], "type": v[1].__name__, "minimum": v[2], "maximum": v[3],
+                 "default": v[4] if len(v) > 4 else (False if v[1] is bool else 0),
+                 "help": PARAM_HELP[k][0], "advanced": PARAM_HELP[k][1]}
+        if v[1] is str:     # 選項型：網頁顯示成下拉選單
+            entry |= {"type": "choice", "minimum": None, "maximum": None,
+                      "choices": [{"value": c, "title": CHOICE_NAMES.get(c, c)} for c in v[2]]}
+        out.append(entry)
+    return out
 
 
 def catalogue() -> dict[str, Any]:
