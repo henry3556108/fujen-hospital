@@ -140,6 +140,12 @@ def histogram(column: str, bins: int = 10, df: pd.DataFrame = Depends(_frame)) -
     return explore.histogram(df, column, bins)
 
 
+@router.get("/datasets/{dataset_id}/boxplot")
+def boxplot(column: str, max_outliers: int = explore.BOXPLOT_MAX_OUTLIERS, df: pd.DataFrame = Depends(_frame)) -> dict:
+    """數值欄位的盒鬚圖：最小、Q1、中位數、Q3、最大（四分位數與描述性統計同一算法）、1.5×IQR 鬚線、離群值。"""
+    return explore.boxplot(df, column, max_outliers)
+
+
 @router.get("/datasets/{dataset_id}/value-counts")
 def value_counts(column: str, limit: int = 50, df: pd.DataFrame = Depends(_frame)) -> dict:
     return explore.value_counts(df, column, limit)
