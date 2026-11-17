@@ -1,0 +1,23 @@
+# 共享卡的份數不是 device plugin 回報的：平台 API 以 node status patch 宣告 platform/gpu-shared，
+# 並把時間片份數記在節點註記（kubelet 重啟清掉自訂資源後依此補回）。
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: ai-platform-api-pinned-gpu
+rules:
+  - apiGroups: [""]
+    resources: ["nodes", "nodes/status"]
+    verbs: ["patch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: ai-platform-api-pinned-gpu
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: ai-platform-api-pinned-gpu
+subjects:
+  - kind: ServiceAccount
+    name: platform-api
+    namespace: ai-platform

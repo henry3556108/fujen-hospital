@@ -4,7 +4,7 @@
 # - 真實服務：SMTP、醫院 PACS（LLM 是本 overlay 的 Ollama，ollama.yaml；自動標註是 MONAI Label，autolabel-monai.yaml；兩者都排在 GPU 共享池）
 # - 密碼：../../create-secrets.sh（隨機產生，不進版控）
 # 與 kind 的差別：沒有假服務、模擬 PACS、Mailpit、種子工作；Keycloak 所有 public client 關閉密碼授權；
-# admin01 第一次登入必須改密碼；不給 nodes/status 權限（GPU 份數由 NVIDIA device plugin 管）。
+# admin01 第一次登入必須改密碼；不給 nodes/status 權限（GPU 份數由 NVIDIA device plugin 管；啟用 gpu-pinned-shared 元件時例外）。
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 resources:
@@ -15,6 +15,9 @@ resources:
   - autolabel-monai.yaml
 components:
   - ../../components/images
+  # 單節點多張 GPU 時：共享池固定在一張卡、其餘整張給獨占池（README 與 components/gpu-pinned-shared）。
+  # 啟用時取消註解，並在下方 configMapGenerator 加 gpu-pinned-shared 填共享卡 UUID（見元件說明）
+  # - ../../components/gpu-pinned-shared
 transformers:
   - |-
     apiVersion: builtin

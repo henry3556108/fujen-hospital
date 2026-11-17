@@ -87,6 +87,8 @@ class NodeInfo:
     gpu_physical: int = 0
     # 份數由 NVIDIA device plugin 回報（真 GPU，標籤 platform/gpu-source=device-plugin）；否則是假 GPU 的 status patch
     real_gpu: bool = False
+    # 共享池固定在指定實體卡時（GPU_SHARED_DEVICES），共享份數另以自訂資源宣告；gpu_capacity 已含這些份數
+    shared_capacity: int = 0
 
 
 @dataclass(frozen=True)

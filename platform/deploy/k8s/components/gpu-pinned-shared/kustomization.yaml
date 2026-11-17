@@ -1,0 +1,23 @@
+# 單節點多張 GPU：共享池固定在指定的卡（切份），其餘的卡整張給獨占池（一件工作一張卡）。
+# NVIDIA device plugin（v0.18）不能只切部分卡、也不能改資源名稱，所以：
+# - device plugin 只看得到獨占的卡（DaemonSet 的 NVIDIA_VISIBLE_DEVICES），回報 nvidia.com/gpu 整張、不切份；
+# - 共享卡以自訂資源 platform/gpu-shared 計份（平台 API 以 node status patch 宣告，份數＝共享卡數 × 時間片），
+#   容器以 NVIDIA_VISIBLE_DEVICES 指到共享卡（containerd 預設 runtime 為 nvidia）。
+# 用法：overlay 的 components 加上本目錄，並在 overlay 的 configMapGenerator 建立 gpu-pinned-shared：
+#   - name: gpu-pinned-shared
+#     options: {disableNameSuffixHash: true}   # 元件的 patch 以固定名稱引用；改 UUID 後要重啟 api、ollama、monai-label
+#     literals:
+#       - GPU_SHARED_DEVICES=GPU-xxxxxxxx-…      # 共享卡的 UUID（nvidia-smi -L），多張以逗號分隔
+#       - GPU_SHARED_RESOURCE=platform/gpu-shared
+# （元件不能放 generator 讓 overlay 合併：kustomize 先跑 overlay 的 generator 才套元件。）叢集端設定見 README.md。
+apiVersion: kustomize.config.k8s.io/v1alpha1
+kind: Component
+resources:
+  - rbac.yaml
+patches:
+  - path: shared-services.yaml
+  - target: {kind: Deployment, name: api}
+    patch: |-
+      - op: add
+        path: /spec/template/spec/containers/0/envFrom/-
+        value: {configMapRef: {name: gpu-pinned-shared}}

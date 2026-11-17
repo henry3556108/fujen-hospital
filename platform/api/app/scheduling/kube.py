@@ -4,6 +4,9 @@
 - Job 與 Pod 都帶平台標籤（project-id、job-id、training-id、user），GPU Dashboard 只讀這些標籤。
 - Mac（kind）上的 GPU 是假的：節點以 status patch 宣告 `nvidia.com/gpu`，GPU 編號依開始時間推算；
   甲方環境改由 NVIDIA device plugin／DCGM 提供實際對應。
+- 共享池固定在指定實體卡（GPU_SHARED_DEVICES，正式機單節點 3 張卡：GPU 0 切份共享、GPU 1–2 整張獨占）：
+  NVIDIA device plugin 不能只切部分卡、也不能改資源名稱，所以 plugin 只管獨占的卡（`nvidia.com/gpu` 整張），
+  共享卡改以自訂資源 `platform/gpu-shared` 計份（節點 status patch），容器以 NVIDIA_VISIBLE_DEVICES 指到共享卡。
 - 調整順序與暫存：ClusterQueue 是 StrictFIFO、沒有優先權，Kueue 依 Workload 建立時間放行。
   所以「移到後面」＝刪掉還在等待（suspend）的 Job，以新名稱照原定義重建（新的建立時間排在最後）。
   刪除時帶 resourceVersion 前置條件：Job 一旦被 Kueue 放行（解除 suspend）就刪不掉，不會誤刪即將執行的工作。
@@ -12,9 +15,11 @@ import copy
 import json
 import os
 import threading
+import logging
 import time
 from collections import defaultdict
 from collections.abc import Callable
+from dataclasses import dataclass
 
 from app.scheduling.backend import (LABEL_GPU_PHYSICAL, LABEL_GPU_SOURCE, LABEL_POOL, Allocation, BackendJob, JobSpec, NodeInfo,
                                     NotWaiting, PartialReorder, slot_position)
@@ -34,6 +39,26 @@ DEVICE_PLUGIN_CONFIG = "kube-system/nvdp-config"
 DEVICE_PLUGIN_DAEMONSET = "kube-system/nvidia-device-plugin-daemonset"
 DEVICE_PLUGIN_CONFIG_KEY = "config.yaml"
 REPLICAS_ANNOTATION = "platform/time-slice-replicas"
+SHARED_RESOURCE_DEFAULT = "platform/gpu-shared"
+
+log = logging.getLogger(__name__)
+
+
+@dataclass(frozen=True)
+class PinnedShared:
+    """共享池固定在哪些實體卡（UUID）、以哪個自訂資源計份。"""
+    resource: str
+    devices: tuple[str, ...]
+
+    @classmethod
+    def from_env(cls, env=os.environ) -> "PinnedShared | None":
+        devices = tuple(d.strip() for d in env.get("GPU_SHARED_DEVICES", "").split(",") if d.strip())
+        if not devices:
+            return None
+        return cls(resource=env.get("GPU_SHARED_RESOURCE", "").strip() or SHARED_RESOURCE_DEFAULT, devices=devices)
+
+    def uses(self, spec: JobSpec) -> bool:
+        return bool(spec.gpus) and spec.pool == "gpu-shared"
 
 _serializer = None
 
@@ -77,7 +102,7 @@ def is_waiting(job) -> bool:
     return bool(job.spec.suspend) and not _finished(job)
 
 
-def _workload_pod(spec: JobSpec, tolerations: list, gpu: dict) -> dict:
+def _workload_pod(spec: JobSpec, tolerations: list, gpu: dict, extra_env: tuple = ()) -> dict:
     """真實工作的 Pod：不掛 ServiceAccount token、不注入叢集服務的環境變數、以非 root 執行。
     容器拿到的只有 spec.env（由提交者列舉），所以不會帶到任何平台憑證。"""
     limits = {"memory": f"{spec.memory_mb}Mi"} | gpu
@@ -93,7 +118,7 @@ def _workload_pod(spec: JobSpec, tolerations: list, gpu: dict) -> dict:
         "containers": [{
             "name": "job", "image": spec.image, "imagePullPolicy": "IfNotPresent",
             "command": list(spec.command),
-            "env": [{"name": k, "value": v} for k, v in spec.env],
+            "env": _env(spec.env, extra_env),
             "resources": {"requests": requests, "limits": limits},
             "securityContext": {"allowPrivilegeEscalation": False, "capabilities": {"drop": ["ALL"]}},
             "volumeMounts": [{"name": "work", "mountPath": "/work"}],
@@ -102,13 +127,28 @@ def _workload_pod(spec: JobSpec, tolerations: list, gpu: dict) -> dict:
     }
 
 
-def build_job_manifest(spec: JobSpec, *, namespace: str, image: str) -> dict:
+def _env(env, extra) -> list[dict]:
+    """extra 覆蓋同名變數（共享卡的 NVIDIA_VISIBLE_DEVICES 不能被工作自己的設定改掉）。"""
+    names = {k for k, _ in extra}
+    return [{"name": k, "value": v} for k, v in env if k not in names] + [{"name": k, "value": v} for k, v in extra]
+
+
+def _gpu_request(spec: JobSpec, pinned: "PinnedShared | None") -> tuple[str, tuple]:
+    """工作要的 GPU 資源名稱與要加的環境變數：共享卡固定時，共享池的工作改要自訂資源並指到共享卡。"""
+    if pinned and pinned.uses(spec):
+        return pinned.resource, (("NVIDIA_VISIBLE_DEVICES", ",".join(pinned.devices)),
+                                 ("NVIDIA_DRIVER_CAPABILITIES", "compute,utility"))
+    return GPU, ()
+
+
+def build_job_manifest(spec: JobSpec, *, namespace: str, image: str, pinned: "PinnedShared | None" = None) -> dict:
+    resource, extra_env = _gpu_request(spec, pinned)
     if spec.command:
-        gpu = {GPU: str(spec.gpus)} if spec.gpus else {}
+        gpu = {resource: str(spec.gpus)} if spec.gpus else {}
         tolerations = [{"key": GPU, "operator": "Exists", "effect": "NoSchedule"}] if spec.gpus else []
         job_spec = {"suspend": True, "backoffLimit": 0, "ttlSecondsAfterFinished": 86400,
                     "template": {"metadata": {"labels": dict(spec.labels)},
-                                 "spec": _workload_pod(spec, tolerations, gpu)}}
+                                 "spec": _workload_pod(spec, tolerations, gpu, extra_env)}}
         if spec.timeout_seconds:
             job_spec["activeDeadlineSeconds"] = spec.timeout_seconds
         return {"apiVersion": "batch/v1", "kind": "Job",
@@ -122,7 +162,7 @@ def build_job_manifest(spec: JobSpec, *, namespace: str, image: str) -> dict:
     limits = {"memory": f"{spec.memory_mb + 48}Mi"}
     tolerations = []
     if spec.gpus:
-        requests[GPU] = limits[GPU] = str(spec.gpus)
+        requests[resource] = limits[resource] = str(spec.gpus)
         tolerations.append({"key": GPU, "operator": "Exists", "effect": "NoSchedule"})
     job_spec = {
         "suspend": True,
@@ -137,6 +177,7 @@ def build_job_manifest(spec: JobSpec, *, namespace: str, image: str) -> dict:
                 "terminationGracePeriodSeconds": 1,
                 "containers": [{
                     "name": "job", "image": image, "command": ["sh", "-c", script],
+                    "env": _env((), extra_env),
                     "resources": {"requests": requests, "limits": limits},
                     "volumeMounts": [{"name": "scratch", "mountPath": "/scratch"}],
                 }],
@@ -209,27 +250,32 @@ def _qty(value) -> int:
         return 0
 
 
-def node_info(node) -> NodeInfo:
+def node_info(node, shared_resource: str | None = None) -> NodeInfo:
     labels = node.metadata.labels or {}
     ready = any(c.type == "Ready" and c.status == "True" for c in (node.status.conditions or []))
     capacity = node.status.capacity or {}
     allocatable = node.status.allocatable or {}
+    shared = _qty(capacity.get(shared_resource)) if shared_resource else 0
+    shared_alloc = _qty(allocatable.get(shared_resource)) if shared_resource else 0
     return NodeInfo(name=node.metadata.name, pool=labels.get(LABEL_POOL), ready=ready,
-                    gpu_capacity=_qty(capacity.get(GPU)), gpu_allocatable=_qty(allocatable.get(GPU)),
+                    gpu_capacity=_qty(capacity.get(GPU)) + shared,
+                    gpu_allocatable=_qty(allocatable.get(GPU)) + shared_alloc,
                     gpu_physical=_qty(labels.get(LABEL_GPU_PHYSICAL)),
-                    real_gpu=labels.get(LABEL_GPU_SOURCE) == "device-plugin")
+                    real_gpu=labels.get(LABEL_GPU_SOURCE) == "device-plugin", shared_capacity=shared)
 
 
-def _pod_gpus(pod) -> int:
-    return sum(_qty((c.resources.limits or {}).get(GPU)) for c in pod.spec.containers if c.resources)
+def _pod_gpus(pod, resource: str = GPU) -> int:
+    return sum(_qty((c.resources.limits or {}).get(resource)) for c in pod.spec.containers if c.resources)
 
 
 class KubernetesJobBackend:
     def __init__(self, *, core, batch, custom, namespace: str, image: str, shared_reserved: int = 0,
                  clock: Callable[[], float] = time.monotonic, sleep: Callable[[float], None] = time.sleep,
                  apps=None, gpu_plugin_config: str = DEVICE_PLUGIN_CONFIG,
-                 gpu_plugin_daemonset: str = DEVICE_PLUGIN_DAEMONSET):
+                 gpu_plugin_daemonset: str = DEVICE_PLUGIN_DAEMONSET, pinned: PinnedShared | None = None):
         self.core, self.batch, self.custom, self.apps = core, batch, custom, apps
+        # 共享池固定在指定實體卡（GPU_SHARED_DEVICES）；None＝原本的做法（device plugin time-slicing 全部的卡）
+        self.pinned = pinned
         # 真 GPU 節點的時間片份數：NVIDIA device plugin 的設定 ConfigMap 與 DaemonSet（<namespace>/<名稱>）
         self.gpu_plugin_config, self.gpu_plugin_daemonset = gpu_plugin_config, gpu_plugin_daemonset
         self.namespace, self.image = namespace, image
@@ -253,11 +299,15 @@ class KubernetesJobBackend:
                    image=os.environ.get("JOB_IMAGE", "busybox:1.36"),
                    shared_reserved=int(os.environ.get("GPU_SHARED_RESERVED", "0")),
                    gpu_plugin_config=os.environ.get("GPU_PLUGIN_CONFIG", DEVICE_PLUGIN_CONFIG),
-                   gpu_plugin_daemonset=os.environ.get("GPU_PLUGIN_DAEMONSET", DEVICE_PLUGIN_DAEMONSET))
+                   gpu_plugin_daemonset=os.environ.get("GPU_PLUGIN_DAEMONSET", DEVICE_PLUGIN_DAEMONSET),
+                   pinned=PinnedShared.from_env())
 
     # --- JobBackend ---
     def submit(self, spec: JobSpec) -> None:
-        self._create(spec.queue, build_job_manifest(spec, namespace=self.namespace, image=self.image))
+        if self.pinned and self.pinned.uses(spec):
+            self.ensure_shared_capacity()
+        self._create(spec.queue, build_job_manifest(spec, namespace=self.namespace, image=self.image,
+                                                    pinned=self.pinned))
 
     def _create(self, queue: str, manifest: dict) -> None:
         with self._lock:
@@ -295,34 +345,52 @@ class KubernetesJobBackend:
                 raise
 
     def nodes(self) -> list[NodeInfo]:
-        return [node_info(n) for n in self.core.list_node().items]
+        resource = self.pinned.resource if self.pinned else None
+        return [node_info(n, resource) for n in self.core.list_node().items]
 
     def allocations(self) -> list[Allocation]:
         nodes = {n.name: n for n in self.nodes()}
         pods = self.core.list_namespaced_pod(self.namespace, label_selector="platform/job-id",
                                              field_selector="status.phase=Running").items
+        shared_resource = self.pinned.resource if self.pinned else None
         by_node = defaultdict(list)
         for p in pods:
-            if p.status.phase == "Running" and _pod_gpus(p) and p.spec.node_name in nodes:
+            uses = _pod_gpus(p) or (shared_resource and _pod_gpus(p, shared_resource))
+            if p.status.phase == "Running" and uses and p.spec.node_name in nodes:
                 by_node[p.spec.node_name].append(p)
         rows = []
         for node_name, node_pods in by_node.items():
             info = nodes[node_name]
-            next_slot = 0
+            next_slot = next_shared = 0
             for p in sorted(node_pods, key=lambda p: (p.status.start_time is None, p.status.start_time or 0,
                                                       p.metadata.name)):
                 labels = p.metadata.labels or {}
+                row = dict(node=node_name, job_name=labels.get("job-name", p.metadata.name),
+                           labels={k: v for k, v in labels.items() if k.startswith("platform/")})
+                if self.pinned:
+                    # 共享卡排在前面（GPU 0…），獨占卡接在後面、各一件工作一張卡
+                    shared_cards = len(self.pinned.devices)
+                    for _ in range(_pod_gpus(p, shared_resource)):
+                        gpu_index, time_slice = slot_position(next_shared, shared_cards,
+                                                              info.shared_capacity or shared_cards)
+                        rows.append(Allocation(gpu_index=gpu_index, slot=time_slice, **row))
+                        next_shared += 1
+                    for _ in range(_pod_gpus(p)):
+                        rows.append(Allocation(gpu_index=shared_cards + next_slot, slot=0, **row))
+                        next_slot += 1
+                    continue
                 for _ in range(_pod_gpus(p)):
                     gpu_index, time_slice = slot_position(next_slot, info.gpu_physical or 1,
                                                           info.gpu_capacity or 1)
-                    rows.append(Allocation(node=node_name, gpu_index=gpu_index, slot=time_slice,
-                                           job_name=labels.get("job-name", p.metadata.name),
-                                           labels={k: v for k, v in labels.items() if k.startswith("platform/")}))
+                    rows.append(Allocation(gpu_index=gpu_index, slot=time_slice, **row))
                     next_slot += 1
         return rows
 
     def configure_shared(self, replicas: int) -> None:
         # 等同甲方的 NVIDIA time-slicing replicas：節點宣告的 GPU 份數與 ClusterQueue 配額一起改
+        if self.pinned:
+            self._configure_pinned(replicas)
+            return
         shared = [n for n in self.nodes() if n.pool == "gpu-shared"]
         if any(n.real_gpu for n in shared):
             # 真 GPU 節點的份數由 device plugin 回報：改它的 time-slicing 設定並重啟 plugin，否則 kubelet 會把份數改回去
@@ -331,17 +399,44 @@ class KubernetesJobBackend:
             physical = n.gpu_physical or 1
             # 真 GPU 節點也先改節點宣告，讓畫面與 Kueue 立即一致；plugin 重新註冊後 kubelet 回報的是同一個數字
             self.core.patch_node_status(n.name, {"status": {"capacity": {GPU: str(physical * replicas)}}})
+        total = sum(max(1, n.gpu_physical) for n in self.nodes() if n.pool == "gpu-shared") * replicas
+        self._patch_shared_quota(GPU, max(0, total - self.shared_reserved))
+
+    def _patch_shared_quota(self, resource: str, total: int) -> None:
         cq = self.custom.get_cluster_custom_object(KUEUE_GROUP, KUEUE_VERSION, "clusterqueues", "gpu-shared")
         groups = cq["spec"]["resourceGroups"]
-        total = sum(max(1, n.gpu_physical) for n in self.nodes() if n.pool == "gpu-shared") * replicas
-        total = max(0, total - self.shared_reserved)
         for group in groups:
             for flavor in group["flavors"]:
-                for resource in flavor["resources"]:
-                    if resource["name"] == GPU:
-                        resource["nominalQuota"] = str(total)
+                for item in flavor["resources"]:
+                    if item["name"] == resource:
+                        item["nominalQuota"] = str(total)
         self.custom.patch_cluster_custom_object(KUEUE_GROUP, KUEUE_VERSION, "clusterqueues", "gpu-shared",
                                                 {"spec": {"resourceGroups": groups}})
+
+    def _configure_pinned(self, replicas: int) -> None:
+        """共享卡固定時：不動 device plugin（它只管獨占的卡），改節點的自訂資源份數並記在節點註記，
+        讓 kubelet 重啟把自訂資源清掉後 ensure_shared_capacity 能補回。"""
+        shared = [n for n in self.nodes() if n.pool == "gpu-shared"]
+        per_node = len(self.pinned.devices) * replicas
+        for n in shared:
+            self.core.patch_node(n.name, {"metadata": {"annotations": {REPLICAS_ANNOTATION: str(replicas)}}})
+            self.core.patch_node_status(n.name, {"status": {"capacity": {self.pinned.resource: str(per_node)}}})
+        self._patch_shared_quota(self.pinned.resource, max(0, per_node * len(shared) - self.shared_reserved))
+
+    def ensure_shared_capacity(self) -> None:
+        """共享卡固定時，節點的自訂資源份數不是 device plugin 回報的；重開機後 kubelet 可能清掉，依節點註記補回。"""
+        if not self.pinned:
+            return
+        for n in self.core.list_node().items:
+            labels = n.metadata.labels or {}
+            replicas = _qty((n.metadata.annotations or {}).get(REPLICAS_ANNOTATION))
+            if labels.get(LABEL_POOL) != "gpu-shared" or not replicas:
+                continue
+            want = len(self.pinned.devices) * replicas
+            if _qty((n.status.capacity or {}).get(self.pinned.resource)) != want:
+                log.warning("節點 %s 的 %s 份數不符，補回 %d", n.metadata.name, self.pinned.resource, want)
+                self.core.patch_node_status(n.metadata.name,
+                                            {"status": {"capacity": {self.pinned.resource: str(want)}}})
 
     def _configure_device_plugin(self, replicas: int) -> None:
         """改 NVIDIA device plugin 的 time-slicing 份數（ConfigMap），再以 Pod 範本註記觸發 DaemonSet 重啟。

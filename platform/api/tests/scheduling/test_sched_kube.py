@@ -7,7 +7,7 @@ from kubernetes.client import (V1Job, V1JobCondition, V1JobSpec, V1JobStatus, V1
 from kubernetes.client.exceptions import ApiException
 
 from app.scheduling.backend import JobSpec, backend_from_env
-from app.scheduling.kube import KubernetesJobBackend, build_job_manifest, job_state, node_info
+from app.scheduling.kube import KubernetesJobBackend, PinnedShared, build_job_manifest, job_state, node_info
 from app.scheduling.states import JobStatus
 
 LABELS = {"platform/project-id": "1", "platform/job-id": "9", "platform/training-id": "9", "platform/user": "ra01"}
@@ -117,6 +117,9 @@ class FakeCore:
 
     def patch_node_status(self, name, body):
         self.patched.append((name, body))
+
+    def patch_node(self, name, body):
+        self.patched.append((f"node/{name}", body))
 
     def patch_namespaced_config_map(self, name, namespace, body):
         self.patched.append((f"configmap/{namespace}/{name}", body))
@@ -357,3 +360,107 @@ def test_failed_job_finish_time_comes_from_the_failed_condition():
     batch.jobs["j3"] = failed
     got = make_backend(core=FakeCore(pods=[]), batch=batch).get("j3")
     assert (got.state, got.started_at, got.finished_at) == (JobStatus.FAILED, None, when)
+
+
+# ---------- 共享池固定在指定實體卡（正式機單節點 3 張卡：GPU 0 切份、GPU 1–2 整張獨占） ----------
+
+PINNED = PinnedShared(resource="platform/gpu-shared", devices=("GPU-aaa",))
+
+
+def test_pinned_shared_from_env():
+    assert PinnedShared.from_env({}) is None and PinnedShared.from_env({"GPU_SHARED_DEVICES": " , "}) is None
+    got = PinnedShared.from_env({"GPU_SHARED_DEVICES": "GPU-a, GPU-b"})
+    assert got == PinnedShared(resource="platform/gpu-shared", devices=("GPU-a", "GPU-b"))
+    assert PinnedShared.from_env({"GPU_SHARED_DEVICES": "GPU-a", "GPU_SHARED_RESOURCE": "x/y"}).resource == "x/y"
+
+
+def test_pinned_shared_job_requests_custom_resource_and_is_pointed_at_shared_card():
+    spec = gpu_spec(queue="gpu-shared", pool="gpu-shared", image="platform-trainer:dev", command=("python",),
+                    memory_mb=1024, env=(("RUN_ID", "7"), ("NVIDIA_VISIBLE_DEVICES", "all")))
+    pod = build_job_manifest(spec, namespace="n", image="x", pinned=PINNED)["spec"]["template"]["spec"]
+    c = pod["containers"][0]
+    assert c["resources"]["limits"] == {"memory": "1024Mi", "platform/gpu-shared": "1"}
+    assert c["resources"]["requests"]["platform/gpu-shared"] == "1" and "nvidia.com/gpu" not in c["resources"]["requests"]
+    env = [(e["name"], e["value"]) for e in c["env"]]
+    # 工作自己帶的 NVIDIA_VISIBLE_DEVICES 不能蓋過共享卡
+    assert env == [("RUN_ID", "7"), ("NVIDIA_VISIBLE_DEVICES", "GPU-aaa"), ("NVIDIA_DRIVER_CAPABILITIES", "compute,utility")]
+    fake = build_job_manifest(gpu_spec(queue="gpu-shared", pool="gpu-shared"), namespace="n", image="b", pinned=PINNED)
+    assert fake["spec"]["template"]["spec"]["containers"][0]["resources"]["limits"]["platform/gpu-shared"] == "1"
+
+
+def test_pinned_exclusive_and_cpu_jobs_are_unchanged():
+    excl = build_job_manifest(workload_spec(), namespace="n", image="x", pinned=PINNED)["spec"]["template"]["spec"]
+    c = excl["containers"][0]
+    assert c["resources"]["limits"]["nvidia.com/gpu"] == "1"
+    assert not any(e["name"] == "NVIDIA_VISIBLE_DEVICES" for e in c["env"])
+    assert build_job_manifest(workload_spec(), namespace="n", image="x") == build_job_manifest(
+        workload_spec(), namespace="n", image="x", pinned=None)
+    cpu = build_job_manifest(workload_spec(gpus=0, queue="gpu-shared", pool="gpu-shared"), namespace="n", image="x",
+                             pinned=PINNED)["spec"]["template"]["spec"]["containers"][0]
+    assert set(cpu["resources"]["limits"]) == {"memory"} and not any(e["name"].startswith("NVIDIA") for e in cpu["env"])
+
+
+def single_node(shared=None, replicas=None, whole=2):
+    n = node("maies", "gpu-shared", gpus=whole, physical=3, real=True)
+    if shared is not None:
+        n.status.capacity["platform/gpu-shared"] = n.status.allocatable["platform/gpu-shared"] = str(shared)
+    if replicas is not None:
+        n.metadata.annotations = {"platform/time-slice-replicas": str(replicas)}
+    return n
+
+
+def test_pinned_configure_shared_patches_custom_resource_not_device_plugin():
+    apps, custom = FakeApps(), FakeCustom()
+    custom.cq["spec"]["resourceGroups"][0]["flavors"][0]["resources"][1]["name"] = "platform/gpu-shared"
+    core = FakeCore(nodes=[single_node()])
+    b = make_backend(core=core, custom=custom, apps=apps)
+    b.pinned, b.shared_reserved = PINNED, 2
+    b.configure_shared(4)
+    assert apps.patched == [] and not any(name.startswith("configmap/") for name, _ in core.patched)
+    assert core.patched == [("node/maies", {"metadata": {"annotations": {"platform/time-slice-replicas": "4"}}}),
+                            ("maies", {"status": {"capacity": {"platform/gpu-shared": "4"}}})]
+    quota = custom.patches[-1][1]["spec"]["resourceGroups"][0]["flavors"][0]["resources"][1]
+    assert quota == {"name": "platform/gpu-shared", "nominalQuota": "2"}
+
+
+def test_pinned_ensure_shared_capacity_restores_after_kubelet_reset():
+    core = FakeCore(nodes=[single_node(shared=None, replicas=4)])
+    b = make_backend(core=core)
+    b.pinned = PINNED
+    b.ensure_shared_capacity()
+    assert core.patched == [("maies", {"status": {"capacity": {"platform/gpu-shared": "4"}}})]
+    ok = FakeCore(nodes=[single_node(shared=4, replicas=4), single_node(shared=None)])  # 一致的、沒註記的不動
+    b2 = make_backend(core=ok)
+    b2.pinned = PINNED
+    b2.ensure_shared_capacity()
+    assert ok.patched == []
+
+
+def test_pinned_submit_of_shared_job_ensures_capacity_first():
+    core, batch = FakeCore(nodes=[single_node(shared=0, replicas=4)]), FakeBatch()
+    b = make_backend(core=core, batch=batch)
+    b.pinned = PINNED
+    b.submit(gpu_spec(name="excl"))
+    assert core.patched == []
+    b.submit(gpu_spec(name="s1", queue="gpu-shared", pool="gpu-shared"))
+    assert core.patched == [("maies", {"status": {"capacity": {"platform/gpu-shared": "4"}}})]
+    assert batch.created[-1]["spec"]["template"]["spec"]["containers"][0]["resources"]["limits"]["platform/gpu-shared"] == "1"
+
+
+def test_pinned_node_info_and_allocations_split_shared_and_whole_cards():
+    from datetime import datetime, timedelta
+    t0 = datetime(2026, 11, 17)
+
+    def shared_pod(name, started):
+        return V1Pod(metadata=V1ObjectMeta(name=f"{name}-pod", labels={"job-name": name} | LABELS),
+                     spec=V1PodSpec(node_name="maies", containers=[V1Container(
+                         name="job", resources=V1ResourceRequirements(limits={"platform/gpu-shared": "1"}))]),
+                     status=V1PodStatus(phase="Running", start_time=started))
+    pods = [shared_pod("s1", t0), shared_pod("s2", t0 + timedelta(seconds=1)),
+            pod("e1", "maies", t0, labels=LABELS), pod("e2", "maies", t0 + timedelta(seconds=2), labels=LABELS)]
+    b = make_backend(core=FakeCore([single_node(shared=4, replicas=4)], pods))
+    b.pinned = PINNED
+    (info,) = b.nodes()
+    assert (info.gpu_capacity, info.shared_capacity, info.gpu_physical) == (6, 4, 3)
+    got = sorted((r.gpu_index, r.slot, r.job_name) for r in b.allocations())
+    assert got == [(0, 0, "s1"), (0, 1, "s2"), (1, 0, "e1"), (2, 0, "e2")]
