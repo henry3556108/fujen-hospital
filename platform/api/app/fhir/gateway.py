@@ -4,6 +4,7 @@
 所以到不了 HAPI 的 DEFAULT 分割區（分割區管理等系統層級操作都在那裡）。
 只開放固定形式的 FHIR 互動與兩個操作（$validate、$everything）；其他一律拒絕。
 """
+import logging
 import os
 import re
 from dataclasses import dataclass
@@ -18,10 +19,13 @@ from app.audit import AuditCategory, record
 from app.authz import _canonical, effective_permissions
 from app.deps import client_ip
 from app.fhir import traffic
+from app.fhir.client import FhirError, fhir_from_env
 from app.fhir.models import GatewayRoutePolicy
 from app.fhir.resources import SUPPORTED_TYPES
 from app.models import Project, User, utcnow
 from app.permissions import AccountType, Permission
+
+log = logging.getLogger(__name__)
 
 FHIR_ROUTE = "fhir-rest"
 ALL_METHODS = ("GET", "HEAD", "POST", "PUT", "PATCH", "DELETE")
@@ -202,7 +206,25 @@ def check_fhir(request: Request, uri: str, user: User, session: Session) -> Resp
         session.commit()
     if reason is not None:
         raise HTTPException(403, reason)
+    _ensure_tenant(request, target.project_id)
     return Response(status_code=200, headers={"X-User": user.username, "X-Fhir-Tenant": str(target.project_id)})
+
+
+def _ensure_tenant(request: Request, project_id: int) -> None:
+    """允許後確保專案的 HAPI 分割區存在：分割區原本只在平台 FHIR 頁面或 ETL 第一次用到時建立，
+    外部系統直接經 Gateway 讀寫新專案會被 HAPI 回 404「Partition name is not valid」。
+    建立失敗不擋授權（HAPI 不通時上游請求本來就會失敗），只記錄。"""
+    state = request.app.state
+    client = getattr(state, "fhir", None)
+    if client is None:
+        client = fhir_from_env()
+        if client is None:
+            return
+        state.fhir = client
+    try:
+        client.ensure_tenant(project_id)
+    except FhirError as exc:
+        log.warning("FHIR 分割區 %s 建立失敗：%s", project_id, exc)
 
 
 def _deny_reason(session: Session, user: User, target: FhirTarget, method: str, policy: GatewayRoutePolicy

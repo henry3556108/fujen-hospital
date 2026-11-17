@@ -65,6 +65,9 @@ def apisix_config() -> str:
     # Docker 內建 DNS 換成 Pod 的 nameserver（啟動時由 /etc/resolv.conf 取得，放進 DNS_SERVER）
     text = replace(text, '"127.0.0.11:53"', '"${{DNS_SERVER}}:53"')
     text = replace(text, "# WP6：上游以 Docker 內建 DNS 做服務發現", "# WP6：上游以叢集 DNS 做服務發現（headless Service）")
+    # 前面有 Ingress（k3s 的 Traefik）終止 TLS：信任它帶來的 X-Forwarded-Proto／Port／For，否則 APISIX 會改成
+    # 自己的 http 與 9082，HAPI 產生的分頁連結就變成外部連不到的 http://主機:9082/…。只信任 k3s 的 Pod 網段。
+    text = replace(text, "apisix:\n  node_listen:", "apisix:\n  trusted_addresses:\n    - 10.42.0.0/16   # k3s Pod 網段（Traefik）\n  node_listen:")
     text += ("# Kubernetes：apisix.yaml 內以 ${{VAR}} 引用的環境變數，nginx worker 要宣告才讀得到\n"
              "nginx_config:\n  worker_processes: 2   # 預設依 CPU 數開 worker，每個約 30 MB；平台節點記憶體有限\n  envs:\n    - DNS_SERVER\n    - ORTHANC_GATEWAY_AUTH\n"
              "    - CORS_ALLOW_ORIGINS\n    - DICOMWEB_CORS_REGEX\n")

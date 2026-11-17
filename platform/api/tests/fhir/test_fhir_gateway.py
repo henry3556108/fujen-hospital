@@ -250,3 +250,20 @@ def test_mailer_from_env():
     m = traffic.mailer_from_env({"ALERT_SMTP_HOST": "mailpit", "ALERT_SMTP_PORT": "1025",
                                  "ALERT_EMAIL_TO": "ops@example.test, it@example.test"})
     assert (m.host, m.port, m.recipients) == ("mailpit", 1025, ["ops@example.test", "it@example.test"])
+
+
+def test_allowed_request_creates_the_tenant_partition(client, admin, p1, member, fhir, mailer):
+    """外部系統直接經 Gateway 讀寫新專案：允許時建立 HAPI 分割區，拒絕時不建立。"""
+    pi = member(p1, "pi01", Role.PRINCIPAL_INVESTIGATOR)
+    assert check(client, pi, f"/fhir/projects/{p1.id}/Patient", "POST").status_code == 403
+    assert fhir.tenants() == []
+    assert check(client, pi, f"/fhir/projects/{p1.id}/Patient?_count=1").status_code == 200
+    assert fhir.tenants() == [p1.id]
+    assert check(client, admin, f"/fhir/projects/{p1.id}/Patient", "POST").status_code == 200
+    assert fhir.tenants() == [p1.id]
+
+
+def test_partition_failure_does_not_block_authorization(client, p1, member, fhir, mailer):
+    pi = member(p1, "pi01", Role.PRINCIPAL_INVESTIGATOR)
+    fhir.offline = True
+    assert check(client, pi, f"/fhir/projects/{p1.id}/Patient").status_code == 200
