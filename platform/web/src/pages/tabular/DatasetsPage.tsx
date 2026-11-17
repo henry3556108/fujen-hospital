@@ -10,6 +10,7 @@ import { useProjectAccess } from '../data/access';
 import { ReportView } from './ReportView';
 import type { Dataset, UploadResult, ValidationReport } from './types';
 import { UploadForm } from './UploadForm';
+import { WindowAggregatePanel } from './WindowAggregatePanel';
 
 /** TC-B01-10 資料集列表、CSV 上傳與驗證報告。 */
 export function DatasetsPage() {
@@ -157,6 +158,16 @@ export function DatasetsPage() {
             setUploaded(r);
             setReport(null);
             setNotice(replaced ? `已取代資料集「${r.dataset.name}」` : `已建立資料集「${r.dataset.name}」`);
+            datasets.reload();
+          }}
+        />
+      )}
+      {(datasets.data?.length ?? 0) > 0 && (
+        <WindowAggregatePanel
+          datasets={datasets.data ?? []}
+          writable={writable}
+          onCreated={(d) => {
+            setNotice(`已建立資料集「${d.name}」`);
             datasets.reload();
           }}
         />

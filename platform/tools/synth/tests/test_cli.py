@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 
 PROJECT = Path(__file__).resolve().parents[1]
-KINDS = ["dicom", "nifti", "itk", "makesense", "tabular", "clinical", "vitals", "documents"]
+KINDS = ["dicom", "nifti", "itk", "makesense", "tabular", "clinical", "vitals", "documents", "nursing"]
 
 
 def run(*args):

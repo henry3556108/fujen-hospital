@@ -4,7 +4,7 @@ import argparse
 import sys
 from pathlib import Path
 
-from . import clinical, dicom, documents, itk, makesense, nifti, tabular, vitals
+from . import clinical, dicom, documents, itk, makesense, nifti, nursing, tabular, vitals
 from .common import DEFAULT_SEED, write_manifest
 
 
@@ -17,6 +17,7 @@ def _all(out: Path, seed: int) -> dict:
         "tabular": lambda d: tabular.generate(d, seed),
         "clinical": lambda d: clinical.generate(d, seed),
         "vitals": lambda d: vitals.generate(d, seed, count=100),
+        "nursing": lambda d: nursing.generate(d, seed),
         "documents": lambda d: documents.generate(d, seed),
     }
     outputs = {}
@@ -45,6 +46,7 @@ def main(argv=None) -> int:
     add("clinical", "HL7 v2 / JSON / SQL / CSV FHIR sources")
     add("vitals", "monitor readings (JSON lines)", count=100)
     add("documents", "knowledge-base documents, one per format")
+    add("nursing", "encounters + long-format nursing records + wide monitor export", encounters=40)
     add("all", "everything, one subfolder per command")
 
     a = parser.parse_args(argv)
@@ -64,6 +66,8 @@ def main(argv=None) -> int:
         m = clinical.generate(a.out, a.seed)
     elif a.command == "vitals":
         m = vitals.generate(a.out, a.seed, count=a.count)
+    elif a.command == "nursing":
+        m = nursing.generate(a.out, a.seed, encounters=a.encounters)
     elif a.command == "documents":
         m = documents.generate(a.out, a.seed)
     else:

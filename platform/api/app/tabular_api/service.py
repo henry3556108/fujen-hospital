@@ -15,6 +15,7 @@ from tabular.explore import column_info
 from tabular.preprocess import REGISTRY, apply_pipeline, validate_steps
 from tabular.schema import Schema
 from tabular.validate import load_clean_csv, validate_and_load, validate_csv
+from tabular.window import WindowSpec, aggregate
 
 from app.audit import AuditCategory, record
 from app.deps import ProjectContext
@@ -376,3 +377,50 @@ def apply_recipe(ctx: ProjectContext, frames: "FrameCache", row: TabularRecipe, 
     ctx.session.commit()
     return {"recipe": recipe_out(row), "dataset_id": dataset.id, "steps": row.steps, "row_count": int(len(out)),
             "columns": column_info(out)}
+
+
+# ------------------------------------------------------------------ 時間區間彙總（長格式 → 一列一位病人／一次就診）
+
+WINDOW_FILENAME = "window_aggregate.csv"
+
+
+def window_aggregate(ctx: ProjectContext, frames: FrameCache, anchor_id: int, event_id: int,
+                     spec_data: dict) -> tuple[pd.DataFrame, dict, WindowSpec, TabularDataset, TabularDataset]:
+    """以起點資料集（例如就診，含入院時間）為一列，彙總量測資料集（長格式）在各時間區間的統計量。"""
+    spec = WindowSpec.from_dict(spec_data)
+    anchor_ds, event_ds = get_dataset(ctx, anchor_id), get_dataset(ctx, event_id)
+    out, report = aggregate(frames.load(anchor_ds), frames.load(event_ds), spec)
+    return out, report, spec, anchor_ds, event_ds
+
+
+def create_window_dataset(ctx: ProjectContext, store: ObjectStore, frames: FrameCache, *, anchor_id: int,
+                          event_id: int, spec_data: dict, name: str,
+                          source_ip: str | None) -> tuple[TabularDataset, dict, dict]:
+    """產生衍生資料集：結構由結果推斷（不套臨床範圍，彙總值一律保留），來源與設定另存 derivation.json。"""
+    out, agg_report, spec, anchor_ds, event_ds = window_aggregate(ctx, frames, anchor_id, event_id, spec_data)
+    raw = out.to_csv(index=False, lineterminator="\n").encode("utf-8")
+    inferred = infer_schema(io.BytesIO(raw))["schema"]
+    for column in inferred["columns"]:
+        column.pop("min", None)
+        column.pop("max", None)
+    ds, report = create_dataset(ctx, store, raw=raw, schema_text=json.dumps(inferred, ensure_ascii=False),
+                                name=name, filename=WINDOW_FILENAME, source_ip=source_ip)
+    derivation = {"kind": "window_aggregate", "anchor_dataset": {"id": anchor_ds.id, "name": anchor_ds.name},
+                  "event_dataset": {"id": event_ds.id, "name": event_ds.name}, "spec": spec.to_dict(),
+                  "report": agg_report}
+    store.put(dataset_prefix(ds.project_id, ds.id) + "derivation.json",
+              json.dumps(derivation, ensure_ascii=False).encode("utf-8"))
+    record(ctx.session, actor=ctx.user.username, category=AuditCategory.DATASET, action="tabular_window_aggregate",
+           target=f"tabular_dataset:{ds.id}", source_ip=source_ip,
+           detail={"project_id": ds.project_id, "name": name, "anchor_dataset_id": anchor_ds.id,
+                   "event_dataset_id": event_ds.id, "features": len(agg_report["features"]),
+                   "spec": spec.to_dict()})
+    ctx.session.commit()
+    return ds, report, derivation
+
+
+def get_derivation(store: ObjectStore, ds: TabularDataset) -> dict | None:
+    key = dataset_prefix(ds.project_id, ds.id) + "derivation.json"
+    if key not in set(store.list(dataset_prefix(ds.project_id, ds.id))):
+        return None
+    return json.loads(store.get(key))

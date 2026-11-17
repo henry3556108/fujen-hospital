@@ -5,7 +5,7 @@ from fastapi import APIRouter, Body, Depends, File, Form, Query, Request, Respon
 from fastapi.responses import JSONResponse
 from fastapi.routing import APIRoute
 from pydantic import BaseModel
-from tabular import explore, preprocess, stats
+from tabular import explore, preprocess, stats, window
 from tabular.errors import TabularError
 
 from app import scanning
@@ -167,6 +167,50 @@ def correlation(columns: list[str] | None = Query(None), method: str = "pearson"
 @router.get("/datasets/{dataset_id}/scatter")
 def scatter(x: str, y: str, limit: int = Query(5000, ge=1, le=20000), df: pd.DataFrame = Depends(_frame)) -> dict:
     return explore.scatter(df, x, y, limit)
+
+
+# ------------------------------------------------------------------ 時間區間彙總（長格式 → 寬格式）
+
+class WindowAggregateIn(BaseModel):
+    """anchor：一列一位病人／一次就診，含起點時間（例如入院時間）；events：長格式量測。spec 見 tabular.window。"""
+    anchor_dataset_id: int
+    event_dataset_id: int
+    spec: dict
+    name: str | None = None
+    limit: int = 20
+
+
+@router.get("/window-aggregate/catalogue")
+def window_catalogue(ctx: ProjectContext = Depends(read_access)) -> dict:
+    return {"aggregations": [{"id": k, "label": v} for k, v in window.AGGREGATIONS.items()],
+            "max_windows": window.MAX_WINDOWS, "max_items": window.MAX_ITEMS, "max_features": window.MAX_FEATURES}
+
+
+@router.post("/window-aggregate/preview")
+def window_preview(body: WindowAggregateIn, ctx: ProjectContext = Depends(read_access),
+                   frames: service.FrameCache = Depends(_frames)) -> dict:
+    """試算：不建立資料集、不寫稽核。回傳前 limit 列與彙總報告。"""
+    out, report, *_ = service.window_aggregate(ctx, frames, body.anchor_dataset_id, body.event_dataset_id, body.spec)
+    return {"row_count": int(len(out)), "columns": explore.column_info(out),
+            "preview": explore.preview(out, 0, max(1, min(body.limit, 200)), None), "report": report}
+
+
+@router.post("/window-aggregate", status_code=201)
+def window_create(body: WindowAggregateIn, request: Request, ctx: ProjectContext = Depends(training_access),
+                  frames: service.FrameCache = Depends(_frames)) -> dict:
+    name = (body.name or "").strip()
+    if not name:
+        raise TabularError("請輸入新資料集的名稱", code="name_required")
+    ds, report, derivation = service.create_window_dataset(
+        ctx, request.app.state.store, frames, anchor_id=body.anchor_dataset_id, event_id=body.event_dataset_id,
+        spec_data=body.spec, name=name, source_ip=client_ip(request))
+    return {"dataset": service.dataset_out(ds), "report": report, "derivation": derivation}
+
+
+@router.get("/datasets/{dataset_id}/derivation")
+def get_derivation(request: Request, ds: TabularDataset = Depends(_dataset)) -> dict:
+    """衍生資料集的來源與設定；一般上傳的資料集回傳 {"derivation": null}。"""
+    return {"derivation": service.get_derivation(request.app.state.store, ds)}
 
 
 # ------------------------------------------------------------------ 前處理（TC-B04-04、06）
