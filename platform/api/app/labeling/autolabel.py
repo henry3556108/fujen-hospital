@@ -17,7 +17,30 @@ class AutolabelUnavailable(Exception):
 
 
 class AutolabelRejected(Exception):
-    """服務拒絕這次請求（4xx）。"""
+    """服務拒絕這次請求（4xx）。reason 是服務回的說明（例如切面不足無法做 3D 推論），可能是空字串。"""
+
+    def __init__(self, status: str, reason: str = ""):
+        super().__init__(status)
+        self.status, self.reason = status, reason
+
+
+_REASON_MAX = 300
+
+
+def _reject_reason(response: httpx.Response) -> str:
+    """取出服務回的拒絕原因：FastAPI／MONAI Label 的 {"detail": str}（或 {"message"|"error": str}），否則空字串。"""
+    try:
+        body = response.json()
+    except ValueError:
+        return ""
+    if not isinstance(body, dict):
+        return ""
+    for key in ("detail", "message", "error"):
+        value = body.get(key)
+        if isinstance(value, str) and value.strip():
+            text = " ".join(value.split())
+            return text if len(text) <= _REASON_MAX else text[:_REASON_MAX] + "…"
+    return ""
 
 
 class AutolabelClient(Protocol):
@@ -37,7 +60,7 @@ class HttpAutolabel:
         if response.status_code >= 500:
             raise AutolabelUnavailable(f"HTTP {response.status_code}")
         if response.status_code >= 400:
-            raise AutolabelRejected(f"HTTP {response.status_code}")
+            raise AutolabelRejected(f"HTTP {response.status_code}", _reject_reason(response))
         try:
             return response.json()
         except ValueError as exc:

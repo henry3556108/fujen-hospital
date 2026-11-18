@@ -356,7 +356,7 @@ function Compare({ model, run, others }: { model: Model; run: TrainingRun; other
     <Card title={title} flush={!differs}>
       {differs ? (
         <Alert tone="warning" title="測試集不同，不宜直接排名">
-          下列訓練的資料版本、切分或隨機種子不同，用來評分的測試集不一樣。
+          下列訓練的資料版本、切分比例或隨機種子不同，用來評分的測試集不一樣。
         </Alert>
       ) : null}
       <div className="table-wrap">
@@ -385,7 +385,7 @@ function Compare({ model, run, others }: { model: Model; run: TrainingRun; other
                     {x.id !== run.id && !sameTestData(run, x) ? <span className="field__hint">測試集不同</span> : null}
                   </th>
                   <td>{x.finished_at ? formatTime(x.finished_at) : '—'}</td>
-                  <td>{dataVersionText(x)}</td>
+                  <td>#{x.dataset_version_id}</td>
                   <td>{testCount(x) ?? '—'}</td>
                   {heads.map((h) => (
                     <td key={h.name}>{keys.find((k) => k.name === h.name)?.text ?? '—'}</td>

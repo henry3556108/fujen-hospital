@@ -29,6 +29,7 @@ import {
   headlineNumber,
   confusionCounts,
   countText,
+  countUnit,
   curveSentence,
   shapSentence,
   type Source,
@@ -115,8 +116,8 @@ export function ResultView({ api, run, actions, hideReport }: { api: TrainingApi
         <>
           <p className="text-muted">
             {source.key === 'cv' && cv
-              ? `以下數字是 ${cv.folds} 折平均（${cv.rows} 人輪流當檢查資料）。`
-              : `以下是${SPLIT_NAMES[source.key] ?? source.label}${rowsOf(run, source.key) ? `（${rowsOf(run, source.key)} 人，訓練時沒看過）` : ''}的結果。`}
+              ? `以下數字是 ${cv.folds} 折平均（${cv.rows} ${countUnit(run).unit}輪流當檢查資料）。`
+              : `以下是${SPLIT_NAMES[source.key] ?? source.label}${rowsOf(run, source.key) ? `（${rowsOf(run, source.key)} ${countUnit(run).unit}，訓練時沒看過）` : ''}的結果。`}
           </p>
           <MetricTiles
             label={`訓練 #${run.id} 的重點指標`}
@@ -163,7 +164,7 @@ export function ResultView({ api, run, actions, hideReport }: { api: TrainingApi
 function cardSentence(run: TrainingRun, source: Source, name: string, value: number): string {
   if (source.key !== 'cv') return plainSentence(run, source.key, name, value);
   const cv = cvOf(run);
-  if (name === 'accuracy' && cv) return `${cv.rows} 人輪流當檢查資料，平均猜對 ${Math.round(value * 100)}%`;
+  if (name === 'accuracy' && cv) return `${cv.rows} ${countUnit(run).unit}輪流當檢查資料，平均猜對 ${Math.round(value * 100)}%`;
   return plainSentence(run, 'test', name, value);
 }
 
@@ -261,7 +262,7 @@ function RunCharts({ run, charts }: { run: TrainingRun; charts: ReturnType<typeo
         {SUBSET_NOTE[c.subset]}（{c.rows} 筆）。
       </p>
       <div className="trn-chart-grid">
-      {c.confusion_matrix ? <ConfusionMatrix runId={run.id} {...c.confusion_matrix} /> : null}
+      {c.confusion_matrix ? <ConfusionMatrix runId={run.id} unit={countUnit(run).unit} {...c.confusion_matrix} /> : null}
       {c.roc ? (
         <div className="trn-chart-card">
           <LineChart
@@ -272,7 +273,7 @@ function RunCharts({ run, charts }: { run: TrainingRun; charts: ReturnType<typeo
             yRange={[0, 1]}
             diagonal
           />
-          <p className="field__hint">曲線越往左上角彎越好；斜的直線代表亂猜。{cvOf(run) ? `這張圖只用${SPLIT_NAMES[c.subset]}的 ${c.rows} 人（AUC ${formatNumber(c.roc.auc, 2)}），和上方用 K 折平均的結論不同時，以結論為準。` : ''}</p>
+          <p className="field__hint">曲線越往左上角彎越好；斜的直線代表亂猜。{cvOf(run) ? `這張圖只用${SPLIT_NAMES[c.subset]}的 ${c.rows} ${countUnit(run).unit}（AUC ${formatNumber(c.roc.auc, 2)}），和上方用 K 折平均的結論不同時，以結論為準。` : ''}</p>
         </div>
       ) : null}
       {c.regression ? (
@@ -343,12 +344,12 @@ function RunCharts({ run, charts }: { run: TrainingRun; charts: ReturnType<typeo
   );
 }
 
-function ConfusionMatrix({ runId, labels, matrix }: { runId: number; labels: string[]; matrix: number[][] }) {
+function ConfusionMatrix({ runId, unit, labels, matrix }: { runId: number; unit: string; labels: string[]; matrix: number[][] }) {
   const peak = Math.max(1, ...matrix.flat());
   return (
     <figure className="chart trn-chart-card">
       <figcaption className="chart__title">混淆矩陣</figcaption>
-      <p className="field__hint">每一列是實際類別、每一欄是模型預測；對角線（左上到右下）是預測正確的人數，越集中在對角線越好。</p>
+      <p className="field__hint">每一列是實際類別、每一欄是模型預測；對角線（左上到右下）是預測正確的{unit === '人' ? '人數' : '張數'}，越集中在對角線越好。</p>
       <div className="table-wrap">
         <table className="heatmap" aria-label={`訓練 #${runId} 的混淆矩陣`}>
           <thead>
@@ -370,7 +371,7 @@ function ConfusionMatrix({ runId, labels, matrix }: { runId: number; labels: str
                   {row.map((v, j) => (
                     <td key={labels[j]} className="heatmap__cell"
                       style={{ background: `color-mix(in srgb, var(--chart-series-1) ${Math.round((v / peak) * 55)}%, var(--chart-neutral))` }}>
-                      {v} 人（{Math.round((v / total) * 100)}%）{i === j ? '，正確' : ''}
+                      {v} {unit}（{Math.round((v / total) * 100)}%）{i === j ? '，正確' : ''}
                     </td>
                   ))}
                 </tr>

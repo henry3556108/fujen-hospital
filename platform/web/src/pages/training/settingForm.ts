@@ -3,6 +3,7 @@
 import type { MissingChoice, Step } from '../tabular/types';
 import {
   isImageKind,
+  labelDatasetIdOf,
   type Catalogue,
   type LabelSource,
   type ParamSpec,
@@ -158,7 +159,8 @@ export function formFromSetting(catalogue: Catalogue, setting: TrainingSetting):
     form.resizeW = String(c.image.resize[1]);
     form.labels = (c.image.labels ?? []).join(', ');
   }
-  if (c.label_dataset_id) form.labelDatasetId = String(c.label_dataset_id);
+  const labelDatasetId = labelDatasetIdOf(c);
+  if (labelDatasetId) form.labelDatasetId = String(labelDatasetId);
   if (c.augmentation) {
     form.augmentation = Object.fromEntries(catalogue.augmentation.map((a) => [a.name, paramValue(a, c.augmentation![a.name])]));
   }
