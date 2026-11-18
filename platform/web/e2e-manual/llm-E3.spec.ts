@@ -2,7 +2,7 @@ import { expect, test } from '@playwright/test';
 import { startScenario } from './kit';
 import { KB, PROJECT, PROMPT, assistantCount, llmTabLink, prep, rowOf, sideLink, waitReply } from './llm-common';
 
-// E3 試對話、調整到滿意（研究助理）。前提：E2 已建立 RAG 知識庫「院內作業規範」。對話用平台預設的 gemma-3-4b-it。
+// E3 試對話、調整到滿意（研究助理）。前提：E2 已建立 RAG 知識庫「院內作業規範」。對話用平台預設的 gemma-3-4b-it（標題列「模型」可切換已載入的對話模型，本例不換）。
 // 涵蓋 Prompt Template（新增、搜尋、套用）、System Prompt 與文字產生設定參數、Free Chat、Chat with Knowledge Base、範本＋知識庫一起用。
 // 鏡頭外：prep('e3') 刪掉上次的範本。
 test('E3 試對話、調整到滿意', async ({ browser }) => {
@@ -18,7 +18,7 @@ test('E3 試對話、調整到滿意', async ({ browser }) => {
     '開始前準備',
     [
       `- 已建立 RAG 知識庫（本例為「${KB}」，見「建立知識庫」）。`,
-      '- 對話使用平台的預設對話模型（gemma-3-4b-it），頁面上不能切換模型；模型的量化與資源由系統管理者在「LLM 模型管理」設定。',
+      '- 系統管理者已在「LLM 模型管理」分頁載入語言模型。LLM Playground 上方的「模型」可切換已載入的對話模型（預設為 gemma-3-4b-it，換模型會開新對話）；模型的量化與資源由系統管理者在「LLM 模型管理」設定。',
     ].join('\n'),
   );
 
@@ -47,9 +47,22 @@ test('E3 試對話、調整到滿意', async ({ browser }) => {
 
   // 2. System Prompt 與文字產生設定參數
   await s.step('按上方分頁「LLM Playground」', llmTabLink(p, 'LLM Playground'), 'click');
+  await expect(p.getByRole('heading', { level: 1, name: 'LLM Playground' })).toBeVisible();
+  const modelSel = p.getByLabel('模型', { exact: true });
+  await expect(modelSel.locator('option:checked')).toHaveText(/（預設）$/);
+  console.log(`[E3] 可選模型：${(await modelSel.locator('option').allInnerTexts()).join('、')}`);
+  await s.step('上方「模型」可切換已載入的對話模型', modelSel, undefined, {
+    detail: '預設對話模型標「（預設）」；系統管理者在「LLM 模型管理」載入的其他對話模型也會列在這裡。換模型會開始新的對話。本例使用預設的 gemma-3-4b-it。',
+  });
   await s.step('按右上角「設定」', p.getByRole('button', { name: '設定', exact: true }), 'click');
   const params = p.getByRole('form', { name: '文字產生設定參數' });
   await expect(params).toBeVisible();
+  const panel = p.getByTestId('chat-settings');
+  await expect(panel).toContainText('System Prompt 與文字產生設定參數');
+  await expect(panel).toContainText('模型的載入、量化與資源在「LLM 模型管理」分頁設定。');
+  await s.note('打開「System Prompt 與文字產生設定參數」面板', {
+    detail: '面板上方提醒：模型的載入、量化與資源在「LLM 模型管理」分頁設定，這裡只調整回答的方式。',
+  });
   // 數字欄位：kit 的 fill 會先清空再逐字輸入，React 會把空白顯示成 0（變成 00.3），所以直接 fill
   const temp = params.getByLabel('Temperature', { exact: true });
   await s.step('「Temperature」改成 0.3，回答較穩定', temp, undefined, {
@@ -96,6 +109,11 @@ test('E3 試對話、調整到滿意', async ({ browser }) => {
   const kbSel = p.getByLabel('RAG 知識庫', { exact: true });
   const opt = (await kbSel.locator('option', { hasText: KB }).first().getAttribute('value')) ?? '';
   await s.step(`左側「RAG 知識庫」選 ${KB}`, kbSel, { select: opt }, { detail: '選好後下方列出這個知識庫的文件與狀態；按「加入文件」可以直接補文件。' });
+  const sideDocs = p.getByRole('list', { name: '文件與處理狀態' });
+  await expect(sideDocs.getByRole('listitem').first()).toBeVisible();
+  await s.step('左欄列出每份文件的狀態與片段數', sideDocs, undefined, {
+    detail: '檔名太長時只顯示一行，滑鼠停在檔名上可看完整名稱；「可使用」的文件才會被查詢。',
+  });
   await expect(composer).toContainText(`使用 Prompt：${PROMPT}`);
   await s.step('輸入要查證的問題', input, { fill: '複診病人可以用什麼方式報到？' });
   before = await assistantCount(p);
@@ -134,6 +152,7 @@ test('E3 試對話、調整到滿意', async ({ browser }) => {
       '- Chat with Knowledge Base 的「送出」按不下去：輸入框上方顯示「請先選擇 RAG 知識庫。」，先在左側選一個知識庫。',
       '- 改了設定沒有生效：要按「儲存設定」並看到「已儲存文字產生設定參數」；離開頁面前沒儲存會跳出提醒。',
       '- 不想套用範本：按輸入框上方的「不使用 Prompt」。',
+      '- 「模型」選單裡沒有想用的模型：這裡只列已載入的對話模型；請系統管理者在「LLM 模型管理」把模型載入後重新整理頁面。',
       '- 回答沒有參考來源：知識庫裡找不到相關內容，或文件還是「未完成」；請確認文件狀態，或換個問法。',
     ].join('\n'),
   );

@@ -130,8 +130,9 @@ test('C2 清洗與前處理', async ({ browser }) => {
   await s.step('按「套用範本」', applySet.getByRole('button', { name: '套用範本', exact: true }), 'click');
   const applied = p.getByText(new RegExp(`^已套用範本「${RECIPE}」第 1 版`));
   await expect(applied).toBeVisible({ timeout: 30_000 });
+  await expect(applied).toContainText('請按「儲存前處理步驟」');
   await s.step('步驟已放進「前處理步驟」', applied, undefined, {
-    detail: '套用只是把步驟放進上方的前處理步驟；這份資料的 Target 欄位、Feature 欄位照前面的方式選好後，按「儲存前處理步驟」才會存進這個資料集。',
+    detail: '提示最後寫「確認無誤後請按「儲存前處理步驟」才會存進這個資料集」：套用只是把步驟放進上方的前處理步驟；這份資料的 Target 欄位、Feature 欄位照前面的方式選好後，按「儲存前處理步驟」才會存進這個資料集。',
   });
   const appliedSteps = p.getByRole('list', { name: '已加入的步驟' });
   await appliedSteps.scrollIntoViewIfNeeded();

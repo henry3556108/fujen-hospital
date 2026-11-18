@@ -22,12 +22,13 @@ test('E2 建立知識庫', async ({ browser }) => {
 
   await s.step('按左側選單的「大型語言模型」', sideLink(p, '大型語言模型'), 'click');
   await s.step('按上方分頁「RAG 知識庫」', llmTabLink(p, 'RAG 知識庫'), 'click');
+  await expect(p.getByRole('heading', { level: 1, name: 'RAG 知識庫' })).toBeVisible();
   const create = p.getByRole('form', { name: '新增 RAG 知識庫' });
   await s.step(`「RAG 知識庫名稱」輸入 ${KB}`, create.getByLabel('RAG 知識庫名稱', { exact: true }), { fill: KB });
   await s.step('按「新增 RAG 知識庫」', create.getByRole('button', { name: '新增 RAG 知識庫' }), 'click');
   const card = p.getByRole('heading', { name: `文件（${KB}）` });
   await expect(card).toBeVisible();
-  // 鏡頭外：先查一次，讓向量模型載入（冷啟動時第一份文件可能逾時）
+  // 鏡頭外：先查一次讓向量模型載入（平台已改成向量化逾時 120 秒並自動重試，這步只是保險，不寫進手冊）
   {
     const admin = await apiAs(browser, 'admin01');
     const kbId = (await admin.get<{ id: number; name: string }[]>(`${llmBase()}/knowledge-bases`)).find((k) => k.name === KB)!.id;
@@ -52,7 +53,8 @@ test('E2 建立知識庫', async ({ browser }) => {
       await expect(counts).toBeVisible({ timeout: 600_000 });
       countText = (await counts.innerText()).trim();
       console.log(`[E2] ${countText}`);
-      // 鏡頭外：模型逾時造成「未完成」時，重新加入那幾份（失敗的文件沒有存進去，重加不會重複）
+      // 鏡頭外保險：仍有「未完成」時重新加入那幾份（失敗的文件沒有存進去，重加不會重複）。正常應該一次就全部可使用。
+      if (!countText.includes('未完成 0 份')) console.log('[E2] 注意：第一次加入就有未完成的文件');
       for (let i = 0; i < 3 && !countText.includes('未完成 0 份'); i++) {
         const failed = (await p.getByRole('list', { name: '上傳結果' }).getByRole('listitem').allInnerTexts())
           .filter((t) => t.includes('未完成'))
@@ -93,6 +95,7 @@ test('E2 建立知識庫', async ({ browser }) => {
     [
       '- 結果顯示「重複，已略過」：同一份文件已經在這個知識庫裡，不會再加入一次。',
       '- 文件顯示「未完成」：文件沒有切出可用的內容（例如掃描成圖片的 PDF），請換成文字版後重新加入。',
+      '- 按「加入文件」後等比較久：平台要把每份文件切成片段並建立向量，向量模型剛啟動時第一份會多花一些時間，平台會自動重試，不需要重新加入；請等結果出現。',
       '- 要刪除整個知識庫：在左側表格按「刪除」，確認後裡面的文件會一起刪除，無法復原。已發布的內部服務若用到這個知識庫，請先取消發布。',
       '- 看不到「大型語言模型」選單：帳號在這個專案沒有 Coding 權限，請聯絡系統管理者。',
     ].join('\n'),

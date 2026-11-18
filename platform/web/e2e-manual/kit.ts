@@ -169,7 +169,7 @@ function overlayScript() {
       #__kit_term pre{margin:0;padding:14px 18px;white-space:pre-wrap;word-break:break-all}
       #__kit_term .cmd{color:#7ee787}#__kit_term .cmd::before{content:"$ ";color:#8b949e}
       #__kit_term .mark{outline:3px solid #ff5252;outline-offset:3px;border-radius:4px;background:rgba(255,82,82,.16)}
-      #__kit_card{position:fixed;inset:0;z-index:2147483644;display:flex;flex-direction:column;align-items:center;
+      #__kit_card{position:fixed;inset:0;z-index:2147483644;pointer-events:none;display:flex;flex-direction:column;align-items:center;
         justify-content:center;background:linear-gradient(135deg,#0f172a,#1e3a8a);color:#fff;font-family:"Noto Sans TC",sans-serif}
       #__kit_card h1{font-size:46px;margin:0 0 18px}#__kit_card p{font-size:24px;margin:6px 0;color:#cbd5e1;max-width:1000px;text-align:center}`;
     document.documentElement.appendChild(style);

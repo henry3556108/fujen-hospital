@@ -17,7 +17,7 @@ test('B6 送出訓練', async ({ browser }) => {
   s.section('目的', '用標註好的影像訓練分類模型，不用寫程式；可以選擇用哪一種預訓練的「骨幹網路」，訓練完下載可列印的訓練報表。');
   s.section('開始前準備', [
     '專案裡已有確認過的分類標註，且至少有 2 種類別（本專案是 normal 與 abnormal，共 20 個研究）。',
-    '訓練會在專案綁定的 GPU 群組上執行：本專案綁共享池「gpu-shared」（GPU 0 切成多份共用），需要整張 GPU 的專案可由系統管理者改綁獨占群組；第一次試跑請用小的訓練回合數（例如 20），幾分鐘內就會完成。',
+    '訓練會在專案綁定的 GPU 群組上執行：本專案綁共享池「gpu-shared」（GPU 0 切成多份共用），需要整張 GPU 的專案可由系統管理者改綁獨占群組；第一次試跑請用小的訓練回合數（例如 10），幾分鐘內就會完成。',
   ].join('\n'));
 
   await s.step('按左側選單的「建模管理」', sideNav(p).getByRole('link', { name: SIDE.training, exact: true }), 'click');
@@ -54,7 +54,7 @@ test('B6 送出訓練', async ({ browser }) => {
   });
   const epochs = form.getByLabel('訓練回合數', { exact: true });
   console.log(`[B6] 預設訓練回合數：${await epochs.inputValue()}`);
-  await s.step('「訓練回合數」填 20', epochs, { fill: '20' }, {
+  await s.step('「訓練回合數」填 10', epochs, { fill: '10' }, {
     detail: '模型把全部訓練影像看過幾遍；先用小的數字試跑，再視結果調整（常見 10～50，上限 1000）。',
   });
   await s.step(`在「設定名稱」輸入 ${RUN1}`, form.getByLabel('設定名稱'), { fill: RUN1 });
@@ -74,6 +74,12 @@ test('B6 送出訓練', async ({ browser }) => {
   await expect(verdict.first()).toBeVisible();
   console.log(`[B6] 結果：${flat(await verdict.first().innerText())}`);
   await s.step('「模型好不好？」顯示結論', verdict.first(), undefined);
+  const scope = p.getByText(/^以下是.+（\d+ 張，訓練時沒看過）的結果。$/).first();
+  await expect(scope).toBeVisible();
+  console.log(`[B6] ${flat(await scope.innerText())}`);
+  await s.step('說明指標用哪些影像算出來', scope, undefined, {
+    detail: '影像訓練的一筆是一張影像（DICOM 的一個切面），所以結果頁的數量都以「張」計算，例如「測試集的 20 張中猜對 17 張」。',
+  });
   await s.step('下方卡片列出各項重點指標', p.getByRole('list', { name: `訓練 #${runId} 的重點指標` }).or(p.getByLabel(`訓練 #${runId} 的重點指標`)).first(), undefined, { zoom: false });
 
   // 訓練報表：下載後在瀏覽器打開

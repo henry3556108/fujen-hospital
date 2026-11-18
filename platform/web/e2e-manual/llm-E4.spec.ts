@@ -49,6 +49,7 @@ test('E4 發布成內部服務', async ({ browser }) => {
 
   // 2. 發布
   await s.step('按上方分頁「內部服務」', llmTabLink(p, '內部服務'), 'click');
+  await expect(p.getByRole('heading', { level: 1, name: '內部服務' })).toBeVisible();
   const form = p.getByRole('form', { name: '發布為內部服務' });
   await s.step(`「服務代號」輸入 ${SLUG}`, form.getByLabel('服務代號（小寫英數字與 -）', { exact: true }), { fill: SLUG }, {
     detail: '服務代號會成為呼叫網址的一部分，只能用小寫英文、數字與「-」，全平台不能重複。',
@@ -67,9 +68,12 @@ test('E4 發布成內部服務', async ({ browser }) => {
   await expect(grants).toHaveValue(/md01/);
   const summary = form.getByRole('group', { name: '發布內容摘要' });
   await expect(summary).toContainText(KB);
+  await expect(summary).toContainText('gemma-3-4b-it（對話）');
+  await expect(summary).toContainText('（RAG 知識庫檢索）');
+  console.log(`[E4] 發布內容摘要：${(await summary.innerText()).replace(/\s+/g, ' ')}`);
   await summary.evaluate((el) => el.scrollIntoView({ block: 'center' }));
   await s.step('確認「發布內容摘要」', summary, undefined, {
-    detail: '摘要列出這次會用的模型、RAG 知識庫、System Prompt、文字產生設定參數與授權對象。',
+    detail: '摘要列出這次會用的模型、RAG 知識庫、System Prompt、文字產生設定參數與授權對象。「模型」只列這個服務實際會用的：對話模型，選了 RAG 知識庫時再加上它的向量模型。已載入多個對話模型時，表單會多一欄「模型」可以選，預設模型標「（預設）」。',
   });
   await s.step('按「發布」', form.getByRole('button', { name: '發布', exact: true }), 'click');
   const ok = form.getByRole('status').filter({ hasText: `已發布「${SERVICE}」：POST ${ENDPOINT}` });

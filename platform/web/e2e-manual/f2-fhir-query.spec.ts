@@ -68,13 +68,24 @@ test('F2 查詢與檢查轉出的資料', async ({ browser }) => {
   await s.step('「告警紀錄」列出超過門檻的使用者', table, undefined, {
     detail: '同一使用者在這個租戶 60 秒內的 FHIR 請求數超過門檻時，會建立一筆告警並寄信通知。每筆列出時間、使用者、60 秒內請求數、門檻與通知狀態。本例模擬外部系統在 1 分鐘內查詢 140 次（門檻 120），告警在第 121 次超過門檻時建立，同一分鐘內不重複告警。',
   });
+  const filter = p.getByRole('form', { name: '篩選流量告警' });
+  await s.step('上方篩選列可依使用者與日期查詢', filter, undefined, {
+    zoom: false,
+    detail: '「使用者」「開始日期」「結束日期」與「查詢」「調整告警門檻」排在同一列。',
+  });
   await s.step('在「使用者」選擇 admin01', p.locator('#alert-actor'), { select: 'admin01' }, {
     detail: '也可用「開始日期」「結束日期」限定期間。',
   });
-  await s.step('按「查詢」', p.getByRole('form', { name: '篩選流量告警' }).getByRole('button', { name: '查詢' }), 'click');
+  await s.step('按「查詢」', filter.getByRole('button', { name: '查詢' }), 'click');
   await s.step('按告警右側的箭頭看詳情', table.getByRole('button', { name: /的告警詳情$/ }).first(), 'click');
   await expect(p.getByText('流量告警詳情')).toBeVisible();
   await s.note('右側「流量告警詳情」顯示請求數、門檻與通知狀態');
+  const unsent = p.getByText(/「未寄出」表示平台尚未設定寄信伺服器/);
+  if (await unsent.count()) {
+    await s.step('「未寄出」時，詳情下方說明原因', unsent, undefined, {
+      detail: '「未寄出」表示平台尚未設定寄信伺服器（SMTP）或寄送失敗；告警仍記錄在這裡，可照常查詢，寄信設定請洽資訊室。',
+    });
+  }
 
   await s.step('要調整門檻時按「調整告警門檻」', p.getByRole('link', { name: '調整告警門檻' }), undefined, {
     detail: '門檻是全平台 API Gateway 的設定，調整後影響所有專案，操作方式見下一節。',
@@ -91,7 +102,7 @@ test('F2 查詢與檢查轉出的資料', async ({ browser }) => {
       '- 列表顯示「這個租戶還沒有 Encounter」等字樣：該類資料尚未轉換，回到「資料接入與對應」執行轉換。',
       '- 資料很多時顯示「資源太多，只顯示每種型別的前 200 筆。」：改用病歷號查詢單一病人。',
       '- 告警清單顯示「沒有流量告警」：表示沒有使用者超過門檻。同一使用者同一分鐘只通知一次。',
-      '- 告警的「通知」顯示未寄出：通知信箱尚未設定或郵件伺服器無法連線，請資訊室確認告警郵件設定。',
+      '- 告警的「通知」顯示「未寄出」：平台尚未設定寄信伺服器（SMTP）或寄送失敗。告警仍記錄在「告警紀錄」，可照常查詢；要收到通知信請資訊室設定寄信伺服器。',
     ].join('\n'),
   );
   await s.finish();

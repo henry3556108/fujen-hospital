@@ -1,4 +1,3 @@
-import { execSync } from 'node:child_process';
 import { expect, type Browser, type Locator, type Page } from '@playwright/test';
 import { login, sideNav } from '../e2e-acceptance/helpers';
 import { psql } from '../e2e-acceptance/ops';
@@ -194,31 +193,6 @@ export async function prep(browser: Browser, step: 'e1' | 'e2' | 'e3' | 'e4' | '
     }
     console.log(`[prep ${step}] 專案 #${pid}：${log.join('、') || '不需清理'}`);
     return pid;
-  } finally {
-    await admin.close();
-  }
-}
-
-const ollamaPs = () => execSync('kubectl -n ai-platform exec deploy/ollama -- ollama ps', { encoding: 'utf8' });
-
-/**
- * 平台問題的鏡頭外補救：「套用並重新載入」換量化後，舊量化版本的執行程序仍常駐在 GPU（ollama ps 看得到兩個同名模型），
- * 「卸載」只卸掉新的那個。這裡用平台 API 重新載入→停掉新的→再卸載，讓平台把殘留的那個也卸掉，GPU0 回到只剩預設模型。
- * 只處理示範模型 DEMO_MODEL。
- */
-export async function releaseDemoModel(browser: Browser) {
-  if (!ollamaPs().includes(DEMO_MODEL)) return;
-  const admin = await apiAs(browser, 'admin01');
-  try {
-    const base = llmBase();
-    for (let i = 0; i < 3 && ollamaPs().includes(DEMO_MODEL); i++) {
-      must(await admin.call('POST', `${base}/models/${DEMO_MODEL}/load`), '重新載入示範模型');
-      execSync(`kubectl -n ai-platform exec deploy/ollama -- ollama stop ${DEMO_MODEL}`, { stdio: 'ignore' });
-      await new Promise((r) => setTimeout(r, 5000));
-      must(await admin.call('POST', `${base}/models/${DEMO_MODEL}/unload`), '卸載示範模型');
-      await new Promise((r) => setTimeout(r, 10000));
-    }
-    console.log(`[E1] 釋放殘留的示範模型後 ollama ps：${ollamaPs().includes(DEMO_MODEL) ? '仍有殘留' : '已清除'}`);
   } finally {
     await admin.close();
   }

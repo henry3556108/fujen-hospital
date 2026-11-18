@@ -37,16 +37,21 @@ test('C4 訓練分類模型、預測新資料', async ({ browser }) => {
   const notice = p.getByRole('status').filter({ hasText: `已帶入資料集「${DS}」的設定` });
   await s.wait('平台帶入資料集已存的設定', () => expect(notice).toBeVisible({ timeout: 60_000 }), { manual: false });
   await s.step('上方說明帶入了哪些設定', notice, undefined, {
-    detail: '訓練種類依 Target 欄位自動選好：diagnosis 只有 0 與 1，所以是「結構式資料分類」；預測連續數字（例如住院天數）時會選「結構式資料迴歸」。',
+    detail: '寫出 Target 欄位、Feature 欄位、缺值處理，以及前處理步驟的中文名稱（例如「標準化（Z 分數）：bmi」）。訓練種類依 Target 欄位自動選好：diagnosis 只有 0 與 1，所以是「結構式資料分類」；預測連續數字（例如住院天數）時會選「結構式資料迴歸」。',
   });
   await p.evaluate(() => window.scrollTo(0, 0));
-  await s.step('右側「送出前確認」列出目前的選擇', p.getByRole('complementary', { name: '送出前確認' }), undefined, { zoom: false });
+  const confirm = p.getByRole('complementary', { name: '送出前確認' });
+  await expect(confirm).toContainText(/5 折/);
+  await s.step('右側「送出前確認」列出目前的選擇', confirm, undefined, {
+    zoom: false,
+    detail: '驗證方式已依資料列數預選：這份資料少於 1,000 列，所以是「5 折交叉驗證」，和下一步看到的相同。',
+  });
   await s.step('按「下一步：確認並送出」', p.getByRole('button', { name: '下一步：確認並送出' }), 'click');
   const valid = p.getByRole('region', { name: '5. 驗證方式' });
   await expect(valid).toBeVisible({ timeout: 30_000 });
   await s.step('驗證方式已預選「K 折交叉驗證」', valid, undefined, {
     zoom: false,
-    detail: '資料少於 1,000 列時平台預選 K 折交叉驗證（K 用 5），並寫出原因；資料很多時用「固定比例切分」。',
+    detail: '和「送出前確認」寫的一樣：資料少於 1,000 列時平台預選 K 折交叉驗證（K 用 5），並寫出原因；資料很多時用「固定比例切分」。',
   });
   const algo = p.getByRole('combobox', { name: '演算法' });
   const help = p.getByTestId('algorithm-help');
@@ -88,7 +93,7 @@ test('C4 訓練分類模型、預測新資料', async ({ browser }) => {
   await swarm.evaluate((e) => { e.scrollIntoView({ block: 'start' }); window.scrollBy(0, -90); });
   await s.step('蜂群圖：每個點是一位病人', swarm, undefined, {
     zoom: false,
-    detail: '點在中線右邊代表這個特徵把預測推高，左邊是拉低；橘色是這個特徵的值偏高、藍色是偏低。例如 age 的橘點在右邊，表示年紀越大，模型預測確診的機率越高。',
+    detail: '點在中線右邊代表這個特徵把預測推高，左邊是拉低；顏色越偏橘代表這個特徵的值越高、越偏藍越低，灰色是文字或缺值。例如 age 的橘點在右邊，表示年紀越大，模型預測確診的機率越高。',
   });
   await s.step('圖下白話說明：單位與影響最大的特徵', shap.locator('.field__hint').last(), undefined, {
     detail: '寫出用幾位病人計算、SHAP 的單位（預測機率或模型內部分數），並提醒：這只說明模型怎麼用這些特徵，不代表因果關係。',

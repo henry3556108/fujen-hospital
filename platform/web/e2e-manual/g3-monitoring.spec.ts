@@ -4,8 +4,8 @@ import { startScenario } from './kit';
 
 // G3 看系統狀態、處理告警（admin01）：系統監控頁 → Grafana 平台叢集總覽 → Grafana「Alert rules」看 Prometheus 告警規則。
 // 只看不觸發告警（平台介面沒有「測試告警」功能）。監控工具在新分頁開啟，錄影時改在同一分頁開，畫面相同。
-// 正式機只對外開放 Grafana（https://192.168.1.97:3443）；Prometheus、Alertmanager 只在叢集內，Mailpit 未部署，
-// 所以告警規則改在 Grafana 裡看（資料來源 Prometheus），Alertmanager 的分類、抑制與通知設定以文字說明。
+// 正式機只對外開放 Grafana；Prometheus、Alertmanager 只在叢集內（系統監控頁標示「僅限資訊室於叢集內存取」、沒有「開啟」），
+// Mailpit 只有開發環境有、正式機不列出。所以告警規則改在 Grafana 裡看（資料來源 Prometheus），Alertmanager 的分類、抑制與通知設定以文字說明。
 // Grafana 密碼由執行者以環境變數 GRAFANA_PASSWORD 帶入（從 monitoring/grafana-admin 取出，不落地）。
 const GRAFANA_PW = process.env.GRAFANA_PASSWORD || '';
 
@@ -20,6 +20,7 @@ test('G3 看系統狀態、處理告警', async ({ browser }) => {
     [
       '- 使用系統管理者帳號登入。',
       '- Grafana 有自己的帳號，與平台帳號分開（帳號向資訊室取得）。',
+      '- Prometheus、Alertmanager 在系統監控頁標示「僅限資訊室於叢集內存取」，沒有對外網址；告警規則改在 Grafana 查看，Alertmanager 設定由資訊室在叢集內操作。',
     ].join('\n'),
   );
 
@@ -34,9 +35,12 @@ test('G3 看系統狀態、處理告警', async ({ browser }) => {
     detail: '點「就緒節點」可到「GPU／CPU 伺服器管理」的「節點」分頁；點「執行中 GPU 工作」可到「GPU Dashboard」。',
   });
   const tools = p.getByRole('list', { name: '監控工具' });
-  await s.step('「監控工具」列出 Grafana 等監控工具', tools, undefined, {
+  const prom = tools.getByRole('listitem').filter({ hasText: 'Prometheus' });
+  await expect(prom).toContainText('僅限資訊室於叢集內存取');
+  await expect(tools).not.toContainText('Mailpit');
+  await s.step('「監控工具」列出三個工具與存取方式', tools, undefined, {
     zoom: false,
-    detail: '每個工具在新分頁開啟，需使用各工具自己的帳號登入。日常查看以 Grafana 為主。',
+    detail: 'Grafana 按「開啟」在新分頁開啟，需使用 Grafana 自己的帳號登入，日常查看以 Grafana 為主。Prometheus、Alertmanager 標示「僅限資訊室於叢集內存取」、沒有「開啟」按鈕：告警規則可在 Grafana 查看（見下方步驟），告警分類、抑制與通知設定由資訊室在叢集內操作。',
   });
 
   // Grafana
@@ -66,7 +70,7 @@ test('G3 看系統狀態、處理告警', async ({ browser }) => {
   await p.goto(`${GRAFANA}/alerting/list`);
   await p.waitForLoadState('load');
   await p.waitForTimeout(4000);
-  await s.note('Grafana「Alerting › Alert rules」列出告警規則', {
+  await s.note('Grafana「Alert rules」列出告警規則', {
     detail: '從 Grafana 左側選單「Alerting」→「Alert rules」進入。上方「Grafana-managed」是 Grafana 自建的規則（目前沒有）；平台的規則在下方資料來源「Prometheus」底下。',
     hold: 1000,
   });
@@ -88,6 +92,7 @@ test('G3 看系統狀態、處理告警', async ({ browser }) => {
   s.section(
     '常見問題',
     [
+      '- Prometheus、Alertmanager 沒有「開啟」按鈕、只顯示「僅限資訊室於叢集內存取」：這兩個工具只在叢集內，沒有對外網址。要看告警規則請用 Grafana「Alerting › Alert rules」；要調整告警或暫停通知（Silence）請洽資訊室。',
       '- 按監控工具後要求登入：工具使用自己的帳號，與平台帳號分開（頁面註明「在新分頁開啟，需使用各工具自己的帳號登入」）。',
       '- 告警分三類送出：工作失敗（job-failure）、資源異常（resource）、節點失聯（node）。同一告警 4 小時內不重複寄信；節點失聯時，同一節點的一般警告會被抑制，避免信件過多。這些設定在 Alertmanager，修改請由資訊室依維運文件進行。',
       '- 收到「工作失敗」類告警：到「GPU／CPU 伺服器管理」的「GPU Dashboard」或「Dashboard」的「失敗工作」查看是哪個專案、哪件工作。',

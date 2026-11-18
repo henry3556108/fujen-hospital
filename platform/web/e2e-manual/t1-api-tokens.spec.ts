@@ -149,7 +149,7 @@ test('T1 API 存取權杖', async ({ browser }) => {
   await s.point('預設「唯讀」：只能讀取資料', form.getByRole('group', { name: '權限範圍' }), { sub: '要寫入或執行才選「同我在專案的角色」' });
   await s.step('按「產生權杖」', form.getByRole('button', { name: '產生權杖' }), 'click');
 
-  const tokenBlock = p.getByRole('figure').filter({ hasText: '你的權杖' });
+  const tokenBlock = p.getByRole('figure').filter({ hasText: /^\s*你的權杖/ });
   await expect(tokenBlock).toBeVisible();
   const raw = (await tokenBlock.locator('.ui-code__text').innerText()).trim();
   expect(raw.startsWith('fjp_')).toBe(true);

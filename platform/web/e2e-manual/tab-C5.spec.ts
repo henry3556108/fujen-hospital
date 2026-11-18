@@ -4,7 +4,8 @@ import { startScenario } from './kit';
 import { TAB_PROJECT } from './tab-common';
 
 // C5 時間區間彙總：長格式量測 → 一列一次就診的特徵資料集（ra01，手冊 04-研究助理；影片 2 第 5 段）。
-// 資料：synth nursing（40 次就診、長格式護理生命徵象 6 個項目，刻意放了非數字、時間錯誤、對不到就診號各 1 列）。
+// 資料：synth nursing（40 次就診、長格式護理生命徵象 6 個項目，刻意放了非數字、時間錯誤、對不到就診號各 1 列；
+// 長格式量測上傳時不擋這些列，由時間區間彙總略過並列出筆數）。
 // 可重跑：同名上傳時鏡頭外選「取代舊的」；彙總出的資料集鏡頭外先刪除。
 const DATA = `${process.env.MANUAL_DATA || '/home/manager/fujen-prod/manual/資料'}/synth/nursing`;
 const ENC = { file: `${DATA}/encounters.csv`, name: '手冊-就診清單', csv: 'encounters.csv' };
@@ -61,6 +62,13 @@ test('C5 時間區間彙總', async ({ browser }) => {
     await s.step(first ? '按右上角「上傳 CSV」' : '再按一次「上傳 CSV」', p.locator('main').getByRole('link', { name: /上傳 CSV/ }), 'click');
     await s.step(`按「選擇檔案」，選 ${f.csv}`, form.getByRole('button', { name: '選擇檔案' }).first(), { upload: f.file });
     await expect(form.getByRole('table', { name: '欄位確認' })).toBeVisible({ timeout: 60_000 });
+    if (!first) {
+      const longNote = form.getByTestId('long-layout-note');
+      await expect(longNote).toBeVisible();
+      await s.step('「欄位確認」上方寫出這是長格式量測', longNote, undefined, {
+        detail: '平台從欄名認出項目欄 item_code、數值欄 value、時間欄 measured_at。數值與時間先以文字保存，數值不是數字、時間寫錯或就診號對不到的列上傳時不會被拒絕，之後由「時間區間彙總」略過並寫出筆數。',
+      });
+    }
     await s.step(`在「資料集名稱」輸入 ${f.name}`, form.getByLabel('資料集名稱', { exact: true }), { fill: f.name });
     const replace = form.getByRole('radio', { name: /^取代舊的/ });
     if (await replace.count()) await replace.check(); // 重跑時同名資料集已存在（鏡頭外）
@@ -68,12 +76,10 @@ test('C5 時間區間彙總', async ({ browser }) => {
     const result = p.getByRole('region', { name: `「${f.name}」的上傳結果` });
     await s.wait(first ? '等待上傳完成' : '等待護理紀錄上傳完成', () => expect(result).toBeVisible({ timeout: 180_000 }), { manual: false });
     if (!first) {
-      const rejected = result.getByRole('table', { name: /被拒絕的資料列/ });
-      await expect(rejected).toBeVisible();
-      await rejected.scrollIntoViewIfNeeded();
-      await s.step('上傳結果列出被拒絕的 3 列與原因', result, undefined, {
-        zoom: false,
-        detail: '示範檔刻意放了 3 列有問題的資料：數值寫成「無法測量」、時間寫成 2026/13/45 25:00、就診號寫成 ENC-UNKNOWN（和其他列的格式不同）。這些列不會進入資料集，其餘 4,530 列照常上傳；實際資料請回頭確認原始紀錄。',
+      await expect(result).toContainText('拒絕 0 列');
+      await result.scrollIntoViewIfNeeded();
+      await s.step('上傳結果：全部通過，拒絕 0 列', result, undefined, {
+        detail: '示範檔刻意放了 3 列有問題的資料：數值寫成「無法測量」、時間寫成 2026/13/45 25:00、就診號寫成 ENC-UNKNOWN。長格式量測上傳時不會擋下這些列，全部 4,533 列都進入資料集；試算時才略過並列出筆數。',
       });
     }
     await expect(list.getByRole('link', { name: f.name, exact: true })).toBeVisible({ timeout: 30_000 });
@@ -150,12 +156,11 @@ test('C5 時間區間彙總', async ({ browser }) => {
   await s.step('產生 40 列（一次就診一列）、8 個特徵', tiles, undefined, {
     detail: '「使用的量測筆數」是落在時間區間內、真的拿來計算的筆數；入院前或 24 小時之後的量測不會用到。',
   });
-  const warn = panel.getByRole('alert').or(panel.locator('.alert--warning')).first();
-  if (await warn.isVisible().catch(() => false)) {
-    await s.step('黃色提示列出被略過的量測與原因', warn, undefined, {
-      detail: '例如「1 筆量測在起點資料集找不到對應，已略過」：量測的就診號不在就診清單裡。略過的列不影響其他就診的計算。',
-    });
-  }
+  const warn = panel.locator('.alert--warning').filter({ hasText: '已略過' });
+  await expect(warn).toBeVisible();
+  await s.step('黃色提示列出略過的量測筆數與原因', warn, undefined, {
+    detail: '例如「1 筆量測的數值不是數字，已略過」「1 筆量測在起點資料集找不到對應，已略過」：只計算勾選的項目，所以時間寫錯的那筆（體溫 BT）這次沒有出現。略過的列不影響其他就診的計算；實際資料請回頭確認原始紀錄。',
+  });
   const details = panel.locator('details').filter({ hasText: '各特徵欄位的空白數' });
   await s.step('展開「各特徵欄位的空白數」', details.locator('summary'), 'click');
   await s.step('每個新欄位的項目、區間、統計量與空白數', details.getByRole('table', { name: '特徵欄位' }), undefined, {
@@ -187,7 +192,7 @@ test('C5 時間區間彙總', async ({ browser }) => {
     '常見問題',
     [
       '- 某些就診的新欄位是空白：那次就診在該時間區間內沒有這個項目的量測（例如入院後 3 小時內沒量心跳）。統計或建模前可在「資料清洗」選擇補值方式。',
-      '- 量測檔有數值不是數字、時間無法解讀或就診號對不到的列：上傳時「上傳結果」會列出被拒絕的列與原因，這些列不會進資料集；請修正原始檔後重新上傳。若上傳後試算出現「已略過」的黃色提示，表示數值欄、時間欄選錯或兩份資料的就診號寫法不一致，請檢查設定。',
+      '- 量測檔有數值不是數字、時間無法解讀或就診號對不到的列：長格式量測上傳時不會拒絕這些列（上傳結果寫「拒絕 0 列」），試算時黃色提示會寫出各略過幾筆。少數幾筆是原始紀錄的問題，請回頭確認；略過的筆數很多時，通常是數值欄、時間欄選錯，或兩份資料的就診號寫法不一致，請檢查設定。',
       '- 出現「起點的對應欄位每個值只能出現一次」之類的錯誤：起點資料必須一列一次就診（或一位病人），同一個就診號重複時請先整理原始檔。',
       '- 時間沒有時區：一律當作台灣時間；跨日、跨月都會依實際時間差計算。',
       '- 看不到「建立資料集」：帳號沒有訓練權限，只能試算看結果，請聯絡計畫主持人。',

@@ -1,7 +1,8 @@
+import { execSync } from 'node:child_process';
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { startsWith } from '../e2e-acceptance/helpers';
 import { startScenario } from './kit';
-import { DEMO_FILES, DEMO_MODEL, DEMO_REPO, PROJECT, llmTabLink, prep, releaseDemoModel, rowOf, sideLink } from './llm-common';
+import { DEMO_FILES, DEMO_MODEL, DEMO_REPO, PROJECT, llmTabLink, prep, rowOf, sideLink } from './llm-common';
 
 // E1 準備大型語言模型（系統管理者）。正式機已裝好預設模型（gemma-3-4b-it 對話、embeddinggemma-300m 向量），
 // 這裡示範從 Hugging Face 新增一個小模型（DEMO_REPO）：加入白名單 → 申請 → 核准 → 下載 → 載入（4-bit）→ 改 8-bit 重新載入 → 卸載。
@@ -17,6 +18,13 @@ async function retryUntil(p: Page, ok: () => Promise<boolean>, retry: () => Prom
     await retry();
   }
   if (!(await ok())) throw new Error(`${what}一直失敗`);
+}
+
+/** 鏡頭外唯讀檢查：ollama ps 裡示範模型的執行程序數（換量化後應只剩一份，卸載後應為 0） */
+function demoInstances() {
+  const ps = execSync('kubectl -n ai-platform exec deploy/ollama -- ollama ps', { encoding: 'utf8' });
+  console.log(`[E1] ollama ps：\n${ps.trim()}`);
+  return ps.split('\n').filter((l) => l.startsWith(DEMO_MODEL)).length;
 }
 
 /**
@@ -39,7 +47,6 @@ async function untilOk(p: Page, ok: Locator, err: Locator, again: () => Promise<
 
 test('E1 準備大型語言模型', async ({ browser }) => {
   test.setTimeout(30 * 60_000);
-  await releaseDemoModel(browser).catch((e) => console.log(`[E1] 略過殘留檢查：${e}`));
   await prep(browser, 'e1');
   const s = await startScenario(browser, { id: 'E1', title: '準備大型語言模型', role: 'admin01', manual: '01-系統管理者', project: PROJECT });
   const p = s.page;
@@ -190,7 +197,11 @@ test('E1 準備大型語言模型', async ({ browser }) => {
   );
   await expect(runtime).toContainText(/Q8/i, { timeout: 30_000 });
   console.log(`[E1] 8-bit：${await runtime.innerText()}`);
-  await s.step('執行狀態的量化變成 Q8_0', runtime);
+  await s.step('執行狀態的量化變成 Q8_0', runtime, undefined, {
+    detail: '重新載入時平台會先卸載舊的量化版本，再載入新的版本，GPU 上只會留一份。',
+  });
+  // 鏡頭外：確認換量化後 GPU 上只剩一份示範模型
+  expect.soft(demoInstances(), '換量化後 ollama ps 仍有兩份示範模型').toBe(1);
 
   // 卸載
   await s.step('暫時不用時按「卸載」，釋放 GPU 記憶體', form.getByRole('button', { name: '卸載', exact: true }), 'click', {
@@ -199,11 +210,12 @@ test('E1 準備大型語言模型', async ({ browser }) => {
   await expect(form.getByRole('status').filter({ hasText: '已卸載' })).toBeVisible({ timeout: 120_000 });
   await expect(row.getByText('已下載', { exact: true })).toBeVisible();
   await s.step('出現「已卸載」，清單狀態回到「已下載」', row);
-  await releaseDemoModel(browser); // 鏡頭外：補救重新載入後殘留的舊量化版本（平台問題，見 llm-common）
+  // 鏡頭外：確認卸載後 GPU 上沒有示範模型（預設模型不受影響）
+  await expect.poll(demoInstances, { timeout: 60_000, intervals: [5000] }).toBe(0);
 
   s.section(
     '完成後的樣子',
-    `「可用模型」清單中 ${DEMO_MODEL} 的狀態為「已下載」，「下載申請」分頁留有這次的申請、審核、commit 與 hash 紀錄；需要時在「載入設定」按「載入」即可使用。預設對話模型 gemma-3-4b-it 不受影響，LLM Playground 與知識問答照常使用它。`,
+    `「可用模型」清單中 ${DEMO_MODEL} 的狀態為「已下載」，「下載申請」分頁留有這次的申請、審核、commit 與 hash 紀錄；需要時在「載入設定」按「載入」即可使用。預設對話模型 gemma-3-4b-it 不受影響，LLM Playground 與 RAG 知識庫照常使用它。模型載入後，研究人員可以在 LLM Playground 上方的「模型」切換使用。`,
   );
   s.section(
     '常見問題',
