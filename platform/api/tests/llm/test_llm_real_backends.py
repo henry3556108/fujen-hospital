@@ -200,15 +200,22 @@ def ollama(state):
             return httpx.Response(200, json={"parameters": params, "capabilities": ["completion"],
                                              "details": {"quantization_level": quant, "family": "gemma3"}})
         if path in ("/api/generate", "/api/embed"):
-            if body.get("keep_alive") == -1:
-                state["running"] = body["model"]
-            elif body.get("keep_alive") == 0:
+            # 跟 Ollama 一樣：執行程序以「名稱目前指向的版本」區分，卸載只會卸到現在這個版本
+            created = state.get("models", {}).get(body["model"])
+            runner = (body["model"], tuple(created["files"].values()) if created else None)
+            runners = state.setdefault("runners", [])
+            if body.get("keep_alive") == -1 and runner not in runners:
+                runners.append(runner)
+            elif body.get("keep_alive") == 0 and runner in runners:
+                runners.remove(runner)
+            if runners:
+                state["running"] = runners[-1][0]
+            else:
                 state.pop("running", None)
             return httpx.Response(200, json={"done": True})
         if path == "/api/ps":
-            running = state.get("running")
-            return httpx.Response(200, json={"models": [{"name": f"{running}:latest", "size_vram": 123}]
-                                              if running else []})
+            return httpx.Response(200, json={"models": [{"name": f"{name}:latest", "size_vram": 123}
+                                                        for name, _ in state.get("runners", [])]})
         if path == "/api/delete":
             state.get("models", {}).pop(body["model"], None)
             return httpx.Response(200)
@@ -240,6 +247,22 @@ def test_ollama_runtime_loads_the_chosen_quantization_and_reports_it(tmp_path):
                       gpu_type="cpu", gpu_count=0, trust_remote_code=False)
     runtime.load(cpu)
     assert state["models"]["gemma"]["parameters"] == {"num_thread": 2, "num_gpu": 0}
+
+
+def test_switching_quantization_unloads_the_old_version_first(tmp_path):
+    """換量化重新載入：舊版本要先卸載，否則 /api/create 後名稱指向新版本，舊版本卸不掉、一直佔著 GPU。"""
+    for name in ("m-Q4_K_M.gguf", "m-Q8_0.gguf"):
+        (tmp_path / name).write_bytes(name.encode())
+    state = {}
+    runtime = OllamaModelRuntime("http://ollama.test", http=ollama(state))
+    request = dict(name="gemma", location=str(tmp_path), cpu=6, memory_gb=16, gpu_type="gpu-exclusive",
+                   gpu_count=1, trust_remote_code=False)
+    runtime.load(LoadRequest(quantization="8bit", **request))
+    runtime.load(LoadRequest(quantization="4bit", **request))
+    assert [m["name"] for m in runtime._ps()] == ["gemma:latest"], "ollama ps 只剩一個 gemma"
+    assert runtime.describe("gemma")["quantization_level"] == "Q4_K_M"
+    runtime.unload("gemma")
+    assert runtime._ps() == [] and "gemma" not in state["models"]
 
 
 def test_ollama_runtime_down_is_unavailable(tmp_path):

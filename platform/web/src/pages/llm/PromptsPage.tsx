@@ -83,7 +83,7 @@ export function PromptsPage() {
 
   return (
     <>
-      <LlmHeader title="LLM No-code 開發" subtitle="常用的提問方式存成範本，對話時從左側點選套用。個人 Prompt 只有自己看得到，公開 Prompt 專案成員都看得到。" />
+      <LlmHeader title="Prompt Template" subtitle="常用的提問方式存成範本，對話時從左側點選套用。個人 Prompt 只有自己看得到，公開 Prompt 專案成員都看得到。" />
       <div className="llm-stretch">
         <SplitLayout side={side}>
           <Card title="Prompt Template" flush>

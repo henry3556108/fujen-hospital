@@ -7,7 +7,7 @@ from sqlalchemy.orm import Session
 
 from app.audit import AuditCategory, record
 from app.llm.calls import require_client
-from app.llm.client import LlmError
+from app.llm.client import LlmError, LlmTimeout, LlmUnavailable
 from app.llm.documents import DocumentError, chunk_text, extract_text
 from app.llm.errors import Conflict, Invalid, NotFound
 from app.llm.models import KbDocument, KnowledgeBase, PublishedService
@@ -106,7 +106,13 @@ def _embed(services: LlmServices, model: str, texts: list[str], *, query: bool =
     texts = _prefixed(model, texts, query=query)
     vectors: list[list[float]] = []
     for start in range(0, len(texts), EMBED_BATCH):
-        vectors += client.embed(model=model, texts=texts[start:start + EMBED_BATCH])
+        batch = texts[start:start + EMBED_BATCH]
+        try:
+            vectors += client.embed(model=model, texts=batch)
+        except (LlmTimeout, LlmUnavailable):
+            # 向量模型冷啟動（剛換模型、閒置後第一次）時第一批常逾時；模型載入後重試一次通常就成功，
+            # 免得使用者手動重新加入文件
+            vectors += client.embed(model=model, texts=batch)
     return vectors
 
 

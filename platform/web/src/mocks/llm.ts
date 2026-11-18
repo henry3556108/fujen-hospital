@@ -75,7 +75,7 @@ export const llmHandlers = [
     return json({
       session_id: session,
       mode: b.mode,
-      model: 'fake-llm-small',
+      model: (b.model as string | null) || 'fake-llm-small',
       message: { id: ++db.next, role: 'assistant', content: `[fake-llm] echo: ${b.message}`, sources, call_id: db.next },
       call_id: db.next,
       latency_ms: 5,
@@ -157,6 +157,11 @@ export const llmHandlers = [
         license: 'apache-2.0', requires_token: false, has_remote_code: false, installed: true, loaded: db.chatLoaded, remote_code_approved: false },
     ]),
   ),
+  // 可對話的模型：預設在第一個，後面是已載入的其他對話模型
+  http.get(`${P}/models/available`, () =>
+    json({ default: 'fake-llm-small', models: ['fake-llm-small', ...(db.chatLoaded ? ['fake-llm-chat'] : [])], configured: true, api: 'openai',
+      embed_model: 'fake-embed-small' }),
+  ),
   // 已下載的 fake-llm-chat：載入設定、載入／卸載、執行狀態
   http.get(`${P}/models/:name/load-config`, ({ params }) => json({ name: params.name, ...db.loadConfig })),
   http.put(`${P}/models/:name/load-config`, async ({ request }) => {
@@ -182,7 +187,7 @@ export const llmHandlers = [
   http.get(`${P}/services`, () => json(db.services)),
   http.post(`${P}/services`, async ({ request }) => {
     const b = await body(request);
-    const s = { id: ++db.next, slug: String(b.slug), name: String(b.name), model: 'fake-llm-small', kb_id: (b.kb_id as number) ?? null,
+    const s = { id: ++db.next, slug: String(b.slug), name: String(b.name), model: (b.model as string | null) || 'fake-llm-small', kb_id: (b.kb_id as number) ?? null,
       enabled: true, grants: (b.grants as string[]) ?? [], endpoint: `/api/llm-services/${b.slug}/invoke` };
     db.services.push(s);
     return json(s, 201);

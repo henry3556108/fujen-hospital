@@ -12,7 +12,7 @@ const ENTRIES: { name: string; url: RegExp; h1: string }[] = [
   { name: '建模管理', url: /\/training$/, h1: '建模管理' },
   { name: 'AI 模型部署', url: /\/models\?entry=deployment$/, h1: '模型部署與推論服務' },
   { name: '推論服務管理', url: /\/models\?entry=inference$/, h1: '模型部署與推論服務' },
-  { name: 'LLM No-code 開發', url: /\/llm\/chat$/, h1: 'LLM No-code 開發' }, // 改版後 /llm/chat；各分頁標題都是模組名稱（契約 A-02-1 入口名）
+  { name: 'LLM No-code 開發', url: /\/llm\/chat$/, h1: 'LLM Playground' }, // 改版後 /llm/chat；各分頁標題是分頁名稱（入口名稱仍是契約 A-02-1 的「LLM No-code 開發」）
 ];
 
 test('5-1 admin01 從 8 個入口都能進入（TC-A02-01）', async ({ page }) => {

@@ -23,7 +23,7 @@ export function LlmApprovalsPanel() {
   return (
     <Card title="LLM 模型下載申請" extra={list.data && <Badge tone={pending.length ? 'warning' : 'neutral'}>待審核 {pending.length}</Badge>} flush>
       <ApiErrorAlert error={list.error ?? error} />
-      {list.data && pending.length === 0 && <EmptyState icon="check" title="目前沒有待審核的申請。" description="使用者在大型語言模型「模型」分頁申請下載後，會出現在這裡。" />}
+      {list.data && pending.length === 0 && <EmptyState icon="check" title="目前沒有待審核的申請。" description="使用者在大型語言模型「LLM 模型管理」分頁申請下載後，會出現在這裡。" />}
       {pending.length > 0 && (
         <div className="table-wrap">
           <table aria-label="待審核的下載申請">
