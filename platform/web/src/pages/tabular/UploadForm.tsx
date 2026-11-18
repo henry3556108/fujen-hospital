@@ -225,7 +225,8 @@ export function UploadForm({ datasets, onUploaded }: { datasets: Dataset[]; onUp
         <section className="section" aria-labelledby="schema-confirm">
           <h4 id="schema-confirm">欄位確認</h4>
           <p className="text-muted">
-            共 {inferred.row_count} 列、{columns.length} 欄。型態依每一欄大多數的值判斷；少數不符合的格子不會改變型態，該列在上傳時會被拒絕並列出原因。
+            共 {inferred.row_count} 列、{columns.length} 欄。型態依每一欄大多數的值判斷；少數不符合的格子不會改變型態，
+            {inferred.layout?.kind === 'long_measurements' ? '長格式量測的數值與時間另見下方說明。' : '該列在上傳時會被拒絕並列出原因。'}
             {advanced.trim() && <strong>（目前使用「進階」的結構定義，這張表不會套用）</strong>}
           </p>
           {inferred.layout?.kind === 'long_measurements' && (

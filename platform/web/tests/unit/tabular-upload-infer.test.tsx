@@ -34,12 +34,15 @@ describe('上傳免寫 JSON', () => {
     expect(within(table).getByLabelText('value 的型態')).toHaveDisplayValue('文字');
     expect(within(table).getByLabelText('measured_at 的型態')).toHaveDisplayValue('文字');
     expect(precheck()).toHaveTextContent('共 43 列，通過 43 列，拒絕 0 列');
+    // 長格式時，上方說明不再寫「該列在上傳時會被拒絕」，避免和長格式說明矛盾
+    expect(within(form).getByRole('heading', { name: '欄位確認' }).parentElement).not.toHaveTextContent('該列在上傳時會被拒絕');
   });
 
   it('an ordinary table is not treated as long-format measurements', async () => {
     const { user } = await renderApp('/data/tabular', 'pi01');
     await choose(user, 'cohort_01.csv', 'auto');
     expect(screen.queryByTestId('long-layout-note')).toBeNull();
+    expect(screen.getByRole('heading', { name: '欄位確認' }).parentElement).toHaveTextContent('該列在上傳時會被拒絕並列出原因');
   });
 
   it('shows inferred column types in Chinese and a pre-check; upload uses the table', async () => {
