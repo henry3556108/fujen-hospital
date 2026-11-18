@@ -83,7 +83,7 @@ test('G3 看系統狀態、處理告警', async ({ browser }) => {
 
   s.section(
     '完成後的樣子',
-    '平台「系統監控」頁可以看到節點與 GPU 狀態；Grafana 儀表板顯示 CPU、記憶體、GPU 的即時曲線；告警規則觸發時由 Alertmanager 依類別分組並寄出通知信。',
+    '平台「系統監控」頁可以看到節點與 GPU 狀態；Grafana 儀表板顯示 CPU、記憶體、GPU 的即時曲線；告警規則觸發時由 Alertmanager 依類別分組，並依設定寄出通知信（目前通知信的限制見附錄二）。',
   );
   s.section(
     '常見問題',

@@ -84,7 +84,7 @@ test('G1 管帳號與權限', async ({ browser }) => {
   });
   await s.step('「功能權限」可逐項調整', member.getByRole('group', { name: '功能權限' }), undefined, {
     zoom: false,
-    detail: '每個開關旁註明對應的功能，例如 Training（建模管理）、Coding（大型語言模型 No-code 開發）。更換角色會重設為該角色的預設。',
+    detail: '每個開關旁註明對應的選單與功能。更換角色會重設為該角色的預設。',
   });
   await s.step('按「加入專案」', member.getByRole('button', { name: '加入專案' }), 'click');
   await expect(p.getByText(new RegExp(`已將「${USER}」設定為「${FHIR_PROJECT}」的`))).toBeVisible();

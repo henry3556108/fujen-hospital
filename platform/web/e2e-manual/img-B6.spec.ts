@@ -17,7 +17,7 @@ test('B6 送出訓練', async ({ browser }) => {
   s.section('目的', '用標註好的影像訓練分類模型，不用寫程式；可以選擇用哪一種預訓練的「骨幹網路」，訓練完下載可列印的訓練報表。');
   s.section('開始前準備', [
     '專案裡已有確認過的分類標註，且至少有 2 種類別（本專案是 normal 與 abnormal，共 20 個研究）。',
-    '訓練會在專案綁定的 GPU 群組上執行：本專案綁共享池「gpu-shared」（GPU0 切分共用），需要整張 GPU 的專案可由系統管理者改綁獨占群組；第一次試跑請用小的訓練回合數（例如 20），幾分鐘內就會完成。',
+    '訓練會在專案綁定的 GPU 群組上執行：本專案綁共享池「gpu-shared」（GPU 0 切成多份共用），需要整張 GPU 的專案可由系統管理者改綁獨占群組；第一次試跑請用小的訓練回合數（例如 20），幾分鐘內就會完成。',
   ].join('\n'));
 
   await s.step('按左側選單的「建模管理」', sideNav(p).getByRole('link', { name: SIDE.training, exact: true }), 'click');
@@ -64,7 +64,7 @@ test('B6 送出訓練', async ({ browser }) => {
   const st = p.getByTestId('run-status');
   console.log(`[B6] 已送出訓練 #${runId}：${flat(await st.innerText())}`);
   await s.step('畫面顯示這次訓練與目前狀態', st, undefined, {
-    detail: '訓練排進專案綁定的 GPU 群組執行。本專案用共享池「gpu-shared」（GPU0 切分給多個工作共用）；前面有工作時會顯示「排在第 N 位」。各張 GPU 的使用情形由系統管理者在管理後台的 GPU 儀表板查看。',
+    detail: '訓練排進專案綁定的 GPU 群組執行。本專案用共享池「gpu-shared」（GPU 0 切成多份給多個工作共用）；前面有工作時會顯示「排在第 N 位」。各張 GPU 的使用情形由系統管理者在「GPU／CPU 伺服器管理」的「GPU Dashboard」查看。',
   });
   await s.wait('等待訓練完成（自動更新）', () => expect(st).toHaveText(/目前狀態：(已完成|失敗|已取消)/, { timeout: 40 * 60_000 }));
   const final = flat(await st.innerText());

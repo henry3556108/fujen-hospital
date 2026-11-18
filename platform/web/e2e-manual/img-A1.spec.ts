@@ -30,7 +30,7 @@ test('A1 開專案並找人進來', async ({ browser }) => {
   await p.waitForLoadState('networkidle').catch(() => undefined);
 
   s.section('目的', '為一個研究建立獨立的專案，資料、成員與算力都只屬於這個研究，不會和其他研究混在一起。');
-  s.section('開始前準備', '確認研究名稱、要使用的 GPU 群組，以及每位成員的帳號與角色（PI、MD、RA、Coder、Viewer）。成員的帳號要先在「帳號」頁建立好。');
+  s.section('開始前準備', '確認研究名稱、要使用的 GPU 群組，以及每位成員的帳號與角色（Principal Investigator、Medical Doctor、Research Assistant、Coder Assistant、Viewer）。成員的帳號要先在「帳號管理」建立好。');
 
   await s.step('按左側選單的「專案管理」', sideNav(p).getByRole('link', { name: '專案管理', exact: true }), 'click');
   const form = p.getByRole('form', { name: '新增專案' });
@@ -64,10 +64,10 @@ test('A1 開專案並找人進來', async ({ browser }) => {
   for (const [user] of MEMBERS) await expect(list).toContainText(user);
   await s.step('「目前的專案成員」列出 5 位成員', list, undefined, { zoom: false });
 
-  s.section('完成後的樣子', `「目前的專案成員」表格列出 pi01、md01、ra01、ca01、vw01 與各自的角色。成員下次登入後，在「選擇專案」頁就看得到「${IMG_PROJECT}」，看到的功能依角色不同。`);
+  s.section('完成後的樣子', `「目前的專案成員」表格列出 pi01、md01、ra01、ca01、vw01 與各自的角色。成員下次登入後，在「選擇研究專案」頁就看得到「${IMG_PROJECT}」，看到的功能依角色不同。`);
   s.section('常見問題', [
     '- 按「新增專案」後出現錯誤、專案沒有建立：專案名稱是必填，且不能和既有專案重複。',
-    '- 「帳號」下拉選單找不到某位成員：帳號還沒建立，請先到左側選單「帳號」新增。名稱後面有「（已是成員）」表示他已經在這個專案裡，選他會改成編輯。',
+    '- 「帳號」下拉選單找不到某位成員：帳號還沒建立，請先到左側選單「帳號管理」新增。名稱後面有「（已是成員）」表示他已經在這個專案裡，選他會改成編輯。',
     '- 改了已是成員者的角色：按「儲存變更」會先跳出確認，並在「變更摘要」列出新增與移除的權限。',
   ].join('\n'));
   await s.finish();

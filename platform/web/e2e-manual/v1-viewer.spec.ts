@@ -12,7 +12,7 @@ test('V1 檢視者看結果與報表', async ({ browser }) => {
   if (!P1) throw new Error('檢視者的專案都沒有完成的模型');
   const s = await startScenario(browser, { id: 'V1', title: '看結果與報表', role: 'vw01', manual: '06-檢視者', login: false });
   const p = s.page;
-  s.section('目的', '以檢視者身分查看研究專案的進度、模型結果與預測紀錄。檢視者只看結果與報表，不能標註、訓練或改設定。');
+  s.section('目的', '以檢視者身分查看研究專案的進度、模型結果與推論服務歷史紀錄。檢視者只看結果與報表，不能標註、訓練或改設定。');
   s.section('開始前準備', `向系統管理者取得帳號與密碼，並確認已被加入研究專案（本節以「${P1}」示範）。`);
 
   await s.login();

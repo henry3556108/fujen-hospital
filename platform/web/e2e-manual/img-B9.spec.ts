@@ -33,7 +33,7 @@ async function undeployOld(browser: Parameters<typeof userPage>[0]) {
 
 test('B9 把模型發布給其他人用', async ({ browser }) => {
   await undeployOld(browser);
-  const s = await startScenario(browser, { id: 'B9', title: '分享模型與試呼叫', role: 'pi01', manual: '02-計畫主持人', project: IMG_PROJECT });
+  const s = await startScenario(browser, { id: 'B9', title: '部署模型與線上推論測試', role: 'pi01', manual: '02-計畫主持人', project: IMG_PROJECT });
   const p = s.page;
   s.section('目的', '把模型部署給院內同事使用（設定授權帳號），並提供程式呼叫端點給其他系統；部署後先在網頁上做一次線上推論測試。');
   s.section('開始前準備', '已選定要部署的模型（見「看結果、比較並選定模型」），並知道要授權給哪些同事的帳號。自己的帳號需要有這個專案的 Training 權限才能部署。');

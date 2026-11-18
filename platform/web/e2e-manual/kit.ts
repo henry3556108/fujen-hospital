@@ -311,10 +311,10 @@ export class Scenario {
     if (!/\/realms\//.test(p.url())) {
       await p.goto('/');
       await p.waitForLoadState('networkidle').catch(() => undefined);
-      await this.step('按「登入」前往登入頁', p.getByRole('button', { name: '登入' }), 'click');
+      await this.step('按「前往登入」', p.getByRole('button', { name: '登入' }), 'click');
     }
-    await this.step(`在「帳號」欄輸入 ${this.opts.role}`, p.locator('#username'), { fill: this.opts.role });
-    await this.step('在「密碼」欄輸入密碼', p.locator('#password'), { fill: pw });
+    await this.step(`在「使用者名稱或電子郵件」輸入 ${this.opts.role}`, p.locator('#username'), { fill: this.opts.role });
+    await this.step('在「密碼」輸入密碼', p.locator('#password'), { fill: pw });
     await this.step('按「登入」', p.locator('#kc-login'), 'click');
     await expect(p.locator('.topbar__username')).toHaveText(this.opts.role, { timeout: 20_000 });
   }
