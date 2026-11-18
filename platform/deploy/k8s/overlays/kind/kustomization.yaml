@@ -86,3 +86,16 @@ patches:
       - op: add
         path: /spec/template/spec/containers/0/volumeMounts/-
         value: {name: llm-preload, mountPath: /opt/llm-preload/offline-small/manifest.json, subPath: manifest.json, readOnly: true}
+  # 網頁的監控連結：kind 監控堆疊（platform/deploy/kind/monitoring）對外的連接埠。
+  # 沒設定時網頁不給 Prometheus／Alertmanager 連結（標示僅限叢集內存取），也不列 Mailpit。
+  - target: {kind: Deployment, name: web}
+    patch: |-
+      - op: add
+        path: /spec/template/spec/containers/0/env/-
+        value: {name: WEB_PROMETHEUS_URL, value: "http://127.0.0.1:39090"}
+      - op: add
+        path: /spec/template/spec/containers/0/env/-
+        value: {name: WEB_ALERTMANAGER_URL, value: "http://127.0.0.1:39093"}
+      - op: add
+        path: /spec/template/spec/containers/0/env/-
+        value: {name: WEB_MAILPIT_URL, value: "http://127.0.0.1:38025"}

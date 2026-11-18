@@ -2,11 +2,12 @@ import { useState, type FormEvent } from 'react';
 import { ApiError } from '../../api/client';
 import { Link } from 'react-router-dom';
 import { ACCOUNT_TYPE_LABELS, ROLE_LABELS, type AccountType, type MemberRow, type Project, type User } from '../../api/types';
+import { usernameProblem } from '../../api/username';
 import { useResource } from '../../api/useResource';
 import { useSession } from '../../auth/SessionContext';
 import { Alert, ApiErrorAlert } from '../../components/Alert';
 import { ConfirmDialog } from '../../components/ConfirmDialog';
-import { Icon, InfoList, PageHeader, SidePanel, SplitLayout } from '../../components/ui';
+import { Badge, Icon, InfoList, PageHeader, SidePanel, SplitLayout } from '../../components/ui';
 import './admin.css';
 
 const invalid = (error: unknown, field: string) =>
@@ -24,6 +25,13 @@ function CreateUserForm({ onCreated }: { onCreated: (u: User) => void }) {
 
   async function submit(e: FormEvent) {
     e.preventDefault();
+    const problem = usernameProblem(username);
+    if (problem) {
+      // 先在畫面上擋下：中文、空白、大寫等 Keycloak 不接受的帳號名稱
+      const message = `帳號：${problem}`;
+      setError(new ApiError(422, `資料驗證失敗：${message}`, [{ field: 'username', message }]));
+      return;
+    }
     setBusy(true);
     setError(null);
     try {
@@ -51,7 +59,11 @@ function CreateUserForm({ onCreated }: { onCreated: (u: User) => void }) {
           onChange={(e) => setUsername(e.target.value)}
           aria-required="true"
           aria-invalid={invalid(error, 'username')}
+          aria-describedby="new-username-hint"
         />
+        <span id="new-username-hint" className="field__hint">
+          英文小寫字母、數字、句點、底線或連字號，3～64 個字元，例如 manual-demo。
+        </span>
       </div>
       <div className="field">
         <label htmlFor="new-password">初始密碼（必填）</label>
@@ -194,6 +206,11 @@ export function ProjectSummary({ user, list }: { user: User; list: UserProject[]
   );
 }
 
+/** 帳號狀態：停用的帳號不能登入，資料與專案成員資格保留 */
+function EnabledBadge({ user }: { user: User }) {
+  return user.enabled === false ? <Badge tone="neutral">已停用</Badge> : <Badge tone="success">啟用</Badge>;
+}
+
 /** 右側：選中帳號的編輯欄（設計稿 B18）。類型改在下拉選好後按「儲存變更」。 */
 function UserPanel({
   target,
@@ -204,6 +221,7 @@ function UserPanel({
   onReset,
   onResetDone,
   onResetCancel,
+  onToggleEnabled,
   onDelete,
 }: {
   target: User;
@@ -214,8 +232,10 @@ function UserPanel({
   onReset: () => void;
   onResetDone: () => void;
   onResetCancel: () => void;
+  onToggleEnabled: () => void;
   onDelete: () => void;
 }) {
+  const enabled = target.enabled !== false;
   const [type, setType] = useState<AccountType>(target.account_type);
   const changed = type !== target.account_type;
   return (
@@ -227,7 +247,12 @@ function UserPanel({
           <option value="admin">{ACCOUNT_TYPE_LABELS.admin}</option>
         </select>
       </div>
-      <InfoList items={[{ label: '所屬專案', value: <ProjectLinks user={target} list={projects} /> }]} />
+      <InfoList
+        items={[
+          { label: '狀態', value: <EnabledBadge user={target} /> },
+          { label: '所屬專案', value: <ProjectLinks user={target} list={projects} /> },
+        ]}
+      />
       <p className="field__hint">專案角色（PI、MD…）在各專案的「成員與權限」設定，與帳號類型分開。</p>
       {changed && (
         <div className="adm-summary" role="status">
@@ -245,6 +270,9 @@ function UserPanel({
           重設密碼
         </button>
         {resetting && <ResetPasswordForm key={target.id} target={target} onCancel={onResetCancel} onDone={onResetDone} />}
+        <button type="button" className="btn btn--secondary btn--block" onClick={onToggleEnabled}>
+          {enabled ? '停用帳號' : '重新啟用帳號'}
+        </button>
         <button type="button" className="btn adm-btn--danger-outline btn--block" onClick={onDelete}>
           <Icon name="close" /> 刪除帳號
         </button>
@@ -263,6 +291,7 @@ export function UsersPage() {
   const [selectedId, setSelectedId] = useState<number | null>(null);
   const [resetting, setResetting] = useState(false);
   const [deleting, setDeleting] = useState<User | null>(null);
+  const [disabling, setDisabling] = useState<User | null>(null);
   const [busy, setBusy] = useState(false);
   const [q, setQ] = useState('');
   const [typeFilter, setTypeFilter] = useState<'' | AccountType>('');
@@ -309,6 +338,21 @@ export function UsersPage() {
     }
   }
 
+  async function setEnabled(target: User, enabled: boolean) {
+    setBusy(true);
+    clearMessages();
+    try {
+      await api.put<User>(`/api/admin/users/${target.id}/enabled`, { enabled });
+      setNotice(enabled ? `已重新啟用帳號「${target.username}」` : `已停用帳號「${target.username}」`);
+    } catch (e) {
+      setError(e);
+    } finally {
+      setDisabling(null);
+      setBusy(false);
+      users.reload();
+    }
+  }
+
   const needle = q.trim().toLowerCase();
   const rows = (users.data ?? []).filter((u) => {
     if (typeFilter && u.account_type !== typeFilter) return false;
@@ -319,7 +363,7 @@ export function UsersPage() {
 
   const side = selected ? (
     <UserPanel
-      key={`${selected.id}-${selected.account_type}`}
+      key={`${selected.id}-${selected.account_type}-${selected.enabled !== false}`}
       target={selected}
       projects={memberships.data ? (memberships.data.get(selected.id) ?? []) : undefined}
       resetting={resetting}
@@ -333,6 +377,11 @@ export function UsersPage() {
       onResetDone={() => {
         setNotice(`已重設「${selected.username}」的密碼`);
         setResetting(false);
+      }}
+      onToggleEnabled={() => {
+        clearMessages();
+        if (selected.enabled === false) void setEnabled(selected, true);
+        else setDisabling(selected);
       }}
       onDelete={() => {
         clearMessages();
@@ -403,6 +452,7 @@ export function UsersPage() {
                 <tr>
                   <th scope="col">帳號</th>
                   <th scope="col">帳號類型</th>
+                  <th scope="col">狀態</th>
                   <th scope="col">所屬專案</th>
                   <th scope="col">操作</th>
                 </tr>
@@ -410,14 +460,14 @@ export function UsersPage() {
               <tbody>
                 {users.loading && !users.data && (
                   <tr>
-                    <td colSpan={4} role="status">
+                    <td colSpan={5} role="status">
                       載入中…
                     </td>
                   </tr>
                 )}
                 {users.data && rows.length === 0 && (
                   <tr>
-                    <td colSpan={4}>沒有符合條件的帳號。</td>
+                    <td colSpan={5}>沒有符合條件的帳號。</td>
                   </tr>
                 )}
                 {rows.map((u) => (
@@ -433,6 +483,9 @@ export function UsersPage() {
                         <option value="user">{ACCOUNT_TYPE_LABELS.user}</option>
                         <option value="admin">{ACCOUNT_TYPE_LABELS.admin}</option>
                       </select>
+                    </td>
+                    <td>
+                      <EnabledBadge user={u} />
                     </td>
                     <td>
                       <ProjectSummary user={u} list={memberships.data ? (memberships.data.get(u.id) ?? []) : undefined} />
@@ -466,6 +519,19 @@ export function UsersPage() {
         </section>
       </SplitLayout>
 
+      {disabling && (
+        <ConfirmDialog
+          title="停用帳號"
+          confirmLabel="確認停用"
+          busy={busy}
+          onConfirm={() => void setEnabled(disabling, false)}
+          onCancel={() => setDisabling(null)}
+        >
+          <p>
+            確定要停用帳號「<strong>{disabling.username}</strong>」嗎？停用後立即不能登入，已登入的工作階段也會失效；專案成員資格與資料保留，之後可重新啟用。
+          </p>
+        </ConfirmDialog>
+      )}
       {deleting && (
         <ConfirmDialog title="刪除帳號" confirmLabel="確認刪除" busy={busy} onConfirm={() => void confirmDelete()} onCancel={() => setDeleting(null)}>
           <p>

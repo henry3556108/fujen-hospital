@@ -8,38 +8,46 @@ import type { ClusterNode, GpuAllocation } from './types';
 export interface MonitoringLink {
   key: string;
   name: string;
-  url: string;
+  /** null：沒有對外網址（未設定），畫面只列名稱與說明、不給連結 */
+  url: string | null;
   description: string;
 }
 
-/** 監控工具位址：預設是 kind 叢集對外的連接埠（platform/deploy/kind），正式環境以環境變數指定。 */
+/** 沒設定對外網址時顯示的說明（正式機的 Prometheus、Alertmanager 只在叢集內） */
+export const INTERNAL_ONLY_NOTE = '僅限資訊室於叢集內存取';
+
+/**
+ * 監控工具位址，由環境變數（執行期 config.js，見 runtimeConfig.ts）指定。
+ * Grafana 沒設定時沿用 kind 叢集對外的連接埠；Prometheus、Alertmanager 沒設定時不給連結（標示僅限叢集內存取）；
+ * Mailpit 只有開發環境有，沒設定就不列出。kind 的網址寫在 platform/deploy/k8s/overlays/kind。
+ */
 export function monitoringLinks(env: Record<string, string | undefined> = platformEnv()): MonitoringLink[] {
-  return [
+  const url = (key: string) => env[key]?.trim() || null;
+  const links: MonitoringLink[] = [
     {
       key: 'grafana',
       name: 'Grafana',
-      url: env.VITE_GRAFANA_URL || 'http://127.0.0.1:33000',
+      url: url('VITE_GRAFANA_URL') ?? 'http://127.0.0.1:33000',
       description: '儀表板：平台叢集總覽，可自訂儀表板、視覺效果與更新頻率',
     },
     {
       key: 'prometheus',
       name: 'Prometheus',
-      url: env.VITE_PROMETHEUS_URL || 'http://127.0.0.1:39090',
+      url: url('VITE_PROMETHEUS_URL'),
       description: '指標查詢與監控目標（節點、Pod、CPU、記憶體、GPU）',
     },
     {
       key: 'alertmanager',
       name: 'Alertmanager',
-      url: env.VITE_ALERTMANAGER_URL || 'http://127.0.0.1:39093',
+      url: url('VITE_ALERTMANAGER_URL'),
       description: '告警分類、規則、重複抑制、靜音與通知',
     },
-    {
-      key: 'mailpit',
-      name: 'Mailpit',
-      url: env.VITE_MAILPIT_URL || 'http://127.0.0.1:38025',
-      description: '開發環境的告警信收件匣',
-    },
   ];
+  const mailpit = url('VITE_MAILPIT_URL');
+  if (mailpit) {
+    links.push({ key: 'mailpit', name: 'Mailpit', url: mailpit, description: '開發環境的告警信收件匣' });
+  }
+  return links;
 }
 
 interface Snapshot {
@@ -83,17 +91,23 @@ export function MonitoringPage() {
             <li key={l.key} className="sch-mon-link">
               <strong className="sch-mon-link__name">{l.name}</strong>
               <span className="sch-mon-link__desc">{l.description}</span>
-              <span className="text-muted mono sch-mon-link__url">{l.url}</span>
-              <a
-                className="btn btn--secondary btn--small"
-                href={l.url}
-                target="_blank"
-                rel="noreferrer"
-                aria-label={`${l.name}（開新分頁）：${l.description}`}
-              >
-                開啟
-                <Icon name="external" />
-              </a>
+              {l.url ? (
+                <>
+                  <span className="text-muted mono sch-mon-link__url">{l.url}</span>
+                  <a
+                    className="btn btn--secondary btn--small"
+                    href={l.url}
+                    target="_blank"
+                    rel="noreferrer"
+                    aria-label={`${l.name}（開新分頁）：${l.description}`}
+                  >
+                    開啟
+                    <Icon name="external" />
+                  </a>
+                </>
+              ) : (
+                <span className="text-muted sch-mon-link__url">{INTERNAL_ONLY_NOTE}</span>
+              )}
             </li>
           ))}
         </ul>

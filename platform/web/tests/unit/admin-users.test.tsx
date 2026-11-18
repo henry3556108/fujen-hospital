@@ -118,4 +118,90 @@ describe('admin users', () => {
     expect(alert).toHaveTextContent('沒有權限');
     expect(alert).toHaveTextContent('需要 Admin 權限');
   });
+
+  it.each(['手冊示範帳號', 'demo user', 'Demo'])('rejects username %s before sending, with the rule', async (name) => {
+    let posted = false;
+    server.use(
+      http.post('*/api/admin/users', () => {
+        posted = true;
+        return HttpResponse.json({}, { status: 500 });
+      }),
+    );
+    const { user } = await renderApp('/admin/users');
+    await userTable();
+    const form = screen.getByRole('form', { name: '新增帳號' });
+    await user.type(within(form).getByLabelText('帳號（必填）'), name);
+    await user.type(within(form).getByLabelText(/^初始密碼/), 'S3cret!pw');
+    await user.click(within(form).getByRole('button', { name: '新增帳號' }));
+    const alert = await within(form).findByRole('alert');
+    expect(alert).toHaveTextContent('帳號：帳號需為 3～64 個字元，只能使用英文小寫字母、數字');
+    expect(alert).not.toHaveTextContent('HTTP 500');
+    expect(within(form).getByLabelText('帳號（必填）')).toHaveAttribute('aria-invalid', 'true');
+    expect(posted).toBe(false);
+  });
+
+  it('server-side username rule (422 value_error) is shown without the English prefix', async () => {
+    server.use(
+      http.post('*/api/admin/users', () =>
+        HttpResponse.json(
+          { detail: [{ type: 'value_error', loc: ['body', 'username'], msg: 'Value error, 帳號需為 3～64 個字元' }] },
+          { status: 422 },
+        ),
+      ),
+    );
+    const { user } = await renderApp('/admin/users');
+    await userTable();
+    const form = screen.getByRole('form', { name: '新增帳號' });
+    await user.type(within(form).getByLabelText('帳號（必填）'), 'ok-name');
+    await user.type(within(form).getByLabelText(/^初始密碼/), 'S3cret!pw');
+    await user.click(within(form).getByRole('button', { name: '新增帳號' }));
+    const alert = await within(form).findByRole('alert');
+    expect(alert).toHaveTextContent('帳號：帳號需為 3～64 個字元');
+    expect(alert).not.toHaveTextContent('Value error');
+  });
+
+  it('400 from the identity provider shows its message instead of HTTP 500', async () => {
+    server.use(
+      http.post('*/api/admin/users', () =>
+        HttpResponse.json({ detail: '身分提供者（Keycloak）不接受這個帳號或密碼：invalidPasswordMinLengthMessage' }, { status: 400 }),
+      ),
+    );
+    const { user } = await renderApp('/admin/users');
+    await userTable();
+    const form = screen.getByRole('form', { name: '新增帳號' });
+    await user.type(within(form).getByLabelText('帳號（必填）'), 'ok-name');
+    await user.type(within(form).getByLabelText(/^初始密碼/), 'x');
+    await user.click(within(form).getByRole('button', { name: '新增帳號' }));
+    const alert = await within(form).findByRole('alert');
+    expect(alert).toHaveTextContent('身分提供者（Keycloak）不接受這個帳號或密碼');
+    expect(alert).not.toHaveTextContent('HTTP 500');
+  });
+
+  it('disables (with confirmation) and re-enables an account', async () => {
+    const { user } = await renderApp('/admin/users');
+    const t = await userTable();
+    expect(within(row(t, 'vw01')).getByText('啟用')).toBeInTheDocument();
+    await user.click(within(row(t, 'vw01')).getByRole('button', { name: '編輯 vw01' }));
+    await user.click(screen.getByRole('button', { name: '停用帳號' }));
+    const dialog = screen.getByRole('dialog');
+    expect(dialog).toHaveTextContent('確定要停用帳號「vw01」嗎？');
+    await user.click(within(dialog).getByRole('button', { name: '確認停用' }));
+    expect(await screen.findByText('已停用帳號「vw01」')).toBeInTheDocument();
+    expect(mockDb().users.find((u) => u.username === 'vw01')?.enabled).toBe(false);
+    await waitFor(() => expect(within(row(t, 'vw01')).getByText('已停用')).toBeInTheDocument());
+
+    await user.click(await screen.findByRole('button', { name: '重新啟用帳號' }));
+    expect(await screen.findByText('已重新啟用帳號「vw01」')).toBeInTheDocument();
+    expect(mockDb().users.find((u) => u.username === 'vw01')?.enabled).toBe(true);
+  });
+
+  it('cannot disable your own account', async () => {
+    const { user } = await renderApp('/admin/users');
+    const t = await userTable();
+    await user.click(within(row(t, 'admin01')).getByRole('button', { name: '編輯 admin01' }));
+    await user.click(screen.getByRole('button', { name: '停用帳號' }));
+    await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: '確認停用' }));
+    expect(await screen.findByText('不能停用自己的帳號')).toBeInTheDocument();
+    expect(mockDb().users.find((u) => u.username === 'admin01')?.enabled).not.toBe(false);
+  });
 });

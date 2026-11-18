@@ -1,4 +1,5 @@
 import logging
+import re
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -13,8 +14,17 @@ from app.permissions import DEFAULT_ROLE_PERMISSIONS, AccountType, Permission, R
 log = logging.getLogger(__name__)
 
 
+# 帳號名稱：Keycloak 以帳號名稱登入，且會轉成小寫、拒絕中文等字元；平台另以「帳號@users.invalid」當 email 佔位。
+USERNAME_PATTERN = re.compile(r"[a-z0-9][a-z0-9._-]{2,63}")
+USERNAME_RULE = "帳號需為 3～64 個字元，只能使用英文小寫字母、數字、句點（.）、底線（_）與連字號（-），且以字母或數字開頭"
+
+
 class Conflict(Exception):
     pass
+
+
+class InvalidInput(Exception):
+    """使用者輸入被拒絕（例如身分提供者不接受的帳號或密碼）：回 400 與說明。"""
 
 
 class NotFound(Exception):
@@ -102,10 +112,10 @@ def _commit_after_idp(session: Session, idp_call) -> None:
 
 
 def _admin_count(session: Session) -> int:
-    """鎖住所有 Admin 列再計數：兩個交易同時降級／刪除 Admin 時，後到的會等前一個 commit 後重新計算，
+    """鎖住所有啟用中的 Admin 列再計數（停用的 Admin 不能登入，不算）：兩個交易同時降級／刪除 Admin 時，後到的會等前一個 commit 後重新計算，
     避免兩邊都看到 2 而把 Admin 降到 0（PostgreSQL READ COMMITTED 下的競態）。"""
     admin_ids = session.scalars(
-        select(User.id).where(User.account_type == AccountType.ADMIN).with_for_update()
+        select(User.id).where(User.account_type == AccountType.ADMIN, User.enabled.is_(True)).with_for_update()
     ).all()
     return len(admin_ids)
 
@@ -153,7 +163,8 @@ def _report_orphan(session: Session, original: Exception, compensation: Exceptio
 def update_user(session: Session, *, actor: str, user_id: int, account_type: AccountType,
                 source_ip: str | None = None) -> User:
     user = _get(session, User, user_id)
-    if user.account_type == AccountType.ADMIN and account_type != AccountType.ADMIN and _admin_count(session) <= 1:
+    if (user.account_type == AccountType.ADMIN and user.enabled and account_type != AccountType.ADMIN
+            and _admin_count(session) <= 1):
         raise Conflict("至少要保留 1 個 Admin")
     before = user.account_type
     user.account_type = account_type.value
@@ -168,7 +179,7 @@ def delete_user(session: Session, idp: IdentityProvider, *, actor_user: User, us
     user = _get(session, User, user_id)
     if user.id == actor_user.id:
         raise Conflict("不能刪除自己的帳號")
-    if user.account_type == AccountType.ADMIN and _admin_count(session) <= 1:
+    if user.account_type == AccountType.ADMIN and user.enabled and _admin_count(session) <= 1:
         raise Conflict("至少要保留 1 個 Admin")
     _revoke_memberships(session, Membership.user_id == user_id, actor=actor_user.username, reason="user_deleted",
                         source_ip=source_ip)
@@ -179,6 +190,25 @@ def delete_user(session: Session, idp: IdentityProvider, *, actor_user: User, us
     record(session, actor=actor_user.username, category=AuditCategory.ACCOUNT, action="delete",
            target=f"user:{user_id}", source_ip=source_ip, detail={"username": user.username})
     _commit_after_idp(session, lambda: idp.delete_user(user.idp_subject))
+
+
+def set_user_enabled(session: Session, idp: IdentityProvider, *, actor_user: User, user_id: int, enabled: bool,
+                     source_ip: str | None = None) -> User:
+    """停用／重新啟用帳號：Keycloak 同步 enabled，資料與專案成員資格保留。"""
+    user = _get(session, User, user_id)
+    if user.enabled == enabled:
+        return user
+    if not enabled:
+        if user.id == actor_user.id:
+            raise Conflict("不能停用自己的帳號")
+        if user.account_type == AccountType.ADMIN and _admin_count(session) <= 1:
+            raise Conflict("至少要保留 1 個啟用中的 Admin")
+    user.enabled = enabled
+    record(session, actor=actor_user.username, category=AuditCategory.ACCOUNT,
+           action="enable" if enabled else "disable", target=f"user:{user.id}", source_ip=source_ip,
+           detail={"username": user.username})
+    _commit_after_idp(session, lambda: idp.set_enabled(user.idp_subject, enabled))
+    return user
 
 
 def reset_password(session: Session, idp: IdentityProvider, *, actor: str, user_id: int, new_password: str,

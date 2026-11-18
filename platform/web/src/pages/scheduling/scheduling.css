@@ -290,7 +290,7 @@
   gap: var(--space-4);
 }
 
-/* 四張一樣大的工具卡：名稱、說明、網址，按鈕固定在卡片底部 */
+/* 一樣大的工具卡：名稱、說明、網址，按鈕固定在卡片底部 */
 .sch-mon-links {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(14rem, 1fr));

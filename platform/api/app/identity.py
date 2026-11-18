@@ -42,6 +42,7 @@ class IdentityProvider(Protocol):
     def create_user(self, username: str, password: str) -> str: ...
     def delete_user(self, subject: str) -> None: ...
     def reset_password(self, subject: str, new_password: str) -> None: ...
+    def set_enabled(self, subject: str, enabled: bool) -> None: ...
     def find_subject(self, username: str) -> str | None: ...
 
 
@@ -61,6 +62,12 @@ class InMemoryIdentityProvider:
 
     def reset_password(self, subject: str, new_password: str) -> None:
         self._users[subject]["password"] = new_password
+
+    def set_enabled(self, subject: str, enabled: bool) -> None:
+        self._users[subject]["enabled"] = "true" if enabled else "false"
+
+    def is_enabled(self, subject: str) -> bool:
+        return self._users[subject].get("enabled", "true") == "true"
 
     def find_subject(self, username: str) -> str | None:
         return next((s for s, u in self._users.items() if u["username"] == username), None)
