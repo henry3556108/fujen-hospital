@@ -228,6 +228,13 @@ export function UploadForm({ datasets, onUploaded }: { datasets: Dataset[]; onUp
             共 {inferred.row_count} 列、{columns.length} 欄。型態依每一欄大多數的值判斷；少數不符合的格子不會改變型態，該列在上傳時會被拒絕並列出原因。
             {advanced.trim() && <strong>（目前使用「進階」的結構定義，這張表不會套用）</strong>}
           </p>
+          {inferred.layout?.kind === 'long_measurements' && (
+            <p className="field__hint" data-testid="long-layout-note">
+              {`這是長格式量測（項目欄「${inferred.layout.item_column}」、數值欄「${inferred.layout.value_column}」、`
+                + `時間欄「${inferred.layout.time_column}」）：數值與時間以文字保存，非數字、時間錯誤或對不到就診號的列上傳時不會被拒絕，`
+                + '之後在「時間區間彙總」略過並列出筆數。'}
+            </p>
+          )}
           <SchemaTable
             columns={columns}
             summaries={inferred.columns}

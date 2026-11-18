@@ -1,5 +1,5 @@
 // 前處理範本（Recipe）：把目前的前處理步驟存成專案內具名的範本（同名再存是新版本），或把範本套用到這個資料集。
-// 套用只把步驟放進上方的「前處理步驟」，要按「儲存設定」才會存進這個資料集的 Target／Feature 設定。
+// 套用只把步驟放進上方的「前處理步驟」，要按「儲存前處理步驟」才會存進這個資料集的 Target／Feature 設定。
 import { useState } from 'react';
 import { withQuery } from '../../api/client';
 import { useResource } from '../../api/useResource';
@@ -84,7 +84,7 @@ export function RecipePanel({ base, datasetId, steps, catalogue, writable, onApp
     const out = await api.post<Applied>(`${root}/${shown.id}/apply`, { dataset_id: datasetId });
     onApply(out.steps);
     return `已套用範本「${shown.name}」第 ${shown.version} 版：${out.steps.length} 個步驟已放進前處理步驟，套用後 ${out.row_count} 列、${out.columns.length} 欄。`
-      + '確認無誤後請按「儲存設定」才會存進這個資料集。';
+      + '確認無誤後請按「儲存前處理步驟」才會存進這個資料集。';
   });
 
   const remove = (all: boolean) => run(async () => {

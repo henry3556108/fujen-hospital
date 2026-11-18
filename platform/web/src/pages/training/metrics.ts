@@ -382,8 +382,12 @@ export function shapSentence(shap: { rows: number; partial: boolean; output: str
   const unit = SHAP_OUTPUT[shap.output] ?? shap.output;
   const whom = shap.class === 'predicted' ? '每位病人預測的那一類的' : shap.class !== null ? `${target}＝${shap.class} 的` : '';
   const top = shap.items.slice(0, 3).map((i) => i.feature).join('、');
-  return `以 ${shap.rows} 位病人計算${shap.partial ? '（時間有限，只算了一部分）' : ''}，單位是${whom}${unit}。`
-    + `平均影響最大的是 ${top}。每個點是一位病人：在中線右邊代表這個特徵把預測推高，左邊是拉低；顏色越紅代表這個特徵的值越高。`
+  const unitText = `${whom}${unit}`;
+  // 中文接英文或數字（例如欄位名 diagnosis）時中間空一格
+  const gap = /^[A-Za-z0-9]/.test(unitText) ? ' ' : '';
+  return `以 ${shap.rows} 位病人計算${shap.partial ? '（時間有限，只算了一部分）' : ''}，單位是${gap}${unitText}。`
+    + `平均影響最大的是 ${top}。每個點是一位病人：在中線右邊代表這個特徵把預測推高，左邊是拉低；`
+    + '顏色越偏橘代表這個特徵的值越高、越偏藍越低，灰色是文字或缺值。'
     + '這只說明模型怎麼用這些特徵，不代表因果關係。';
 }
 

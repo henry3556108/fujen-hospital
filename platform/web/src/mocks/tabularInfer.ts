@@ -218,5 +218,48 @@ export function inferFromTable(table: string[][], missingValues: string[] = DEFA
   const body = table.slice(1).filter((r) => r.length === header.length);
   const tokens = missingValues.map((v) => v.trim()).filter(Boolean);
   const results = header.map((name, j) => inferColumn(name, body.map((r) => r[j].trim()), tokens));
-  return { row_count: table.length - 1, missing_values: tokens, schema: { columns: results.map((r) => r.spec) }, columns: results.map((r) => r.summary) };
+  const layout = longMeasurementLayout(header);
+  if (layout) relaxForLongLayout(layout, results);
+  return { row_count: table.length - 1, missing_values: tokens, schema: { columns: results.map((r) => r.spec) }, columns: results.map((r) => r.summary), layout };
+}
+
+// 長格式量測（與 libs/tabular/tabular/infer.py 的 long_measurement_layout 相同規則）：
+// 上傳不因單格內容拒絕列，非數字、時間錯、對不到就診號的列留給時間區間彙總略過並計數。
+const ITEM_NAME = [/^item_?code$/i, /^item$/i, /項目/];
+const VALUE_NAME = [/^value$/i, /數值/, /^result$/i, /^結果$/];
+const TIME_NAME = [/measured_?at/i, /timestamp/i, /time/i, /時間/];
+const RELAXED_NOTES = ['格式固定', '出現次數很少', '合理範圍', '最小值設為 0', '格不是', '請勾選「必填」'];
+
+type LongLayout = { kind: 'long_measurements'; item_column: string; value_column: string; time_column: string };
+
+function find(header: string[], patterns: RegExp[]): string | null {
+  for (const p of patterns) {
+    const hit = header.find((h) => p.test(h));
+    if (hit !== undefined) return hit;
+  }
+  return null;
+}
+
+export function longMeasurementLayout(header: string[]): LongLayout | null {
+  const item = find(header, ITEM_NAME);
+  const value = find(header, VALUE_NAME);
+  const time = find(header.filter((h) => h !== item && h !== value), TIME_NAME);
+  if (item === null || value === null || time === null || item === value) return null;
+  return { kind: 'long_measurements', item_column: item, value_column: value, time_column: time };
+}
+
+function relaxForLongLayout(layout: LongLayout, results: { spec: SchemaColumn; summary: InferColumn }[]) {
+  const textColumns: Record<string, string> = { [layout.value_column]: '數值', [layout.time_column]: '時間' };
+  for (const { spec, summary } of results) {
+    const isText = spec.name in textColumns;
+    const relaxed = isText || spec.pattern != null || spec.allowed != null || spec.min != null || spec.max != null || spec.required;
+    if (!relaxed) continue;
+    if (isText) spec.type = 'str';
+    Object.assign(spec, { pattern: null, allowed: null, min: null, max: null, required: false });
+    Object.assign(summary, { type: spec.type, required: false, non_conforming: 0, rare_values: [], range_source: null });
+    summary.notes = summary.notes.filter((n) => !RELAXED_NOTES.some((k) => n.includes(k)));
+    summary.notes.push(isText
+      ? `長格式量測的${textColumns[spec.name]}欄：以文字保存，無法解讀的值上傳時保留，「時間區間彙總」會略過並列出筆數`
+      : '長格式量測：上傳時不檢查這欄的格式、允許值與範圍；對不到或無法解讀的列由「時間區間彙總」略過並列出筆數');
+  }
 }
