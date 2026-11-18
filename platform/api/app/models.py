@@ -1,6 +1,6 @@
 from datetime import datetime, timezone
 
-from sqlalchemy import JSON, DateTime, ForeignKey, String, UniqueConstraint
+from sqlalchemy import JSON, Boolean, DateTime, ForeignKey, String, UniqueConstraint, true
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 
@@ -18,6 +18,8 @@ class User(Base):
     username: Mapped[str] = mapped_column(String(64), unique=True)
     account_type: Mapped[str] = mapped_column(String(16))
     idp_subject: Mapped[str] = mapped_column(String(64), unique=True)
+    # 停用：Keycloak 同步 enabled=false（不能登入），平台也拒絕它手上還沒過期的 token；資料與專案成員資格保留
+    enabled: Mapped[bool] = mapped_column(Boolean, default=True, server_default=true())
 
 
 class Project(Base):

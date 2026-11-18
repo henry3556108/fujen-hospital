@@ -38,6 +38,8 @@ export interface User {
   id: number;
   username: string;
   account_type: AccountType;
+  /** 停用的帳號不能登入（舊後端沒有這個欄位，視為啟用） */
+  enabled?: boolean;
 }
 
 export interface Membership {

@@ -286,25 +286,39 @@ describe('GPU Dashboard', () => {
 });
 
 describe('監控儀表板', () => {
-  it('links to Grafana, Prometheus, Alertmanager and Mailpit in a new tab', async () => {
+  it('without configured addresses only Grafana is a link; Prometheus and Alertmanager are cluster-internal; no Mailpit', async () => {
     await renderApp('/admin/monitoring', 'admin01');
     const tools = await screen.findByRole('list', { name: '監控工具' });
     const links = within(tools).getAllByRole('link');
-    expect(links.map((a) => a.getAttribute('href'))).toEqual([
-      'http://127.0.0.1:33000',
-      'http://127.0.0.1:39090',
-      'http://127.0.0.1:39093',
-      'http://127.0.0.1:38025',
-    ]);
-    for (const a of links) {
-      expect(a).toHaveAttribute('target', '_blank');
-      expect(a).toHaveAccessibleName(/開新分頁/);
-    }
+    expect(links.map((a) => a.getAttribute('href'))).toEqual(['http://127.0.0.1:33000']);
+    expect(links[0]).toHaveAttribute('target', '_blank');
+    expect(links[0]).toHaveAccessibleName(/^Grafana（開新分頁）/);
+    const items = within(tools).getAllByRole('listitem');
+    expect(items.map((li) => li.querySelector('strong')?.textContent)).toEqual(['Grafana', 'Prometheus', 'Alertmanager']);
+    expect(items[1]).toHaveTextContent('僅限資訊室於叢集內存取');
+    expect(items[2]).toHaveTextContent('僅限資訊室於叢集內存取');
+    expect(tools).not.toHaveTextContent('127.0.0.1:39090');
+    expect(tools).not.toHaveTextContent('Mailpit');
   });
 
   it('addresses come from environment variables when set', () => {
-    const links = monitoringLinks({ VITE_GRAFANA_URL: 'https://grafana.example', VITE_MAILPIT_URL: '' });
-    expect(links[0].url).toBe('https://grafana.example');
-    expect(links[3].url).toBe('http://127.0.0.1:38025');
+    const links = monitoringLinks({
+      VITE_GRAFANA_URL: 'https://grafana.example',
+      VITE_PROMETHEUS_URL: 'http://127.0.0.1:39090',
+      VITE_ALERTMANAGER_URL: ' ',
+      VITE_MAILPIT_URL: 'http://127.0.0.1:38025',
+    });
+    expect(links.map((l) => [l.key, l.url])).toEqual([
+      ['grafana', 'https://grafana.example'],
+      ['prometheus', 'http://127.0.0.1:39090'],
+      ['alertmanager', null],
+      ['mailpit', 'http://127.0.0.1:38025'],
+    ]);
+  });
+
+  it('nothing configured: Grafana keeps the kind default, Mailpit is omitted', () => {
+    const links = monitoringLinks({});
+    expect(links.map((l) => l.key)).toEqual(['grafana', 'prometheus', 'alertmanager']);
+    expect(links[0].url).toBe('http://127.0.0.1:33000');
   });
 });

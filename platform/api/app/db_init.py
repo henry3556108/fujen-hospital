@@ -85,6 +85,8 @@ ADDED_COLUMNS = (
     ("training_runs", "label_dataset_id", "INTEGER"),
     ("training_runs", "label_dataset_version", "INTEGER"),
     ("training_runs", "test_count", "INTEGER"),
+    # 帳號停用：既有帳號一律為啟用
+    ("users", "enabled", "BOOLEAN NOT NULL DEFAULT true"),
 )
 
 

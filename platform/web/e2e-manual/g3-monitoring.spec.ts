@@ -6,9 +6,11 @@ import { startScenario } from './kit';
 // 只看不觸發告警（平台介面沒有「測試告警」功能）。監控工具在新分頁開啟，錄影時改在同一分頁開，畫面相同。
 const GRAFANA = process.env.GRAFANA_URL || 'http://127.0.0.1:33000';
 const GRAFANA_PW = process.env.GRAFANA_PASSWORD || 'Grafana-dev-01!';
-const PROM = 'http://127.0.0.1:39090';
-const AM = 'http://127.0.0.1:39093';
-const MAILPIT = 'http://127.0.0.1:38025';
+// Prometheus、Alertmanager、Mailpit 只有設定了對外網址才拍（正式機只在叢集內，系統監控頁標示「僅限資訊室於叢集內存取」；正式機沒有 Mailpit）。
+// kind：PROMETHEUS_URL=http://127.0.0.1:39090 ALERTMANAGER_URL=http://127.0.0.1:39093 MAILPIT_URL=http://127.0.0.1:38025
+const PROM = process.env.PROMETHEUS_URL || '';
+const AM = process.env.ALERTMANAGER_URL || '';
+const MAILPIT = process.env.MAILPIT_URL || '';
 
 test('G3 看系統狀態、處理告警', async ({ browser }) => {
   test.setTimeout(8 * 60_000);
@@ -19,7 +21,7 @@ test('G3 看系統狀態、處理告警', async ({ browser }) => {
     '開始前準備',
     [
       '- 使用系統管理者帳號登入。',
-      '- 監控工具各有自己的帳號：Grafana 需另外登入（帳號向資訊室取得），Prometheus、Alertmanager、Mailpit 在院內網路直接開啟。',
+      '- 監控工具各有自己的帳號：Grafana 需另外登入（帳號向資訊室取得）。Prometheus、Alertmanager 標示「僅限資訊室於叢集內存取」時，由資訊室在叢集內操作。',
     ].join('\n'),
   );
 
@@ -31,7 +33,10 @@ test('G3 看系統狀態、處理告警', async ({ browser }) => {
   await expect(tiles).toBeVisible();
   await s.step('上方顯示節點與 GPU 的即時狀態', tiles, undefined, { zoom: false });
   const tools = p.getByRole('list', { name: '監控工具' });
-  await s.step('「監控工具」列出四個工具', tools, undefined, { zoom: false, detail: '每個工具都在新分頁開啟。' });
+  await s.step('「監控工具」列出各監控工具', tools, undefined, {
+    zoom: false,
+    detail: '有「開啟」按鈕的工具在新分頁開啟；標示「僅限資訊室於叢集內存取」的工具沒有對外網址，由資訊室在叢集內操作。',
+  });
 
   // Grafana
   await s.step('在「Grafana」按「開啟」', tools.getByRole('link', { name: /^Grafana/ }), undefined);
@@ -54,35 +59,40 @@ test('G3 看系統狀態、處理告警', async ({ browser }) => {
     hold: 1500,
   });
 
-  // Prometheus 告警規則
-  await p.goto(`${PROM}/alerts`);
-  await p.waitForTimeout(2500);
-  await s.note('Prometheus「Alerts」列出告警規則', {
-    detail: '每條規則顯示目前是否觸發（Firing）、等待中（Pending）或正常（Inactive）。',
-    hold: 1500,
-  });
+  // Prometheus 告警規則、Alertmanager：有對外網址才拍
+  if (PROM) {
+    await p.goto(`${PROM}/alerts`);
+    await p.waitForTimeout(2500);
+    await s.note('Prometheus「Alerts」列出告警規則', {
+      detail: '每條規則顯示目前是否觸發（Firing）、等待中（Pending）或正常（Inactive）。',
+      hold: 1500,
+    });
+  }
 
-  // Alertmanager
-  await p.goto(`${AM}/#/alerts`);
-  await p.waitForTimeout(2500);
-  await s.note('Alertmanager 列出目前發生中的告警', {
-    detail: '告警依類別分組；沒有告警時顯示「No alert groups found」。按告警旁的「Silence」可在處理期間暫停重複通知。',
-    hold: 1500,
-  });
-  await p.goto(`${AM}/#/status`);
-  await p.waitForTimeout(2500);
-  await s.note('「Status」頁可查看分類、抑制與通知設定', {
-    detail: '頁面下方的設定內容列出告警分類路由（route）、重複告警抑制（inhibit_rules、repeat_interval）與通知管道（receivers，例如 Email）。修改設定請由資訊室依維運文件進行。',
-    hold: 1500,
-  });
+  if (AM) {
+    await p.goto(`${AM}/#/alerts`);
+    await p.waitForTimeout(2500);
+    await s.note('Alertmanager 列出目前發生中的告警', {
+      detail: '告警依類別分組；沒有告警時顯示「No alert groups found」。按告警旁的「Silence」可在處理期間暫停重複通知。',
+      hold: 1500,
+    });
+    await p.goto(`${AM}/#/status`);
+    await p.waitForTimeout(2500);
+    await s.note('「Status」頁可查看分類、抑制與通知設定', {
+      detail: '頁面下方的設定內容列出告警分類路由（route）、重複告警抑制（inhibit_rules、repeat_interval）與通知管道（receivers，例如 Email）。修改設定請由資訊室依維運文件進行。',
+      hold: 1500,
+    });
+  }
 
-  // Mailpit
-  await p.goto(MAILPIT);
-  await p.waitForTimeout(2500);
-  await s.note('告警信寄到通知信箱（此為測試收件匣）', {
-    detail: '信件主旨含告警名稱，內容說明發生的節點或工作。正式環境寄到資訊室的 Email。',
-    hold: 1500,
-  });
+  // Mailpit（只有開發環境有）
+  if (MAILPIT) {
+    await p.goto(MAILPIT);
+    await p.waitForTimeout(2500);
+    await s.note('告警信寄到通知信箱（此為測試收件匣）', {
+      detail: '信件主旨含告警名稱，內容說明發生的節點或工作。正式環境寄到資訊室的 Email。',
+      hold: 1500,
+    });
+  }
 
   s.section(
     '完成後的樣子',

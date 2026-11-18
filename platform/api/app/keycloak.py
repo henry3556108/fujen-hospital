@@ -1,6 +1,18 @@
 import httpx
 
-from app.admin_service import Conflict
+from app.admin_service import Conflict, InvalidInput
+
+
+def _rejected(response: httpx.Response, what: str) -> InvalidInput:
+    """Keycloak 回 400（帳號格式、密碼原則等）：轉成 400 與可讀的說明，不要變成 HTTP 500。"""
+    try:
+        body = response.json()
+    except ValueError:
+        body = {}
+    reason = ""
+    if isinstance(body, dict):
+        reason = str(body.get("errorMessage") or body.get("error_description") or body.get("error") or "")
+    return InvalidInput(f"身分提供者（Keycloak）不接受這個{what}" + (f"：{reason}" if reason else ""))
 
 
 class KeycloakIdentityProvider:
@@ -33,6 +45,8 @@ class KeycloakIdentityProvider:
         response = httpx.post(self._users_url(), json=body, headers=self._headers(), timeout=10)
         if response.status_code == 409:
             raise Conflict(f"帳號「{username}」已存在於身分提供者")
+        if response.status_code == 400:
+            raise _rejected(response, "帳號或密碼")
         response.raise_for_status()
         return response.headers["Location"].rsplit("/", 1)[-1]
 
@@ -45,7 +59,16 @@ class KeycloakIdentityProvider:
         response = httpx.put(f"{self._users_url()}/{subject}/reset-password",
                              json={"type": "password", "value": new_password, "temporary": False},
                              headers=self._headers(), timeout=10)
+        if response.status_code == 400:
+            raise _rejected(response, "密碼")
         response.raise_for_status()
+
+    def set_enabled(self, subject: str, enabled: bool) -> None:
+        headers = self._headers()
+        response = httpx.put(f"{self._users_url()}/{subject}", json={"enabled": enabled}, headers=headers, timeout=10)
+        response.raise_for_status()
+        if not enabled:   # 停用時一併登出既有的登入工作階段（refresh token 失效）
+            httpx.post(f"{self._users_url()}/{subject}/logout", headers=headers, timeout=10).raise_for_status()
 
     def find_subject(self, username: str) -> str | None:
         response = httpx.get(self._users_url(), params={"username": username, "exact": "true"},

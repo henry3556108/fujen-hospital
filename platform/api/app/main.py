@@ -45,6 +45,10 @@ def create_app(*, database_url: str = "sqlite://", verifier=None, idp=None, stor
     def _conflict(request: Request, exc: admin_service.Conflict):
         return JSONResponse(status_code=409, content={"detail": str(exc)})
 
+    @app.exception_handler(admin_service.InvalidInput)
+    def _invalid_input(request: Request, exc: admin_service.InvalidInput):
+        return JSONResponse(status_code=400, content={"detail": str(exc)})
+
     @app.exception_handler(labeling_groups.NotFound)
     @app.exception_handler(admin_service.NotFound)
     def _not_found(request: Request, exc: admin_service.NotFound):

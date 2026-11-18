@@ -157,4 +157,11 @@ describe('admin project members', () => {
     alert = await within(form).findByRole('alert');
     expect(alert).toHaveTextContent('沒有權限');
   });
+
+  it('the permissions hint has no development note', async () => {
+    const { form } = await openPage();
+    const hint = within(form).getByText(/預設依角色帶入/);
+    expect(hint).toHaveTextContent('預設依角色帶入，可逐項調整；更換角色會重設為該角色預設。');
+    expect(document.body).not.toHaveTextContent('需與甲方確認');
+  });
 });

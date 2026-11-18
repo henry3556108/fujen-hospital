@@ -1,5 +1,5 @@
 from fastapi import APIRouter, Depends, Request, Response
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -72,9 +72,21 @@ class UserIn(BaseModel):
     password: str = Field(min_length=1)
     account_type: AccountType
 
+    @field_validator("username")
+    @classmethod
+    def _username_rule(cls, value: str) -> str:
+        # Keycloak 會拒絕中文等字元（原本變成 HTTP 500），先在這裡擋下並說明規則；規則與網頁 src/api/username.ts 相同
+        if not admin_service.USERNAME_PATTERN.fullmatch(value):
+            raise ValueError(admin_service.USERNAME_RULE)
+        return value
+
 
 class UserPatch(BaseModel):
     account_type: AccountType
+
+
+class UserEnabled(BaseModel):
+    enabled: bool
 
 
 class PasswordReset(BaseModel):
@@ -82,7 +94,7 @@ class PasswordReset(BaseModel):
 
 
 def user_out(u: User) -> dict:
-    return {"id": u.id, "username": u.username, "account_type": u.account_type}
+    return {"id": u.id, "username": u.username, "account_type": u.account_type, "enabled": u.enabled}
 
 
 @router.get("/users")
@@ -112,6 +124,14 @@ def delete_user(user_id: int, request: Request, admin: User = Depends(require_ad
     admin_service.delete_user(session, request.app.state.idp, actor_user=admin, user_id=user_id,
                               source_ip=client_ip(request))
     return Response(status_code=204)
+
+
+@router.put("/users/{user_id}/enabled")
+def set_user_enabled(user_id: int, body: UserEnabled, request: Request, admin: User = Depends(require_admin),
+                     session: Session = Depends(get_session)) -> dict:
+    u = admin_service.set_user_enabled(session, request.app.state.idp, actor_user=admin, user_id=user_id,
+                                       enabled=body.enabled, source_ip=client_ip(request))
+    return user_out(u)
 
 
 @router.post("/users/{user_id}/reset-password", status_code=204)

@@ -333,8 +333,10 @@
 }
 
 /* 流量告警 */
-.fhir-filter {
+/* 表單同時是 ui-card（flex 直排）：明確橫排，否則欄位會疊成一欄並靠右（align-items: flex-end） */
+.ui-card.fhir-filter {
   display: flex;
+  flex-direction: row;
   flex-wrap: wrap;
   align-items: flex-end;
   gap: var(--space-4);
