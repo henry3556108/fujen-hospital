@@ -200,6 +200,22 @@ describe('4 數目與使用者的操作一致', () => {
     expect(await screen.findByText(/前處理步驟 1 個（在「數據管理」的資料集設定）：One Hot Encoding：sex/)).toBeInTheDocument();
     expect(screen.queryByText(/：onehot/)).toBeNull();
   });
+
+  it('手冊附錄二：說明帶入的步驟寫中文名稱；第 2 步「送出前確認」的驗證方式與第 3 步預選的 K 折一致', async () => {
+    const api = createApiClient({ base: 'http://localhost', getToken: async () => 'test-token:pi01', onUnauthorized: () => {} });
+    await api.put('/api/projects/1/tabular/datasets/2/target-feature', {
+      target: 'diagnosis', features: ['age', 'bmi', 'glucose'], missing: 'impute',
+      steps: [{ id: 'scale_standard', columns: ['bmi'], params: {} }],
+    });
+    const { user } = await renderApp('/training?dataset=2', 'pi01');
+    expect(await screen.findByText(/前處理 1 個步驟（標準化（Z 分數）：bmi）。/)).toBeInTheDocument();
+    expect(screen.queryByText(/scale_standard/)).toBeNull();
+    const side = screen.getByRole('complementary', { name: '送出前確認' });
+    expect(side).toHaveTextContent('5 折交叉驗證（測試集 20%）');
+    expect(side).not.toHaveTextContent('訓練集 60%');
+    await user.click(screen.getByRole('button', { name: '下一步：確認並送出' }));
+    expect(await screen.findByRole('radio', { name: /K 折交叉驗證/ })).toBeChecked();
+  });
 });
 
 describe('5 在結果旁預測病人', () => {

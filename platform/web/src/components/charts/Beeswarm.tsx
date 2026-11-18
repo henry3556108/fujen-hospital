@@ -11,7 +11,7 @@ export interface SwarmRow {
 const ROW = 28;
 const TABLE_LIMIT = 15;
 
-/** 0（低）→ 1（高）：藍到紅；null（文字、缺值）用中性灰。 */
+/** 0（低）→ 1（高）：藍到橘；null（文字、缺值）用中性灰。 */
 export function swarmColor(value: number | null): string {
   if (value === null) return 'var(--chart-series-other)';
   return `color-mix(in srgb, var(--chart-series-2) ${Math.round(value * 100)}%, var(--chart-series-1))`;

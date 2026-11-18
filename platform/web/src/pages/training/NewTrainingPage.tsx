@@ -13,7 +13,7 @@ import { featureCountText, missingText, stepLabel } from '../tabular/columnOverv
 import type { Dataset, TargetFeature } from '../tabular/types';
 import { isImageKind, useTrainingApi, type Catalogue, type LabelDataset, type TrainingApi, type TrainingKind, type TrainingSetting } from './api';
 import { ALGORITHM_NAMES, SettingForm } from './SettingForm';
-import { emptyForm, formFromSetting, suggestKind, type FormState } from './settingForm';
+import { emptyForm, formFromSetting, suggestedValidation, suggestKind, type FormState } from './settingForm';
 import '../../styles/pages.css';
 import './training.css';
 
@@ -127,6 +127,11 @@ export async function formFromDataset(api: TrainingApi, cat: Catalogue, datasetI
   const kind = target ? suggestKind(column?.kind, distinct) : 'tabular_classification';
   const form = emptyForm(cat, kind);
   Object.assign(form, { name: `${dataset.name} 訓練`, datasetId: String(datasetId) });
+  // 驗證方式與第 3 步相同規則預選（少於 1,000 列用 K 折），第 2 步右側「送出前確認」才不會先寫固定比例
+  if (typeof dataset.valid_rows === 'number') {
+    const method = suggestedValidation(dataset.valid_rows);
+    Object.assign(form, { validationMethod: method, folds: method === 'kfold' ? '5' : form.folds });
+  }
   if (tf) Object.assign(form, { target, features: [...tf.config.features], steps: tf.config.steps, missing: tf.config.missing ?? form.missing });
   const notice = tf
     ? `已帶入資料集「${dataset.name}」的設定：Target 欄位 ${target}；Feature 欄位 ${featureCountText(tf.config.features, dataset.columns.map((c) => c.name), tf.config.steps)}` +

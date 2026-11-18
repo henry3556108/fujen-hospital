@@ -51,10 +51,15 @@ def _body(anchor, event, **spec_over):
     return {"anchor_dataset_id": anchor, "event_dataset_id": event, "spec": spec}
 
 
-def test_upload_already_rejects_the_bad_nursing_rows(uploaded):
-    *_, nursing_report = uploaded
-    # 非數字、時間格式錯誤、對不到格式的就診號：上傳驗證就擋下，彙總只會看到乾淨的列
-    assert nursing_report["rejected_row_count"] == 3
+def test_upload_keeps_the_bad_nursing_rows_for_the_aggregation_to_skip(client, uploaded, nursing_synth):
+    """手冊重拍問題 7：長格式量測的非數字、時間錯、對不到就診號的列不在上傳擋下（整份照常上傳），
+    由時間區間彙總略過並列出筆數（f4e4fd0 的設計）。"""
+    pid, headers, *_, nursing_report = uploaded
+    assert nursing_report["rejected_row_count"] == 0
+    inferred = client.post(f"/api/projects/{pid}/tabular/schema/infer", headers=headers,
+                           files={"file": ("nursing.csv", (nursing_synth / "nursing.csv").read_bytes(), "text/csv")}).json()
+    assert inferred["layout"] == {"kind": "long_measurements", "item_column": "item_code",
+                                  "value_column": "value", "time_column": "measured_at"}
 
 
 def test_preview_matches_generator_expectations(client, uploaded, nursing_synth):
@@ -73,8 +78,13 @@ def test_preview_matches_generator_expectations(client, uploaded, nursing_synth)
         for name, want in expected[row["encounter_id"]].items():
             assert row[name] == want, (row["encounter_id"], name)
     report = body["report"]
-    assert (report["events_non_numeric"], report["events_bad_time"], report["events_unmatched_key"]) == (0, 0, 0)
-    assert report["events_selected"] == report["events_used"] + report["events_outside_windows"]
+    # 刻意的問題列（HR 非數字、BT 時間錯、HR 對不到就診）：只算選到的項目 HR，彙總略過並計數
+    assert (report["events_non_numeric"], report["events_bad_time"], report["events_unmatched_key"]) == (1, 0, 1)
+    assert report["events_selected"] == (report["events_used"] + report["events_outside_windows"]
+                                         + report["events_non_numeric"] + report["events_unmatched_key"])
+    bt = client.post(f"/api/projects/{pid}/tabular/window-aggregate/preview", headers=headers,
+                     json={**_body(enc, nur, items=["BT"]), "limit": 1}).json()["report"]
+    assert (bt["events_non_numeric"], bt["events_bad_time"], bt["events_unmatched_key"]) == (0, 1, 0)
 
 
 def test_create_dataset_is_usable_and_traceable(client, uploaded, session):

@@ -43,6 +43,8 @@ export interface InferResult {
   schema: TabularSchema;
   columns: InferColumn[];
   report: ValidationReport;
+  /** 長格式量測（一列一筆某項目的量測）：上傳不因單格內容拒絕列，由時間區間彙總略過；舊版 API 沒有 */
+  layout?: { kind: 'long_measurements'; item_column: string; value_column: string; time_column: string } | null;
 }
 
 export interface Dataset {

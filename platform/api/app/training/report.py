@@ -247,6 +247,13 @@ def _cv_rows(cv: dict) -> str:
             f"<tbody>{''.join(rows)}</tbody></table>")
 
 
+def swarm_color(value: float) -> str:
+    """特徵值 0（低）→ 1（高）：藍（#2a78d6）到橘（#eb6834），與網頁的 SHAP 蜂群圖同一組顏色。"""
+    low, high = (0x2A, 0x78, 0xD6), (0xEB, 0x68, 0x34)
+    r, g, b = (round(a + (z - a) * value) for a, z in zip(low, high))
+    return f"rgb({r},{g},{b})"
+
+
 def shap_svg(items: list[dict]) -> str:
     """SHAP 蜂群圖：每個特徵一列，每位病人一點；橫軸是 SHAP 值（往右＝推高預測），顏色深淺是特徵值高低。"""
     items = [i for i in items if i.get("points")][:15]
@@ -267,11 +274,11 @@ def shap_svg(items: list[dict]) -> str:
                 continue
             x = zero + value / span * width / 2
             jitter = ((k * 37) % 11 - 5) * 1.2
-            fill = "#8c959f" if color is None else f"rgb({int(31 + 200 * color)},{int(95 - 40 * color)},{int(168 - 120 * color)})"
+            fill = "#8c959f" if color is None else swarm_color(color)
             parts.append(f'<circle cx="{x:.1f}" cy="{y + jitter:.1f}" r="2.5" fill="{fill}" fill-opacity="0.75"/>')
     parts.append(f'<line x1="{zero:.1f}" x2="{zero:.1f}" y1="{MT}" y2="{MT + row * len(items)}" stroke="{TEXT}"/>')
     parts.append(f'<text x="{left + width / 2}" y="{height - 8}" text-anchor="middle">'
-                 f'← 拉低預測　SHAP 值　推高預測 →（藍＝特徵值低、紅＝特徵值高、灰＝文字或缺值）</text></svg>')
+                 f'← 拉低預測　SHAP 值　推高預測 →（藍＝特徵值低、橘＝特徵值高、灰＝文字或缺值）</text></svg>')
     return "".join(parts)
 
 

@@ -55,3 +55,12 @@ def test_report_names_the_positive_class_used_for_prediction_probabilities():
     assert "陽性＝diagnosis 為「1」" in html and "diagnosis＝1 的機率" in html
     multi = {**run, "metrics": {"labels": {"majority": "a"}, "test": {"accuracy": 0.7}}}
     assert "陽性＝" not in build(run=multi, charts=None, generated_by="pi01")
+
+
+def test_report_shap_colors_match_the_web_legend():
+    """手冊重拍問題 6：報表的 SHAP 蜂群圖與網頁同一組配色（藍＝偏低、橘＝偏高），說明也寫藍／橘。"""
+    from app.training.report import shap_svg, swarm_color
+    assert swarm_color(0) == "rgb(42,120,214)" and swarm_color(1) == "rgb(235,104,52)"
+    svg = shap_svg([{"feature": "age", "points": [[0.1, 0.0], [-0.2, 1.0], [0.05, None]]}])
+    assert "rgb(42,120,214)" in svg and "rgb(235,104,52)" in svg and "#8c959f" in svg
+    assert "橘＝特徵值高" in svg and "紅" not in svg
