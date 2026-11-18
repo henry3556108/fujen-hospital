@@ -182,7 +182,9 @@ export function DocumentList({ llm, kbId, docs, onChanged }: { llm: LlmApi; kbId
             <li key={d.id} className="llm-docs__item">
               <FileBadge name={d.filename} format={d.format} />
               <div className="llm-docs__text">
-                <span className="llm-docs__name">{d.filename}</span>
+                <span className="llm-docs__name" title={d.filename}>
+                  {d.filename}
+                </span>
                 <span className="llm-docs__meta">
                   {d.uploaded_at ? `上傳日期 ${fmtDate(d.uploaded_at)} · ` : ''}
                   {fmtSize(d.size)} · {d.format.toUpperCase()}，{d.chunks} 個片段

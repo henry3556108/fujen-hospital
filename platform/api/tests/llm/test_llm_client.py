@@ -104,6 +104,27 @@ def test_client_from_env_requires_base_url():
     assert (c.base_url, c.timeout) == ("http://vllm:8000/v1", 12.0)
 
 
+def test_embedding_uses_a_longer_timeout_than_chat():
+    """向量模型冷啟動常超過對話的 25 秒；嵌入另用較長的逾時（LLM_EMBED_TIMEOUT_SECONDS，預設 120 秒）。"""
+    seen = {}
+
+    def handler(request):
+        seen[request.url.path] = request.extensions["timeout"]["read"]
+        if request.url.path.endswith("/embed"):
+            return httpx.Response(200, json={"embeddings": [[0.1]]})
+        return httpx.Response(200, json={"message": {"content": "ok"}})
+    c = client_from_env({"LLM_BASE_URL": "http://ollama:11434", "LLM_API": "ollama"})
+    c._http = httpx.Client(transport=httpx.MockTransport(handler))
+    c.chat(model="m", messages=[])
+    c.embed(model="e", texts=["a"])
+    assert seen == {"/api/chat": 25.0, "/api/embed": 120.0}
+    c = client_from_env({"LLM_BASE_URL": "http://vllm/v1", "LLM_TIMEOUT_SECONDS": "30",
+                         "LLM_EMBED_TIMEOUT_SECONDS": "300"})
+    assert (c.timeout, c.embed_timeout) == (30.0, 300.0)
+    # 嵌入逾時不會比對話逾時短
+    assert client_from_env({"LLM_BASE_URL": "http://vllm/v1", "LLM_TIMEOUT_SECONDS": "200"}).embed_timeout == 200.0
+
+
 def test_in_memory_client_matches_fake_llm_format_and_can_fail():
     c = InMemoryLlmClient()
     result = c.chat(model="fake-llm-small", params={"temperature": 0.1},

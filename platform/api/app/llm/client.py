@@ -13,6 +13,8 @@ from typing import Protocol
 import httpx
 
 DEFAULT_TIMEOUT_SECONDS = 25.0
+# 向量模型冷啟動（第一次載入 GPU）加上一批 32 段切片，常超過對話用的 25 秒，所以嵌入另用較長的逾時
+DEFAULT_EMBED_TIMEOUT_SECONDS = 120.0
 
 
 class LlmError(Exception):
@@ -56,9 +58,10 @@ class LlmClient(Protocol):
 
 class OpenAICompatClient:
     def __init__(self, base_url: str, *, api_key: str | None = None, timeout: float = DEFAULT_TIMEOUT_SECONDS,
-                 http: httpx.Client | None = None):
+                 embed_timeout: float | None = None, http: httpx.Client | None = None):
         self.base_url = base_url.rstrip("/")
         self.timeout = timeout
+        self.embed_timeout = max(timeout, embed_timeout if embed_timeout is not None else DEFAULT_EMBED_TIMEOUT_SECONDS)
         self._headers = {"Authorization": f"Bearer {api_key}"} if api_key else {}
         self._http = http or httpx.Client()
 
@@ -95,7 +98,7 @@ class OpenAICompatClient:
                           usage=body.get("usage") or {}, request=request, response=body)
 
     def embed(self, *, model, texts) -> list[list[float]]:
-        body = self._call("POST", "/embeddings", json={"model": model, "input": texts})
+        body = self._call("POST", "/embeddings", json={"model": model, "input": texts}, timeout=self.embed_timeout)
         try:
             rows = sorted(body["data"], key=lambda r: r["index"])
             vectors = [r["embedding"] for r in rows]
@@ -132,7 +135,8 @@ class OllamaClient(OpenAICompatClient):
                           request=request, response=body)
 
     def embed(self, *, model, texts) -> list[list[float]]:
-        body = self._call("POST", "/api/embed", json={"model": model, "input": texts, "keep_alive": -1})
+        body = self._call("POST", "/api/embed", json={"model": model, "input": texts, "keep_alive": -1},
+                          timeout=self.embed_timeout)
         vectors = body.get("embeddings")
         if not isinstance(vectors, list) or len(vectors) != len(texts):
             raise LlmError("模型服務回傳的向量數量與輸入不符")
@@ -229,12 +233,14 @@ def settings_from_env(env: Mapping[str, str] = os.environ) -> LlmSettings:
 
 def client_from_env(env: Mapping[str, str] = os.environ) -> LlmClient | None:
     """LLM_BASE_URL（例：http://ollama:11434、http://fake-llm:8101/v1）未設定時回 None，端點回 503。
-    LLM_API=ollama 時走 Ollama 原生 API，否則走 OpenAI 相容 API。"""
+    LLM_API=ollama 時走 Ollama 原生 API，否則走 OpenAI 相容 API。
+    LLM_TIMEOUT_SECONDS 是對話的逾時；LLM_EMBED_TIMEOUT_SECONDS 是向量化的逾時（預設 120 秒，不會短於對話逾時）。"""
     base_url = env.get("LLM_BASE_URL", "").strip()
     if not base_url:
         return None
+    timeout = float(env.get("LLM_TIMEOUT_SECONDS", DEFAULT_TIMEOUT_SECONDS))
+    embed_timeout = float(env.get("LLM_EMBED_TIMEOUT_SECONDS", DEFAULT_EMBED_TIMEOUT_SECONDS))
     if env.get("LLM_API", "").strip().lower() == "ollama":
-        return OllamaClient(re.sub(r"/v1/?$", "", base_url),
-                            timeout=float(env.get("LLM_TIMEOUT_SECONDS", DEFAULT_TIMEOUT_SECONDS)))
-    return OpenAICompatClient(base_url, api_key=env.get("LLM_API_KEY") or None,
-                              timeout=float(env.get("LLM_TIMEOUT_SECONDS", DEFAULT_TIMEOUT_SECONDS)))
+        return OllamaClient(re.sub(r"/v1/?$", "", base_url), timeout=timeout, embed_timeout=embed_timeout)
+    return OpenAICompatClient(base_url, api_key=env.get("LLM_API_KEY") or None, timeout=timeout,
+                              embed_timeout=embed_timeout)

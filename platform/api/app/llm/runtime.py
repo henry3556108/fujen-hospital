@@ -157,6 +157,10 @@ class OllamaModelRuntime:
                 "parameters": {"num_thread": request.cpu, "num_gpu": 999 if gpu else 0}}
         if quantize:
             body["quantize"] = quantize
+        # 換量化／設定時先卸載同名的舊版本：/api/create 之後名稱就指向新版本，舊版本的執行程序
+        # 再也無法用名稱卸載，會一直佔著 GPU（ollama ps 會出現兩個同名模型）
+        if self._running(request.name):
+            self._expire(request.name)
         self._post("/api/create", body, what="建立模型")
         # 預先載入並常駐（keep_alive=-1），第一則對話不必等載入
         if "embedding" in self.capabilities(request.name):
@@ -165,15 +169,24 @@ class OllamaModelRuntime:
             self._post("/api/generate", {"model": request.name, "keep_alive": -1}, what="載入模型")
         self._requests[request.name] = request
 
-    def unload(self, name: str) -> None:
+    def _running(self, name: str) -> bool:
+        return any(m["name"].removesuffix(":latest") == name for m in self._ps())
+
+    def _expire(self, name: str) -> bool:
+        """請 Ollama 立刻卸載這個名稱目前指向的版本；名稱不存在時回 False。"""
         caps = self.capabilities(name)
         if not caps:
-            self._requests.pop(name, None)
-            return
+            return False
         if "embedding" in caps:
             self._post("/api/embed", {"model": name, "input": [], "keep_alive": 0}, what="卸載模型")
         else:
             self._post("/api/generate", {"model": name, "keep_alive": 0}, what="卸載模型")
+        return True
+
+    def unload(self, name: str) -> None:
+        if not self._expire(name):
+            self._requests.pop(name, None)
+            return
         try:
             self._http.request("DELETE", f"{self.base_url}/api/delete", json={"model": name})
         except httpx.TransportError:

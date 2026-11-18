@@ -46,6 +46,15 @@ export interface ChatReply {
   latency_ms: number;
 }
 
+/** 可用來對話的模型：預設對話模型在第一個，後面是已載入的其他對話模型（不含向量模型）。 */
+export interface AvailableModels {
+  default: string;
+  models: string[];
+  configured: boolean;
+  api: 'ollama' | 'openai' | null;
+  embed_model: string;
+}
+
 export interface KnowledgeBase {
   id: number;
   name: string;
@@ -261,8 +270,9 @@ export function llmApi(api: ApiClient, projectId: number, options: { auth?: Auth
   const base = `/api/projects/${projectId}/llm`;
   return {
     // Playground
-    chat: (body: { mode: 'free' | 'kb'; message: string; kb_id?: number | null; session_id?: number | null; prompt_id?: number | null }, timeoutMs = CHAT_TIMEOUT_MS) =>
+    chat: (body: { mode: 'free' | 'kb'; message: string; kb_id?: number | null; session_id?: number | null; prompt_id?: number | null; model?: string | null }, timeoutMs = CHAT_TIMEOUT_MS) =>
       withTimeout(api.post<ChatReply>(`${base}/chat`, body), timeoutMs),
+    availableModels: () => api.get<AvailableModels>(`${base}/models/available`),
     getParams: () => api.get<GenerationParams>(`${base}/generation-params`),
     putParams: (p: GenerationParams) => api.put<GenerationParams>(`${base}/generation-params`, p),
     // 知識庫
@@ -325,7 +335,7 @@ export function llmApi(api: ApiClient, projectId: number, options: { auth?: Auth
     approveRemoteCode: (name: string) => api.post(`/api/admin/llm/models/${name}/remote-code-approval`),
     // 發布 API
     services: () => api.get<PublishedService[]>(`${base}/services`),
-    publish: (body: { slug: string; name: string; kb_id: number | null; grants: string[] }) => api.post<PublishedService>(`${base}/services`, body),
+    publish: (body: { slug: string; name: string; kb_id: number | null; grants: string[]; model?: string | null }) => api.post<PublishedService>(`${base}/services`, body),
     setGrants: (id: number, grants: string[]) => api.put<PublishedService>(`${base}/services/${id}/grants`, { grants }),
     setEnabled: (id: number, enabled: boolean) => api.patch<PublishedService>(`${base}/services/${id}`, { enabled }),
     unpublish: (id: number) => api.delete(`${base}/services/${id}`),

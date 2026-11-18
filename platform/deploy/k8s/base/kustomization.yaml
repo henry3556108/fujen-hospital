@@ -81,6 +81,7 @@ configMapGenerator:
       - GATEWAY_ROUTES_FILE=/etc/platform/gateway/apisix.yaml
       - AUTOLABEL_TIMEOUT_SECONDS=25
       - LLM_TIMEOUT_SECONDS=25
+      - LLM_EMBED_TIMEOUT_SECONDS=120
       - LLM_MODEL_DIR=/data/objects/llm-models
       - VECTOR_STORE=pgvector
       - WIKI_URL=http://wiki:3000

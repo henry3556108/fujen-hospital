@@ -50,7 +50,7 @@ export function KnowledgePage() {
 
   return (
     <>
-      <LlmHeader title="LLM No-code 開發" subtitle="「Chat with Knowledge Base」會從這裡的文件找答案。加入文件後狀態變成「可使用」；「未完成」的文件請重新加入。" />
+      <LlmHeader title="RAG 知識庫" subtitle="「Chat with Knowledge Base」會從這裡的文件找答案。加入文件後狀態變成「可使用」；「未完成」的文件請重新加入。" />
       <ApiErrorAlert error={kbs.error ?? error} />
       <div className="llm-two-col">
         <Card title="RAG 知識庫" flush className="llm-kb-card">

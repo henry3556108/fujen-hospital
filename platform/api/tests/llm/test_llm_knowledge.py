@@ -2,6 +2,7 @@
 import pytest
 from sqlalchemy import select
 
+from app.llm.client import LlmTimeout
 from app.llm.models import KbChunk, KbDocument
 from app.llm.vectors import SqlVectorStore
 from app.models import AuditLog
@@ -101,6 +102,22 @@ def test_embedding_outage_fails_the_file_without_half_writes(client, llm, kb, co
     assert session.scalars(select(KbDocument)).all() == [] and session.scalars(select(KbChunk)).all() == []
     llm.client.fail = None
     assert upload(client, base, coder, kb["id"], [FILENAMES["txt"]]).json()["counts"]["indexed"] == 1
+
+
+def test_cold_start_timeout_on_first_embedding_is_retried_automatically(client, llm, kb, coder, base):
+    """向量模型冷啟動時第一批逾時：自動重試一次，文件照樣建好，使用者不必重新加入。"""
+    original = llm.client.embed
+    calls = []
+
+    def slow_first(*, model, texts):
+        calls.append(len(texts))
+        if len(calls) == 1:
+            raise LlmTimeout()
+        return original(model=model, texts=texts)
+    llm.client.embed = slow_first
+    body = upload(client, base, coder, kb["id"], [FILENAMES["txt"]]).json()
+    assert body["counts"] == {"indexed": 1, "duplicate": 0, "failed": 0}
+    assert len(calls) == 2
 
 
 def test_delete_document_and_knowledge_base_remove_vectors(client, llm, kb, coder, base):
