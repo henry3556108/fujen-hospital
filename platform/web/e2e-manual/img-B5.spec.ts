@@ -1,20 +1,25 @@
 import { expect, test } from '@playwright/test';
 import { SIDE, sideNav } from '../e2e-acceptance/helpers';
 import { psql } from '../e2e-acceptance/ops';
-import { IMG_PROJECT, flat } from './img-common';
+import { AUTOLABEL_ACC, AUTOLABEL_CT_DIR, IMG_PROJECT, flat, uploadDicom } from './img-common';
 import { startScenario } from './kit';
 
-// B5（md01）：對 ACC0001 第 3 張送出自動標註（本機是假的自動標註服務，結果只示範流程），在工作台開啟草稿、用筆刷修正後儲存。
-const ACC = 'ACC0001';
+// B5（md01）：對合成軀幹 CT 假體 ACC8001 的第 36 張送出自動標註（正式機常駐的 MONAI Label，全身器官分割模型），
+// 在工作台開啟草稿、用筆刷修正後儲存。示範影像（5 張一組）不夠組成 3D 體積，所以鏡頭外先由 ra01 上傳假體。
+const ACC = AUTOLABEL_ACC;
+const SLICE = '第 36 張';
 const maskCount = async (t: string) => Number(/已塗 (\d+) 個像素/.exec(t)?.[1] ?? 0);
 
 test('B5 讓 AI 先標、醫師再修', async ({ browser }) => {
+  test.setTimeout(15 * 60_000);
+  // 鏡頭外：ra01 上傳 60 張切面的 CT 假體（已上傳過就算重複略過）
+  await uploadDicom(browser, 'ra01', IMG_PROJECT, AUTOLABEL_CT_DIR);
   const s = await startScenario(browser, { id: 'B5', title: '自動標註後再修正', role: 'md01', manual: '03-醫師', project: IMG_PROJECT });
   const p = s.page;
   // 鏡頭外：重跑時先刪掉上次自動標註產生的分割標註
   psql(`DELETE FROM label_annotations WHERE kind='segmentation' AND source='autolabel' AND project_id=(SELECT id FROM projects WHERE name='${IMG_PROJECT}')`);
   s.section('目的', '分割、偵測手動畫很慢。先讓自動標註模型產生草稿，醫師在工作台修改後存成正式標註。');
-  s.section('開始前準備', '專案裡已有影像，且系統管理者已接好自動標註服務（「模型」下拉選單有選項）。');
+  s.section('開始前準備', '專案裡已有 CT 影像，且系統管理者已接好自動標註服務（「模型」下拉選單有選項）。自動標註模型做的是 3D 器官分割，影像所屬的序列至少要 8 張連續切面；單張 X 光或切面太少的序列會被拒絕。本手冊示範用的是一組 60 張切面的合成軀幹 CT（ACC8001），模型是全身器官分割（segmentation）。');
 
   await s.step('按左側選單的「影像標註」', sideNav(p).getByRole('link', { name: SIDE.labeling, exact: true }), 'click');
   await s.step('點「自動標註」分頁', p.getByRole('navigation', { name: '影像標註分頁' }).getByRole('link', { name: '自動標註' }), 'click');
@@ -23,19 +28,36 @@ test('B5 讓 AI 先標、醫師再修', async ({ browser }) => {
   await expect(model).toBeEnabled({ timeout: 30_000 });
   const models = await model.locator('option').allInnerTexts();
   console.log(`[B5] 可用模型：${models.join(' / ')}`);
-  const pick = models.find((m) => m.includes('分割')) ?? models[0];
-  await s.step('在「模型」選自動標註模型', model, { select: { label: pick } }, {
-    detail: '括號內是模型種類（分割或偵測）與會標出的類別。',
+  const pick = models.find((m) => m.startsWith('segmentation（')) ?? models[0];
+  await s.step('在「模型」選 segmentation', model, { select: { label: pick } }, {
+    detail: '括號內是模型種類與會標出的類別：segmentation 是全身器官分割（脾、肝、肺葉、心臟等 25 類），segmentation_spleen 只標脾臟。',
   });
   const study = form.getByLabel('研究', { exact: true });
   const opt = (await study.locator('option').allInnerTexts()).find((t) => t.startsWith(ACC))!;
   await s.step(`在「研究」選 ${ACC}`, study, { select: { label: opt } });
   const image = form.getByLabel('影像', { exact: true });
   await expect(image).toBeEnabled({ timeout: 60_000 });
-  await s.step('在「影像」選第 3 張', image, { select: { label: '第 3 張' } });
-  await s.step('按「送出自動標註」', form.getByRole('button', { name: '送出自動標註' }), 'click');
+  await s.step(`在「影像」選${SLICE}`, image, { select: { label: SLICE } }, {
+    detail: '模型會用整個序列推論，結果存回你選的這一張。',
+  });
+  const submit = form.getByRole('button', { name: '送出自動標註' });
+  await s.step('按「送出自動標註」', submit, 'click');
   const result = p.getByTestId('autolabel-result');
-  await s.wait('等待自動標註完成', () => expect(result).toContainText(/自動標註完成：已存為.*標註 #\d+/, { timeout: 120_000 }), { manual: false });
+  // 第一次推論整個序列要比較久；服務等候逾時會回「請稍後再試」，結果留在快取，再送一次就會拿到
+  await s.wait('等待自動標註完成', async () => {
+    const deadline = Date.now() + 8 * 60_000;
+    for (;;) {
+      await expect(result.or(form.getByRole('alert'))).toBeVisible({ timeout: 120_000 });
+      if (await result.isVisible()) break;
+      const err = flat(await form.getByRole('alert').innerText());
+      console.log(`[B5] 送出失敗：${err}`);
+      if (!/稍後|無法連線|503/.test(err) || Date.now() > deadline) throw new Error(`[B5] 自動標註失敗：${err}`);
+      await p.waitForTimeout(15_000);
+      await submit.click();
+      await expect(submit).toBeEnabled({ timeout: 120_000 });
+    }
+    await expect(result).toContainText(/自動標註完成：已存為.*標註 #\d+/);
+  }, { manual: false });
   const text = flat(await result.innerText());
   console.log(`[B5] ${text}`);
   const annotationId = Number(/標註 #(\d+)/.exec(text)![1]);
@@ -61,7 +83,7 @@ test('B5 讓 AI 先標、醫師再修', async ({ browser }) => {
     const canvas = vp.locator('canvas').first();
     const box = (await canvas.boundingBox())!;
     const at = (x: number, y: number) => [box.x + box.width * x, box.y + box.height * y] as const;
-    await s.step('在「標註類別」輸入 nodule', p.getByRole('combobox', { name: '標籤' }), { fill: 'nodule' }, {
+    await s.step('在「標註類別」輸入 spleen', p.getByRole('combobox', { name: '標籤' }), { fill: 'spleen' }, {
       detail: '筆刷會用目前的類別塗；草稿裡已有的類別會保留。',
     });
     await s.wait('在影像上拖曳，補塗漏掉的範圍', async () => {
@@ -90,7 +112,10 @@ test('B5 讓 AI 先標、醫師再修', async ({ browser }) => {
   s.section('常見問題', [
     '- 「模型」下拉選單是空的、按鈕不能按：還沒有接好自動標註服務，請聯絡系統管理者。',
     '- 想換張修改卻被擋下：畫面顯示「目前影像有尚未儲存的標註，請先儲存或捨棄草稿再換張。」',
-    '- 一次要送很多張：目前一次只能選一個研究的一張影像送出，要逐張送。',
+    '- 一次要送很多張：目前一次只能選一個研究的一張影像送出，要逐張送。同一個序列第二張以後會用已算好的結果，很快就回來。',
+    '- 出現「自動標註服務拒絕這次請求（HTTP 422）」：通常是序列切面太少（少於 8 張）或不是連續切面（例如單張 X 光、定位片），無法組成 3D 體積。',
+    '- 出現「請稍後再試」：第一次推論整個序列需要一點時間，過幾十秒再按一次「送出自動標註」。',
+    '- 出現「自動標註沒有偵測到物件，未建立標註」：模型在這張影像沒有找到任何器官，換一張切面再試。',
   ].join('\n'));
   await s.finish();
 });

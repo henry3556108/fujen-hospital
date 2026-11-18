@@ -7,7 +7,7 @@ import { login as kcLogin, useProject } from '../e2e-acceptance/helpers';
 // 每一步同時產出：手冊截圖（紅框）＋Markdown 步驟、影片時間軸（字幕＝同一句話）。用法見同目錄 README.md。
 
 /** 產出根目錄（WSL 路徑）。測試時可用 MANUAL_ROOT 指到暫存資料夾。 */
-export const ROOT = process.env.MANUAL_ROOT || '/mnt/c/Users/skyland/Desktop/workspace/結案-操作手冊與影片';
+export const ROOT = process.env.MANUAL_ROOT || '/home/manager/fujen-prod/manual/輸出';
 const W = 1440;
 const H = 900;
 
@@ -304,7 +304,9 @@ export class Scenario {
 
   /** 在鏡頭前登入（startScenario 設 login: false 時使用） */
   async login() {
-    const pw = this.opts.role === 'admin01' ? 'Admin01-dev!' : 'Dev-Passw0rd!';
+    // 甲方環境的密碼由 KIT_PASSWORDS（admin01=…,pi01=…）帶入；沒有時用本機開發密碼
+    const env = Object.fromEntries((process.env.KIT_PASSWORDS ?? '').split(',').filter(Boolean).map((kv) => [kv.slice(0, kv.indexOf('=')), kv.slice(kv.indexOf('=') + 1)]));
+    const pw = env[this.opts.role] ?? (this.opts.role === 'admin01' ? 'Admin01-dev!' : 'Dev-Passw0rd!');
     const p = this.page;
     if (!/\/realms\//.test(p.url())) {
       await p.goto('/');

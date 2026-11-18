@@ -11,9 +11,28 @@ export const IMG_PROJECT = '手冊-胸部影像研究';
 export const IMPORT_PROJECT = '手冊-流程匯入';
 
 /** 合成 DICOM（sample-data M1 dicom 去掉 manifest.json）：20 個研究（ACC0001–ACC0020），每個 5 張影像 */
-export const DICOM_DIR = '/mnt/c/Users/skyland/Desktop/workspace/結案-操作手冊與影片/資料/胸部影像DICOM';
+export const DICOM_DIR = `${process.env.MANUAL_DATA || '/home/manager/fujen-prod/manual/資料'}/胸部影像DICOM`;
 /** 診斷結果 CSV（accession_number,diagnosis；與上面 20 個研究對應） */
-export const DIAG_CSV = '/mnt/c/Users/skyland/Desktop/workspace/結案-操作手冊與影片/資料/胸部影像診斷.csv';
+export const DIAG_CSV = `${process.env.MANUAL_DATA || '/home/manager/fujen-prod/manual/資料'}/胸部影像診斷.csv`;
+/**
+ * B5 自動標註用的合成軀幹 CT 假體（ACC8001，60 張切面，資料夾旁的「自動標註CT-產生.py」產生）。
+ * 正式機的 MONAI Label 要 3D 體積（至少 8 張切面），上面 5 張一組的示範影像會被拒絕（HTTP 422）。
+ */
+export const AUTOLABEL_CT_DIR = `${process.env.MANUAL_DATA || '/home/manager/fujen-prod/manual/資料'}/自動標註CT`;
+export const AUTOLABEL_ACC = 'ACC8001';
+
+/** 鏡頭外：user 把 DICOM 資料夾上傳到專案（已存在的影像會算「重複」略過，可重跑） */
+export async function uploadDicom(browser: Browser, user: string, project: string, dir: string) {
+  const u = await userPage(browser, user);
+  await useProject(u.page, project);
+  await u.page.goto('/data/imaging/import');
+  const dicom = u.page.getByRole('form', { name: '從電腦上傳' });
+  await dicom.getByRole('checkbox', { name: '選擇整個資料夾（保留資料夾路徑）' }).check();
+  await dicom.locator('input[type=file]').setInputFiles(dir);
+  await dicom.getByRole('button', { name: /^上傳到「/ }).click();
+  await expect(dicom.getByRole('region', { name: 'DICOM 匯入結果' })).toContainText(/新增 \d+、重複 \d+、失敗 \d+/, { timeout: 5 * 60_000 });
+  await u.ctx.close();
+}
 
 export const status = (page: Page, text: string | RegExp) => page.getByRole('status').filter({ hasText: text });
 export const flat = (s: string) => s.replace(/\s+/g, ' ').trim();
@@ -49,6 +68,7 @@ export async function prepareProject(
   await expect(status(page, `已新增專案「${name}」`)).toBeVisible();
   await page.getByRole('table', { name: '專案列表' }).getByRole('link', { name, exact: true }).click();
   await expect(page).toHaveURL(/\/admin\/projects\/\d+/);
+  await expect(page.getByRole('heading', { level: 1, name: `專案：${name}` })).toBeVisible();
   await page.locator('main').getByRole('link', { name: '成員與權限', exact: true }).click();
   const f = page.getByRole('form', { name: '設定專案成員' });
   for (const [user, role] of members) {

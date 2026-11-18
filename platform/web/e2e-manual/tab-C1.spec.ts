@@ -20,8 +20,8 @@ test('C1 上傳表格並看懂資料', async ({ browser }) => {
   );
 
   // 進入表格資料
-  await s.step('按左側選單的「研究資料」', sideNav(p).getByRole('link', { name: SIDE.data, exact: true }), 'click');
-  await s.step('點上方分頁「表格資料」', p.getByRole('navigation', { name: '研究資料分頁' }).getByRole('link', { name: '表格資料', exact: true }), 'click');
+  await s.step('按左側選單的「數據管理」', sideNav(p).getByRole('link', { name: SIDE.data, exact: true }), 'click');
+  await s.step('點上方分頁「結構式資料」', p.getByRole('navigation', { name: '數據管理分頁' }).getByRole('link', { name: '結構式資料', exact: true }), 'click');
   const list = p.getByRole('table', { name: '資料集列表' });
   await expect(list).toBeVisible();
   await expect(list.getByRole('status').filter({ hasText: '載入中…' })).toHaveCount(0, { timeout: 30_000 });
@@ -61,9 +61,9 @@ test('C1 上傳表格並看懂資料', async ({ browser }) => {
   await expect(p.getByRole('heading', { name: `資料集：${DS}` })).toBeVisible();
   await expect(datasetTabs(p)).toBeVisible();
   await s.note('資料集頁上方顯示筆數與欄位數');
-  const sections = p.getByRole('group', { name: '查看資料的段落' });
-  await s.step('按「欄位統計」', sections.getByRole('button', { name: '欄位統計', exact: true }), 'click');
-  const desc = p.getByRole('table', { name: '描述統計' });
+  const sections = p.getByRole('group', { name: '資料視覺化的段落' });
+  await s.step('按「欄位描述性統計」', sections.getByRole('button', { name: '欄位描述性統計', exact: true }), 'click');
+  const desc = p.getByRole('table', { name: '描述性統計' });
   await s.wait('等待統計載入', () => expect(desc).toBeVisible({ timeout: 60_000 }), { manual: false });
   await s.step('每一欄的平均、中位數、缺值一覽', desc, undefined, {
     zoom: false,
@@ -72,7 +72,17 @@ test('C1 上傳表格並看懂資料', async ({ browser }) => {
   const dist = p.locator('#dist-column');
   await dist.scrollIntoViewIfNeeded();
   await s.step('在「分布」選欄位 age', dist, { select: await optionValue(dist, 'age') });
-  await s.note('畫面顯示年齡的分布圖');
+  await p.getByRole('heading', { name: '分布', exact: true }).evaluate((e) => e.scrollIntoView({ block: 'start' }));
+  await s.note('上方是年齡的直方圖');
+  const boxPlot = p.getByRole('figure', { name: 'age 的盒鬚圖' });
+  await expect(boxPlot).toBeVisible({ timeout: 30_000 });
+  await s.step('下方是盒鬚圖：中間一半的人落在哪裡', boxPlot, undefined, {
+    zoom: false,
+    detail: '數值欄位另外畫盒鬚圖：盒子是 Q1～Q3（中間一半的人），中線是中位數，鬚線外的點是離群值。滑鼠移到圖上可看數值。',
+  });
+  await s.step('圖下一句白話說明與離群值筆數', p.getByTestId('boxplot-reading'), undefined, {
+    detail: '有離群值時會寫出偏低、偏高各幾筆，建議回頭確認是否為輸入錯誤。類別欄位（例如 smoker）只顯示各類別的人數，沒有盒鬚圖。',
+  });
   await s.step('改選 smoker', dist, { select: await optionValue(dist, 'smoker') });
   await p.getByRole('heading', { name: '分布', exact: true }).evaluate((e) => e.scrollIntoView({ block: 'start' }));
   await s.note('畫面顯示各類別的人數');
@@ -90,10 +100,10 @@ test('C1 上傳表格並看懂資料', async ({ browser }) => {
   });
 
   // 相關與散佈圖
-  await s.step('按「相關與散佈圖」', sections.getByRole('button', { name: '相關與散佈圖', exact: true }), 'click');
-  await s.step('按「產生相關矩陣」', p.getByRole('button', { name: '產生相關矩陣' }), 'click');
-  await s.wait('畫面顯示各數值欄位的相關矩陣', async () => {
-    const m = p.getByText(/相關矩陣（pearson）/).first();
+  await s.step('按「Correlation Matrix 與 Scatter Chart」', sections.getByRole('button', { name: 'Correlation Matrix 與 Scatter Chart', exact: true }), 'click');
+  await s.step('按「產生 Correlation Matrix」', p.getByRole('button', { name: '產生 Correlation Matrix' }), 'click');
+  await s.wait('畫面顯示各數值欄位的相關係數', async () => {
+    const m = p.getByText(/Correlation Matrix（pearson）/).first();
     await expect(m).toBeVisible({ timeout: 60_000 });
     await m.scrollIntoViewIfNeeded();
     await p.evaluate(() => window.scrollBy(0, 250));
@@ -101,7 +111,7 @@ test('C1 上傳表格並看懂資料', async ({ browser }) => {
 
   s.section(
     '完成後的樣子',
-    `資料集列表多了「${DS}」，總列數 100、拒絕 0 列。資料集頁「查看資料」可以看每一欄的統計與分布、逐列預覽原始資料、產生相關矩陣與散佈圖。`,
+    `資料集列表多了「${DS}」，總列數 100、拒絕 0 列。資料集頁的「資料視覺化」分頁可以逐列預覽原始資料、看每一欄的描述性統計與分布（數值欄位有直方圖與盒鬚圖）、產生 Correlation Matrix（相關矩陣）與 Scatter Chart（散佈圖）。`,
   );
   s.section(
     '常見問題',
@@ -109,7 +119,8 @@ test('C1 上傳表格並看懂資料', async ({ browser }) => {
       '- 預檢顯示「部分資料列被拒絕：共 100 列，通過 95 列，拒絕 5 列。」：下方逐列列出列號、欄位與原因（例如「必填欄位為空值」）。若是欄位設定太嚴（例如勾了「必填」但這欄本來就有空白），改設定後按「重新預檢」；若是資料錯誤，修正 CSV 後重新選檔。',
       '- 出現「已經有名為「…」的資料集」：可選「建立新版本」（舊的保留），或「取代舊的」（會一併刪除舊資料集的 Target／Feature 設定）。',
       '- 某些寫法沒有被當成缺值：在「視為缺值的寫法」加上該寫法（以頓號分隔），按「套用缺值寫法並重新判斷」。空白、NA、N/A、- 預設就視為缺值。',
-      '- 看不到「上傳 CSV」：帳號沒有上傳權限（檢視者只能查看資料與做統計分析），請聯絡計畫主持人或系統管理者。',
+      '- 看不到「上傳 CSV」：帳號沒有上傳權限（檢視者只能資料視覺化與做醫學統計分析），請聯絡計畫主持人或系統管理者。',
+      '- 盒鬚圖畫出很多離群值：先在「資料預覽」找到那幾列，確認是不是單位或小數點打錯（例如身高 1.7 寫成 170）。盒鬚圖只做檢視，不會刪除任何資料。',
     ].join('\n'),
   );
   await s.finish();

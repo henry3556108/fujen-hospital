@@ -18,7 +18,9 @@ test('G4 稽核與合規', async ({ browser }) => {
   await p.waitForLoadState('networkidle').catch(() => undefined);
   await s.step('按左側選單的「稽核與審核」', sideNav(p).getByRole('link', { name: '稽核與審核', exact: true }), 'click');
   await expect(p.getByRole('table', { name: '稽核紀錄' })).toBeVisible();
-  await s.note('「稽核紀錄」列出所有操作，只能查詢', { detail: '每筆紀錄有時間、操作者、類別、動作、對象、結果與來源 IP，不能修改或刪除。' });
+  await s.note('「稽核紀錄」列出所有操作，只能查詢', {
+    detail: '帳號、角色、權限、專案、資料集、訓練、推論、資料交換等操作都會記錄。每筆有編號、時間、操作者、類別、動作、對象、結果與來源 IP，不能修改或刪除。時間以瀏覽器所在時區顯示。',
+  });
 
   const filter = p.getByRole('form', { name: '篩選稽核紀錄' });
   await s.step('「類別」選擇 角色（role）', filter.getByLabel('類別'), { select: 'role' });
@@ -26,7 +28,7 @@ test('G4 稽核與合規', async ({ browser }) => {
   const d = new Date();
   const today = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}T00:00`;
   await s.step('「開始時間」選今天 00:00', filter.getByLabel('開始時間'), { fill: today }, {
-    detail: '也可填「結束時間（不含）」只看一段期間；「動作（開頭符合）」可用動作名稱的開頭過濾，例如 change。',
+    detail: '也可填「結束時間（不含）」只看一段期間；「動作（開頭符合）」可用動作名稱的開頭過濾，例如 change 或 fhir.gateway。',
   });
   await s.step('按「查詢」', filter.getByRole('button', { name: '查詢' }), 'click');
   const table = p.getByRole('table', { name: '稽核紀錄' });
@@ -43,15 +45,15 @@ test('G4 稽核與合規', async ({ browser }) => {
   await s.step('按「模型下載審核」分頁', p.getByRole('link', { name: '模型下載審核' }), 'click');
   await p.waitForLoadState('networkidle').catch(() => undefined);
   await s.note('待審核的模型下載申請列在這裡', {
-    detail: '有申請時，每筆顯示模型、申請人與時間，按「核准」或「駁回」。核准後使用者才能下載。',
+    detail: '「LLM 模型下載申請」顯示待審核件數；有申請時，每筆顯示模型、申請人與時間，按「核准」或「駁回」。核准後使用者才能下載。目前沒有申請時顯示「目前沒有待審核的申請。」',
   });
 
   // 白名單與授權
   await p.goto('/llm/models');
   await expect(p.getByRole('table', { name: '白名單模型' })).toBeVisible();
-  await s.step('「語言模型管理」列出白名單模型與授權', p.getByRole('table', { name: '白名單模型' }), undefined, {
+  await s.step('「LLM 模型管理」列出白名單模型與授權', p.getByRole('table', { name: '白名單模型' }), undefined, {
     zoom: false,
-    detail: '從左側選單「語言模型」→「模型」進入。「來源與授權」欄列出每個模型的來源與授權條款；只有白名單內的模型可以申請下載。',
+    detail: '從研究區左側選單「大型語言模型」→「LLM 模型管理」進入。「來源與授權」欄列出每個模型的來源與授權條款；只有白名單內的模型可以申請下載。',
   });
 
   s.section(
@@ -63,7 +65,7 @@ test('G4 稽核與合規', async ({ browser }) => {
     [
       '- 查不到紀錄（顯示「沒有符合條件的紀錄。」）：放寬條件，或按「清除條件」重新查詢。時間以瀏覽器所在時區顯示。',
       '- 點一筆紀錄後顯示「這筆紀錄沒有變更前後的內容。」：新增、刪除類的紀錄只有內容，沒有變更前後。',
-      '- 「模型下載審核」顯示「目前沒有待審核的申請。」：使用者在語言模型「模型」分頁申請下載後，會出現在這裡。',
+      '- 「模型下載審核」顯示「目前沒有待審核的申請。」：使用者在大型語言模型「模型」分頁申請下載後，會出現在這裡。管理後台「Dashboard」的「待處理事項」也會顯示待審件數。',
       '- 稽核紀錄目前沒有匯出按鈕；需要報表時請以篩選後的畫面截圖，或請資訊室由資料庫匯出。',
     ].join('\n'),
   );

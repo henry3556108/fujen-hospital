@@ -32,7 +32,7 @@ test('A1 開專案並找人進來', async ({ browser }) => {
   s.section('目的', '為一個研究建立獨立的專案，資料、成員與算力都只屬於這個研究，不會和其他研究混在一起。');
   s.section('開始前準備', '確認研究名稱、要使用的 GPU 群組，以及每位成員的帳號與角色（PI、MD、RA、Coder、Viewer）。成員的帳號要先在「帳號」頁建立好。');
 
-  await s.step('按左側選單的「專案」', sideNav(p).getByRole('link', { name: '專案', exact: true }), 'click');
+  await s.step('按左側選單的「專案管理」', sideNav(p).getByRole('link', { name: '專案管理', exact: true }), 'click');
   const form = p.getByRole('form', { name: '新增專案' });
   await s.step(`在「專案名稱」輸入 ${IMG_PROJECT}`, form.getByLabel('專案名稱（必填）'), { fill: IMG_PROJECT });
   await s.step('在「說明」輸入研究內容', form.getByLabel('說明', { exact: true }), { fill: '胸部 CT 影像分類（正常／異常）示範研究' });

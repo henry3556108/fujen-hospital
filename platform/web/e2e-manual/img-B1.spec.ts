@@ -13,8 +13,8 @@ test('B1 把影像帶進專案', async ({ browser }) => {
   await s.step(`頂端「目前專案」是 ${IMG_PROJECT}`, p.locator('select#project-switcher'), undefined, {
     detail: '影像只會進到目前專案。要加到別的專案，請先在這裡切換。',
   });
-  await s.step('按左側選單的「研究資料」', sideNav(p).getByRole('link', { name: SIDE.data, exact: true }), 'click');
-  await s.step('按「加入資料」', p.getByRole('link', { name: '加入資料', exact: true }), 'click');
+  await s.step('按左側選單的「數據管理」', sideNav(p).getByRole('link', { name: SIDE.data, exact: true }), 'click');
+  await s.step('按「匯入資料」', p.getByRole('link', { name: '匯入資料', exact: true }), 'click');
   const form = p.getByRole('form', { name: '從電腦上傳' });
   await expect(form).toBeVisible();
   await s.step('勾選「選擇整個資料夾」', form.getByRole('checkbox', { name: '選擇整個資料夾（保留資料夾路徑）' }), 'click');
@@ -27,7 +27,7 @@ test('B1 把影像帶進專案', async ({ browser }) => {
   const result = form.getByRole('region', { name: 'DICOM 匯入結果' });
   await s.wait('等待上傳與匯入完成', () => expect(result).toContainText(/新增 \d+、重複 \d+、失敗 \d+/, { timeout: 5 * 60_000 }));
   console.log(`[B1] 匯入結果：${flat(await result.innerText()).slice(0, 160)}`);
-  await s.step('看「新增成功」「重複」「失敗」筆數', result.locator('dl.rd-import__stats'), undefined, { zoom: false });
+  await s.step('看「新增成功」「重複已有」「匯入失敗」筆數', result.locator('dl.rd-import__stats'), undefined, { zoom: false });
   await s.step('按「查看匯入的影像」', form.getByRole('link', { name: '到影像清單查看' }), 'click');
   await expect(p.getByTestId('slideover-backdrop')).toHaveCount(0);
   const table = p.getByRole('table', { name: '影像清單' });

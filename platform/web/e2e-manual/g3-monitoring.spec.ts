@@ -2,16 +2,16 @@ import { expect, test } from '@playwright/test';
 import { sideNav } from '../e2e-acceptance/helpers';
 import { startScenario } from './kit';
 
-// G3 看系統狀態、處理告警（admin01）：系統監控頁 → Grafana 平台叢集總覽 → Prometheus 告警規則 → Alertmanager 告警 → Mailpit 告警信。
+// G3 看系統狀態、處理告警（admin01）：系統監控頁 → Grafana 平台叢集總覽 → Grafana「Alert rules」看 Prometheus 告警規則。
 // 只看不觸發告警（平台介面沒有「測試告警」功能）。監控工具在新分頁開啟，錄影時改在同一分頁開，畫面相同。
-const GRAFANA = process.env.GRAFANA_URL || 'http://127.0.0.1:33000';
-const GRAFANA_PW = process.env.GRAFANA_PASSWORD || 'Grafana-dev-01!';
-const PROM = 'http://127.0.0.1:39090';
-const AM = 'http://127.0.0.1:39093';
-const MAILPIT = 'http://127.0.0.1:38025';
+// 正式機只對外開放 Grafana（https://192.168.1.97:3443）；Prometheus、Alertmanager 只在叢集內，Mailpit 未部署，
+// 所以告警規則改在 Grafana 裡看（資料來源 Prometheus），Alertmanager 的分類、抑制與通知設定以文字說明。
+// Grafana 密碼由執行者以環境變數 GRAFANA_PASSWORD 帶入（從 monitoring/grafana-admin 取出，不落地）。
+const GRAFANA_PW = process.env.GRAFANA_PASSWORD || '';
 
 test('G3 看系統狀態、處理告警', async ({ browser }) => {
   test.setTimeout(8 * 60_000);
+  expect(GRAFANA_PW, '請以環境變數 GRAFANA_PASSWORD 帶入 Grafana 密碼').not.toBe('');
   const s = await startScenario(browser, { id: 'G3', title: '看系統狀態、處理告警', role: 'admin01', manual: '01-系統管理者' });
   const p = s.page;
   s.section('目的', '每天確認平台是否正常：看節點、GPU、CPU、記憶體狀態；收到告警時知道是什麼問題、從哪裡處理。');
@@ -19,7 +19,7 @@ test('G3 看系統狀態、處理告警', async ({ browser }) => {
     '開始前準備',
     [
       '- 使用系統管理者帳號登入。',
-      '- 監控工具各有自己的帳號：Grafana 需另外登入（帳號向資訊室取得），Prometheus、Alertmanager、Mailpit 在院內網路直接開啟。',
+      '- Grafana 有自己的帳號，與平台帳號分開（帳號向資訊室取得）。',
     ].join('\n'),
   );
 
@@ -29,12 +29,20 @@ test('G3 看系統狀態、處理告警', async ({ browser }) => {
   await expect(p.getByRole('heading', { level: 1, name: '系統監控' })).toBeVisible();
   const tiles = p.locator('[aria-label="叢集狀態"]');
   await expect(tiles).toBeVisible();
-  await s.step('上方顯示節點與 GPU 的即時狀態', tiles, undefined, { zoom: false });
+  await s.step('上方顯示就緒節點、執行中 GPU 工作與可排程 GPU 份數', tiles, undefined, {
+    zoom: false,
+    detail: '點「就緒節點」可到「GPU／CPU 伺服器管理」的「節點」分頁；點「執行中 GPU 工作」可到「GPU Dashboard」。',
+  });
   const tools = p.getByRole('list', { name: '監控工具' });
-  await s.step('「監控工具」列出四個工具', tools, undefined, { zoom: false, detail: '每個工具都在新分頁開啟。' });
+  await s.step('「監控工具」列出 Grafana 等監控工具', tools, undefined, {
+    zoom: false,
+    detail: '每個工具在新分頁開啟，需使用各工具自己的帳號登入。日常查看以 Grafana 為主。',
+  });
 
   // Grafana
-  await s.step('在「Grafana」按「開啟」', tools.getByRole('link', { name: /^Grafana/ }), undefined);
+  const gLink = tools.getByRole('link', { name: /^Grafana/ });
+  const GRAFANA = String(await gLink.getAttribute('href')).replace(/\/$/, '');
+  await s.step('在「Grafana」按「開啟」', gLink, undefined);
   await p.goto(GRAFANA);
   await p.waitForLoadState('load');
   if (/\/login/.test(p.url())) {
@@ -48,53 +56,42 @@ test('G3 看系統狀態、處理告警', async ({ browser }) => {
   await p.waitForLoadState('load');
   await s.step('在 Dashboards 按資料夾「平台」', p.getByRole('link', { name: '平台', exact: true }).first(), 'click');
   await s.step('按「平台叢集總覽」', p.getByRole('link', { name: '平台叢集總覽' }).first(), 'click');
-  await p.waitForTimeout(4000);
+  await p.waitForTimeout(5000);
   await s.note('儀表板顯示各節點池 CPU、GPU 使用', {
     detail: '右上角可調整時間範圍與自動更新頻率；按「Edit」可新增圖表、選資料來源與圖表類型。',
     hold: 1500,
   });
 
-  // Prometheus 告警規則
-  await p.goto(`${PROM}/alerts`);
-  await p.waitForTimeout(2500);
-  await s.note('Prometheus「Alerts」列出告警規則', {
-    detail: '每條規則顯示目前是否觸發（Firing）、等待中（Pending）或正常（Inactive）。',
-    hold: 1500,
+  // 告警規則（在 Grafana 看 Prometheus 的規則）
+  await p.goto(`${GRAFANA}/alerting/list`);
+  await p.waitForLoadState('load');
+  await p.waitForTimeout(4000);
+  await s.note('Grafana「Alerting › Alert rules」列出告警規則', {
+    detail: '從 Grafana 左側選單「Alerting」→「Alert rules」進入。上方「Grafana-managed」是 Grafana 自建的規則（目前沒有）；平台的規則在下方資料來源「Prometheus」底下。',
+    hold: 1000,
   });
-
-  // Alertmanager
-  await p.goto(`${AM}/#/alerts`);
-  await p.waitForTimeout(2500);
-  await s.note('Alertmanager 列出目前發生中的告警', {
-    detail: '告警依類別分組；沒有告警時顯示「No alert groups found」。按告警旁的「Silence」可在處理期間暫停重複通知。',
-    hold: 1500,
-  });
-  await p.goto(`${AM}/#/status`);
-  await p.waitForTimeout(2500);
-  await s.note('「Status」頁可查看分類、抑制與通知設定', {
-    detail: '頁面下方的設定內容列出告警分類路由（route）、重複告警抑制（inhibit_rules、repeat_interval）與通知管道（receivers，例如 Email）。修改設定請由資訊室依維運文件進行。',
-    hold: 1500,
-  });
-
-  // Mailpit
-  await p.goto(MAILPIT);
-  await p.waitForTimeout(2500);
-  await s.note('告警信寄到通知信箱（此為測試收件匣）', {
-    detail: '信件主旨含告警名稱，內容說明發生的節點或工作。正式環境寄到資訊室的 Email。',
+  const grp = p.getByText('platform', { exact: true }).last();
+  await grp.scrollIntoViewIfNeeded();
+  await s.step('在「Prometheus」底下按「platform」展開規則', grp, 'click');
+  await p.waitForTimeout(2000);
+  await p.mouse.wheel(0, 400);
+  await p.waitForTimeout(1000);
+  await s.note('列出平台的告警規則與目前狀態', {
+    detail: '平台規則有 PlatformJobFailed（平台工作失敗）、NodeNotReady（節點失聯）、HighPodCpu（Pod CPU 使用率過高），每條顯示目前是正常（Normal）、等待中（Pending）或觸發中（Firing）。',
     hold: 1500,
   });
 
   s.section(
     '完成後的樣子',
-    '平台「系統監控」頁可以看到節點與 GPU 狀態；Grafana 儀表板顯示 CPU、記憶體、GPU 的即時曲線；有告警時 Alertmanager 列出告警並寄出通知信。',
+    '平台「系統監控」頁可以看到節點與 GPU 狀態；Grafana 儀表板顯示 CPU、記憶體、GPU 的即時曲線；告警規則觸發時由 Alertmanager 依類別分組並寄出通知信。',
   );
   s.section(
     '常見問題',
     [
       '- 按監控工具後要求登入：工具使用自己的帳號，與平台帳號分開（頁面註明「在新分頁開啟，需使用各工具自己的帳號登入」）。',
-      '- 收到「工作失敗」類告警：到「運算資源」的「GPU 使用對照」或「總覽」的「失敗工作」查看是哪個專案、哪件工作。',
-      '- 收到「節點失聯」類告警：到「運算資源」的「節點」分頁看哪個節點顯示「未就緒」，通知資訊室檢查伺服器。',
-      '- 同一個問題一直收到信：在 Alertmanager 對該告警按「Silence」暫停通知，處理完再解除。',
+      '- 告警分三類送出：工作失敗（job-failure）、資源異常（resource）、節點失聯（node）。同一告警 4 小時內不重複寄信；節點失聯時，同一節點的一般警告會被抑制，避免信件過多。這些設定在 Alertmanager，修改請由資訊室依維運文件進行。',
+      '- 收到「工作失敗」類告警：到「GPU／CPU 伺服器管理」的「GPU Dashboard」或「Dashboard」的「失敗工作」查看是哪個專案、哪件工作。',
+      '- 收到「節點失聯」類告警：到「GPU／CPU 伺服器管理」的「節點」分頁看哪個節點不是「就緒」，通知資訊室檢查伺服器。',
       '- 平台介面沒有「測試告警」按鈕；要測試通知管道請由資訊室依維運文件操作。',
     ].join('\n'),
   );

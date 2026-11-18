@@ -7,19 +7,18 @@ import { startScenario } from './kit';
 import { FHIR_PROJECT, ensureFhirProject, fhirData } from './ops-common';
 
 // F1 把院內資料轉成 FHIR（admin01）：示範租戶「手冊-FHIR資料交換」。
-// 加入內建對應規則 → 新增 HL7 V2、CSV 來源 → 執行轉換 → 看不合格原因 → 設定排程並等第一次執行。
+// 「資料接入與對應」：加入內建對應規則 → 新增 HL7 V2、CSV 來源 → 執行轉換 → 看不合格原因 → 設定排程並等第一次執行。
 test('F1 把院內資料轉成 FHIR', async ({ browser }) => {
   test.setTimeout(10 * 60_000);
-  const pid = ensureFhirProject();
+  const files = fhirData();
+  const s = await startScenario(browser, { id: 'F1', title: '把院內資料轉成 FHIR', role: 'admin01', manual: '01-系統管理者' });
+  const p = s.page;
+  const pid = await ensureFhirProject(p); // 鏡頭外
   // 上一輪的來源、規則、排程、執行紀錄清掉（只動示範租戶）
   psql(
     `delete from fhir_runs where project_id=${pid}; delete from fhir_schedules where project_id=${pid}; ` +
       `delete from fhir_sources where project_id=${pid}; delete from fhir_mappings where project_id=${pid}`,
   );
-  const files = fhirData();
-
-  const s = await startScenario(browser, { id: 'F1', title: '把院內資料轉成 FHIR', role: 'admin01', manual: '01-系統管理者' });
-  const p = s.page;
   s.section('目的', '把院內 HL7 V2 入院訊息、CSV 門診紀錄等不同格式的資料，轉成 FHIR R4 標準格式寫進平台的 FHIR Server，並設定排程定期轉換。');
   s.section(
     '開始前準備',
@@ -32,12 +31,12 @@ test('F1 把院內資料轉成 FHIR', async ({ browser }) => {
 
   await p.goto('/admin');
   await p.waitForLoadState('networkidle').catch(() => undefined);
-  await s.step('按左側選單的「資料交換」', sideNav(p).getByRole('link', { name: '資料交換', exact: true }), 'click');
+  await s.step('按左側選單的「HL7 FHIR 醫療資料交換」', sideNav(p).getByRole('link', { name: 'HL7 FHIR 醫療資料交換', exact: true }), 'click');
   await s.step(`在「租戶專案」選擇 ${FHIR_PROJECT}`, p.locator('#fhir-tenant'), { select: { label: FHIR_PROJECT } });
   await expect(p.getByText(`目前租戶：${FHIR_PROJECT}`)).toBeVisible();
   const tabs = p.getByRole('navigation', { name: 'FHIR 分頁' });
-  await s.step('按「來源與對應」分頁', tabs.getByRole('link', { name: '來源與對應' }), 'click');
-  await expect(p.getByRole('heading', { level: 1, name: 'FHIR 來源與對應' })).toBeVisible();
+  await s.step('按「資料接入與對應」分頁', tabs.getByRole('link', { name: '資料接入與對應' }), 'click');
+  await expect(p.getByRole('heading', { level: 1, name: '資料接入與對應' })).toBeVisible();
 
   // 對應規則：加入內建規則
   const builtin = p.locator('#builtin-mapping');
@@ -62,7 +61,7 @@ test('F1 把院內資料轉成 FHIR', async ({ browser }) => {
   const form = p.getByRole('form', { name: '新增來源' });
   await s.step('在「來源名稱」輸入 手冊-入院訊息HL7', form.getByLabel('來源名稱（必填）'), { fill: '手冊-入院訊息HL7' });
   await s.step('在「來源類型」選擇 HL7 V2', form.getByLabel('來源類型'), { select: 'hl7v2' });
-  await s.step('按「選擇檔案」，選 HL7 訊息檔', form.getByRole('button', { name: '選擇檔案' }), { upload: files.hl7 }, {
+  await s.step('按「或選擇檔案」，選 HL7 訊息檔', form.getByRole('button', { name: /選擇檔案/ }), { upload: files.hl7 }, {
     detail: '選好後檔案內容會帶進「內容」欄，也可以直接把訊息貼在「內容」欄。',
   });
   await expect(form.locator('#src-content')).not.toHaveValue('');
@@ -89,10 +88,14 @@ test('F1 把院內資料轉成 FHIR', async ({ browser }) => {
   await p.evaluate(() => window.scrollTo(0, 0));
   const run = p.getByRole('form', { name: '執行轉換' });
   const result = p.getByText(/^執行 #\d+ 成功：/);
-  await s.step('在「來源」選擇 手冊-入院訊息HL7', run.locator('#run-source'), { select: { label: '手冊-入院訊息HL7' } });
-  await s.step('在「對應規則」選擇 hl7v2-adt', run.locator('#run-mapping'), { select: { label: 'hl7v2-adt' } });
+  await s.step('回到頁面上方「執行轉換」，在「來源」選擇 手冊-入院訊息HL7', run.locator('#run-source'), { select: { label: '手冊-入院訊息HL7' } }, {
+    detail: '「資料來源類型」可先篩選 SQL 資料庫、CSV、HL7 V2 或 JSON，「來源」只列出該類型；選「全部」列出所有來源。',
+  });
+  await s.step('在「對應規則」選擇 hl7v2-adt', run.locator('#run-mapping'), { select: { label: 'hl7v2-adt' } }, {
+    detail: '選好後下方提示會說明這條規則把哪種來源對應到哪些 FHIR 資源。',
+  });
   await s.step('按「執行轉換」', run.getByRole('button', { name: '執行轉換' }), 'click');
-  await s.wait('「轉換結果」顯示讀取與寫入筆數', () => expect(result).toBeVisible({ timeout: 60_000 }));
+  await s.wait('右側「轉換結果」顯示讀取與寫入筆數', () => expect(result).toBeVisible({ timeout: 60_000 }));
   await expect(result).toContainText('讀取 20 筆');
 
   // 執行轉換：CSV
@@ -126,10 +129,10 @@ test('F1 把院內資料轉成 FHIR', async ({ browser }) => {
   await s.step('「執行紀錄」列出每次轉換的結果', p.getByRole('table', { name: '執行紀錄' }), undefined, { zoom: false });
 
   // 排程
-  await s.step('按「排程」分頁', tabs.getByRole('link', { name: '排程' }), 'click');
-  await expect(p.getByRole('heading', { level: 1, name: 'FHIR 轉換排程' })).toBeVisible();
+  await s.step('按「排程任務」分頁', tabs.getByRole('link', { name: '排程任務' }), 'click');
+  await expect(p.getByRole('heading', { level: 1, name: 'FHIR 排程任務' })).toBeVisible();
   const sch = p.getByRole('form', { name: '新增排程' });
-  await s.step('在「排程名稱」輸入 手冊-門診定時轉換', sch.getByLabel('排程名稱（必填）'), { fill: '手冊-門診定時轉換' });
+  await s.step('在右側「新增排程」的「排程名稱」輸入 手冊-門診定時轉換', sch.getByLabel('排程名稱（必填）'), { fill: '手冊-門診定時轉換' });
   await s.step('「來源」選擇 手冊-門診紀錄CSV', sch.locator('#sch-source'), { select: { label: '手冊-門診紀錄CSV' } });
   await s.step('「對應規則」選擇 csv-encounter', sch.locator('#sch-mapping'), { select: { label: 'csv-encounter' } });
   await s.step('「間隔」輸入 1（每 1 分鐘）', sch.locator('#sch-interval'), { fill: '1' }, {
@@ -150,14 +153,15 @@ test('F1 把院內資料轉成 FHIR', async ({ browser }) => {
 
   s.section(
     '完成後的樣子',
-    '「來源與對應」的「執行紀錄」列出每次轉換（手動或排程）的讀取筆數、寫入的 FHIR 資源與結果；排程清單的「最近結果」顯示「成功」。轉出的資料可到「資源」分頁查詢，見下一節。',
+    '「資料接入與對應」的「執行紀錄」列出每次轉換（手動或排程）的讀取筆數、寫入的 FHIR 資源與結果；排程清單的「最近結果」顯示「成功」。轉出的資料可到「FHIR Resource」分頁查詢，見下一節。',
   );
   s.section(
     '常見問題',
     [
       '- 執行後顯示「失敗資料」：只要有一筆不合格，整批都不會寫進 FHIR（畫面註明「整批寫入：任何一筆不合格或寫入中斷，整批都不會寫進 FHIR。」）。依「原因」欄修正來源資料再執行。',
       '- 對應規則旁出現「與所選來源類型不同，執行時會被擋下」：規則的適用來源要與來源類型相同，例如 HL7 V2 來源要選 hl7v2-adt。',
-      '- 排程畫面出現「還沒有來源或對應規則，請先到「來源與對應」建立。」：先完成來源與規則再建立排程。',
+      '- 排程畫面出現「還沒有來源或對應規則，請先到「資料接入與對應」建立。」：先完成來源與規則再建立排程。',
+      '- 排程由獨立的背景程式每 5 秒檢查一次，到時間自動執行；「最近結果」會註明實際執行時間與延遲秒數。',
       '- 目前只能加入內建規則；自訂、編輯與刪除規則尚未開放。',
       '- SQL 來源的查詢只能是 SELECT；連線字串的密碼存入後不會再顯示。',
     ].join('\n'),

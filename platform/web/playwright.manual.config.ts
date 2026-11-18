@@ -18,7 +18,8 @@ export default defineConfig({
   use: {
     ...devices['Desktop Chrome'],
     baseURL: process.env.WEB_URL || 'http://localhost:38982',
-    headless: false,
+    headless: process.env.HEADED !== '1',
+    ignoreHTTPSErrors: true,
     viewport: SIZE,
     deviceScaleFactor: 1,
     locale: 'zh-TW',
