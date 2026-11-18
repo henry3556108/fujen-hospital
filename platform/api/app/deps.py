@@ -5,6 +5,7 @@ from fastapi import Depends, HTTPException, Request
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app import api_tokens
 from app.identity import Identity, TokenError
 from app.authz import effective_permissions
 from app.models import Project, User
@@ -28,8 +29,19 @@ def current_identity(request: Request) -> Identity:
     auth = request.headers.get("authorization", "")
     if not auth.lower().startswith("bearer "):
         raise HTTPException(401, "未登入")
+    raw = auth[7:].strip()
+    if api_tokens.looks_like_token(raw):
+        try:
+            subject, use = api_tokens.authenticate(
+                request.app.state.sessionmaker, raw, path=request.url.path, method=request.method,
+                forwarded_uri=request.headers.get("x-forwarded-uri"),
+                forwarded_method=request.headers.get("x-forwarded-method"), source_ip=client_ip(request))
+        except api_tokens.TokenRejected as exc:
+            raise HTTPException(exc.status, {"code": "api_token_rejected", "message": str(exc)})
+        request.state.api_token = use
+        return Identity(subject=subject, username=subject)
     try:
-        return request.app.state.verifier.verify(auth[7:])
+        return request.app.state.verifier.verify(raw)
     except TokenError:
         raise HTTPException(401, "登入已失效，請重新登入")
 

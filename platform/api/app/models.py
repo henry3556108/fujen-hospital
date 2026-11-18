@@ -71,3 +71,26 @@ class LabelGroupMember(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     group_id: Mapped[int] = mapped_column(ForeignKey("label_groups.id", ondelete="CASCADE"), index=True)
     user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+
+
+class ApiToken(Base):
+    """個人 API 存取權杖：一張綁定「一個人＋一個專案」，給外部程式經 Gateway 呼叫。
+
+    只存 SHA-256 雜湊，原文只在建立當下回給使用者一次。每次使用都即時檢查到期、停用、專案成員資格，
+    權限一律等於擁有人當下在專案裡的權限（scope=read 時再限制只能讀）。"""
+    __tablename__ = "api_tokens"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    project_id: Mapped[int] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"), index=True)
+    name: Mapped[str] = mapped_column(String(64))
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True)
+    prefix: Mapped[str] = mapped_column(String(16))
+    scope: Mapped[str] = mapped_column(String(8), default="read")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    last_used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
+    last_used_ip: Mapped[str | None] = mapped_column(String(64), default=None)
+    # 停用：disabled_reason = manual（可再啟用）或 membership_revoked（移出專案，不能再啟用）
+    disabled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
+    disabled_by: Mapped[str | None] = mapped_column(String(64), default=None)
+    disabled_reason: Mapped[str | None] = mapped_column(String(32), default=None)
