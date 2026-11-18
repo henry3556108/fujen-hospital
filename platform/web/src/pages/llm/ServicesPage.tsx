@@ -14,8 +14,8 @@ export function ServicesPage() {
   const services = useResource(() => llm!.services(), [llm]);
   const kbs = useResource(() => llm!.knowledgeBases(), [llm]);
   const params = useResource(() => llm!.getParams(), [llm]);
-  const catalog = useResource(() => llm!.catalog(), [llm]);
-  const [form, setForm] = useState({ slug: '', name: '', kb: '', grants: '' });
+  const available = useResource(() => llm!.availableModels(), [llm]);
+  const [form, setForm] = useState({ slug: '', name: '', kb: '', grants: '', model: '' });
   const [error, setError] = useState<unknown>(null);
   const [done, setDone] = useState('');
 
@@ -24,13 +24,18 @@ export function ServicesPage() {
     setError(null);
     try {
       const s = await llm!.publish({ slug: form.slug, name: form.name, kb_id: form.kb ? Number(form.kb) : null,
-        grants: form.grants.split(/[,，\s]+/).filter(Boolean) });
+        grants: form.grants.split(/[,，\s]+/).filter(Boolean), model: form.model || null });
       setDone(`已發布「${s.name}」：POST ${s.endpoint}`);
       services.reload();
     } catch (err) {
       setError(err);
     }
   }
+
+  // 摘要只列這個服務實際會用的模型：對話模型；選了 RAG 知識庫時再加上該知識庫的向量模型
+  const chosenKb = (kbs.data ?? []).find((k) => String(k.id) === form.kb);
+  const chatModel = form.model || available.data?.default || '';
+  const usedModels = [chatModel && `${chatModel}（對話）`, chosenKb && `${chosenKb.embed_model}（RAG 知識庫檢索）`].filter(Boolean).join('、');
 
   const kbName = (id: number | null) => (id === null ? '不使用' : (kbs.data ?? []).find((k) => k.id === id)?.name ?? `#${id}`);
 
@@ -48,6 +53,18 @@ export function ServicesPage() {
           <label htmlFor="svc-name">名稱</label>
           <input id="svc-name" className="input" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} />
         </div>
+        {available.data && available.data.models.length > 1 && (
+          <div className="field">
+            <label htmlFor="svc-model">模型</label>
+            <select id="svc-model" className="select" value={chatModel} onChange={(e) => setForm({ ...form, model: e.target.value === available.data!.default ? '' : e.target.value })}>
+              {available.data.models.map((m) => (
+                <option key={m} value={m}>
+                  {m === available.data!.default ? `${m}（預設）` : m}
+                </option>
+              ))}
+            </select>
+          </div>
+        )}
         <div className="field">
           <label htmlFor="svc-kb">RAG 知識庫</label>
           <select id="svc-kb" className="select" value={form.kb} onChange={(e) => setForm({ ...form, kb: e.target.value })}>
@@ -65,8 +82,8 @@ export function ServicesPage() {
         </div>
         <h3 className="llm-subhead">發布內容摘要</h3>
         <PublishSummary
-          model={(catalog.data ?? []).filter((m) => m.loaded).map((m) => m.name).join('、') || '（目前沒有載入的模型）'}
-          docs={(kbs.data ?? []).find((k) => String(k.id) === form.kb)?.name ?? '不使用'}
+          model={usedModels || '—'}
+          docs={chosenKb?.name ?? '不使用'}
           rules={params.data?.system_prompt ?? ''}
           params={params.data ? PARAM_FIELDS.map((f) => `${f.label} ${params.data![f.key]}`).join('、') : '—'}
           grants={form.grants.split(/[,，\s]+/).filter(Boolean)}
@@ -80,7 +97,7 @@ export function ServicesPage() {
 
   return (
     <>
-      <LlmHeader title="LLM No-code 開發" subtitle="把目前的模型、RAG 知識庫與 System Prompt 與文字產生設定參數發布成內部服務，只開放給指定帳號呼叫。" />
+      <LlmHeader title="內部服務" subtitle="把目前的模型、RAG 知識庫與 System Prompt 與文字產生設定參數發布成內部服務，只開放給指定帳號呼叫。" />
       <div className="llm-stretch">
         <SplitLayout side={side}>
           <ApiErrorAlert error={services.error} />

@@ -19,6 +19,12 @@ Rules, in order, for each column (cells are stripped; blank and ``missing_values
 4. range: a known clinical column name (age, bmi, sbp, 體溫 ...) gets a plausible range when >= 90%
    of values fall inside it; otherwise a numeric column that is >= 90% non-negative gets ``min = 0``.
    No maximum is guessed from the data.
+5. long-format measurements (``long_measurements``): when the header has an item column (item_code / item / 項目),
+   a value column (value / 數值 / result / 結果) and a time column (measured_at / timestamp / *time* / 時間),
+   one file mixes many items, so the odd row (「無法測量」, a garbled time, an encounter not in the anchor
+   table) is expected and must not be dropped at upload: the value and time columns are kept as text and no
+   column gets a ``pattern``, ``allowed`` list, range or ``required`` flag. Time-window aggregation
+   (``tabular.window``) skips those rows and reports how many it skipped. The result carries ``layout``.
 """
 
 from __future__ import annotations
@@ -235,6 +241,57 @@ def _infer_text(name: str, present: list[str], missing: int, distinct: Counter, 
         notes.append(f"{shown}出現次數很少，沒有列入允許的值，上傳時這些列會被拒絕；如果是正確的值，請加到「允許的值」")
 
 
+_ITEM_NAME = [re.compile(p, re.IGNORECASE) for p in (r"^item_?code$", r"^item$", r"項目")]
+_VALUE_NAME = [re.compile(p, re.IGNORECASE) for p in (r"^value$", r"數值", r"^result$", r"^結果$")]
+_TIME_NAME = [re.compile(p, re.IGNORECASE) for p in (r"measured_?at", r"timestamp", r"time", r"時間")]
+
+
+def _find(header: list[str], patterns: list[re.Pattern[str]]) -> str | None:
+    for p in patterns:
+        hit = next((h for h in header if p.search(h)), None)
+        if hit is not None:
+            return hit
+    return None
+
+
+def long_measurement_layout(header: list[str]) -> dict[str, str] | None:
+    """長格式量測（一列一筆某項目的量測）：回傳項目、數值、時間欄名；不是就回 None。"""
+    item, value = _find(header, _ITEM_NAME), _find(header, _VALUE_NAME)
+    time = _find([h for h in header if h not in (item, value)], _TIME_NAME)
+    if item is None or value is None or time is None or item == value:
+        return None
+    return {"kind": "long_measurements", "item_column": item, "value_column": value, "time_column": time}
+
+
+# 放寬後不再適用的說明（格式、允許值、範圍、型態不符、必填）；「不可重複」與缺值的說明保留
+_RELAXED_NOTES = ("格式固定", "出現次數很少", "合理範圍", "最小值設為 0", "格不是", "請勾選「必填」")
+
+
+def _relax_for_long_layout(layout: dict[str, str], specs: list[dict[str, Any]],
+                           summaries: list[dict[str, Any]]) -> None:
+    """長格式量測：上傳不因單格內容拒絕列，髒資料留給時間區間彙總略過並計數。"""
+    text_columns = {layout["value_column"]: "數值", layout["time_column"]: "時間"}
+    for spec, summary in zip(specs, summaries):
+        name = spec["name"]
+        relaxed = name in text_columns or any(spec[k] is not None for k in ("pattern", "allowed", "min", "max")) \
+            or spec["required"]
+        if not relaxed:
+            continue
+        if name in text_columns:
+            spec["type"] = "str"
+        spec.update(pattern=None, allowed=None, min=None, max=None, required=False)
+        summary["non_conforming"] = 0
+        summary["rare_values"] = []
+        summary["range_source"] = None
+        summary["notes"] = [n for n in summary["notes"] if not any(k in n for k in _RELAXED_NOTES)]
+        if name in text_columns:
+            summary["notes"].append(f"長格式量測的{text_columns[name]}欄：以文字保存，"
+                                    f"無法解讀的值上傳時保留，「時間區間彙總」會略過並列出筆數")
+        else:
+            summary["notes"].append("長格式量測：上傳時不檢查這欄的格式、允許值與範圍；"
+                                    "對不到或無法解讀的列由「時間區間彙總」略過並列出筆數")
+
+
 def _int_identifier(name: str, values: list[str], spec: dict[str, Any], summary: dict[str, Any]) -> None:
     present = [v for v in values if v]
     if (spec["type"] == "int" and _ID_NAME.search(name) and summary["missing"] == 0
@@ -280,6 +337,12 @@ def infer_schema(src: Source, missing_values: list[str] | None = None) -> dict[s
         specs.append(spec)
         summaries.append(summary)
 
+    layout = long_measurement_layout(header)
+    if layout is not None:
+        _relax_for_long_layout(layout, specs, summaries)
+        for spec, summary in zip(specs, summaries):
+            summary.update({"type": spec["type"], "required": spec["required"]})
+
     schema = Schema.from_dict({"columns": specs})
     report, _ = validate_and_load(io.StringIO(text), schema)
     if encoding != "utf-8":
@@ -291,4 +354,5 @@ def infer_schema(src: Source, missing_values: list[str] | None = None) -> dict[s
         "schema": schema.to_dict(),
         "columns": summaries,
         "report": report,
+        "layout": layout,
     }

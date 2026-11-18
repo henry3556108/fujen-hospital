@@ -31,8 +31,8 @@ const REPORT = {
   events_selected: 30,
   events_used: 20,
   events_non_numeric: 2,
-  events_bad_time: 0,
-  events_unmatched_key: 0,
+  events_bad_time: 1,
+  events_unmatched_key: 1,
   events_outside_windows: 10,
   items_without_events: [],
   features: [
@@ -120,6 +120,8 @@ describe('時間區間彙總（長格式 → 一列一次就診）', () => {
       },
     });
     expect(p.getByText('2 筆量測的數值不是數字，已略過')).toBeInTheDocument();
+    expect(p.getByText('1 筆量測的時間無法解讀，已略過')).toBeInTheDocument();
+    expect(p.getByText('1 筆量測在起點資料集找不到對應，已略過')).toBeInTheDocument();
 
     await user.type(p.getByLabelText('新資料集名稱'), '就診_24h');
     await user.click(p.getByRole('button', { name: '建立資料集' }));

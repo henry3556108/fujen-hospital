@@ -290,3 +290,33 @@ def test_bad_csv_zero_one_columns_are_yes_no_integers_and_bad_rows_are_still_rej
             c["required"] = True
     report = validate_csv(WEB_FIXTURES / "bad.csv", Schema.from_dict(schema))
     assert {r["row"] for r in report["rejected"]} == _bad_rows()
+
+
+def _nursing(bad: list[list[object]]) -> str:
+    rows = [[f"N-{i:04d}", f"ENC-{i % 5:04d}", "HR" if i % 2 else "BT", f"2026-10-07T{i % 24:02d}:00:00",
+             80 + i % 7 if i % 2 else 36.5, "/min" if i % 2 else "Cel"] for i in range(60)]
+    return _csv(["record_id", "encounter_id", "item_code", "measured_at", "value", "unit"], rows + bad)
+
+
+def test_long_measurements_keep_odd_rows_for_window_aggregation_to_skip():
+    """長格式量測：非數字、時間錯、對不到就診號的列不在上傳擋下，由時間區間彙總略過並計數（手冊重拍問題 7）。"""
+    bad = [["N-BAD-1", "ENC-0001", "HR", "2026-10-07T01:00:00", "無法測量", "/min"],
+           ["N-BAD-2", "ENC-0001", "BT", "2026/13/45 25:00", 37.0, "Cel"],
+           ["N-BAD-3", "ENC-UNKNOWN", "HR", "2026-10-07T01:00:00", 88, "/min"],
+           ["N-BAD-4", "ENC-0002", "SPO2", "2026-10-07T01:00:00", 97, "%"]]
+    result = _infer(_nursing(bad))
+    assert result["layout"] == {"kind": "long_measurements", "item_column": "item_code", "value_column": "value",
+                                "time_column": "measured_at"}
+    assert _col(result, "value")["type"] == "str" and _col(result, "measured_at")["type"] == "str"
+    for name in ("record_id", "encounter_id", "item_code", "unit"):
+        col = _col(result, name)
+        assert (col["pattern"], col["allowed"], col["min"], col["max"]) == (None, None, None, None), name
+    assert _col(result, "record_id")["unique"]  # 重複的紀錄仍然擋下
+    assert result["report"]["rejected_row_count"] == 0
+    assert "時間區間彙總" in " ".join(_summary(result, "value")["notes"])
+    assert not any("拒絕" in n for n in _summary(result, "value")["notes"])
+
+
+def test_ordinary_tables_are_not_treated_as_long_measurements():
+    result = _infer(_csv(["patient_id", "age", "visit_time"], [[f"P{i:03d}", 40 + i, "2026-01-01"] for i in range(30)]))
+    assert result["layout"] is None

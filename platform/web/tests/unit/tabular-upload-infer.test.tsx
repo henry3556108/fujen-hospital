@@ -18,6 +18,30 @@ async function choose(user: User, csv: string, name: string) {
 const precheck = () => screen.getByRole('region', { name: '預檢結果（尚未上傳）' });
 
 describe('上傳免寫 JSON', () => {
+  it('long-format measurements: odd rows are kept at upload and left for 時間區間彙總 to skip (手冊重拍問題 7)', async () => {
+    const good = Array.from({ length: 40 }, (_, i) =>
+      `N-${String(i).padStart(4, '0')},ENC-${String(i % 5).padStart(4, '0')},${i % 2 ? 'HR' : 'BT'},2026-10-07T${String(i % 24).padStart(2, '0')}:00:00,${i % 2 ? 80 + (i % 7) : 36.5},${i % 2 ? '/min' : 'Cel'}`);
+    const bad = ['N-BAD-1,ENC-0001,HR,2026-10-07T01:00:00,無法測量,/min', 'N-BAD-2,ENC-0001,BT,2026/13/45 25:00,37.0,Cel',
+      'N-BAD-3,ENC-UNKNOWN,HR,2026-10-07T01:00:00,88,/min'];
+    const csv = ['record_id,encounter_id,item_code,measured_at,value,unit', ...good, ...bad].join('\n');
+    const { user } = await renderApp('/data/tabular', 'pi01');
+    const form = await screen.findByRole('form', { name: '上傳 CSV' });
+    await user.upload(within(form).getByLabelText(/^CSV 檔案/), new File([csv], 'nursing.csv', { type: 'text/csv' }));
+    const table = await within(form).findByRole('table', { name: '欄位確認' });
+    expect(within(form).getByTestId('long-layout-note')).toHaveTextContent(
+      '這是長格式量測（項目欄「item_code」、數值欄「value」、時間欄「measured_at」）');
+    expect(within(form).getByTestId('long-layout-note')).toHaveTextContent('之後在「時間區間彙總」略過並列出筆數');
+    expect(within(table).getByLabelText('value 的型態')).toHaveDisplayValue('文字');
+    expect(within(table).getByLabelText('measured_at 的型態')).toHaveDisplayValue('文字');
+    expect(precheck()).toHaveTextContent('共 43 列，通過 43 列，拒絕 0 列');
+  });
+
+  it('an ordinary table is not treated as long-format measurements', async () => {
+    const { user } = await renderApp('/data/tabular', 'pi01');
+    await choose(user, 'cohort_01.csv', 'auto');
+    expect(screen.queryByTestId('long-layout-note')).toBeNull();
+  });
+
   it('shows inferred column types in Chinese and a pre-check; upload uses the table', async () => {
     const { user } = await renderApp('/data/tabular', 'pi01');
     const { form, table } = await choose(user, 'cohort_01.csv', 'auto');

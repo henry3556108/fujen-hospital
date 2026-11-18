@@ -201,6 +201,36 @@ def test_http_client_maps_4xx_to_rejected():
         HttpAutolabel("http://127.0.0.1:1", timeout=0.5).info()
 
 
+def test_http_client_keeps_service_reject_reason():
+    reason = "序列只有 5 張切面，至少要 8 張才能做 3D 推論"
+    for body, want in (({"detail": reason}, reason), ({"message": "  多餘\n 空白 "}, "多餘 空白"),
+                       ({"detail": [{"msg": "x"}]}, ""), ("not json", ""), ({"detail": "長" * 500}, "長" * 300 + "…")):
+        kwargs = {"json": body} if isinstance(body, dict) else {"text": body}
+        c = HttpAutolabel("http://x", client=httpx.Client(base_url="http://x", transport=httpx.MockTransport(
+            lambda request, kwargs=kwargs: httpx.Response(422, **kwargs))))
+        with pytest.raises(AutolabelRejected) as info:
+            c.infer("m", "1.2.3")
+        assert info.value.status == "HTTP 422" and info.value.reason == want
+
+
+def test_rejection_reason_reaches_api_error(client, lab, app, session):
+    """服務回 4xx 時，API 的錯誤訊息帶服務說的原因（畫面直接顯示 detail）。"""
+    reason = "序列只有 5 張切面，至少要 8 張才能做 3D 推論"
+
+    def handler(request):
+        if request.url.path.rstrip("/").endswith("info"):
+            return httpx.Response(200, json={"name": "m", "version": "1", "labels": ["lung"], "models": {
+                "seg3d": {"type": "segmentation", "labels": ["lung"], "dimension": 3, "description": ""}}})
+        return httpx.Response(422, json={"detail": reason})
+
+    app.state.autolabel = HttpAutolabel("http://x", client=httpx.Client(
+        base_url="http://x", transport=httpx.MockTransport(handler)))
+    r = _submit(client, lab, "seg3d")
+    assert r.status_code == 502
+    assert r.json()["detail"] == f"自動標註服務拒絕這次請求（HTTP 422）：{reason}"
+    assert _counts(session) == (0, 0)
+
+
 # ---------- 格式規格（TC-B03-04） ----------
 
 SPEC_DOC = REPO / "docs" / "specs" / "autolabel-io-format.md"

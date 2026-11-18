@@ -285,7 +285,10 @@ export function PlaygroundPage() {
   const { llm } = useLlm();
   const kbs = useResource(() => llm!.knowledgeBases(), [llm]);
   const prompts = useResource(() => llm!.prompts(), [llm]);
+  const available = useResource(() => llm!.availableModels(), [llm]);
   const params = useParamsDraft(llm);
+  // 空字串＝預設對話模型；已載入的其他對話模型可以在標題列切換（換模型會開新對話）
+  const [model, setModel] = useState('');
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [mode, setMode] = useState<Mode>('free');
   const [kbId, setKbId] = useState<number | null>(null);
@@ -318,7 +321,7 @@ export function PlaygroundPage() {
     const asked = new Date();
     const started = performance.now();
     try {
-      const reply = await llm.chat({ mode, message, kb_id: mode === 'kb' ? kbId : null, session_id: sessionId, prompt_id: promptId });
+      const reply = await llm.chat({ mode, message, kb_id: mode === 'kb' ? kbId : null, session_id: sessionId, prompt_id: promptId, model: model || null });
       const seconds = (performance.now() - started) / 1000;
       setSessionId(reply.session_id);
       setTurns((t) => [
@@ -347,7 +350,7 @@ export function PlaygroundPage() {
   const settings = settingsOpen ? (
     <div data-testid="chat-settings" id="chat-settings">
       <SidePanel title="System Prompt 與文字產生設定參數" onClose={() => setSettingsOpen(false)}>
-        <p className="field__hint">模型的載入、量化與資源在「模型」分頁設定。</p>
+        <p className="field__hint">模型的載入、量化與資源在「LLM 模型管理」分頁設定。</p>
         <ParamsForm draft={params} />
       </SidePanel>
     </div>
@@ -356,10 +359,31 @@ export function PlaygroundPage() {
   return (
     <>
       <LlmHeader
-        title="LLM No-code 開發"
+        title="LLM Playground"
         subtitle="選好 RAG 知識庫，再問需要查證的內容；不需要文件時用 Free Chat。"
         actions={
           <>
+            {available.data && (
+              <div className="llm-model-pick">
+                <label htmlFor="chat-model">模型</label>
+                <select
+                  id="chat-model"
+                  className="select"
+                  value={model || available.data.default}
+                  title="已載入的對話模型；換模型會開始新的對話"
+                  onChange={(e) => {
+                    setModel(e.target.value === available.data!.default ? '' : e.target.value);
+                    newConversation(mode, kbId);
+                  }}
+                >
+                  {available.data.models.map((m) => (
+                    <option key={m} value={m}>
+                      {m === available.data!.default ? `${m}（預設）` : m}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
             <button type="button" className="btn btn--secondary" aria-expanded={settingsOpen} aria-controls="chat-settings" onClick={() => setSettingsOpen((o) => !o)}>
               <Icon name="gear" /> 設定
             </button>
@@ -371,7 +395,7 @@ export function PlaygroundPage() {
       />
       <SplitLayout side={settings}>
         <SegmentedTabs label="Playground 模式" idPrefix="chat-mode" items={MODES} value={mode} onChange={(m) => newConversation(m, kbId)} />
-        <div role="tabpanel" id={tabPanelId('chat-mode', mode)} aria-labelledby={`chat-mode-${mode}-tab`} className="llm-chat">
+        <div role="tabpanel" id={tabPanelId('chat-mode', mode)} aria-labelledby={`chat-mode-${mode}-tab`} className={mode === 'kb' ? 'llm-chat llm-chat--kb' : 'llm-chat'}>
           {mode === 'free' ? (
             <PromptPicker prompts={prompts.data ?? []} value={promptId} onChange={setPromptId} />
           ) : (
@@ -380,7 +404,7 @@ export function PlaygroundPage() {
 
           <section className="llm-chat__main" aria-labelledby="chat-title">
             <h2 id="chat-title" className="visually-hidden">
-              LLM Playground
+              對話
             </h2>
             <ApiErrorAlert error={kbs.error ?? prompts.error} />
             {turns.length === 0 && pending === null && (

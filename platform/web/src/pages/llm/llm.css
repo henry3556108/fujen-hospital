@@ -312,8 +312,43 @@ textarea.input {
   align-items: stretch;
   margin-top: var(--space-4);
 }
+/* Chat with Knowledge Base：左側要放文件清單（檔名、狀態），比 Prompt 清單寬 */
+.llm-chat--kb {
+  grid-template-columns: minmax(18rem, 26rem) minmax(0, 1fr);
+}
 .llm-chat__side .ui-card__body > * + * {
   margin-top: var(--space-3);
+}
+/* 側欄的文件清單：狀態移到檔名下方，檔名才有足夠寬度、不會一個字一個字斷行 */
+.llm-chat__side .llm-docs__item {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  grid-template-areas:
+    'icon text menu'
+    'icon status menu';
+  column-gap: var(--space-3);
+  row-gap: var(--space-1);
+  align-items: center;
+}
+.llm-chat__side .llm-docs__item > :nth-child(1) {
+  grid-area: icon;
+}
+.llm-chat__side .llm-docs__item > :nth-child(2) {
+  grid-area: text;
+}
+.llm-chat__side .llm-docs__item > :nth-child(3) {
+  grid-area: status;
+  justify-self: start;
+}
+.llm-chat__side .llm-docs__item > :nth-child(4) {
+  grid-area: menu;
+}
+.llm-chat__side .llm-docs__name {
+  overflow-wrap: normal;
+  word-break: normal;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .llm-chat__main {
   display: flex;
@@ -1006,6 +1041,7 @@ button.llm-version:hover {
 }
 @media (max-width: 899px) {
   .llm-chat,
+  .llm-chat--kb,
   .llm-two-col,
   .llm-wf,
   .llm-wiki,
@@ -1015,4 +1051,19 @@ button.llm-version:hover {
 }
 .llm-nowrap {
   white-space: nowrap;
+}
+
+/* LLM Playground 標題列的模型選單（已載入的對話模型） */
+.llm-model-pick {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+.llm-model-pick label {
+  font-weight: 600;
+  white-space: nowrap;
+}
+.llm-model-pick .select {
+  width: auto;
+  min-width: 12rem;
 }

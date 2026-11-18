@@ -1,6 +1,7 @@
 // MSW 模擬 platform/api：路徑、狀態碼與錯誤形狀都照後端（401/403/404/409/422）。
 import { http, HttpResponse, type JsonBodyType } from 'msw';
 import { DEFAULT_ROLE_PERMISSIONS, PERMISSIONS, ROLES, type Permission, type Role, type User } from '../api/types';
+import { USERNAME_PATTERN, USERNAME_RULE } from '../api/username';
 import { meFor, seedDb, type MockDb } from './data';
 import { fhirHandlers, resetFhirMock } from './fhir';
 import { createLabelingHandlers } from './labeling';
@@ -40,6 +41,7 @@ function authUser(request: Request): User | Response {
   if (!m) return detail(401, '登入已失效，請重新登入');
   const user = db.users.find((u) => u.username === m[1]);
   if (!user) return detail(401, '帳號不存在或已停用');
+  if (user.enabled === false) return detail(401, '帳號已停用，請洽系統管理者');
   return user;
 }
 
@@ -50,7 +52,8 @@ function requireAdmin(request: Request): User | Response {
   return u;
 }
 
-const adminCount = () => db.users.filter((u) => u.account_type === 'admin').length;
+/** 啟用中的 Admin 數（停用的不能登入，不算） */
+const adminCount = () => db.users.filter((u) => u.account_type === 'admin' && u.enabled !== false).length;
 
 async function body(request: Request): Promise<Record<string, unknown>> {
   try {
@@ -239,11 +242,12 @@ export const handlers = [
     if (a instanceof Response) return a;
     const b = await body(request);
     if (typeof b.username !== 'string' || !b.username) return validation(['username']);
+    if (!USERNAME_PATTERN.test(b.username)) return validation(['username'], `Value error, ${USERNAME_RULE}`, 'value_error');
     if (typeof b.password !== 'string' || !b.password) return validation(['password']);
     if (b.account_type !== 'admin' && b.account_type !== 'user')
       return validation(['account_type'], "Input should be 'admin' or 'user'", 'enum');
     if (db.users.some((u) => u.username === b.username)) return detail(409, `帳號「${b.username}」已存在`);
-    const u: User = { id: db.nextUserId++, username: b.username, account_type: b.account_type };
+    const u: User = { id: db.nextUserId++, username: b.username, account_type: b.account_type, enabled: true };
     db.users.push(u);
     db.passwords[u.id] = b.password;
     audit(a, 'account', 'create', `user:${u.id}`, { username: u.username, account_type: u.account_type });
@@ -257,7 +261,7 @@ export const handlers = [
     const b = await body(request);
     if (b.account_type !== 'admin' && b.account_type !== 'user')
       return validation(['account_type'], "Input should be 'admin' or 'user'", 'enum');
-    if (u.account_type === 'admin' && b.account_type === 'user' && adminCount() <= 1)
+    if (u.account_type === 'admin' && u.enabled !== false && b.account_type === 'user' && adminCount() <= 1)
       return detail(409, '至少要保留 1 個 Admin');
     audit(a, 'account', 'update', `user:${u.id}`, { account_type: { from: u.account_type, to: b.account_type } });
     u.account_type = b.account_type;
@@ -269,12 +273,29 @@ export const handlers = [
     const u = db.users.find((x) => x.id === Number(params.id));
     if (!u) return detail(404, `找不到 users ${params.id}`);
     if (u.id === a.id) return detail(409, '不能刪除自己的帳號');
-    if (u.account_type === 'admin' && adminCount() <= 1) return detail(409, '至少要保留 1 個 Admin');
+    if (u.account_type === 'admin' && u.enabled !== false && adminCount() <= 1) return detail(409, '至少要保留 1 個 Admin');
     db.users = db.users.filter((x) => x.id !== u.id);
     db.memberships = db.memberships.filter((m) => m.user_id !== u.id);
     for (const g of db.labelGroups) g.member_ids = g.member_ids.filter((x) => x !== u.id);
     audit(a, 'account', 'delete', `user:${u.id}`, { username: u.username });
     return noContent();
+  }),
+  http.put(`${API}/admin/users/:id/enabled`, async ({ request, params }) => {
+    const a = requireAdmin(request);
+    if (a instanceof Response) return a;
+    const u = db.users.find((x) => x.id === Number(params.id));
+    if (!u) return detail(404, `找不到 users ${params.id}`);
+    const b = await body(request);
+    if (typeof b.enabled !== 'boolean') return validation(['enabled'], 'Input should be a valid boolean', 'bool_type');
+    const current = u.enabled !== false;
+    if (current === b.enabled) return json(u as unknown as JsonBodyType);
+    if (!b.enabled) {
+      if (u.id === a.id) return detail(409, '不能停用自己的帳號');
+      if (u.account_type === 'admin' && adminCount() <= 1) return detail(409, '至少要保留 1 個啟用中的 Admin');
+    }
+    u.enabled = b.enabled;
+    audit(a, 'account', b.enabled ? 'enable' : 'disable', `user:${u.id}`, { username: u.username });
+    return json(u as unknown as JsonBodyType);
   }),
   http.post(`${API}/admin/users/:id/reset-password`, async ({ request, params }) => {
     const a = requireAdmin(request);

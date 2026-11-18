@@ -42,7 +42,7 @@ VITE_API_BASE=http://localhost:9080 VITE_AUTH_MODE=oidc npm run dev
 | `VITE_OIDC_AUTHORITY` | `http://localhost:8080/realms/ai-platform` | Keycloak issuer |
 | `VITE_OIDC_CLIENT_ID` | `ai-platform-web` | public client，無 client secret |
 | `VITE_API_MOCK` | 未設定 | `1` 時在 dev server 啟用 MSW |
-| `VITE_GRAFANA_URL` 等 | kind 對外連接埠 | 監控儀表板頁的連結：`VITE_GRAFANA_URL`、`VITE_PROMETHEUS_URL`、`VITE_ALERTMANAGER_URL`、`VITE_MAILPIT_URL` |
+| `VITE_GRAFANA_URL` 等 | Grafana：kind 對外連接埠；其餘：不設定 | 監控儀表板頁的連結：`VITE_GRAFANA_URL`、`VITE_PROMETHEUS_URL`、`VITE_ALERTMANAGER_URL`、`VITE_MAILPIT_URL`。Prometheus／Alertmanager 沒設定時不給連結（顯示「僅限資訊室於叢集內存取」），Mailpit 沒設定時不列出；kind 的值在 `platform/deploy/k8s/overlays/kind` |
 
 Keycloak client 需允許 redirect URI `http://localhost:5173/*`（登入回呼為 `/auth/callback`，登出後回 `/login`），
 Gateway 需允許來自 `http://localhost:5173` 的 CORS。API 回 401 時，前端會清除登入狀態並回到登入頁。

@@ -229,3 +229,19 @@ def test_deleting_user_or_project_removes_tokens(client, world, session):
     assert client.delete(f"/api/admin/users/{ra_user.id}", headers=world["admin"]).status_code == 204
     assert client.delete(f"/api/admin/projects/{world['p2']}", headers=world["admin"]).status_code == 204
     assert session.scalars(select(ApiToken)).all() == []
+
+
+def test_disabled_account_cannot_use_its_tokens(client, world, session):
+    """帳號停用後，手上的 API 權杖也不能用（API 與經 Gateway 的 forward-auth 都擋）；重新啟用後恢復。"""
+    user, ra = world["ra01"]
+    raw, _ = _create(client, ra, world["p1"])
+    url = f"/api/projects/{world['p1']}/tabular/datasets"
+    assert client.get(url, headers=_bearer(raw)).status_code == 200
+    user.enabled = False
+    session.commit()
+    assert client.get(url, headers=_bearer(raw)).status_code == 401
+    check = client.get("/authz/check", headers={**_bearer(raw), "X-Forwarded-Uri": url, "X-Forwarded-Method": "GET"})
+    assert check.status_code == 401
+    user.enabled = True
+    session.commit()
+    assert client.get(url, headers=_bearer(raw)).status_code == 200

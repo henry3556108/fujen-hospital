@@ -188,7 +188,10 @@ describe('B4 結果、B5 步驟條、B6 部署此模型', () => {
     expect(screen.getByText('特徵重要性（打亂後分數下降多少）')).toBeInTheDocument();
     const shap = screen.getByTestId('shap-chart');
     expect(within(shap).getByRole('figure', { name: 'SHAP：每位病人的影響' })).toBeInTheDocument();
-    expect(shap).toHaveTextContent(/單位是.+＝1 的預測機率。平均影響最大的是/);
+    expect(shap).toHaveTextContent(/單位是 [A-Za-z].*＝1 的預測機率。平均影響最大的是/);
+    // 說明的配色與圖例一致：藍＝偏低、橘＝偏高
+    expect(shap).toHaveTextContent('越偏橘代表這個特徵的值越高、越偏藍越低');
+    expect(shap).not.toHaveTextContent('越紅');
     expect(screen.getByTestId('learning-curve-reading')).toHaveTextContent('再增加資料可能讓模型更好');
     await user.click(screen.getByRole('button', { name: '下載報表（可列印）' }));
     await screen.findByText('已下載 training-run-1-report.html');

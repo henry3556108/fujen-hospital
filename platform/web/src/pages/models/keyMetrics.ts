@@ -80,21 +80,18 @@ export function testCount(run: Pick<TrainingRun, 'test_count' | 'metrics'> | nul
 /** 測試筆數少於這個數字時提醒結果僅供參考。 */
 export const FEW_TESTS = 30;
 
-/** 兩次訓練的測試集是否相同：資料版本、標註資料集版本、切分比例、驗證方式與隨機種子都一樣。 */
+/**
+ * 兩次訓練的測試集是否相同：資料版本、切分比例、驗證方式與隨機種子都一樣。
+ * 資料版本是送出時凍結的內容（影像與標註都算進雜湊），同一個編號＝同一份資料；
+ * 是否經由標註資料集選資料不影響內容，所以不比對。
+ */
 export function sameTestData(a: TrainingRun, b: TrainingRun): boolean {
-  const key = (r: TrainingRun) =>
-    JSON.stringify([
-      r.dataset_version_id,
-      r.label_dataset ? [r.label_dataset.id, r.label_dataset.version] : null,
-      r.config?.split,
-      r.config?.validation ?? null,
-      r.seed,
-    ]);
+  const key = (r: TrainingRun) => JSON.stringify([r.dataset_version_id, r.config?.split, r.config?.validation ?? null, r.seed]);
   return key(a) === key(b);
 }
 
-/** 資料版本的一句話。 */
+/** 資料版本的一句話：一律「#編號」，有標註資料集時括號補充，例如「#5（標註資料集「胸部」第 1 版）」。 */
 export function dataVersionText(run: Pick<TrainingRun, 'label_dataset' | 'dataset_version_id'>): string {
-  if (run.label_dataset) return `標註資料集「${run.label_dataset.name}」第 ${run.label_dataset.version} 版`;
-  return `資料版本 #${run.dataset_version_id}`;
+  const ds = run.label_dataset;
+  return `#${run.dataset_version_id}${ds ? `（標註資料集「${ds.name ?? `#${ds.id}`}」第 ${ds.version} 版）` : ''}`;
 }

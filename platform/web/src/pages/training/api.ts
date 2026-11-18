@@ -73,12 +73,19 @@ export interface LabelSource {
 }
 
 export type TrainingSource =
-  | { type: 'dicom'; studies: 'all' | string[]; label_source: LabelSource }
+  /** label_dataset_id：伺服器正規化後，標註資料集存在 source 裡（送出時頂層的也會併進來） */
+  | { type: 'dicom'; studies: 'all' | string[]; label_source: LabelSource; label_dataset_id?: number }
   | { type: 'files'; format: 'nifti' | 'itk'; cases: 'all' | string[] }
   | { type: 'tabular'; dataset_id: number };
 
 export type Augmentation = Record<string, number | boolean>;
 export type Hyperparameters = Record<string, number | boolean | string>;
+
+/** 設定使用的標註資料集：伺服器存在 source.label_dataset_id，前端組設定時放頂層，兩處都要看。 */
+export function labelDatasetIdOf(config: Pick<TrainingConfig, 'source' | 'label_dataset_id'>): number | null {
+  const fromSource = config.source?.type === 'dicom' ? config.source.label_dataset_id : undefined;
+  return fromSource ?? config.label_dataset_id ?? null;
+}
 
 export interface TrainingConfig {
   version?: number;

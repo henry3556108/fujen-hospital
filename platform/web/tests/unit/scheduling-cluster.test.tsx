@@ -243,6 +243,42 @@ describe('GPU Dashboard', () => {
     expect(board).toHaveTextContent('使用中 0／4 份');
   });
 
+  it('single node with the shared pool pinned to GPU 0: each card shows its own pool and slots, resident services first', async () => {
+    const node = {
+      name: 'maies', pool: 'gpu-shared', ready: true, gpu_capacity: 6, gpu_allocatable: 6, gpu_physical: 3,
+      gpus: [
+        { index: 0, pool: 'gpu-shared', slots: 4, reserved: 2 },
+        { index: 1, pool: 'gpu-exclusive', slots: 1, reserved: 0 },
+        { index: 2, pool: 'gpu-exclusive', slots: 1, reserved: 0 },
+      ],
+    };
+    const job = (gpu: number, slot: number, id: number) => ({
+      node: 'maies', gpu_index: gpu, slot, k8s_name: `job-${id}`, project_id: 1, job_id: id, training_id: id, user: 'admin01',
+    });
+    server.use(
+      http.get('*/api/admin/cluster/nodes', () => HttpResponse.json([node])),
+      http.get('*/api/admin/cluster/gpu-dashboard', () => HttpResponse.json([job(0, 2, 28), job(1, 0, 26)])),
+    );
+    await renderApp('/admin/compute/gpu', 'admin01');
+    const board = await screen.findByRole('list', { name: 'GPU Dashboard' });
+    await waitFor(() => expect(board).toHaveTextContent('gpu-shared · GPU 0'));
+    const cards = within(board).getAllByRole('listitem').filter((li) => li.classList.contains('sch-gpu'));
+    expect(cards.map((c) => c.querySelector('.sch-gpu__title')?.textContent?.replace(/\s+/g, ' ').trim())).toEqual([
+      'gpu-shared · GPU 0', 'gpu-exclusive · GPU 1', 'gpu-exclusive · GPU 2',
+    ]);
+    expect(cards[0]).toHaveTextContent('使用中 3／4 份（含常駐服務 2 份）');
+    expect(within(cards[0]).getAllByText('常駐服務（LLM、自動標註）')).toHaveLength(2);
+    expect(cards[0]).toHaveTextContent('工作 28（admin01）');
+    expect(cards[1]).toHaveTextContent('使用中 1／1 份');
+    expect(cards[2]).toHaveTextContent('閒置');
+
+    await renderApp('/admin/compute/nodes', 'admin01');
+    const table = await screen.findByRole('table', { name: '叢集節點列表' });
+    const r = await within(table).findByRole('row', { name: /^maies/ });
+    expect(r).toHaveTextContent('gpu-shared、gpu-exclusive');
+    expect(r).toHaveTextContent('GPU 共享、GPU 獨占');
+  });
+
   it('shows an empty state when nothing is running', async () => {
     await renderApp('/admin/compute/gpu', 'admin01');
     expect(await screen.findByText('目前沒有執行中的 GPU 工作')).toBeInTheDocument();
@@ -250,25 +286,39 @@ describe('GPU Dashboard', () => {
 });
 
 describe('監控儀表板', () => {
-  it('links to Grafana, Prometheus, Alertmanager and Mailpit in a new tab', async () => {
+  it('without configured addresses only Grafana is a link; Prometheus and Alertmanager are cluster-internal; no Mailpit', async () => {
     await renderApp('/admin/monitoring', 'admin01');
     const tools = await screen.findByRole('list', { name: '監控工具' });
     const links = within(tools).getAllByRole('link');
-    expect(links.map((a) => a.getAttribute('href'))).toEqual([
-      'http://127.0.0.1:33000',
-      'http://127.0.0.1:39090',
-      'http://127.0.0.1:39093',
-      'http://127.0.0.1:38025',
-    ]);
-    for (const a of links) {
-      expect(a).toHaveAttribute('target', '_blank');
-      expect(a).toHaveAccessibleName(/開新分頁/);
-    }
+    expect(links.map((a) => a.getAttribute('href'))).toEqual(['http://127.0.0.1:33000']);
+    expect(links[0]).toHaveAttribute('target', '_blank');
+    expect(links[0]).toHaveAccessibleName(/^Grafana（開新分頁）/);
+    const items = within(tools).getAllByRole('listitem');
+    expect(items.map((li) => li.querySelector('strong')?.textContent)).toEqual(['Grafana', 'Prometheus', 'Alertmanager']);
+    expect(items[1]).toHaveTextContent('僅限資訊室於叢集內存取');
+    expect(items[2]).toHaveTextContent('僅限資訊室於叢集內存取');
+    expect(tools).not.toHaveTextContent('127.0.0.1:39090');
+    expect(tools).not.toHaveTextContent('Mailpit');
   });
 
   it('addresses come from environment variables when set', () => {
-    const links = monitoringLinks({ VITE_GRAFANA_URL: 'https://grafana.example', VITE_MAILPIT_URL: '' });
-    expect(links[0].url).toBe('https://grafana.example');
-    expect(links[3].url).toBe('http://127.0.0.1:38025');
+    const links = monitoringLinks({
+      VITE_GRAFANA_URL: 'https://grafana.example',
+      VITE_PROMETHEUS_URL: 'http://127.0.0.1:39090',
+      VITE_ALERTMANAGER_URL: ' ',
+      VITE_MAILPIT_URL: 'http://127.0.0.1:38025',
+    });
+    expect(links.map((l) => [l.key, l.url])).toEqual([
+      ['grafana', 'https://grafana.example'],
+      ['prometheus', 'http://127.0.0.1:39090'],
+      ['alertmanager', null],
+      ['mailpit', 'http://127.0.0.1:38025'],
+    ]);
+  });
+
+  it('nothing configured: Grafana keeps the kind default, Mailpit is omitted', () => {
+    const links = monitoringLinks({});
+    expect(links.map((l) => l.key)).toEqual(['grafana', 'prometheus', 'alertmanager']);
+    expect(links[0].url).toBe('http://127.0.0.1:33000');
   });
 });

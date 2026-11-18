@@ -50,6 +50,8 @@ def current_user(identity: Identity = Depends(current_identity), session: Sessio
     user = session.scalar(select(User).where(User.idp_subject == identity.subject))
     if user is None:
         raise HTTPException(401, "帳號不存在或已停用")
+    if not user.enabled:   # Keycloak 已停用，不能再登入；還沒過期的 token 也在這裡擋下
+        raise HTTPException(401, "帳號已停用，請洽系統管理者")
     return user
 
 

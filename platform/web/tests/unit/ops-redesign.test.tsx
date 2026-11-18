@@ -1,6 +1,8 @@
 // 管理區運算資源、系統監控、FHIR 改版（設計稿 B21～B28）新增的行為。
 import { describe, expect, it } from 'vitest';
 import { screen, within } from '@testing-library/react';
+import { http, HttpResponse } from 'msw';
+import { server } from '../../src/mocks/server';
 import { filterAlerts } from '../../src/pages/fhir/AlertsPage';
 import { intervalText } from '../../src/pages/fhir/SchedulesPage';
 import type { TrafficAlert } from '../../src/pages/fhir/types';
@@ -30,6 +32,21 @@ describe('FHIR 改版', () => {
     await within(table).findByText('md01');
     await user.click(within(table).getAllByRole('button', { name: /的告警詳情$/ })[0]);
     expect(screen.getByRole('complementary', { name: '流量告警詳情' })).toHaveTextContent('60 秒請求數');
+  });
+
+  it('流量告警「未寄出」時說明原因（未設定 SMTP 或寄送失敗）', async () => {
+    server.use(
+      http.get('*/api/projects/:pid/fhir/alerts', () =>
+        HttpResponse.json([{ ...alert(9, 'md01', '2026-10-20T04:00:00'), notified: false }]),
+      ),
+    );
+    const { user } = await renderApp('/admin/fhir/alerts');
+    const table = await screen.findByRole('table', { name: '流量告警' });
+    await within(table).findByText('md01');
+    await user.click(within(table).getByRole('button', { name: /的告警詳情$/ }));
+    const side = screen.getByRole('complementary', { name: '流量告警詳情' });
+    expect(side).toHaveTextContent('未寄出');
+    expect(side).toHaveTextContent('尚未設定寄信伺服器（SMTP）或寄送失敗');
   });
 
   it('資源頁以病歷號查詢，列出病人資源與關聯摘要', async () => {

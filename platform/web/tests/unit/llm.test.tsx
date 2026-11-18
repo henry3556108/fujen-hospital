@@ -15,12 +15,75 @@ async function send(user: ReturnType<typeof import('@testing-library/user-event'
 describe('LLM No-code 開發', () => {
   it('/llm opens the 對話 tab for a coder', async () => {
     await renderApp('/llm', 'ca01');
-    expect(await screen.findByRole('heading', { level: 1, name: 'LLM No-code 開發' })).toBeInTheDocument();
-    expect(await screen.findByRole('heading', { name: 'LLM Playground' })).toBeInTheDocument();
+    // 各分頁的大標題就是分頁名稱（不再全部叫「LLM No-code 開發」）
+    expect(await screen.findByRole('heading', { level: 1, name: 'LLM Playground' })).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'LLM Playground' })).toHaveAttribute('aria-current', 'page');
     // Free Chat／Chat with Knowledge Base 兩個頁內分頁，預設 Free Chat
     expect(screen.getByRole('tab', { name: 'Free Chat' })).toHaveAttribute('aria-selected', 'true');
     expect(screen.getByRole('tab', { name: 'Chat with Knowledge Base' })).toHaveAttribute('aria-selected', 'false');
+  });
+
+  it.each([
+    ['/llm/docs', 'RAG 知識庫'],
+    ['/llm/prompts', 'Prompt Template'],
+    ['/llm/services', '內部服務'],
+    ['/llm/models', 'LLM 模型管理'],
+  ])('%s is titled with its tab name %s', async (path, title) => {
+    await renderApp(path, 'ca01');
+    expect(await screen.findByRole('heading', { level: 1, name: title })).toBeInTheDocument();
+    expect(screen.queryByRole('heading', { level: 1, name: 'LLM No-code 開發' })).toBeNull();
+  });
+
+  it('playground can switch to another loaded chat model; switching starts a new conversation', async () => {
+    let sent: unknown = 'unset';
+    server.use(
+      http.post('*/api/projects/:pid/llm/chat', async ({ request }) => {
+        const b = (await request.json()) as { model?: string | null; message: string; session_id?: number | null };
+        sent = b.model;
+        return HttpResponse.json({ session_id: 7, mode: 'free', model: b.model || 'fake-llm-small',
+          message: { id: 1, role: 'assistant', content: `[${b.model || 'default'}] ${b.message}`, sources: [], call_id: 1 }, call_id: 1, latency_ms: 1 });
+      }),
+    );
+    const { user } = await renderApp('/llm/chat', 'ca01');
+    const picker = await screen.findByLabelText('模型');
+    await waitFor(() => expect(within(picker).getAllByRole('option').map((o) => o.textContent)).toEqual(['fake-llm-small（預設）', 'fake-llm-chat']));
+    await send(user, '你好');
+    const log = screen.getByRole('list', { name: '對話內容' });
+    expect(await within(log).findByText('[default] 你好')).toBeInTheDocument();
+    expect(sent).toBeNull();
+    await user.selectOptions(picker, 'fake-llm-chat');
+    expect(within(log).queryByText('[default] 你好')).toBeNull();          // 換模型開新對話
+    await send(user, '再問');
+    expect(await within(log).findByText('[fake-llm-chat] 再問')).toBeInTheDocument();
+    expect(sent).toBe('fake-llm-chat');
+  });
+
+  it('settings panel points to the LLM 模型管理 tab', async () => {
+    const { user } = await renderApp('/llm/chat', 'ca01');
+    await user.click(await screen.findByRole('button', { name: '設定' }));
+    expect(await screen.findByTestId('chat-settings')).toHaveTextContent('在「LLM 模型管理」分頁設定');
+    expect(screen.getByTestId('chat-settings')).not.toHaveTextContent('「模型」分頁');
+  });
+
+  it('empty download approvals point to the LLM 模型管理 tab', async () => {
+    await renderApp('/admin/approvals', 'admin01');
+    expect(await screen.findByText('目前沒有待審核的申請。')).toBeInTheDocument();
+    expect(screen.getByText('使用者在大型語言模型「LLM 模型管理」分頁申請下載後，會出現在這裡。')).toBeInTheDocument();
+  });
+
+  it('publish summary lists only the models the service uses', async () => {
+    const { user } = await renderApp('/llm/services', 'ca01');
+    const summary = await screen.findByTestId('publish-summary');
+    await waitFor(() => expect(summary).toHaveTextContent('模型fake-llm-small（對話）'));
+    expect(summary).not.toHaveTextContent('fake-llm-chat');
+    expect(summary).not.toHaveTextContent('fake-embed-small');
+    // 選了 RAG 知識庫，才列出該知識庫的向量模型
+    await user.selectOptions(screen.getByLabelText('RAG 知識庫'), '1');
+    expect(summary).toHaveTextContent('fake-embed-small（RAG 知識庫檢索）');
+    // 選別的對話模型，摘要跟著換
+    await user.selectOptions(screen.getByLabelText('模型'), 'fake-llm-chat');
+    expect(summary).toHaveTextContent('fake-llm-chat（對話）');
+    expect(summary).not.toHaveTextContent('fake-llm-small');
   });
 
   it('TC-A03-05 viewer typing /llm/playground is denied', async () => {

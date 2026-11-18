@@ -179,31 +179,46 @@ export function verdict(run: TrainingRun): Verdict | null {
   return { name: score.name, value: score.value, source, grade: g, text: g ? `${g}（${numbers}）` : numbers };
 }
 
+/**
+ * 結果裡「幾個」的單位：影像訓練一筆是一張影像（DICOM 的一個切面或一張 2D 影像），結構式一筆是一位病人。
+ * unit 接在數字後（「20 張」「20 人」），noun 用在「實際為「X」的…」，each 用在「…都猜」。
+ */
+export interface CountUnit {
+  unit: string;
+  noun: string;
+  each: string;
+}
+
+export function countUnit(run: Pick<TrainingRun, 'kind'>): CountUnit {
+  return run.kind?.startsWith('image_') ? { unit: '張', noun: '影像', each: '每張都' } : { unit: '人', noun: '人', each: '每個人都' };
+}
+
 export function rowsOf(run: TrainingRun, split: string): number | null {
   const rows = obj(run.metrics.rows ?? run.metrics.samples);
   return typeof rows[split] === 'number' ? (rows[split] as number) : null;
 }
 
-/** 一句話：例如「準確率 65%：測試集的 20 人中猜對 13 人」。 */
+/** 一句話：例如「準確率 65%：測試集的 20 人中猜對 13 人」（影像：「20 張中猜對 13 張」）。 */
 export function plainSentence(run: TrainingRun, split: string, name: string, value: number): string {
   const n = rowsOf(run, split);
   const where = SPLIT_NAMES[split] ?? split;
   const labels = obj(run.metrics.labels);
-  if (name === 'accuracy' && n) return `${where}的 ${n} 人中猜對 ${Math.round(value * n)} 人`;
+  const { unit, noun, each } = countUnit(run);
+  if (name === 'accuracy' && n) return `${where}的 ${n} ${unit}中猜對 ${Math.round(value * n)} ${unit}`;
   if (name === 'baseline_accuracy' && n) {
     const label = String(labels.majority ?? '最常見的類別');
     const train = obj(labels.majority_train);
-    const guess = `如果${where}每個人都猜「${label}」，${n} 人中會猜對 ${Math.round(value * n)} 人`;
+    const guess = `如果${where}${each}猜「${label}」，${n} ${unit}中會猜對 ${Math.round(value * n)} ${unit}`;
     if (typeof train.count !== 'number' || typeof train.rows !== 'number' || !train.rows) return guess;
     const share = train.count / train.rows;
-    const text = `訓練集中最常見的是「${label}」（${train.rows} 人中 ${train.count} 人）；${guess}`;
+    const text = `訓練集中最常見的是「${label}」（${train.rows} ${unit}中 ${train.count} ${unit}）；${guess}`;
     // 測試集的組成和訓練集差很多時，基準會偏低或偏高：說出原因，免得看起來前後矛盾
     return Math.abs(share - value) >= 0.1
       ? `${text}。${where}裡「${label}」只占 ${Math.round(value * 100)}%，比訓練集的 ${Math.round(share * 100)}% ${value < share ? '少' : '多'}，所以這個基準${value < share ? '偏低' : '偏高'}`
       : text;
   }
-  if (name === 'sensitivity') return `實際為「${String(labels.positive ?? '陽性')}」的人，模型抓到 ${Math.round(value * 100)}%`;
-  if (name === 'specificity') return `實際不是「${String(labels.positive ?? '陽性')}」的人，模型正確排除 ${Math.round(value * 100)}%`;
+  if (name === 'sensitivity') return `實際為「${String(labels.positive ?? '陽性')}」的${noun}，模型抓到 ${Math.round(value * 100)}%`;
+  if (name === 'specificity') return `實際不是「${String(labels.positive ?? '陽性')}」的${noun}，模型正確排除 ${Math.round(value * 100)}%`;
   if (name === 'auc') return value >= 0.9 ? '優秀' : value >= 0.8 ? '良好' : value >= 0.7 ? '尚可' : value > 0.55 ? '偏弱' : '接近亂猜';
   if (name === 'r2') return `模型解釋了目標高低差異的 ${Math.round(Math.max(value, 0) * 100)}%`;
   if (name === 'rmse' || name === 'mae') return `預測平均差 ${formatNumber(value, 3)}（單位同 Target 欄位）`;
@@ -236,8 +251,9 @@ export function warnings(run: TrainingRun): string[] {
   const test = scores.test ?? {};
   const n = rowsOf(run, 'test');
   const cv = cvOf(run);
+  const { unit } = countUnit(run);
   if (n !== null && n > 0 && n < 50) {
-    out.push(`測試集只有 ${n} 人，1 人猜對或猜錯就差 ${Math.round(1000 / n) / 10}%，數字不穩定。` +
+    out.push(`測試集只有 ${n} ${unit}，1 ${unit}猜對或猜錯就差 ${Math.round(1000 / n) / 10}%，數字不穩定。` +
       (cv ? '上方的結論用 K 折平均。' : '建議改用「K 折交叉驗證」或收集更多資料。'));
   }
   if (cv) {
@@ -303,7 +319,7 @@ export function baselineSentence(run: TrainingRun, source: Source): string {
   const acc = pick('baseline_accuracy');
   if (typeof acc === 'number') {
     const label = labels.majority !== undefined ? `「${String(labels.majority)}」` : '最常見的類別';
-    return `比較基準：每個人都猜${label}（訓練集最常見的）可猜對 ${Math.round(acc * 100)}%；模型要明顯高於它才有用。`;
+    return `比較基準：${countUnit(run).each}猜${label}（訓練集最常見的）可猜對 ${Math.round(acc * 100)}%；模型要明顯高於它才有用。`;
   }
   const rmse = pick('baseline_rmse');
   if (typeof rmse === 'number') return `比較基準：每次都猜平均值，RMSE 是 ${formatNumber(rmse, 3)}；模型的 RMSE 要明顯低於它才有用。`;
@@ -366,8 +382,12 @@ export function shapSentence(shap: { rows: number; partial: boolean; output: str
   const unit = SHAP_OUTPUT[shap.output] ?? shap.output;
   const whom = shap.class === 'predicted' ? '每位病人預測的那一類的' : shap.class !== null ? `${target}＝${shap.class} 的` : '';
   const top = shap.items.slice(0, 3).map((i) => i.feature).join('、');
-  return `以 ${shap.rows} 位病人計算${shap.partial ? '（時間有限，只算了一部分）' : ''}，單位是${whom}${unit}。`
-    + `平均影響最大的是 ${top}。每個點是一位病人：在中線右邊代表這個特徵把預測推高，左邊是拉低；顏色越紅代表這個特徵的值越高。`
+  const unitText = `${whom}${unit}`;
+  // 中文接英文或數字（例如欄位名 diagnosis）時中間空一格
+  const gap = /^[A-Za-z0-9]/.test(unitText) ? ' ' : '';
+  return `以 ${shap.rows} 位病人計算${shap.partial ? '（時間有限，只算了一部分）' : ''}，單位是${gap}${unitText}。`
+    + `平均影響最大的是 ${top}。每個點是一位病人：在中線右邊代表這個特徵把預測推高，左邊是拉低；`
+    + '顏色越偏橘代表這個特徵的值越高、越偏藍越低，灰色是文字或缺值。'
     + '這只說明模型怎麼用這些特徵，不代表因果關係。';
 }
 

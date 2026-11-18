@@ -239,7 +239,7 @@ export function MembersPage({ fixedProjectId }: { fixedProjectId?: number } = {}
         <fieldset className="adm-perms" aria-describedby="perm-hint" disabled={!selectedUser}>
           <legend>功能權限</legend>
           <p id="perm-hint" className="field__hint">
-            預設依角色帶入（需與甲方確認），可逐項調整；更換角色會重設為該角色預設。
+            預設依角色帶入，可逐項調整；更換角色會重設為該角色預設。
           </p>
           {PERMISSIONS.map((p) => (
             <label key={p} className="checkbox adm-switch">

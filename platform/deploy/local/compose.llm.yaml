@@ -40,6 +40,7 @@ services:
       LLM_CHAT_MODEL: fake-llm-small
       LLM_EMBED_MODEL: fake-embed-small
       LLM_TIMEOUT_SECONDS: "25"
+      LLM_EMBED_TIMEOUT_SECONDS: "120"
       LLM_MODEL_SOURCE: fake            # 假的模型來源（只有設定檔）；甲方環境不可設定
       LLM_PRELOAD_DIR: /opt/llm-preload
       LLM_MODEL_DIR: /data/objects/llm-models

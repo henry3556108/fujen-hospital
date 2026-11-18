@@ -38,7 +38,10 @@ describe('前處理範本（Recipe）', () => {
     const list = screen.getByRole('list', { name: '已加入的步驟' });
     await user.click(within(list).getByRole('button', { name: /刪除第 1 步|移除第 1 步/ }));
     await user.click(within(apply).getByRole('button', { name: '套用範本' }));
-    expect(await screen.findByText(/^已套用範本「血糖補值」第 1 版：1 個步驟已放進前處理步驟/)).toBeInTheDocument();
+    const applied = await screen.findByText(/^已套用範本「血糖補值」第 1 版：1 個步驟已放進前處理步驟/);
+    // 提示要按的按鈕名稱與頁面上的按鈕一致
+    expect(applied).toHaveTextContent('請按「儲存前處理步驟」');
+    expect(screen.getByRole('button', { name: '儲存前處理步驟' })).toBeInTheDocument();
     expect(within(screen.getByRole('list', { name: '已加入的步驟' })).getByText(/^平均數補值：glucose/)).toBeInTheDocument();
   });
 

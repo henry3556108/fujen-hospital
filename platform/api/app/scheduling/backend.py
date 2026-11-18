@@ -78,6 +78,15 @@ class PartialReorder(Exception):
 
 
 @dataclass(frozen=True)
+class GpuCard:
+    """一張實體 GPU 的配置（共享池固定在指定卡時才有；其他情況由前端以份數平均推算）。"""
+    index: int
+    pool: str
+    slots: int                # 這張卡可排的份數（共享卡＝時間片份數，獨占卡＝1）
+    reserved: int = 0         # 常駐服務（Ollama、MONAI Label）占用的份數，排在前面
+
+
+@dataclass(frozen=True)
 class NodeInfo:
     name: str
     pool: str | None
@@ -89,6 +98,7 @@ class NodeInfo:
     real_gpu: bool = False
     # 共享池固定在指定實體卡時（GPU_SHARED_DEVICES），共享份數另以自訂資源宣告；gpu_capacity 已含這些份數
     shared_capacity: int = 0
+    gpus: tuple[GpuCard, ...] = ()
 
 
 @dataclass(frozen=True)

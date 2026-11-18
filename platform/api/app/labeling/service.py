@@ -367,7 +367,8 @@ def submit_autolabel(session: Session, client: AutolabelClient, *, project_id: i
         except AutolabelUnavailable:
             raise AutolabelFailed(503, "自動標註服務目前無法連線，請稍後再試", "unavailable")
         except AutolabelRejected as exc:
-            raise AutolabelFailed(502, f"自動標註服務拒絕這次請求（{exc}）", "rejected")
+            reason = f"：{exc.reason}" if exc.reason else ""
+            raise AutolabelFailed(502, f"自動標註服務拒絕這次請求（{exc.status}）{reason}", "rejected")
         try:
             payload = formats.to_payload(model_type, body, model=model, image=sop_uid)
         except formats.FormatError as exc:

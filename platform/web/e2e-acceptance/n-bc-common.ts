@@ -145,7 +145,7 @@ export class Scenario {
 /** 舊分頁名稱 → 改版後「大型語言模型」的分頁名稱 */
 const LLM_TAB_NEW: Record<string, string> = {
   Playground: 'LLM Playground',
-  模型管理: '模型',
+  模型管理: 'LLM 模型管理',
   'Prompt 範本': 'Prompt Template',
   知識庫: 'RAG 知識庫',
   '發布 API': '內部服務',

@@ -46,6 +46,8 @@ function validationMessage(type: string | undefined, msg: string | undefined): s
   if (type === 'enum' || type === 'literal_error') return '值不在允許清單中';
   if (type === 'greater_than_equal' || type === 'less_than_equal') return '數值超出允許範圍';
   if (type === 'int_parsing' || type === 'int_type') return '必須是整數';
+  // 後端自訂的說明（pydantic field_validator 的 ValueError）：去掉英文前綴
+  if (type === 'value_error' && msg) return msg.replace(/^Value error, /, '');
   return msg ?? '格式不正確';
 }
 

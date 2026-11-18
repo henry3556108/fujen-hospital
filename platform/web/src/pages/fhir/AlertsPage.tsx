@@ -61,6 +61,9 @@ export function AlertsPage() {
         ]}
       />
       <p className="text-muted fhir-card-note">同一使用者同一分鐘只通知一次。</p>
+      {!selected.notified && (
+        <p className="text-muted fhir-card-note">「未寄出」表示平台尚未設定寄信伺服器（SMTP）或寄送失敗；告警仍記錄在這裡，寄信設定請洽資訊室。</p>
+      )}
     </SidePanel>
   ) : undefined;
 
