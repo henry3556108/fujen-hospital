@@ -464,3 +464,25 @@ def test_pinned_node_info_and_allocations_split_shared_and_whole_cards():
     assert (info.gpu_capacity, info.shared_capacity, info.gpu_physical) == (6, 4, 3)
     got = sorted((r.gpu_index, r.slot, r.job_name) for r in b.allocations())
     assert got == [(0, 0, "s1"), (0, 1, "s2"), (1, 0, "e1"), (2, 0, "e2")]
+
+
+def test_pinned_layout_shows_shared_and_exclusive_cards_with_resident_slots_first():
+    """GPU Dashboard 依每張卡的配置畫：GPU0 共享 4 份（前 2 份常駐），GPU1、GPU2 獨占各 1 份；共享工作排在常駐之後。"""
+    from datetime import datetime
+    from app.scheduling.backend import GpuCard
+    shared = V1Pod(metadata=V1ObjectMeta(name="s1-pod", labels={"job-name": "s1"} | LABELS),
+                   spec=V1PodSpec(node_name="maies", containers=[V1Container(
+                       name="job", resources=V1ResourceRequirements(limits={"platform/gpu-shared": "1"}))]),
+                   status=V1PodStatus(phase="Running", start_time=datetime(2026, 11, 19)))
+    b = make_backend(core=FakeCore([single_node(shared=4, replicas=4)], [shared]))
+    b.pinned, b.shared_reserved = PINNED, 2
+    (info,) = b.nodes()
+    assert info.gpus == (GpuCard(0, "gpu-shared", 4, 2), GpuCard(1, "gpu-exclusive", 1), GpuCard(2, "gpu-exclusive", 1))
+    assert [(r.gpu_index, r.slot) for r in b.allocations()] == [(0, 2)]
+    from app.scheduling import service
+    assert service.node_out(info)["gpus"][0] == {"index": 0, "pool": "gpu-shared", "slots": 4, "reserved": 2}
+
+
+def test_unpinned_nodes_have_no_layout():
+    b = make_backend(core=FakeCore([single_node(shared=4, replicas=4)], []))
+    assert all(n.gpus == () for n in b.nodes())

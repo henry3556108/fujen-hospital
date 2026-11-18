@@ -4,6 +4,10 @@ import { ApiErrorAlert, Card, Icon, StatusDot, type IconName } from '../../compo
 import { SchedulingPage } from './SchedulingRoutes';
 import type { ClusterNode } from './types';
 
+/** 節點上的池：有每張卡的配置時（共享卡固定）列出實際的池，否則用節點標籤 */
+const pools = (n: ClusterNode): string[] =>
+  n.gpus?.length ? [...new Set(n.gpus.map((g) => g.pool))] : n.pool ? [n.pool] : [];
+
 const POOL_USE: Record<string, string> = {
   'cpu-web': '網頁服務',
   'cpu-data': '資料清洗',
@@ -87,8 +91,8 @@ export function ClusterNodesPage() {
                   <th scope="row" className="mono">
                     {n.name}
                   </th>
-                  <td>{n.pool ?? '—'}</td>
-                  <td>{n.pool ? (POOL_USE[n.pool] ?? n.pool) : '控制平面'}</td>
+                  <td>{pools(n).join('、') || '—'}</td>
+                  <td>{pools(n).length ? pools(n).map((p) => POOL_USE[p] ?? p).join('、') : '控制平面'}</td>
                   <td>{n.ready ? <StatusDot tone="success">就緒</StatusDot> : <StatusDot tone="error">未就緒</StatusDot>}</td>
                   <td className="num">{n.gpu_physical}</td>
                   <td className="num">{n.gpu_capacity}</td>
