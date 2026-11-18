@@ -10,7 +10,7 @@ import { formatTime } from '../../components/format';
 import { Badge, Card, EmptyState, Icon, InfoList, PageHeader, SegmentBar, SidePanel, SplitLayout, Tabs } from '../../components/ui';
 import { KIND_NAMES } from '../inference/api';
 import { versionNumber } from './NewTrainingPage';
-import { useTrainingApi, type Catalogue, type RunStatus, type TrainingApi, type TrainingSetting, type StageLock } from './api';
+import { labelDatasetIdOf, useTrainingApi, type Catalogue, type RunStatus, type TrainingApi, type TrainingSetting, type StageLock } from './api';
 import { SettingForm } from './SettingForm';
 import { useHasPermission } from './ModelExport';
 import { stageNames } from './stages';
@@ -197,7 +197,7 @@ function Settings({ api }: { api: TrainingApi }) {
     const ds = id ? labelSets.data?.find((d) => d.id === id) : null;
     return ds ? `${ds.name}・第 ${versionNumber(ds)} 版` : id ? `標註資料集 #${id}` : '影像';
   };
-  const dataText = (s: TrainingSetting) => (s.config.source.type === 'tabular' ? datasetName(s.config.source.dataset_id) : labelName(s.config.label_dataset_id));
+  const dataText = (s: TrainingSetting) => (s.config.source.type === 'tabular' ? datasetName(s.config.source.dataset_id) : labelName(labelDatasetIdOf(s.config)));
   const diffOf = (s: TrainingSetting) => {
     const locked = s.locked_stages ?? [];
     // 標註或前處理由匯入檔控制時，不提供套用資料集設定（資料集的設定不影響這份訓練設定）

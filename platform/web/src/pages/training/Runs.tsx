@@ -15,6 +15,7 @@ import { ModelExport, useHasPermission } from './ModelExport';
 import { ResultView } from './ResultView';
 import { RunSteps, STATUS_TEXT } from './RunSteps';
 import { stageNames } from './stages';
+import { dataVersionText } from '../models/keyMetrics';
 
 export const POLL_MS = 1500;
 /** 訓練紀錄每頁筆數 */
@@ -387,8 +388,8 @@ export function RunDetail({ api, run, settings, onChanged, onSelect, onSettingSa
           <dd>{run.config.validation?.method === 'kfold' ? `K 折交叉驗證（K = ${run.config.validation.folds}）` : '固定比例分群'}</dd>
           <dt>資料版本</dt>
           <dd>
-            {run.label_dataset ? `標註資料集「${run.label_dataset.name}」第 ${run.label_dataset.version} 版；` : ''}#{run.dataset_version_id}
-            （送出當下凍結的資料，之後修改資料集不影響這次訓練）
+            {dataVersionText(run)}
+            <span className="field__hint" style={{ display: 'block' }}>送出當下凍結的資料，之後修改資料集不影響這次訓練；編號相同＝資料內容完全相同</span>
           </dd>
           {run.test_count != null ? (
             <>

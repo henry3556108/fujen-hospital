@@ -18,6 +18,7 @@ import type {
   TrainingSetting,
   ValidationMethod,
 } from '../pages/training/api';
+import { labelDatasetIdOf } from '../pages/training/api';
 import { models as projectModels } from './inference';
 import { API, authUser, detail, isoNow, json, jsonBody, moduleState, noContent, requireProject } from './support';
 import { mockDb } from './handlers';
@@ -591,7 +592,7 @@ function newRun(ctx: { user: { username: string }; project: { id: number } }, fr
     dataset_version_id: id, job_id: 100 + id, parent_run_id: from.parent_run_id, metrics: {}, artifacts: {},
     created_by: ctx.user.username, created_at: isoNow(), started_at: null, finished_at: null, custom_source: false, model_id: null,
     ticks: 0, fail: from.name.includes('失敗'), changedMs: Date.now(),
-    label_dataset: from.config.label_dataset_id ? { id: from.config.label_dataset_id, name: `標註資料集 #${from.config.label_dataset_id}`, version: 1 } : null,
+    label_dataset: labelDatasetIdOf(from.config) ? { id: labelDatasetIdOf(from.config)!, name: `標註資料集 #${labelDatasetIdOf(from.config)}`, version: 1 } : null,
     test_count: null,
   };
   s.runs.push(run);

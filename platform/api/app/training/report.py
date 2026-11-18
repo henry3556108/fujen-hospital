@@ -297,7 +297,7 @@ def _charts(charts: dict | None, target: str) -> str:
         return "<p>這次訓練沒有圖表資料（影像訓練、快速測試或舊版訓練只提供指標）。</p>"
     parts = [f"<p class=\"note\">{SUBSET_NOTES.get(charts.get('subset'), '')}（{charts.get('rows', 0)} 筆）</p>"]
     if charts.get("confusion_matrix"):
-        parts.append("<h3>混淆矩陣</h3><p>每一列是實際類別、每一欄是模型預測；對角線（左上到右下）是預測正確的人數，"
+        parts.append("<h3>混淆矩陣</h3><p>每一列是實際類別、每一欄是模型預測；對角線（左上到右下）是預測正確的筆數，"
                      "越集中在對角線越好。</p>" + confusion_table(charts["confusion_matrix"]))
     if charts.get("roc"):
         roc = charts["roc"]
