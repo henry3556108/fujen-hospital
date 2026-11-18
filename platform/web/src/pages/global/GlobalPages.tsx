@@ -264,6 +264,13 @@ export function AccountPage() {
           )}
         </Card>
 
+        <Card title="API 存取權杖">
+          <p>要用自己的程式（Python、R、curl）經 Gateway 取用專案資料時，先申請一張權杖。</p>
+          <Link to="/api-tokens" className="btn btn--secondary">
+            管理我的 API 權杖
+          </Link>
+        </Card>
+
         <Card title="顯示偏好">
           <fieldset className="gp-theme">
             <legend className="gp-theme__legend">介面主題</legend>

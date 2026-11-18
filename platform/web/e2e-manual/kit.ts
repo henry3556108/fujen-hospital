@@ -36,6 +36,8 @@ export interface StepOptions {
   zoom?: boolean;
   /** 動作後額外停留毫秒（讓觀眾看清結果），預設 0 */
   settle?: number;
+  /** 燒字幕模式的第二行補充說明（黃字） */
+  sub?: string;
 }
 
 export interface ScenarioOptions {
@@ -53,6 +55,15 @@ export interface ScenarioOptions {
   login?: boolean;
   /** 開始前先在鏡頭外切到此專案（例如 'P1-lung-ct'） */
   project?: string;
+  /** 字幕直接燒進錄影（畫面下方字幕列＋左上角色標籤），不靠後製；手冊截圖不含字幕 */
+  burnCaptions?: boolean;
+}
+
+/** 終端機面板的一行：cmd 是輸入的指令，out 是輸出（真的執行結果），mark 為 true 的輸出行加紅框 */
+export interface TermLine {
+  cmd?: string;
+  out?: string;
+  mark?: boolean;
 }
 
 interface Box {
@@ -135,6 +146,88 @@ function cursorScript() {
   document.addEventListener('DOMContentLoaded', install);
 }
 
+/** 燒字幕用的疊層：字幕列、角色標籤、終端機面板、轉場卡。內容存在 sessionStorage，換頁後重新畫出 */
+function overlayScript() {
+  const KEY = '__kitOverlay';
+  const install = () => {
+    if (document.getElementById('__kit_overlay_style')) return;
+    const style = document.createElement('style');
+    style.id = '__kit_overlay_style';
+    style.textContent = `
+      #__kit_caption{position:fixed;left:50%;bottom:28px;transform:translateX(-50%);max-width:1100px;z-index:2147483640;
+        pointer-events:none;background:rgba(17,17,17,.86);color:#fff;font:600 26px/1.45 "Noto Sans TC","Microsoft JhengHei",sans-serif;
+        padding:12px 28px;border-radius:12px;text-align:center;box-shadow:0 6px 24px rgba(0,0,0,.35)}
+      #__kit_caption:empty{display:none}
+      #__kit_caption small{display:block;font-weight:400;font-size:19px;color:#ffd54f;margin-top:2px}
+      #__kit_role{position:fixed;left:16px;top:12px;z-index:2147483640;pointer-events:none;background:#1e3a8a;color:#fff;
+        font:600 16px/1 "Noto Sans TC",sans-serif;padding:9px 14px;border-radius:999px;box-shadow:0 2px 8px rgba(0,0,0,.3)}
+      #__kit_role:empty{display:none}
+      #__kit_term{position:fixed;right:40px;top:110px;width:760px;max-height:620px;overflow:hidden;z-index:2147483641;
+        pointer-events:none;background:#0d1117;color:#e6edf3;border-radius:12px;box-shadow:0 18px 50px rgba(0,0,0,.5);
+        font:15px/1.55 "DejaVu Sans Mono",Consolas,monospace}
+      #__kit_term .bar{background:#30363d;padding:8px 14px;font:600 14px "Noto Sans TC",sans-serif;color:#c9d1d9}
+      #__kit_term pre{margin:0;padding:14px 18px;white-space:pre-wrap;word-break:break-all}
+      #__kit_term .cmd{color:#7ee787}#__kit_term .cmd::before{content:"$ ";color:#8b949e}
+      #__kit_term .mark{outline:3px solid #ff5252;outline-offset:3px;border-radius:4px;background:rgba(255,82,82,.16)}
+      #__kit_card{position:fixed;inset:0;z-index:2147483644;display:flex;flex-direction:column;align-items:center;
+        justify-content:center;background:linear-gradient(135deg,#0f172a,#1e3a8a);color:#fff;font-family:"Noto Sans TC",sans-serif}
+      #__kit_card h1{font-size:46px;margin:0 0 18px}#__kit_card p{font-size:24px;margin:6px 0;color:#cbd5e1;max-width:1000px;text-align:center}`;
+    document.documentElement.appendChild(style);
+    const render = () => {
+      let st: { caption?: string; sub?: string; role?: string; term?: { title: string; html: string } | null;
+        card?: { title: string; lines: string[] } | null } = {};
+      try {
+        st = JSON.parse(sessionStorage.getItem(KEY) || '{}');
+      } catch {
+        /* 略過 */
+      }
+      const el = (id: string) => {
+        let d = document.getElementById(id);
+        if (!d) {
+          d = document.createElement('div');
+          d.id = id;
+          document.documentElement.appendChild(d);
+        }
+        return d;
+      };
+      const cap = el('__kit_caption');
+      cap.textContent = st.caption || '';
+      if (st.caption && st.sub) {
+        const sm = document.createElement('small');
+        sm.textContent = st.sub;
+        cap.appendChild(sm);
+      }
+      el('__kit_role').textContent = st.role || '';
+      const term = document.getElementById('__kit_term');
+      if (st.term) {
+        const t = el('__kit_term');
+        t.innerHTML = `<div class="bar"></div><pre></pre>`;
+        (t.querySelector('.bar') as HTMLElement).textContent = st.term.title;
+        (t.querySelector('pre') as HTMLElement).innerHTML = st.term.html;
+      } else term?.remove();
+      const card = document.getElementById('__kit_card');
+      if (st.card) {
+        const c = el('__kit_card');
+        c.innerHTML = '';
+        const h = document.createElement('h1');
+        h.textContent = st.card.title;
+        c.appendChild(h);
+        for (const line of st.card.lines) {
+          const pEl = document.createElement('p');
+          pEl.textContent = line;
+          c.appendChild(pEl);
+        }
+      } else card?.remove();
+    };
+    (window as unknown as { __kitRender: () => void }).__kitRender = render;
+    render();
+  };
+  if (document.documentElement) install();
+  document.addEventListener('DOMContentLoaded', install);
+}
+
+const escHtml = (t: string) => t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+
 export class Scenario {
   readonly ctx: BrowserContext;
   readonly page: Page;
@@ -151,6 +244,122 @@ export class Scenario {
     this.ctx = ctx;
     this.page = page;
     this.opts = opts;
+  }
+
+  private overlay: { caption?: string; sub?: string; role?: string; term?: { title: string; html: string } | null;
+    card?: { title: string; lines: string[] } | null } = {};
+
+  private async paint() {
+    if (!this.opts.burnCaptions) return;
+    const state = JSON.stringify(this.overlay);
+    await this.page.evaluate((st) => {
+      try {
+        sessionStorage.setItem('__kitOverlay', st);
+      } catch {
+        /* 略過 */
+      }
+      (window as unknown as { __kitRender?: () => void }).__kitRender?.();
+    }, state).catch(() => undefined);
+  }
+
+  /** 設定字幕（燒字幕模式）；sub 是第二行補充（黃字） */
+  async caption(text: string, sub?: string) {
+    this.overlay.caption = text;
+    this.overlay.sub = sub;
+    await this.paint();
+  }
+
+  /** 左上角色標籤，例如「研究助理 ra01」 */
+  async roleTag(text: string) {
+    this.overlay.role = text;
+    await this.paint();
+  }
+
+  /**
+   * 終端機面板：逐行打出指令與（真的）輸出，mark 的行加紅框，停留 hold 毫秒後收起。
+   * 指令與輸出由情境自己執行後傳入，畫面上不放假資料。
+   */
+  async terminal(caption: string, title: string, lines: TermLine[], o: { hold?: number; sub?: string; keep?: boolean } = {}) {
+    this.checkCaption(caption);
+    const t0 = this.now();
+    await this.caption(caption, o.sub);
+    let html = '';
+    for (const line of lines) {
+      if (line.cmd !== undefined) {
+        const typed = [...line.cmd];
+        const step = Math.max(1, Math.ceil(typed.length / 40));
+        for (let i = step; i <= typed.length + step - 1; i += step) {
+          this.overlay.term = { title, html: `${html}<div class="cmd">${escHtml(typed.slice(0, i).join(''))}</div>` };
+          await this.paint();
+          await sleep(28);
+        }
+        html += `<div class="cmd">${escHtml(line.cmd)}</div>`;
+        await sleep(350);
+      }
+      if (line.out !== undefined) {
+        html += `<div${line.mark ? ' class="mark"' : ''}>${escHtml(line.out)}</div>`;
+        this.overlay.term = { title, html };
+        await this.paint();
+        await sleep(250);
+      }
+    }
+    this.overlay.term = { title, html };
+    await this.paint();
+    await sleep(o.hold ?? 3200);
+    if (!o.keep) {
+      this.overlay.term = null;
+      await this.paint();
+    }
+    this.segs.push({ kind: 'note', t0, t1: this.now(), bbox: null, zoom: false, caption });
+  }
+
+  /** 全螢幕轉場卡；fn 在卡片後面執行（例如換帳號登入），不會出現在畫面上 */
+  async card(title: string, lines: string[], fn?: () => Promise<unknown>, hold = 2600) {
+    const t0 = this.now();
+    this.overlay.card = { title, lines };
+    this.overlay.caption = '';
+    await this.paint();
+    const started = Date.now();
+    if (fn) {
+      await fn();
+      await this.page.waitForLoadState('networkidle', { timeout: 5000 }).catch(() => undefined);
+      await this.paint();   // 換頁後重新畫上卡片
+    }
+    const left = hold - (Date.now() - started);
+    if (left > 0) await sleep(left);
+    this.overlay.card = null;
+    await this.paint();
+    this.segs.push({ kind: 'note', t0, t1: this.now(), bbox: null, zoom: false, caption: title });
+  }
+
+  /** 換帳號（在轉場卡後面登出再登入） */
+  async switchUser(role: string, project?: string) {
+    await this.ctx.clearCookies();
+    await this.page.evaluate(() => {
+      const keep = sessionStorage.getItem('__kitOverlay');
+      localStorage.clear();
+      sessionStorage.clear();
+      if (keep) sessionStorage.setItem('__kitOverlay', keep);
+    }).catch(() => undefined);
+    await kcLogin(this.page, role);
+    if (project) await useProject(this.page, project);
+    this.opts.role = role;
+  }
+
+  /** 一般區塊加紅框停留（不截圖、不動作），例如指出結果 */
+  async point(caption: string, target: Locator, o: { hold?: number; sub?: string } = {}) {
+    this.checkCaption(caption);
+    const t0 = this.now();
+    await this.caption(caption, o.sub);
+    await target.first().scrollIntoViewIfNeeded().catch(() => undefined);
+    const bb = await target.first().boundingBox();
+    if (!bb) throw new Error(`[${this.opts.id}] 找不到可見元素：${caption}`);
+    const box = { x: Math.round(bb.x), y: Math.round(bb.y), w: Math.round(bb.width), h: Math.round(bb.height) };
+    await this.moveTo(box.x + Math.min(box.w / 2, 60), box.y + box.h / 2);
+    await this.highlight(box);
+    await sleep(o.hold ?? 2600);
+    await this.unhighlight();
+    this.segs.push({ kind: 'note', t0, t1: this.now(), bbox: box, zoom: false, caption });
   }
 
   /** 由 startScenario 呼叫：記下錄影起點 */
@@ -170,9 +379,10 @@ export class Scenario {
     this.shots += 1;
     const name = `${this.opts.id}-${pad2(this.shots)}.jpg`;
     fs.mkdirSync(this.imgDir, { recursive: true });
-    await this.page.evaluate(() => document.getElementById('__kit_cursor')?.style.setProperty('visibility', 'hidden')).catch(() => undefined);
+    const ids = ['__kit_cursor', '__kit_caption', '__kit_role', '__kit_term'];
+    await this.page.evaluate((list) => list.forEach((id) => document.getElementById(id)?.style.setProperty('visibility', 'hidden')), ids).catch(() => undefined);
     await this.page.screenshot({ path: path.join(this.imgDir, name), type: 'jpeg', quality: 80 });
-    await this.page.evaluate(() => document.getElementById('__kit_cursor')?.style.removeProperty('visibility')).catch(() => undefined);
+    await this.page.evaluate((list) => list.forEach((id) => document.getElementById(id)?.style.removeProperty('visibility')), ids).catch(() => undefined);
     return `../../img/${this.opts.manual}/${name}`;
   }
 
@@ -228,6 +438,7 @@ export class Scenario {
   async step(caption: string, target: Locator, action?: Action, o: StepOptions = {}) {
     this.checkCaption(caption);
     const t0 = this.now();
+    await this.caption(caption, o.sub);
     await target.first().scrollIntoViewIfNeeded().catch(() => undefined);
     const bb = await target.first().boundingBox();
     if (!bb) throw new Error(`[${this.opts.id}] 找不到可見元素：${caption}`);
@@ -269,9 +480,10 @@ export class Scenario {
   }
 
   /** 不指定元素的說明畫面（整頁截圖、不加框、影片不放大），例如「畫面顯示專案首頁」 */
-  async note(caption: string, o: { detail?: string; hold?: number } = {}) {
+  async note(caption: string, o: { detail?: string; hold?: number; sub?: string } = {}) {
     this.checkCaption(caption);
     const t0 = this.now();
+    await this.caption(caption, o.sub);
     await this.settle();
     const img = await this.screenshot();
     this.stepText(caption, img, o.detail);
@@ -286,6 +498,7 @@ export class Scenario {
   async wait(caption: string, fn: () => Promise<unknown>, o: { manual?: boolean; detail?: string } = {}) {
     this.checkCaption(caption);
     const t0 = this.now();
+    await this.caption(caption);
     await fn();
     await this.settle();
     let img: string | undefined;
@@ -352,6 +565,7 @@ export async function startScenario(browser: Browser, opts: ScenarioOptions): Pr
     ...(opts.video === false ? {} : { recordVideo: { dir: tmpVideo, size: { width: W, height: H } } }),
   });
   await ctx.addInitScript(cursorScript);
+  if (opts.burnCaptions) await ctx.addInitScript(overlayScript);
   const page = await ctx.newPage();
   const s = new Scenario(ctx, page, opts);
   s.markVideoStart();

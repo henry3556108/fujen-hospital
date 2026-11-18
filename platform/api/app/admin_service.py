@@ -3,7 +3,7 @@ import logging
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app import audit, labeling_groups, project_cleanup
+from app import api_tokens, audit, labeling_groups, project_cleanup
 from app.audit import AuditCategory, record
 from app.identity import IdentityProvider
 from app.models import Membership, Project, User
@@ -78,6 +78,8 @@ def delete_project(session: Session, *, actor: str, project_id: int, source_ip: 
     labeling_groups.delete_project_groups(session, project_id, actor=actor, source_ip=source_ip)
     _revoke_memberships(session, Membership.project_id == project_id, actor=actor, reason="project_deleted",
                         source_ip=source_ip)
+    api_tokens.delete_for(session, project_id=project_id)
+    session.flush()
     project_cleanup.stage(session, project_id, fhir=fhir is not None, inference=inference is not None)
     session.delete(session.get(Project, project_id))
     record(session, actor=actor, category=AuditCategory.PROJECT, action="delete",
@@ -171,6 +173,8 @@ def delete_user(session: Session, idp: IdentityProvider, *, actor_user: User, us
     _revoke_memberships(session, Membership.user_id == user_id, actor=actor_user.username, reason="user_deleted",
                         source_ip=source_ip)
     labeling_groups.remove_user(session, user, actor=actor_user.username, source_ip=source_ip, reason="user_deleted")
+    api_tokens.delete_for(session, user_id=user_id)
+    session.flush()
     session.delete(user)
     record(session, actor=actor_user.username, category=AuditCategory.ACCOUNT, action="delete",
            target=f"user:{user_id}", source_ip=source_ip, detail={"username": user.username})
@@ -225,8 +229,10 @@ def remove_membership(session: Session, *, actor: str, project_id: int, user_id:
     labeling_groups.remove_user(session, session.get(User, user_id), actor=actor, source_ip=source_ip,
                                 reason="membership_revoked", project_id=project_id)
     session.delete(membership)
+    revoked = api_tokens.revoke_for_membership(session, user_id=user_id, project_id=project_id, actor=actor)
     record(session, actor=actor, category=AuditCategory.ROLE, action="revoke",
-           target=f"project:{project_id}/user:{user_id}", source_ip=source_ip, detail={"role": membership.role})
+           target=f"project:{project_id}/user:{user_id}", source_ip=source_ip,
+           detail={"role": membership.role, **({"api_tokens_revoked": revoked} if revoked else {})})
     session.commit()
 
 

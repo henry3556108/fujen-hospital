@@ -428,7 +428,7 @@ export function MembersPage({ fixedProjectId }: { fixedProjectId?: number } = {}
           onCancel={() => setRemoving(null)}
         >
           <p>
-            確定要將「<strong>{removing.user.username}</strong>」移出專案「<strong>{removing.project.name}</strong>」嗎？移除後立即失去該專案的存取權，也會移出這個專案的標註群組。
+            確定要將「<strong>{removing.user.username}</strong>」移出專案「<strong>{removing.project.name}</strong>」嗎？移除後立即失去該專案的存取權，也會移出這個專案的標註群組；他在這個專案的 API 權杖會一併失效。
           </p>
         </ConfirmDialog>
       )}

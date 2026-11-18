@@ -117,6 +117,10 @@ function UserMenu({ showRole }: { showRole: boolean }) {
             <Icon name="user" />
             個人設定
           </Link>
+          <Link to="/api-tokens" className="usermenu__item" onClick={guardClick}>
+            <Icon name="lock" />
+            API 存取權杖
+          </Link>
         </div>
       )}
     </div>

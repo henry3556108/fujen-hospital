@@ -4,7 +4,7 @@ from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 from sqlalchemy.exc import IntegrityError, ProgrammingError
 
-from app import admin_service, db_init, labeling_groups, metrics, scanning
+from app import admin_service, api_tokens, db_init, labeling_groups, metrics, scanning
 from app.db import make_engine, make_sessionmaker
 from app.fhir import router as fhir_router
 from app.imaging.router import router as imaging_router
@@ -12,6 +12,7 @@ from app.labeling.router import router as labeling_router
 from app.llm.router import router as llm_router
 from app.models import Base
 from app.routers import admin, authz_check, me, overview, user_lookup
+from app.routers import api_tokens as api_tokens_router
 from app.routers import audit as audit_router
 from app.routers import labeling_groups as labeling_groups_router
 from app.tabular_api.router import router as tabular_router
@@ -56,6 +57,7 @@ def create_app(*, database_url: str = "sqlite://", verifier=None, idp=None, stor
         return JSONResponse(status_code=409, content={"detail": "資料重複，請改用其他名稱"})
 
     app.include_router(me.router)
+    app.include_router(api_tokens_router.router)
     app.include_router(admin.router)
     app.include_router(labeling_groups_router.router)
     app.include_router(audit_router.router)
@@ -69,6 +71,17 @@ def create_app(*, database_url: str = "sqlite://", verifier=None, idp=None, stor
     app.include_router(labeling_router)
     app.include_router(training_router)
     app.include_router(llm_router)
+
+    @app.middleware("http")
+    async def _mark_api_token(request: Request, call_next):
+        # 用 API 權杖呼叫的請求：稽核紀錄標上權杖代號（驗證在 deps.current_identity，無效權杖到不了寫稽核的地方）
+        auth = request.headers.get("authorization", "")
+        raw = auth[7:].strip() if auth.lower().startswith("bearer ") else ""
+        reset = api_tokens.current_token_prefix.set(raw[:12] if api_tokens.looks_like_token(raw) else None)
+        try:
+            return await call_next(request)
+        finally:
+            api_tokens.current_token_prefix.reset(reset)
 
     metrics.install(app)  # GET /metrics（TC-C02-01；叢集內只有 monitoring 命名空間連得到）
 
