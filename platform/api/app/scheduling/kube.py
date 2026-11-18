@@ -19,9 +19,9 @@ import logging
 import time
 from collections import defaultdict
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
-from app.scheduling.backend import (LABEL_GPU_PHYSICAL, LABEL_GPU_SOURCE, LABEL_POOL, Allocation, BackendJob, JobSpec, NodeInfo,
+from app.scheduling.backend import (LABEL_GPU_PHYSICAL, LABEL_GPU_SOURCE, LABEL_POOL, Allocation, BackendJob, GpuCard, JobSpec, NodeInfo,
                                     NotWaiting, PartialReorder, slot_position)
 from app.scheduling.states import JobStatus
 
@@ -346,7 +346,25 @@ class KubernetesJobBackend:
 
     def nodes(self) -> list[NodeInfo]:
         resource = self.pinned.resource if self.pinned else None
-        return [node_info(n, resource) for n in self.core.list_node().items]
+        infos = [node_info(n, resource) for n in self.core.list_node().items]
+        return [self._with_layout(i) for i in infos] if self.pinned else infos
+
+    def _with_layout(self, info: NodeInfo) -> NodeInfo:
+        """共享卡固定時，每張卡的池與份數不同：GPU 0…（共享卡）各分到時間片份數，常駐服務占用的份數排在前面；
+        其餘實體卡整張給獨占池。單節點部署，常駐份數（GPU_SHARED_RESERVED）都算在這個節點。"""
+        shared_cards = len(self.pinned.devices)
+        if not info.shared_capacity or not shared_cards:
+            return info
+        per, extra = divmod(info.shared_capacity, shared_cards)
+        reserved, cards = self.shared_reserved, []
+        for i in range(shared_cards):
+            slots = per + (1 if i < extra else 0)
+            take = min(reserved, slots)
+            reserved -= take
+            cards.append(GpuCard(index=i, pool="gpu-shared", slots=slots, reserved=take))
+        for k in range(max(0, info.gpu_physical - shared_cards)):
+            cards.append(GpuCard(index=shared_cards + k, pool="gpu-exclusive", slots=1))
+        return replace(info, gpus=tuple(cards))
 
     def allocations(self) -> list[Allocation]:
         nodes = {n.name: n for n in self.nodes()}
@@ -362,6 +380,8 @@ class KubernetesJobBackend:
         for node_name, node_pods in by_node.items():
             info = nodes[node_name]
             next_slot = next_shared = 0
+            if self.pinned and info.gpus:   # 共享卡前面幾份是常駐服務，工作從後面開始排
+                next_shared = sum(c.reserved for c in info.gpus)
             for p in sorted(node_pods, key=lambda p: (p.status.start_time is None, p.status.start_time or 0,
                                                       p.metadata.name)):
                 labels = p.metadata.labels or {}

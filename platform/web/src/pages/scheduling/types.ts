@@ -41,6 +41,16 @@ export interface ClusterNode {
   gpu_capacity: number;
   gpu_allocatable: number;
   gpu_physical: number;
+  /** 每張卡的配置（共享池固定在指定卡時才有）；沒有時前端以份數平均推算 */
+  gpus?: GpuCard[];
+}
+
+export interface GpuCard {
+  index: number;
+  pool: string;
+  slots: number;
+  /** 常駐服務（Ollama、MONAI Label）占用的份數，排在前面 */
+  reserved: number;
 }
 
 export interface GpuAllocation {

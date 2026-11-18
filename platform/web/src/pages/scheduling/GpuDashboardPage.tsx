@@ -3,7 +3,7 @@ import { useResource } from '../../api/useResource';
 import { useMe, useSession } from '../../auth/SessionContext';
 import { ApiErrorAlert, Card, StatusDot } from '../../components/ui';
 import { SchedulingPage } from './SchedulingRoutes';
-import type { ClusterNode, GpuAllocation } from './types';
+import type { ClusterNode, GpuAllocation, GpuCard } from './types';
 
 const REFRESH_MS = 5000;
 
@@ -65,28 +65,33 @@ export function GpuDashboardPage() {
         <>
           <ul className="sch-gpu-grid" aria-label="GPU Dashboard">
             {gpuNodes.flatMap((n) => {
-              const replicas = Math.max(1, Math.floor(n.gpu_capacity / n.gpu_physical));
-              return Array.from({ length: n.gpu_physical }, (_, gpu) => {
+              const even = Math.max(1, Math.floor(n.gpu_capacity / n.gpu_physical));
+              const cards: GpuCard[] = n.gpus?.length
+                ? n.gpus
+                : Array.from({ length: n.gpu_physical }, (_, index) => ({ index, pool: n.pool ?? '', slots: even, reserved: 0 }));
+              return cards.map(({ index: gpu, pool, slots: replicas, reserved }) => {
                 const busy = rows.filter((r) => r.node === n.name && r.gpu_index === gpu);
+                const used = busy.length + reserved;
                 return (
                   <li key={`${n.name}-${gpu}`} className="ui-card sch-gpu">
                     <div className="sch-gpu__head">
                       <strong className="sch-gpu__title">
-                        {n.pool} · GPU {gpu}
+                        {pool} · GPU {gpu}
                       </strong>
-                      <StatusDot tone={busy.length > 0 ? 'success' : 'neutral'}>{busy.length > 0 ? '使用中' : '閒置'}</StatusDot>
+                      <StatusDot tone={used > 0 ? 'success' : 'neutral'}>{used > 0 ? '使用中' : '閒置'}</StatusDot>
                     </div>
                     <div className="text-muted mono sch-gpu__node">{n.name}</div>
-                    <SlotBar used={busy.length} total={replicas} label={`${n.name} GPU ${gpu} 已分配時間片`} />
+                    <SlotBar used={used} total={replicas} label={`${n.name} GPU ${gpu} 已分配時間片`} />
                     <div className="sch-gpu__count">
-                      使用中 {busy.length}／{replicas} 份
+                      使用中 {used}／{replicas} 份{reserved > 0 && `（含常駐服務 ${reserved} 份）`}
                     </div>
                     <ul className="sch-gpu__slots" aria-label={`${n.name} GPU ${gpu} 目前執行`}>
                       {Array.from({ length: replicas }, (_, slot) => {
                         const row = busy.find((r) => r.slot === slot);
+                        const resident = slot < reserved;
                         return (
-                          <li key={slot} className={`sch-slot ${row ? 'sch-slot--busy' : 'sch-slot--free'}`}>
-                            {row ? `工作 ${row.job_id ?? '?'}（${row.user ?? '?'}）` : '閒置'}
+                          <li key={slot} className={`sch-slot ${row || resident ? 'sch-slot--busy' : 'sch-slot--free'}`}>
+                            {row ? `工作 ${row.job_id ?? '?'}（${row.user ?? '?'}）` : resident ? '常駐服務（LLM、自動標註）' : '閒置'}
                           </li>
                         );
                       })}

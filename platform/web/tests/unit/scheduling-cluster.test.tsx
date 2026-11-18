@@ -243,6 +243,42 @@ describe('GPU Dashboard', () => {
     expect(board).toHaveTextContent('使用中 0／4 份');
   });
 
+  it('single node with the shared pool pinned to GPU 0: each card shows its own pool and slots, resident services first', async () => {
+    const node = {
+      name: 'maies', pool: 'gpu-shared', ready: true, gpu_capacity: 6, gpu_allocatable: 6, gpu_physical: 3,
+      gpus: [
+        { index: 0, pool: 'gpu-shared', slots: 4, reserved: 2 },
+        { index: 1, pool: 'gpu-exclusive', slots: 1, reserved: 0 },
+        { index: 2, pool: 'gpu-exclusive', slots: 1, reserved: 0 },
+      ],
+    };
+    const job = (gpu: number, slot: number, id: number) => ({
+      node: 'maies', gpu_index: gpu, slot, k8s_name: `job-${id}`, project_id: 1, job_id: id, training_id: id, user: 'admin01',
+    });
+    server.use(
+      http.get('*/api/admin/cluster/nodes', () => HttpResponse.json([node])),
+      http.get('*/api/admin/cluster/gpu-dashboard', () => HttpResponse.json([job(0, 2, 28), job(1, 0, 26)])),
+    );
+    await renderApp('/admin/compute/gpu', 'admin01');
+    const board = await screen.findByRole('list', { name: 'GPU Dashboard' });
+    await waitFor(() => expect(board).toHaveTextContent('gpu-shared · GPU 0'));
+    const cards = within(board).getAllByRole('listitem').filter((li) => li.classList.contains('sch-gpu'));
+    expect(cards.map((c) => c.querySelector('.sch-gpu__title')?.textContent?.replace(/\s+/g, ' ').trim())).toEqual([
+      'gpu-shared · GPU 0', 'gpu-exclusive · GPU 1', 'gpu-exclusive · GPU 2',
+    ]);
+    expect(cards[0]).toHaveTextContent('使用中 3／4 份（含常駐服務 2 份）');
+    expect(within(cards[0]).getAllByText('常駐服務（LLM、自動標註）')).toHaveLength(2);
+    expect(cards[0]).toHaveTextContent('工作 28（admin01）');
+    expect(cards[1]).toHaveTextContent('使用中 1／1 份');
+    expect(cards[2]).toHaveTextContent('閒置');
+
+    await renderApp('/admin/compute/nodes', 'admin01');
+    const table = await screen.findByRole('table', { name: '叢集節點列表' });
+    const r = await within(table).findByRole('row', { name: /^maies/ });
+    expect(r).toHaveTextContent('gpu-shared、gpu-exclusive');
+    expect(r).toHaveTextContent('GPU 共享、GPU 獨占');
+  });
+
   it('shows an empty state when nothing is running', async () => {
     await renderApp('/admin/compute/gpu', 'admin01');
     expect(await screen.findByText('目前沒有執行中的 GPU 工作')).toBeInTheDocument();
