@@ -5,7 +5,7 @@ import { http, HttpResponse, type JsonBodyType } from 'msw';
 import type { Permission } from '../api/types';
 import type { ImageResult, InferenceRecord, Model } from '../pages/inference/api';
 import { meFor, seedDb, type MockDb } from './data';
-import { modelTitles, sharedWith, trainedModels } from './training';
+import { modelTitles, sharedWith, trainedModels, trainingMock } from './training';
 
 let mockDb: () => MockDb = (() => {
   const db = seedDb();
@@ -22,7 +22,14 @@ const PREVIEW =
 const FEATURES = ['age', 'bmi', 'glucose', 'sbp'];
 
 /** 預載的 3 個模型，加上在建模管理訓練完成的模型（mocks/training.ts）。 */
+/** 已刪除的模型編號（預載模型刪除後不再列出；resetInferenceMock 清空） */
+const deletedModels = new Set<number>();
+
 export function models(projectId: number): Model[] {
+  return allModels(projectId).filter((m) => !deletedModels.has(m.id));
+}
+
+function allModels(projectId: number): Model[] {
   const base = { sha256: 'f'.repeat(64), created_by: 'pi01', created_at: '2026-09-29T01:00:00Z' };
   return [
     { ...base, id: projectId * 100 + 1, run_id: projectId * 100 + 1, name: 'diagnosis-rf-run1', kind: 'tabular_classification', format: 'pkl',
@@ -155,7 +162,22 @@ const inferenceHandlers = [
     if (ctx instanceof Response) return ctx;
     const shared = sharedWith(ctx.projectId, ctx.username);
     const titles = modelTitles(ctx.projectId, ctx.username);
-    return json(models(ctx.projectId).map((m) => ({ ...m, shared_with_me: shared.has(m.id), shared_by: shared.get(m.id) ?? null, title: titles.get(m.id) ?? null })));
+    const deployed = new Set(trainingMock().deployments.filter((d) => d.project_id === ctx.projectId).map((d) => d.model_id));
+    return json(models(ctx.projectId).map((m) => ({ ...m, shared_with_me: shared.has(m.id), shared_by: shared.get(m.id) ?? null, title: titles.get(m.id) ?? null, deployed: deployed.has(m.id) })));
+  }),
+  // 刪除模型（照 router.delete_model）：Training；部署中或批次推論未結束 409；推論紀錄一併刪除
+  http.delete(`${API}/models/:mid`, ({ request, params }) => {
+    const ctx = authorize(request, params.pid, 'training');
+    if (ctx instanceof Response) return ctx;
+    const model = models(ctx.projectId).find((m) => m.id === Number(params.mid));
+    if (!model) return detail(404, `找不到模型 ${String(params.mid)}`);
+    const deps = trainingMock().deployments.filter((d) => d.project_id === ctx.projectId && d.model_id === model.id);
+    if (deps.length) return detail(409, `模型「${model.name}」部署中（${deps.map((d) => d.name).join('、')}），請先到「模型部署」停止部署再刪除`);
+    const busy = records.filter((r) => r.project_id === ctx.projectId && r.model_id === model.id && ['queued', 'running', 'held'].includes(r.status)).length;
+    if (busy) return detail(409, `模型「${model.name}」還有 ${busy} 筆批次推論在排隊或執行，請等完成或取消後再刪除`);
+    for (let i = records.length - 1; i >= 0; i--) if (records[i].project_id === ctx.projectId && records[i].model_id === model.id) records.splice(i, 1);
+    deletedModels.add(model.id);
+    return new HttpResponse(null, { status: 204 });
   }),
   http.get(`${API}/models/:mid/inference`, ({ request, params }) => {
     const ctx = authorize(request, params.pid, 'prediction');
@@ -249,4 +271,5 @@ const inferenceHandlers = [
 /** 測試用：清掉推論紀錄 */
 export function resetInferenceMock() {
   records.length = 0;
+  deletedModels.clear();
 }

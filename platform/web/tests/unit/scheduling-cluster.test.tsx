@@ -243,8 +243,12 @@ describe('GPU Dashboard', () => {
       ['ai-platform-worker3', '1', '0', 'P1-lung-ct', '1', '2', '2', 'admin01'],
     ]);
     const board = screen.getByRole('list', { name: 'GPU Dashboard' });
-    expect(board).toHaveTextContent('gpu-exclusive · GPU 0');
+    expect(board).toHaveTextContent('GPU 0');
+    expect(board).toHaveTextContent('GPU 池 gpu-exclusive');
     expect(board).toHaveTextContent('工作 1（admin01）');
+    // B3：表格有「群組／佇列」欄
+    expect(within(table).getByRole('columnheader', { name: '群組／佇列' })).toBeInTheDocument();
+    expect(cells[0][8]).toBe('gpu-exclusive／gpu-exclusive');
     expect(board).toHaveTextContent('總份數 4：常駐服務 0・排程工作使用中 0・可用 4');
     expect(screen.getByLabelText('GPU 份數')).toHaveTextContent('總份數 6：常駐服務 0（LLM、自動標註）・排程工作使用中 2・可用 4');
   });
@@ -252,6 +256,7 @@ describe('GPU Dashboard', () => {
   it('single node with the shared pool pinned to GPU 0: each card shows its own pool and slots, resident services first', async () => {
     const node = {
       name: 'maies', pool: 'gpu-shared', ready: true, gpu_capacity: 6, gpu_allocatable: 6, gpu_physical: 3,
+      gpu_product: 'NVIDIA-RTX-PRO-6000-Blackwell-Server-Edition',
       gpus: [
         { index: 0, pool: 'gpu-shared', slots: 4, reserved: 2 },
         { index: 1, pool: 'gpu-exclusive', slots: 1, reserved: 0 },
@@ -267,10 +272,15 @@ describe('GPU Dashboard', () => {
     );
     await renderApp('/admin/compute/gpu', 'admin01');
     const board = await screen.findByRole('list', { name: 'GPU Dashboard' });
-    await waitFor(() => expect(board).toHaveTextContent('gpu-shared · GPU 0'));
+    await waitFor(() => expect(board).toHaveTextContent('GPU 池 gpu-shared'));
     const cards = within(board).getAllByRole('listitem').filter((li) => li.classList.contains('sch-gpu'));
+    // B3：卡片標題是實際卡號與型號，池名在下一行
+    const model = 'NVIDIA RTX PRO 6000 Blackwell Server Edition';
     expect(cards.map((c) => c.querySelector('.sch-gpu__title')?.textContent?.replace(/\s+/g, ' ').trim())).toEqual([
-      'gpu-shared · GPU 0', 'gpu-exclusive · GPU 1', 'gpu-exclusive · GPU 2',
+      `GPU 0（${model}）`, `GPU 1（${model}）`, `GPU 2（${model}）`,
+    ]);
+    expect(cards.map((c) => c.querySelector('.sch-gpu__node')?.textContent)).toEqual([
+      '節點 maies・GPU 池 gpu-shared', '節點 maies・GPU 池 gpu-exclusive', '節點 maies・GPU 池 gpu-exclusive',
     ]);
     expect(cards[0]).toHaveTextContent('總份數 4：常駐服務 2・排程工作使用中 1・可用 1');
     expect(within(cards[0]).getByText('常駐服務：LLM')).toBeInTheDocument();
@@ -296,7 +306,7 @@ describe('GPU Dashboard', () => {
     );
     const dash = await renderApp('/admin/compute/gpu', 'admin01');
     const board = await screen.findByRole('list', { name: 'GPU Dashboard' });
-    await waitFor(() => expect(board).toHaveTextContent('gpu-shared · GPU 0'));
+    await waitFor(() => expect(board).toHaveTextContent('GPU 池 gpu-shared'));
     expect(within(board).getAllByRole('listitem').filter((li) => li.classList.contains('sch-slot')).map((li) => li.textContent)).toEqual([
       '常駐服務：LLM', '常駐服務：自動標註', '排程工作 7（ra01）', '可用',
     ]);

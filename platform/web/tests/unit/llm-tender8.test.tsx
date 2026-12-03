@@ -230,3 +230,15 @@ describe('八-8 發布內部服務帶入 Playground 的設定', () => {
     expect(sent[0]).toMatchObject({ slug: 'desk-qa', model: 'fake-llm-chat', kb_id: 1, prompt_id: 1 });
   });
 });
+
+describe('B14 Prompt 下拉選單不重複可見範圍', () => {
+  it('標題已以「（公開）」結尾時不再加一次', async () => {
+    const { promptOptionLabel } = await import('../../src/pages/llm/api');
+    expect(promptOptionLabel({ title: '院內問答（公開）', visibility: 'public' })).toBe('院內問答（公開）');
+    expect(promptOptionLabel({ title: '院內問答(公開)', visibility: 'public' })).toBe('院內問答(公開)');
+    expect(promptOptionLabel({ title: '院內問答', visibility: 'public' })).toBe('院內問答（公開）');
+    expect(promptOptionLabel({ title: '全院通用回覆（全系統公開）', visibility: 'global' })).toBe('全院通用回覆（全系統公開）');
+    // 標題寫的範圍和實際不同時仍標實際範圍，避免誤會
+    expect(promptOptionLabel({ title: '出院衛教（個人）', visibility: 'public' })).toBe('出院衛教（個人）（公開）');
+  });
+});

@@ -30,6 +30,10 @@ describe('前處理', () => {
     expect(rows.length).toBeGreaterThanOrEqual(50);
     expect(rows.map((r) => r[1])).toEqual(catalogue.map((c) => c.id));
     expect(rows.map((r) => r[0])).toEqual(catalogue.map((c) => c.name_zh));
+    // 四-11：完整清單在主欄全寬的卡片，不在右側「前處理步驟」窄欄
+    const table = screen.getByRole('table', { name: '前處理方式清單', hidden: true });
+    expect(table.closest('aside')).toBeNull();
+    expect(table.closest('section')).toHaveAccessibleName('全部前處理方式');
   });
 
   it('TC-B04-04 mean imputation then One Hot Encoding: preview shows the new columns and no missing glucose', async () => {

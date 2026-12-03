@@ -1,8 +1,8 @@
-"""FHIR 壓測與可用性檢測（TC-C03-11）：經 Gateway 以固定併發送出讀取請求，輸出 JSON 與 Markdown 報告。
+"""FHIR 壓力測試與可用性檢測：經 API Gateway 以固定併發送出 FHIR 讀取請求，輸出 JSON 與 Markdown 報告。
 
-    uv run python scripts/fhir_loadtest.py --project 12 --username admin01 --requests 400 --concurrency 8
+    python3 scripts/fhir_loadtest.py --project 12 --username admin01 --requests 400 --concurrency 8
 
-數字只有在甲方環境重跑才算數；開發機上只驗證腳本可跑、失敗 0。
+壓力測試會對平台送出大量請求，請經院方同意後在約定時段執行；報告中的數字以正式環境實測為準。
 """
 import argparse
 import json
@@ -71,12 +71,12 @@ def run(gateway: str, token: str, project: int, *, requests: int, concurrency: i
 
 def write_report(out: Path, load: dict, *, accuracy: dict | None = None, replicas: dict | None = None) -> Path:
     out.mkdir(parents=True, exist_ok=True)
-    report = {"test_case": "TC-C03-11", "load": load, "accuracy": accuracy, "replicas": replicas}
+    report = {"test_case": "fhir-loadtest", "load": load, "accuracy": accuracy, "replicas": replicas}
     (out / "report.json").write_text(json.dumps(report, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
     lat = load["latency_ms"]
-    lines = ["# TC-C03-11 FHIR 擴充與壓測報告", "",
+    lines = ["# FHIR 擴充與壓力測試報告", "",
              f"- 時間：{load['started_at']}", f"- Gateway：{load['gateway']}；專案（租戶）：{load['project']}",
-             "- 注意：開發機上的數字只證明腳本可跑，正式數字需在甲方環境重跑。", "",
+             "- 注意：數字只代表本次執行環境與時段的結果。", "",
              "## 可用性與壓測", "", "| 項目 | 數值 |", "|---|---|",
              f"| 請求數 | {load['requests']} |", f"| 併發 | {load['concurrency']} |",
              f"| 成功 | {load['succeeded']} |", f"| 失敗 | {load['failed']} |",
@@ -98,14 +98,16 @@ def write_report(out: Path, load: dict, *, accuracy: dict | None = None, replica
 
 def main(argv=None) -> int:
     from conftest import GATEWAY, login
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--gateway", default=GATEWAY)
-    parser.add_argument("--project", type=int, required=True)
-    parser.add_argument("--username", default="admin01")
-    parser.add_argument("--requests", type=int, default=400)
-    parser.add_argument("--concurrency", type=int, default=8)
-    parser.add_argument("--out", type=Path,
-                        default=Path("reports") / datetime.now().strftime("%Y-%m-%d") / "TC-C03-11")
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter,
+                                     epilog="登入：設定環境變數 FHIR_TOKEN（平台「API 存取權杖」）時直接使用；"
+                                            "否則以 --username 的帳號密碼向 Keycloak 取得權杖（需平台允許密碼登入）。")
+    parser.add_argument("--gateway", default=GATEWAY, help=f"API Gateway 網址（預設 {GATEWAY}）")
+    parser.add_argument("--project", type=int, required=True, help="專案編號（FHIR 租戶）")
+    parser.add_argument("--username", default="admin01", help="沒有 FHIR_TOKEN 時用來登入的帳號（預設 admin01）")
+    parser.add_argument("--requests", type=int, default=400, help="總請求數（預設 400）")
+    parser.add_argument("--concurrency", type=int, default=8, help="同時送出的請求數（預設 8）")
+    parser.add_argument("--out", type=Path, help="報告輸出資料夾（預設 reports/<日期>/fhir-loadtest）",
+                        default=Path("reports") / datetime.now().strftime("%Y-%m-%d") / "fhir-loadtest")
     args = parser.parse_args(argv)
     token = os.environ.get("FHIR_TOKEN") or login(args.username)
     load = run(args.gateway, token, args.project, requests=args.requests, concurrency=args.concurrency)

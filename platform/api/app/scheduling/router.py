@@ -244,7 +244,7 @@ def save_node_setting(name: str, body: NodeSettingIn, request: Request, admin: U
 
 @router.get("/api/admin/cluster/routing")
 def routing_check(admin: User = Depends(require_admin), backend: JobBackend = Depends(get_backend)) -> dict:
-    """招標九-4 路由檢查（只讀）：網頁功能、資料清洗、GPU 工作各自應去的池與實際所在節點。"""
+    """招標九-4 路由檢查（只讀）：網頁功能、平台基礎服務、資料清洗、GPU 工作各自應去的池與實際所在節點。"""
     try:
         return service.routing_check(backend)
     except Exception as exc:
@@ -252,9 +252,10 @@ def routing_check(admin: User = Depends(require_admin), backend: JobBackend = De
 
 
 @router.get("/api/admin/cluster/gpu-dashboard")
-def gpu_dashboard(admin: User = Depends(require_admin), backend: JobBackend = Depends(get_backend)) -> list[dict]:
+def gpu_dashboard(admin: User = Depends(require_admin), backend: JobBackend = Depends(get_backend),
+                  session: Session = Depends(get_session)) -> list[dict]:
     try:
-        return service.gpu_dashboard(backend)
+        return service.gpu_dashboard(backend, session)
     except Exception as exc:
         raise HTTPException(503, f"無法讀取 GPU 配置：{exc}")
 

@@ -180,7 +180,11 @@ export function MappingsCard({
     try {
       await api.delete(`${base}/mappings/${deleting.id}`);
       if (draft?.id === deleting.id) setDraft(null);
-      onChanged(`已刪除對應規則「${deleting.name}」`);
+      onChanged(
+        deleting.builtin
+          ? `已從專案移除內建規則「${deleting.name}」`
+          : `已刪除對應規則「${deleting.name}」`,
+      );
     } catch (e) {
       setError(e);
     } finally {
@@ -206,7 +210,9 @@ export function MappingsCard({
         </button>
       }
     >
-      <p className="text-muted fhir-card-note">自訂規則可編輯與刪除；內建規則唯讀，按「複製」建立自訂規則後再修改。</p>
+      <p className="text-muted fhir-card-note">
+        自訂規則可編輯與刪除；內建規則唯讀，按「複製」建立自訂規則後再修改，按「移除」只是從這個專案拿掉，之後可再從「內建規則」加入。
+      </p>
       <ApiErrorAlert error={error} />
       <div className="table-wrap">
         <table aria-label="對應規則列表">
@@ -255,8 +261,13 @@ export function MappingsCard({
                     >
                       複製
                     </button>
-                    <button type="button" className="btn btn--small fhir-btn--danger-outline" aria-label={`刪除 ${m.name}`} onClick={() => setDeleting(m)}>
-                      刪除
+                    <button
+                      type="button"
+                      className="btn btn--small fhir-btn--danger-outline"
+                      aria-label={`${m.builtin ? '移除' : '刪除'} ${m.name}`}
+                      onClick={() => setDeleting(m)}
+                    >
+                      {m.builtin ? '移除' : '刪除'}
                     </button>
                   </div>
                 </td>
@@ -399,15 +410,21 @@ export function MappingsCard({
 
       {deleting && (
         <ConfirmDialog
-          title="刪除對應規則"
-          confirmLabel="確認刪除"
+          title={deleting.builtin ? '從專案移除內建規則' : '刪除對應規則'}
+          confirmLabel={deleting.builtin ? '確認移除' : '確認刪除'}
           busy={busy}
           onConfirm={() => void confirmDelete()}
           onCancel={() => setDeleting(null)}
         >
-          <p>
-            確定要刪除對應規則「<strong>{deleting.name}</strong>」嗎？過去的執行紀錄會保留；仍有排程使用時無法刪除。
-          </p>
+          {deleting.builtin ? (
+            <p>
+              確定要把內建規則「<strong>{deleting.name}</strong>」從這個專案移除嗎？內建規則本身不會被刪掉，之後可從「內建規則」再加入；過去的執行紀錄會保留；仍有排程使用時無法移除。
+            </p>
+          ) : (
+            <p>
+              確定要刪除對應規則「<strong>{deleting.name}</strong>」嗎？過去的執行紀錄會保留；仍有排程使用時無法刪除。
+            </p>
+          )}
         </ConfirmDialog>
       )}
     </Card>

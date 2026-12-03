@@ -196,6 +196,8 @@ function dashboard(s: State): GpuAllocation[] {
         job_id: job.id,
         training_id: job.kind === 'training' ? job.id : null,
         user: job.user,
+        gpu_group: job.gpu_group,
+        queue: job.queue,
       });
     }
   }
@@ -505,7 +507,7 @@ export const schedulingHandlers = [
     if (!s.available) return unavailable();
     sync(s);
     const poolOf = (node: string | null) => s.nodes.find((n) => n.name === node)?.pool ?? null;
-    const web: RoutingItem[] = ['api', 'web', 'apisix'].map((w) => ({ namespace: 'ai-platform', kind: 'Deployment', workload: w, pod: `${w}-0`,
+    const deploy = (names: string[]): RoutingItem[] => names.map((w) => ({ namespace: 'ai-platform', kind: 'Deployment', workload: w, pod: `${w}-0`,
       phase: 'Running', expected_pool: 'cpu-web', pod_pool: 'cpu-web', node: 'ai-platform-worker', node_pool: 'cpu-web', ok: true,
       note: '依宣告的池排到節點' }));
     const jobRow = (j: SimJob): RoutingItem => ({ namespace: 'platform-jobs', kind: 'Job', workload: j.k8s_name ?? `job-${j.id}`, pod: `${j.k8s_name}-pod`,
@@ -516,7 +518,8 @@ export const schedulingHandlers = [
     const jobs = [...s.jobs].sort((x, y) => y.id - x.id);
     return json({
       categories: [
-        cat('web', '網頁功能', web),
+        cat('web', '網頁功能', deploy(['api', 'web', 'apisix'])),
+        cat('platform', '平台基礎服務', deploy(['postgres', 'minio', 'keycloak'])),
         cat('data', '資料清洗', jobs.filter((j) => j.pool.startsWith('cpu-')).map(jobRow)),
         cat('gpu', 'GPU 訓練／推論', jobs.filter((j) => j.pool.startsWith('gpu-')).map(jobRow)),
       ],

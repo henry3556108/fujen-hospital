@@ -5,11 +5,12 @@ import { useState } from 'react';
 import { Link, Navigate, useParams, useSearchParams } from 'react-router-dom';
 import { useResource } from '../../api/useResource';
 import { Alert, ApiErrorAlert } from '../../components/Alert';
+import { ConfirmDialog } from '../../components/ConfirmDialog';
 import { LineChart } from '../../components/charts/LineChart';
 import { formatTime } from '../../components/format';
 import { Badge, Card, CodeBlock, Icon, PageHeader, Tabs } from '../../components/ui';
 import { CallGuide, SharePanel } from '../deployment/DeploymentPage';
-import { KIND_NAMES, displayName, isImageModel, useInferenceApi, type InferenceApi, type Model } from '../inference/api';
+import { KIND_NAMES, displayName, isImageModel, useInferenceApi, type InferenceApi, type Model, type ModelKind } from '../inference/api';
 import { ModelPanel } from '../inference/InferencePage';
 import { ModelName } from '../inference/ModelName';
 import { saveFile, useTrainingApi, type Charts, type TrainingApi, type TrainingRun } from '../training/api';
@@ -66,6 +67,12 @@ function ModelList({ inference }: { inference: InferenceApi }) {
   const canTrain = useHasPermission('training');
   const [params] = useSearchParams();
   const wanted = Number(params.get('model')) || null;
+  const [keyword, setKeyword] = useState('');
+  const [kind, setKind] = useState<ModelKind | ''>('');
+  const [deleting, setDeleting] = useState<Model | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [done, setDone] = useState('');
+  const [error, setError] = useState<unknown>(null);
   if (models.error) return <ApiErrorAlert error={models.error} />;
   if (!models.data) return <p role="status">載入中…</p>;
   // 舊連結 /inference?model=ID、/deployment?model=ID：直接打開那個模型的對應分頁
@@ -73,53 +80,129 @@ function ModelList({ inference }: { inference: InferenceApi }) {
   if (legacy?.run_id) return <Navigate to={`/models/${legacy.run_id}/${params.get('entry') === 'deployment' ? 'share' : 'predict'}`} replace />;
   if (models.data.length === 0) {
     return (
-      <Alert tone="info">
-        這個專案還沒有訓練完成的模型。{canTrain ? <Link to="/training/new">建立訓練任務</Link> : '請有訓練權限的成員建立訓練任務'}，完成後會出現在這裡。
-      </Alert>
+      <>
+        {done ? <Alert tone="success">{done}</Alert> : null}
+        <Alert tone="info">
+          這個專案還沒有訓練完成的模型。{canTrain ? <Link to="/training/new">建立訓練任務</Link> : '請有訓練權限的成員建立訓練任務'}，完成後會出現在這裡。
+        </Alert>
+      </>
     );
   }
-  const list = [...models.data].sort((a, b) => b.id - a.id);
+  const all = [...models.data].sort((a, b) => b.id - a.id);
+  const kinds = (Object.keys(KIND_NAMES) as ModelKind[]).filter((k) => all.some((m) => m.kind === k));
+  const words = keyword.trim().toLowerCase();
+  const list = all.filter(
+    (m) => (!kind || m.kind === kind) && (!words || [m.name, m.title ?? ''].some((n) => n.toLowerCase().includes(words))),
+  );
+
+  async function remove() {
+    if (!deleting) return;
+    setBusy(true);
+    setError(null);
+    setDone('');
+    try {
+      await inference.deleteModel(deleting.id);
+      setDone(`已刪除模型「${displayName(deleting)}」。訓練紀錄仍保留在建模管理。`);
+      setDeleting(null);
+      models.reload();
+    } catch (err) {
+      setError(err);
+      setDeleting(null);
+    } finally {
+      setBusy(false);
+    }
+  }
+
   return (
-    <Card title="模型清單" flush>
-      <div className="table-wrap">
-        <table className="table" aria-label="模型清單">
-          <thead>
-            <tr>
-              <th scope="col">名稱</th>
-              <th scope="col">任務</th>
-              <th scope="col">版本</th>
-              <th scope="col">主要指標</th>
-              <th scope="col">完成時間</th>
-            </tr>
-          </thead>
-          <tbody>
-            {list.map((m) => {
-              const href = modelHref(m);
-              // 主要指標與首頁、訓練紀錄、單次訓練共用同一個判定（03 規格 3.5）
-              const main = primaryScore({ kind: m.kind, metrics: m.card.metrics });
-              return (
-                <tr key={m.id}>
-                  <th scope="row">
-                    {href ? (
-                      <Link to={href}>
-                        <ModelName model={m} />
-                      </Link>
-                    ) : (
-                      <ModelName model={m} />
-                    )}
-                    {m.shared_with_me ? <span className="badge status-badge status-badge--success inference-shared">{m.shared_by} 已授權給你</span> : null}
-                  </th>
-                  <td>{KIND_NAMES[m.kind]}</td>
-                  <td>{m.run_id ? `訓練 #${m.run_id}` : '—'}</td>
-                  <td>{main ? primaryText(main.name, main.value) : '—'}</td>
-                  <td>{formatTime(m.created_at)}</td>
-                </tr>
-              );
-            })}
-          </tbody>
-        </table>
+    <>
+      {done ? <Alert tone="success">{done}</Alert> : null}
+      <ApiErrorAlert error={error} />
+      <div className="toolbar" role="search" aria-label="篩選模型">
+        <div className="field">
+          <label htmlFor="model-filter-name">名稱關鍵字</label>
+          <input id="model-filter-name" className="input" type="search" value={keyword} placeholder="例如：試參" onChange={(e) => setKeyword(e.target.value)} />
+        </div>
+        <div className="field">
+          <label htmlFor="model-filter-kind">任務類型</label>
+          <select id="model-filter-kind" className="select" value={kind} onChange={(e) => setKind(e.target.value as ModelKind | '')}>
+            <option value="">全部</option>
+            {kinds.map((k) => (
+              <option key={k} value={k}>
+                {KIND_NAMES[k]}
+              </option>
+            ))}
+          </select>
+        </div>
+        <p className="text-muted" role="status">
+          {list.length === all.length ? `共 ${all.length} 個模型` : `符合 ${list.length} 個（共 ${all.length} 個）`}
+        </p>
       </div>
-    </Card>
+      <Card title="模型清單" flush>
+        <div className="table-wrap">
+          <table className="table" aria-label="模型清單">
+            <thead>
+              <tr>
+                <th scope="col">名稱</th>
+                <th scope="col">任務</th>
+                <th scope="col">版本</th>
+                <th scope="col">主要指標</th>
+                <th scope="col">完成時間</th>
+                {canTrain ? <th scope="col">操作</th> : null}
+              </tr>
+            </thead>
+            <tbody>
+              {list.length === 0 ? (
+                <tr>
+                  <td colSpan={canTrain ? 6 : 5} className="text-muted">
+                    沒有符合條件的模型。
+                  </td>
+                </tr>
+              ) : null}
+              {list.map((m) => {
+                const href = modelHref(m);
+                // 主要指標與首頁、訓練紀錄、單次訓練共用同一個判定（03 規格 3.5）
+                const main = primaryScore({ kind: m.kind, metrics: m.card.metrics });
+                return (
+                  <tr key={m.id}>
+                    <th scope="row">
+                      {href ? (
+                        <Link to={href}>
+                          <ModelName model={m} />
+                        </Link>
+                      ) : (
+                        <ModelName model={m} />
+                      )}
+                      {m.shared_with_me ? <span className="badge status-badge status-badge--success inference-shared">{m.shared_by} 已授權給你</span> : null}
+                    </th>
+                    <td>{KIND_NAMES[m.kind]}</td>
+                    <td>{m.run_id ? `訓練 #${m.run_id}` : '—'}</td>
+                    <td>{main ? primaryText(main.name, main.value) : '—'}</td>
+                    <td>{formatTime(m.created_at)}</td>
+                    {canTrain ? (
+                      <td>
+                        {m.deployed ? (
+                          <span className="text-muted">部署中，要先停止部署才能刪除</span>
+                        ) : (
+                          <button type="button" className="btn btn--danger btn--small" aria-label={`刪除模型 ${displayName(m)}`} onClick={() => setDeleting(m)}>
+                            刪除
+                          </button>
+                        )}
+                      </td>
+                    ) : null}
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      </Card>
+      {deleting ? (
+        <ConfirmDialog title="刪除模型" confirmLabel="刪除" busy={busy} onConfirm={() => void remove()} onCancel={() => setDeleting(null)}>
+          確定要刪除模型「{displayName(deleting)}」嗎？這個模型的推論服務歷史紀錄與結果檔會一併刪除，刪除後無法復原。
+          產生這個模型的訓練紀錄（{deleting.run_id ? `訓練 #${deleting.run_id}` : '建模管理'}）仍會保留。
+        </ConfirmDialog>
+      ) : null}
+    </>
   );
 }
 

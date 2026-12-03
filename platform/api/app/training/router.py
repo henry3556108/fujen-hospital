@@ -321,6 +321,15 @@ def cancel_run(run_id: int, request: Request, ctx: ProjectContext = Depends(can_
         return service.cancel_run(ctx, request.app.state, backend, run_id, source_ip=client_ip(request))
 
 
+@router.delete(BASE + "/training/runs/{run_id}", status_code=204)
+def delete_run(run_id: int, request: Request, ctx: ProjectContext = Depends(can_train),
+               backend: JobBackend = Depends(get_backend)) -> Response:
+    """刪除訓練紀錄（與取消訓練相同需要 Training）。等待中／執行中／已暫存，或產生的模型部署中時回 409。"""
+    with _errors():
+        service.delete_run(ctx, request.app.state, backend, run_id, source_ip=client_ip(request))
+    return Response(status_code=204)
+
+
 @router.post(BASE + "/training/runs/{run_id}/hold")
 def hold_run(run_id: int, request: Request, ctx: ProjectContext = Depends(can_train),
              backend: JobBackend = Depends(get_backend)) -> dict:
@@ -412,8 +421,9 @@ def dataset_version(version_id: int, request: Request, ctx: ProjectContext = Dep
 def list_models(ctx: ProjectContext = Depends(can_predict)) -> list[dict]:
     shared = service.shared_with(ctx.session, ctx.project.id, ctx.user.username)
     titles = service.model_titles(ctx.session, ctx.project.id, ctx.user.username)
+    deployed = {d.model_id for d in service.list_deployments(ctx.session, ctx.project.id)}
     return [service.model_out(m) | {"shared_with_me": m.id in shared, "shared_by": shared.get(m.id),
-                                    "title": titles.get(m.id)}
+                                    "title": titles.get(m.id), "deployed": m.id in deployed}
             for m in service.list_models(ctx.session, ctx.project.id)]
 
 
@@ -434,6 +444,15 @@ def download_model(model_id: int, request: Request, ctx: ProjectContext = Depend
     response = _download(data, out["filename"])
     response.headers["X-Content-SHA256"] = model.sha256
     return response
+
+
+@router.delete(BASE + "/models/{model_id}", status_code=204)
+def delete_model(model_id: int, request: Request, ctx: ProjectContext = Depends(can_train)) -> Response:
+    """刪除模型（與刪除部署、訓練設定相同需要 Training）。部署中或批次推論未結束時回 409；訓練紀錄保留。"""
+    with _errors():
+        model = service.get_model(ctx.session, ctx.project.id, model_id)
+        service.delete_model(ctx, request.app.state, model, source_ip=client_ip(request))
+    return Response(status_code=204)
 
 
 # ---------------------------------------------------------------- 推論

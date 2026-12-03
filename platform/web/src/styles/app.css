@@ -402,6 +402,7 @@ fieldset {
   flex-direction: column;
   background: var(--sidebar-bg);
   color: var(--sidebar-text);
+  overflow-x: hidden; /* B13：側欄只能直向捲動，不出現橫向捲軸 */
   overflow-y: auto;
 }
 
@@ -417,6 +418,14 @@ fieldset {
   letter-spacing: 0.02em;
   text-decoration: none;
   white-space: nowrap;
+}
+
+/* 平台全名比側欄寬（13rem）：折成兩行，不再撐出橫向捲軸（B13，1,396 px 寬時截圖看到） */
+.sidebar__brand-text {
+  min-width: 0;
+  font-size: 1rem;
+  line-height: 1.25;
+  white-space: normal;
 }
 
 .sidebar__logo {

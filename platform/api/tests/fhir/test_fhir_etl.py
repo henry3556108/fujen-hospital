@@ -91,6 +91,24 @@ def test_rerun_is_idempotent(session, fhir, project, sources, builtin):
     assert again.status == "succeeded" and fhir.count(project.id, "Patient") == 20
 
 
+def test_rerun_encounters_upserts_by_identifier(session, fhir, project, sources, builtin):
+    """十一-10：重跑 CSV 與 HL7 ADT 轉換都以識別碼條件式更新，Encounter 不會重複。
+    VN（HL7 就診號，urn:ai-platform:visit）與 ENC（門診紀錄編號，urn:ai-platform:encounter）來自不同來源系統，
+    識別碼系統不同，本來就是兩筆；重跑不會再多。"""
+    run(session, fhir, project, sources["sql"], builtin("sql-patient"))
+    for _ in range(2):
+        csv = run(session, fhir, project, sources["csv"], builtin("csv-encounter"))
+        adt = run(session, fhir, project, sources["hl7v2"], builtin("hl7v2-adt"))
+        assert (csv.status, adt.status) == ("succeeded", "succeeded")
+        assert fhir.count(project.id, "Encounter") == 40
+    systems = {}
+    for enc in fhir.all(project.id, "Encounter"):
+        [ident] = enc["identifier"]
+        systems.setdefault(ident["system"], []).append(ident["value"])
+    assert {k: len(v) for k, v in systems.items()} == {"urn:ai-platform:encounter": 20, "urn:ai-platform:visit": 20}
+    assert all(len(set(v)) == len(v) for v in systems.values())
+
+
 def test_references_require_the_patient_to_exist(session, fhir, project, sources, builtin):
     result = run(session, fhir, project, sources["csv"], builtin("csv-encounter"))
     assert result.status == "failed" and "找不到唯一的資源" in result.errors[0]["reasons"][0]

@@ -264,7 +264,7 @@ class FakeJobBackend:
         """假後端：平台常駐服務放在 cpu-web-1；工作依池放到該池的節點。"""
         rows = [Placement(namespace="ai-platform", kind="Deployment", workload=w, declared_pool="cpu-web",
                           pod=f"{w}-0", pod_pool="cpu-web", node="cpu-web-1", phase="Running")
-                for w in ("api", "web", "apisix")]
+                for w in ("api", "web", "apisix", "postgres", "minio", "keycloak")]
         for job in self._jobs.values():
             rows.append(Placement(namespace="platform-jobs", kind="Job", workload=job.spec.name,
                                   declared_pool=job.spec.pool, pod=f"{job.spec.name}-pod", pod_pool=job.spec.pool,

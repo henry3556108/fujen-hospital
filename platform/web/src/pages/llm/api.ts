@@ -140,6 +140,13 @@ export type PromptVisibility = 'personal' | 'public' | 'global';
 
 export const VISIBILITY_LABEL: Record<PromptVisibility, string> = { personal: '個人', public: '公開', global: '全系統公開' };
 
+/** 下拉選單的 Prompt 名稱加上可見範圍；標題本身已經以「（公開）」等結尾時不再重複（B14「（公開）（公開）」） */
+export function promptOptionLabel(p: { title: string; visibility: PromptVisibility }): string {
+  const label = VISIBILITY_LABEL[p.visibility] ?? p.visibility;
+  const title = p.title.trim();
+  return title.endsWith(`（${label}）`) || title.endsWith(`(${label})`) ? title : `${title}（${label}）`;
+}
+
 export interface PromptTemplate {
   id: number;
   owner: string;

@@ -12,7 +12,15 @@ def test_tc_c01_01_node_list_matches_backend(client, backend, admin):
     assert sorted(r["name"] for r in rows) == sorted(n.name for n in backend.nodes())
     gpu = next(r for r in rows if r["name"] == "gpu-exclusive-1")
     assert gpu == {"name": "gpu-exclusive-1", "pool": "gpu-exclusive", "ready": True, "gpu_capacity": 2,
-                   "gpu_allocatable": 2, "gpu_physical": 2, "gpu_reserved": 0, "gpus": []}
+                   "gpu_allocatable": 2, "gpu_physical": 2, "gpu_reserved": 0, "gpu_product": None,
+                   "gpus": []}
+
+
+def test_node_list_reports_gpu_product_for_card_titles(client, backend, admin):
+    """B3：GPU Dashboard 卡片標題用實際卡號與型號，型號取自節點標籤 nvidia.com/gpu.product。"""
+    backend.set_product("gpu-exclusive-1", "NVIDIA-RTX-PRO-6000-Blackwell")
+    rows = {r["name"]: r for r in client.get(NODES, headers=admin).json()}
+    assert rows["gpu-exclusive-1"]["gpu_product"] == "NVIDIA-RTX-PRO-6000-Blackwell"
 
 
 def test_new_node_appears_without_configuration(client, backend, admin):
@@ -37,6 +45,11 @@ def test_tc_c01_04_dashboard_matches_running_jobs(client, backend, admin, make_p
     assert actual == expected
     assert {(r["node"], r["gpu_index"]) for r in rows} == {("gpu-exclusive-1", 0), ("gpu-shared-1", 0)}
     assert sorted(r["slot"] for r in rows if r["node"] == "gpu-shared-1") == [0, 1]
+    # B3：每列帶工作的 GPU 群組與佇列（從資料庫的工作紀錄）
+    by_job = {r["job_id"]: r for r in rows}
+    for j in jobs:
+        assert (by_job[j["id"]]["gpu_group"], by_job[j["id"]]["queue"]) == (j["gpu_group"], j["queue"])
+    assert {r["gpu_group"] for r in rows} == {"gpu-exclusive", "gpu-shared"}
 
 
 def test_tc_a02_05_exclusive_gpu_has_no_other_job_while_running(client, backend, admin, make_project, member):

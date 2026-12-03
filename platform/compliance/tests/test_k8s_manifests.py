@@ -244,6 +244,9 @@ def test_production_has_no_development_parts():
     [realm] = [d for d in docs if d["kind"] == "ConfigMap" and d["metadata"]["name"].startswith("keycloak-realm")]
     clients = yaml.safe_load(realm["data"]["realm-ai-platform.json"])["clients"]
     assert all(not c.get("directAccessGrantsEnabled") for c in clients if c.get("publicClient"))
+    # B12：implicit 授權一律不開（Keycloak 匯入時沒寫就是關閉）；機密 client（API）也不開密碼授權
+    assert not [c["clientId"] for c in clients if c.get("implicitFlowEnabled")]
+    assert not [c["clientId"] for c in clients if c.get("directAccessGrantsEnabled")]
     [api_env] = [d for d in docs if d["kind"] == "ConfigMap" and d["metadata"]["name"].startswith("api-env")]
     assert api_env["data"]["LLM_MODEL_SOURCE"] == "huggingface"   # fake 模型來源只在 kind
     assert api_env["data"]["LLM_BASE_URL"] == "http://ollama:11434"

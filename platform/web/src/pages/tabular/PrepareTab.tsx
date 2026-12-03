@@ -204,34 +204,6 @@ export function PrepareTab() {
     <SidePanel title="前處理步驟" sticky={false}>
       <StepsEditor catalogue={catalogue} columns={dataset.columns} steps={steps} onChange={changeSteps} readOnly={!writable} request={request} />
       <RecipePanel base={base} datasetId={dataset.id} steps={steps} catalogue={catalogue} writable={writable} onApply={changeSteps} />
-      <details>
-        <summary data-testid="method-count">
-          全部前處理方式：共 {catalogue.length} 種（
-          {categories.map(([id, label]) => `${label} ${catalogue.filter((c) => c.category === id).length} 種`).join('、')}）
-        </summary>
-        <div className="table-wrap">
-          <table aria-label="前處理方式清單">
-            <thead>
-              <tr>
-                <th scope="col">方法</th>
-                <th scope="col">代號</th>
-                <th scope="col">分類</th>
-                <th scope="col">適用欄位類型</th>
-              </tr>
-            </thead>
-            <tbody>
-              {catalogue.map((c) => (
-                <tr key={c.id}>
-                  <th scope="row">{c.name_zh}</th>
-                  <td className="mono">{c.id}</td>
-                  <td>{c.category_zh}</td>
-                  <td>{c.column_types.map((t) => (t === 'any' ? '全部' : (KIND_LABELS[t] ?? t))).join('、')}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      </details>
     </SidePanel>
   );
 
@@ -448,6 +420,38 @@ export function PrepareTab() {
           ) : (
             <p>這個資料集還沒有儲存前處理設定。</p>
           )}
+        </section>
+
+        {/* 四-11：66 種前處理方式的完整清單放在主欄全寬，不擠在右側 21rem 的窄欄（欄位會一字一行） */}
+        <section className="card" aria-label="全部前處理方式">
+          <details>
+            <summary data-testid="method-count">
+              全部前處理方式：共 {catalogue.length} 種（
+              {categories.map(([id, label]) => `${label} ${catalogue.filter((c) => c.category === id).length} 種`).join('、')}）
+            </summary>
+            <div className="table-wrap">
+              <table aria-label="前處理方式清單">
+                <thead>
+                  <tr>
+                    <th scope="col">方法</th>
+                    <th scope="col">代號</th>
+                    <th scope="col">分類</th>
+                    <th scope="col">適用欄位類型</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {catalogue.map((c) => (
+                    <tr key={c.id}>
+                      <th scope="row">{c.name_zh}</th>
+                      <td className="mono">{c.id}</td>
+                      <td>{c.category_zh}</td>
+                      <td>{c.column_types.map((t) => (t === 'any' ? '全部' : (KIND_LABELS[t] ?? t))).join('、')}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </details>
         </section>
       </SplitLayout>
     </>

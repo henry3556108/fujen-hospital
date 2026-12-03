@@ -43,6 +43,22 @@ describe('對應規則：自訂、編輯、刪除', () => {
     expect(within(screen.getByRole('table', { name: '對應規則列表' })).queryByRole('row', { name: /病人-自訂/ })).toBeNull();
   });
 
+  it('內建規則的按鈕叫「移除」：只從專案拿掉，之後可再加入', async () => {
+    const { user } = await renderApp('/fhir/sources');
+    await mappingTable();
+    await screen.findByRole('option', { name: /csv-encounter/ });
+    await user.selectOptions(screen.getByLabelText('內建規則'), 'csv-encounter');
+    await user.click(screen.getByRole('button', { name: '加入' }));
+    await screen.findByText('已加入對應規則「csv-encounter」');
+    const row = within(await mappingTable()).getByRole('row', { name: /csv-encounter/ });
+    expect(within(row).queryByRole('button', { name: '刪除 csv-encounter' })).toBeNull();
+    await user.click(within(row).getByRole('button', { name: '移除 csv-encounter' }));
+    const dialog = screen.getByRole('dialog', { name: '從專案移除內建規則' });
+    expect(dialog).toHaveTextContent('內建規則本身不會被刪掉');
+    await user.click(within(dialog).getByRole('button', { name: '確認移除' }));
+    expect(await screen.findByText('已從專案移除內建規則「csv-encounter」')).toBeInTheDocument();
+  });
+
   it('格式錯誤：JSON 不合法、或規則結構不對，都列出原因且不儲存', async () => {
     const { user } = await renderApp('/fhir/sources');
     await mappingTable();

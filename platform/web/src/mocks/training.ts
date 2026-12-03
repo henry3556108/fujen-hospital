@@ -816,6 +816,24 @@ export const trainingHandlers = [
     Object.assign(run, { status: 'cancelled' as RunStatus, finished_at: isoNow(), message: `由 ${ctx.user.username} 取消` });
     return json(runOut(run));
   }),
+  // 刪除訓練紀錄（照 service.delete_run）：結束的才可刪；產生的模型部署中 409；模型一併刪除
+  http.delete(`${P}/training/runs/:rid`, ({ request, params }) => {
+    const ctx = requireProject(request, params.pid, 'training');
+    if (ctx instanceof Response) return ctx;
+    const run = findRun(ctx.project.id, params.rid);
+    if (run instanceof Response) return run;
+    const ACTIVE: Record<string, string> = { queued: '等待中', running: '執行中', held: '已暫存' };
+    if (ACTIVE[run.status]) return detail(409, `訓練 #${run.id} ${ACTIVE[run.status]}，請先按「取消」停止這次訓練再刪除`);
+    const s = state();
+    const model = s.models.find((m) => m.run_id === run.id && m.project_id === ctx.project.id);
+    if (model) {
+      const deps = s.deployments.filter((d) => d.model_id === model.id);
+      if (deps.length) return detail(409, `訓練 #${run.id} 產生的模型「${model.name}」部署中（${deps.map((d) => d.name).join('、')}），請先到「模型部署」停止部署再刪除`);
+      s.models = s.models.filter((m) => m !== model);
+    }
+    s.runs = s.runs.filter((r) => r !== run);
+    return noContent();
+  }),
   // 暫存與恢復排隊（照 service.hold_run／resume_run）：只限送出的人或 Admin；已開始訓練的不能暫存
   http.post(`${P}/training/runs/:rid/hold`, ({ request, params }) => {
     const ctx = requireProject(request, params.pid, 'training');
