@@ -152,6 +152,33 @@ describe('建模管理：訓練設定', () => {
     expect(trainingMock().settings[0].config).not.toHaveProperty('augmentation');
   });
 
+  it('Feature 欄位的「全部選取」與「全部取消」', async () => {
+    const { user } = await renderApp('/training/settings', 'ra01');
+    const form = await openForm(user);
+    await fill(user, form, '設定名稱', '全部欄位');
+    await user.selectOptions(within(form).getByLabelText('訓練種類'), 'tabular_regression');
+    await user.selectOptions(await within(form).findByLabelText('資料集'), await within(form).findByRole('option', { name: /^lung-clinical/ }));
+    await waitFor(() => expect(within(form).getByLabelText('Target 欄位')).toBeEnabled());
+    await user.selectOptions(within(form).getByLabelText('Target 欄位'), 'sbp');
+    const features = within(form).getByRole('group', { name: 'Feature 欄位' });
+    const boxes = within(features).getAllByRole('checkbox');
+    expect(boxes.length).toBeGreaterThan(1);
+    expect(within(features).queryByRole('checkbox', { name: 'sbp' })).toBeNull();     // Target 不在可選清單
+    await user.click(within(form).getByRole('button', { name: '全部選取' }));
+    for (const box of within(features).getAllByRole('checkbox')) expect(box).toBeChecked();
+    await user.click(within(form).getByRole('button', { name: '全部取消' }));
+    for (const box of within(features).getAllByRole('checkbox')) expect(box).not.toBeChecked();
+    await user.click(within(features).getByRole('checkbox', { name: 'age' }));
+    await user.click(within(form).getByRole('button', { name: '全部選取' }));
+    await user.selectOptions(within(form).getByLabelText('演算法'), 'random_forest');
+    await user.click(within(form).getByRole('button', { name: '儲存設定' }));
+    await screen.findByText('已新增訓練設定「全部欄位」。');
+    const saved = trainingMock().settings[0].config.tabular?.features as string[];
+    expect(saved[0]).toBe('age');
+    expect(saved).toHaveLength(boxes.length);
+    expect(saved).not.toContain('sbp');
+  });
+
   it('deletes a setting after confirmation', async () => {
     const { user } = await renderApp('/training/settings', 'ra01');
     const form = await openForm(user);

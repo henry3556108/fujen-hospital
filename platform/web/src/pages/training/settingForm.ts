@@ -293,6 +293,12 @@ export function toggleChoice(choice: FeatureChoice, features: string[]): string[
     : [...features, ...choice.columns.filter((c) => !features.includes(c))];
 }
 
+/** 「全部選取」：資料集裡每個可選的 Feature（Target 除外，One Hot Encoding 的展開欄位全部帶入）；保留原本的順序再補上其他欄位。 */
+export function selectAllChoices(choices: FeatureChoice[], features: string[]): string[] {
+  const all = choices.flatMap((c) => c.columns);
+  return [...features.filter((f) => all.includes(f)), ...all.filter((c) => !features.includes(c))];
+}
+
 export function choiceLabel(choice: FeatureChoice): string {
   return choice.encoded ? `${choice.name}（已轉成 ${choice.columns.join('、')}）` : choice.name;
 }

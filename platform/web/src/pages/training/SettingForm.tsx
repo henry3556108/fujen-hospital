@@ -20,6 +20,7 @@ import {
   hyperSpecs,
   KFOLD_BELOW_ROWS,
   normaliseFeatures,
+  selectAllChoices,
   suggestedValidation,
   toggleChoice,
   unknownFeatures,
@@ -820,6 +821,18 @@ function TabularSource({ api, form, setForm, catalogue, processed, onRows, disab
         <p className="field__hint" data-testid="text-features">
           「{textFeatures.join('、')}」是文字或類別欄位，訓練時會自動轉成 0／1 欄位（One Hot Encoding），不需要先自己處理。
         </p>
+      ) : null}
+      {detail.data && choices.length ? (
+        <div className="row-actions">
+          <button type="button" className="btn btn--small btn--secondary" disabled={disabled}
+            onClick={() => setForm((f) => ({ ...f, features: selectAllChoices(choices, f.features) }))}>
+            全部選取
+          </button>
+          <button type="button" className="btn btn--small btn--secondary" disabled={disabled}
+            onClick={() => setForm((f) => ({ ...f, features: [] }))}>
+            全部取消
+          </button>
+        </div>
       ) : null}
       {detail.data ? (
         <div role="group" aria-label="Feature 欄位" className={layout === 'wizard' ? 'trn-chips' : 'checkbox-row'}>
