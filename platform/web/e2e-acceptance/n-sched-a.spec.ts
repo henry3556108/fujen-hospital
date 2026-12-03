@@ -464,7 +464,7 @@ test('A4 用上次的訓練設定再跑一次（另存為訓練設定）', async
       const saved = notice(pi.page, `已另存為訓練設定「${newName}」`);
       await expect(saved).toBeVisible({ timeout: 30_000 });
       await s.step(pi.page, '按儲存設定-已另存為訓練設定', (await saved.innerText()).trim(), { focus: saved });
-      // 5. 訓練設定：新設定那一列按「套用」→ 精靈「確認並送出訓練」
+      // 5. 訓練設定：新設定那一列按「套用」→ 精靈「開始訓練」
       await trainingTab(pi.page, '訓練設定');
       const settingsTable = pi.page.getByRole('table', { name: '訓練設定清單' });
       const settingRow = settingsTable.locator('tbody tr').filter({ has: pi.page.getByRole('rowheader', { name: newName }) });

@@ -292,8 +292,10 @@ export function StudiesPage({ adding = false }: { adding?: boolean }) {
               </select>
             </div>
             <div className="field">
-              <label htmlFor="f-sex">Patient's Sex</label>
-              <select id="f-sex" className="select" value={draft.patient_sex} onChange={set('patient_sex')}>
+              <label htmlFor="f-sex" title="DICOM 欄位 Patient's Sex（病人性別：M 男、F 女、O 其他）">
+                Patient's Sex
+              </label>
+              <select id="f-sex" className="select" title="DICOM 欄位 Patient's Sex" value={draft.patient_sex} onChange={set('patient_sex')}>
                 <option value="">全部</option>
                 {Object.entries(SEX_LABELS).map(([v, label]) => (
                   <option key={v} value={v}>
@@ -309,13 +311,13 @@ export function StudiesPage({ adding = false }: { adding?: boolean }) {
               <input id="f-study-desc" className="input" placeholder="Study Description" value={draft.study_description} onChange={set('study_description')} />
             </div>
             <div className="field rd-filter__wide" role="group" aria-labelledby="f-date-label">
-              <span id="f-date-label" className="field__label" title="DICOM 欄位 Study Date">
+              <span id="f-date-label" className="field__label" title="DICOM 欄位 Study Date（檢查日期），可只填起或迄">
                 Study Date<span className="visually-hidden">（Study Date）</span>
               </span>
               <span className="rd-date-range">
-                <input id="f-from" className="input" type="date" aria-label="Study Date 起" value={draft.from} onChange={set('from')} />
+                <input id="f-from" className="input" type="date" aria-label="Study Date 起" title="DICOM 欄位 Study Date（起）" value={draft.from} onChange={set('from')} />
                 <span aria-hidden="true">–</span>
-                <input id="f-to" className="input" type="date" aria-label="Study Date 迄" value={draft.to} onChange={set('to')} />
+                <input id="f-to" className="input" type="date" aria-label="Study Date 迄" title="DICOM 欄位 Study Date（迄）" value={draft.to} onChange={set('to')} />
               </span>
             </div>
             <div className="field">

@@ -77,8 +77,6 @@ interface Props {
 }
 
 export interface WizardOptions {
-  /** 送出鈕的名稱（畫面上寫「開始訓練」） */
-  submitLabel: string;
   title: string;
   extra?: ReactNode;
   check?: (form: FormState) => string | null;
@@ -336,8 +334,8 @@ function WizardSettingForm(props: Props & { wizard: WizardOptions }) {
         ) : null}
       </div>
       <ApiErrorAlert error={error} />
-      {/* 名稱保留「確認並送出訓練」（e2e 與既有測試），畫面上照設計稿寫「開始訓練」 */}
-      <button type="submit" className="btn btn--primary" aria-label={wizard.submitLabel} disabled={Boolean(busy)}>
+      {/* 無障礙名稱與畫面文字一致：「開始訓練」（walk A2 #17；送出中顯示「送出中…」） */}
+      <button type="submit" className="btn btn--primary" disabled={Boolean(busy)}>
         {busy === 'submit' ? '送出中…' : '開始訓練'}
         {busy === 'submit' ? null : <Icon name="arrow" />}
       </button>

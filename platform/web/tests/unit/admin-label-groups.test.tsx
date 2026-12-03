@@ -23,6 +23,9 @@ describe('admin labeling groups', () => {
       'vw01（Viewer）',
     ]);
     expect(screen.getByText('這個專案還沒有標註群組。')).toBeInTheDocument();
+    // 提示寫實際的分頁名稱「成員與權限」（walk A1 #16）
+    expect(within(form).getByText(/請先到「成員與權限」分頁把他加入專案/)).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: '成員與權限' })).toBeInTheDocument();
   });
 
   it('creates, edits and deletes a group', async () => {

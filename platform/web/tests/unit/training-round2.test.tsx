@@ -75,7 +75,7 @@ describe('1 One Hot Encoding 欄位在訓練表單', () => {
     await user.click(sex);
     expect(sex).not.toBeChecked();
     await user.click(sex);
-    await user.click(within(form).getByRole('button', { name: '確認並送出訓練' }));
+    await user.click(within(form).getByRole('button', { name: '開始訓練' }));
     await screen.findByText(/訓練 #\d+（/);
     expect(trainingMock().settings[0].config.tabular!.features.slice().sort()).toEqual(
       ['age', 'sex_F', 'sex_M', 'smoker_current', 'smoker_former', 'smoker_never']);
@@ -139,7 +139,7 @@ describe('2 缺值', () => {
     const choice = await within(form).findByTestId('ts-missing');
     expect(choice).toHaveTextContent(/glucose 有 \d+ 位病人沒有資料/);
     expect(within(choice).getByRole('radio', { name: /^補值/ })).toBeChecked();
-    await user.click(within(form).getByRole('button', { name: '確認並送出訓練' }));
+    await user.click(within(form).getByRole('button', { name: '開始訓練' }));
     await screen.findByText(/訓練 #\d+（/);
     expect(trainingMock().settings[0].config.tabular!.missing).toBe('impute');
   });
@@ -194,7 +194,7 @@ describe('4 與資料集設定的差異', () => {
     await saveTargetFeature('diagnosis', ['sex_F', 'sex_M', 'age', 'glucose'], [{ id: 'onehot', columns: ['sex'] }], { missing: 'impute' });
     const { user, form } = await openWizard();
     await within(form).findByRole('checkbox', { name: 'sex（已轉成 sex_F、sex_M）' });
-    await user.click(within(form).getByRole('button', { name: '確認並送出訓練' }));
+    await user.click(within(form).getByRole('button', { name: '開始訓練' }));
     await screen.findByText(/訓練 #\d+（/);
     await user.click(screen.getByRole('link', { name: '訓練設定' }));
     await screen.findByRole('button', { name: /^送出訓練/ });

@@ -265,6 +265,7 @@ export function CsvImport({
           {problems.length > 0 ? (
             <div className="table-wrap">
               <table aria-label="未標註的資料列">
+                <caption className="lb-table-caption">未標註的資料列（{problems.length} 列）</caption>
                 <thead>
                   <tr>
                     <th scope="col">行號</th>

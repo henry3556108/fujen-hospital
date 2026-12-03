@@ -263,6 +263,13 @@ function Workbench({
     setShownWindow(clean);
   }, []);
 
+  // 「更多工具」選了版面、旋轉或重設檢視後自動收起，讓使用者直接看到結果（walk A2 五-1）；
+  // 反相、放大縮小一級常會連按，維持開著
+  function pickAndClose(action: () => void) {
+    action();
+    setPopover(null);
+  }
+
   // 點工具列以外的地方就收起 WC／更多工具的選單
   useEffect(() => {
     if (!popover) return;
@@ -822,17 +829,17 @@ function Workbench({
                     <fieldset className="viewer-toolbar__group">
                       <legend>排列</legend>
                       {LAYOUTS.map((l) => (
-                        <button key={l} type="button" className="btn btn--small btn--secondary" aria-pressed={layout === l} onClick={() => changeLayout(l)}>
+                        <button key={l} type="button" className="btn btn--small btn--secondary" aria-pressed={layout === l} onClick={() => pickAndClose(() => changeLayout(l))}>
                           {LAYOUT_LABELS[l]}
                         </button>
                       ))}
                     </fieldset>
                     <fieldset className="viewer-toolbar__group">
                       <legend>旋轉</legend>
-                      <button type="button" className="btn btn--small btn--secondary" onClick={() => turn('ccw')}>
+                      <button type="button" className="btn btn--small btn--secondary" onClick={() => pickAndClose(() => turn('ccw'))}>
                         向左轉 90°
                       </button>
-                      <button type="button" className="btn btn--small btn--secondary" onClick={() => turn('cw')}>
+                      <button type="button" className="btn btn--small btn--secondary" onClick={() => pickAndClose(() => turn('cw'))}>
                         向右轉 90°
                       </button>
                     </fieldset>
@@ -847,7 +854,7 @@ function Workbench({
                       <button type="button" className="btn btn--small btn--secondary" disabled={zoom <= 1} onClick={() => changeZoom(Math.max(1, zoom / 1.5))}>
                         縮小一級
                       </button>
-                      <button type="button" className="btn btn--small btn--secondary" onClick={resetView}>
+                      <button type="button" className="btn btn--small btn--secondary" onClick={() => pickAndClose(resetView)}>
                         重設檢視
                       </button>
                     </fieldset>

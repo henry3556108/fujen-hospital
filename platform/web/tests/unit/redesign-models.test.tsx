@@ -142,7 +142,7 @@ describe('建模管理：頁面', () => {
     const name = within(form).getByLabelText('設定名稱');
     await user.clear(name);
     await user.type(name, '精靈分類');
-    await user.click(within(form).getByRole('button', { name: '確認並送出訓練' }));
+    await user.click(within(form).getByRole('button', { name: '開始訓練' }));
     expect(await screen.findByText(/訓練 #1（精靈分類）/)).toBeInTheDocument();
     expect(await screen.findByRole('heading', { name: /訓練 #1：精靈分類/ })).toBeInTheDocument();
     expect(trainingMock().settings.map((s) => s.name)).toEqual(['精靈分類']);
@@ -157,7 +157,7 @@ describe('建模管理：頁面', () => {
     const form = await screen.findByRole('form', { name: '確認並送出' });
     await first.user.type(within(form).getByLabelText('設定名稱'), 'A');
     await first.user.type(within(form).getByLabelText('Label（以逗號分隔）'), 'a, b');
-    await first.user.click(within(form).getByRole('button', { name: '確認並送出訓練' }));
+    await first.user.click(within(form).getByRole('button', { name: '開始訓練' }));
     await screen.findByText(/已送出訓練 #/);
     first.unmount();
 
@@ -179,7 +179,7 @@ describe('模型部署與推論服務：頁面', () => {
     const form = await screen.findByRole('form', { name: '確認並送出' });
     await first.user.type(within(form).getByLabelText('設定名稱'), 'M');
     await first.user.type(within(form).getByLabelText('Label（以逗號分隔）'), 'a, b');
-    await first.user.click(within(form).getByRole('button', { name: '確認並送出訓練' }));
+    await first.user.click(within(form).getByRole('button', { name: '開始訓練' }));
     await waitFor(() => expect(screen.getByTestId('run-status')).toHaveTextContent('已完成'), { timeout: 10_000 });
     first.unmount();
 
@@ -198,7 +198,7 @@ describe('模型部署與推論服務：頁面', () => {
     const form = await screen.findByRole('form', { name: '確認並送出' });
     await first.user.type(within(form).getByLabelText('設定名稱'), 'R');
     await first.user.type(within(form).getByLabelText('Label（以逗號分隔）'), 'a, b');
-    await first.user.click(within(form).getByRole('button', { name: '確認並送出訓練' }));
+    await first.user.click(within(form).getByRole('button', { name: '開始訓練' }));
     await waitFor(() => expect(screen.getByTestId('run-status')).toHaveTextContent('已完成'), { timeout: 10_000 });
     first.unmount();
 

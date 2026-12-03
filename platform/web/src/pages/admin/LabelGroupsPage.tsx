@@ -90,7 +90,7 @@ function GroupForm({
       <fieldset aria-describedby="group-members-hint">
         <legend>成員</legend>
         <p id="group-members-hint" className="field__hint">
-          只能從「{project.name}」的專案成員中挑選；要加入其他人，請先到「專案成員」把他加入專案。
+          只能從「{project.name}」的專案成員中挑選；要加入其他人，請先到「成員與權限」分頁把他加入專案。
         </p>
         {members.length === 0 && extra.length === 0 ? (
           <p className="text-muted">這個專案還沒有成員。</p>

@@ -33,6 +33,18 @@ describe('admin projects', () => {
     expect(mockDb().projects.map((p) => p.name)).toContain('P4-new');
   });
 
+  it('新增專案後不重新整理，「測試工作」的「送出到專案」就有新專案（walk A1 #20）', async () => {
+    const { user } = await renderApp('/admin/projects');
+    await projectTable();
+    await user.type(screen.getByLabelText(/^專案名稱/), 'P5-測試工作');
+    await user.click(screen.getByRole('button', { name: '新增專案' }));
+    expect(await screen.findByText('已新增專案「P5-測試工作」')).toBeInTheDocument();
+    await user.click(screen.getByRole('link', { name: /GPU／CPU 伺服器管理/ }));
+    await user.click(await screen.findByRole('link', { name: '測試工作' }));
+    const picker = await screen.findByLabelText('送出到專案');
+    await waitFor(() => expect(within(picker).getByRole('option', { name: 'P5-測試工作' })).toBeInTheDocument());
+  });
+
   it('四-6：新增專案時貼上 Accession Number 清單，建立後清單立即生效', async () => {
     const { user } = await renderApp('/admin/projects');
     await projectTable();

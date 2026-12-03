@@ -32,7 +32,7 @@ describe('套用訓練設定後改名送出', () => {
     await user.clear(name);
     await user.type(name, '新設定');
     expect(within(form).getByText('名稱和「原設定」不同：會另存成新的訓練設定「新設定」，原設定不變。')).toBeInTheDocument();
-    await user.click(within(form).getByRole('button', { name: '確認並送出訓練' }));
+    await user.click(within(form).getByRole('button', { name: '開始訓練' }));
     await waitFor(() => expect(trainingMock().runs).toHaveLength(1));
     expect(trainingMock().settings.map((s) => s.name).sort()).toEqual(['原設定', '新設定']);
   });
@@ -45,7 +45,7 @@ describe('套用訓練設定後改名送出', () => {
 
     const { user } = await renderApp(`/training/new?setting=${id}`, 'ra01');
     const form = await screen.findByRole('form', { name: '確認並送出' });
-    await user.click(within(form).getByRole('button', { name: '確認並送出訓練' }));
+    await user.click(within(form).getByRole('button', { name: '開始訓練' }));
     await waitFor(() => expect(trainingMock().runs).toHaveLength(1));
     expect(trainingMock().settings.map((s) => s.name)).toEqual(['同名']);
   });
@@ -60,7 +60,7 @@ describe('結果頁列出影像前處理與資料增強（招標六-4、六-5）
     const form = await screen.findByRole('form', { name: '確認並送出' });
     await first.user.type(within(form).getByLabelText('設定名稱'), '前處理');
     await first.user.type(within(form).getByLabelText('Label（以逗號分隔）'), 'a, b');
-    await first.user.click(within(form).getByRole('button', { name: '確認並送出訓練' }));
+    await first.user.click(within(form).getByRole('button', { name: '開始訓練' }));
     await waitFor(() => expect(screen.getByTestId('run-status')).toHaveTextContent('已完成'), { timeout: 10_000 });
     const facts = screen.getByText('這次訓練的資料與設定').closest('details') as HTMLElement;
     expect(within(facts).getByText('影像前處理（Resize）')).toBeInTheDocument();

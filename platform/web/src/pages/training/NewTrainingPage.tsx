@@ -283,7 +283,6 @@ function Wizard({ api }: { api: TrainingApi }) {
             onSaved={(s) => void submitRun(s)}
             wizard={{
               title: '確認並送出',
-              submitLabel: '確認並送出訓練',
               check: (f) => splitProblem(f) ?? labelsProblem(f),
               onSavedOnly: (s) => navigate('/training/settings', { state: { saved: s.name } }),
               lead: (

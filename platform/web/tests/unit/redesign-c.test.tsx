@@ -102,7 +102,7 @@ describe('模型部署與推論服務：模型部署底下的分頁（B11）', (
     const form = await screen.findByRole('form', { name: '確認並送出' });
     await first.user.type(within(form).getByLabelText('設定名稱'), 'D');
     await first.user.type(within(form).getByLabelText('Label（以逗號分隔）'), 'a, b');
-    await first.user.click(within(form).getByRole('button', { name: '確認並送出訓練' }));
+    await first.user.click(within(form).getByRole('button', { name: '開始訓練' }));
     await waitFor(() => expect(screen.getByTestId('run-status')).toHaveTextContent('已完成'), { timeout: 10_000 });
     first.unmount();
 

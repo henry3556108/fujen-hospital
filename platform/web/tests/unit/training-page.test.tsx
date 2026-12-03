@@ -313,3 +313,21 @@ describe('部分影像研究清單（walk A2 六-3）', () => {
     expect(within(form).getByText(/依影像編號排序；已選 0 個，共 \d+ 個。/)).toBeInTheDocument();
   });
 });
+
+describe('訓練設定「只看我建立的」（walk A2 #16）', () => {
+  it('取消勾選後切到其他分頁再回來，維持使用者的選擇', async () => {
+    const { user } = await renderApp('/training/settings', 'ra01');
+    const box = await screen.findByRole('checkbox', { name: '只看我建立的' });
+    expect(box).toBeChecked();
+    await user.click(box);
+    expect(box).not.toBeChecked();
+    await user.click(screen.getByRole('link', { name: '訓練紀錄' }));
+    await user.click(await screen.findByRole('link', { name: '訓練設定' }));
+    expect(await screen.findByRole('checkbox', { name: '只看我建立的' })).not.toBeChecked();
+    // 再勾回去也記住
+    await user.click(screen.getByRole('checkbox', { name: '只看我建立的' }));
+    await user.click(screen.getByRole('link', { name: '訓練紀錄' }));
+    await user.click(await screen.findByRole('link', { name: '訓練設定' }));
+    expect(await screen.findByRole('checkbox', { name: '只看我建立的' })).toBeChecked();
+  });
+});

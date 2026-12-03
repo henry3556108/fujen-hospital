@@ -71,7 +71,7 @@ describe('B1 從資料集建立訓練任務', () => {
     const features = within(form).getByRole('group', { name: 'Feature 欄位' });
     expect(within(features).getByRole('checkbox', { name: 'sex' })).toBeChecked();
     expect(within(form).getByTestId('text-features')).toHaveTextContent('「sex、smoker」是文字或類別欄位，訓練時會自動轉成 0／1 欄位');
-    await first.user.click(within(form).getByRole('button', { name: '確認並送出訓練' }));
+    await first.user.click(within(form).getByRole('button', { name: '開始訓練' }));
     await screen.findByText(/訓練 #\d+（lung-clinical 訓練）/);
     expect(trainingMock().settings[0].config).toMatchObject({ kind: 'tabular_classification', source: { dataset_id: 2 },
       tabular: { target: 'diagnosis', features: ['age', 'sex', 'smoker'] } });

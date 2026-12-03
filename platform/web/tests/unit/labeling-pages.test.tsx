@@ -111,6 +111,7 @@ describe('label datasets', () => {
     const result = await screen.findByTestId('csv-result');
     expect(result).toHaveTextContent('共 12 列：已標註 10 列（10 個研究；新增 10、更新 0、未變動 0），找不到研究 1 列，診斷衝突 0 列，資料不完整 1 列');
     const problems = within(result).getByRole('table', { name: '未標註的資料列' });
+    expect(within(problems).getByText('未標註的資料列（2 列）')).toBeVisible();
     expect(within(problems).getByRole('row', { name: /12.*PAT9999.*找不到研究/ })).toBeInTheDocument();
     expect(within(problems).getByRole('row', { name: /13.*資料不完整.*缺少鍵值/ })).toBeInTheDocument();
     const saved = labelingMock().annotations;
@@ -287,11 +288,19 @@ describe('workbench', () => {
     expect(within(toolbar).queryByRole('group', { name: '預設器官數值' })).toBeNull();
     await user.click(within(toolbar).getByRole('button', { name: '向右轉 90°' }));
     expect(screen.getAllByTestId('viewport')[0]).toHaveAttribute('data-rotation', '90');
+    // 選了旋轉、版面後「更多工具」自動收起（walk A2 五-1）；要再用時再按一次「更多工具」
+    expect(within(toolbar).queryByTestId('more-menu')).toBeNull();
+    expect(within(toolbar).getByRole('button', { name: '更多工具' })).toHaveAttribute('aria-expanded', 'false');
+    const more = () => user.click(within(toolbar).getByRole('button', { name: '更多工具' }));
+    await more();
     await user.click(within(toolbar).getByRole('button', { name: '向左轉 90°' }));
+    await more();
     await user.click(within(toolbar).getByRole('button', { name: '向左轉 90°' }));
     expect(screen.getAllByTestId('viewport')[0]).toHaveAttribute('data-rotation', '270');
 
+    await more();
     await user.click(within(toolbar).getByRole('button', { name: '2×2' }));
+    expect(within(toolbar).queryByTestId('more-menu')).toBeNull();
     expect(screen.getByTestId('viewport-grid')).toHaveAttribute('data-layout', '2x2');
     expect(screen.getAllByTestId('viewport')).toHaveLength(3); // 這個序列只有 3 張
 
@@ -490,6 +499,7 @@ describe('workbench', () => {
     await user.click(within(toolbar).getByRole('button', { name: '更多工具' }));
     await user.click(within(toolbar).getByRole('button', { name: '放大一級' }));
     expect(screen.getAllByTestId('viewport')[0]).toHaveAttribute('data-zoom', '1.50');
+    expect(within(toolbar).getByTestId('more-menu')).toBeInTheDocument();   // 放大一級可連按，維持開著
     await user.click(within(toolbar).getByRole('button', { name: '重設檢視' }));
     expect(screen.getAllByTestId('viewport')[0]).toHaveAttribute('data-zoom', '1.00');
     // 進階檢視保留 OHIF 連結
@@ -612,6 +622,8 @@ describe('diagnosis import datasets (招標五-6)', () => {
       const result = await screen.findByTestId('fhir-result');
       expect(result).toHaveTextContent('已標註 1 個研究');
       const problems = within(result).getByRole('table', { name: '未標註的病人' });
+      // 表格上方有看得到的標題（walk A2 五-6）
+      expect(within(problems).getByText(/^未標註的病人（\d+ 筆）$/)).toBeVisible();
       expect(within(problems).getAllByRole('row', { name: new RegExp(`${b.patient_id}.*診斷衝突`) })).toHaveLength(2);
       expect(within(problems).getByRole('row', { name: new RegExp(`${c.patient_id}.*沒有診斷紀錄`) })).toBeInTheDocument();
       const saved = labelingMock().annotations.filter((x) => x.source === 'fhir');

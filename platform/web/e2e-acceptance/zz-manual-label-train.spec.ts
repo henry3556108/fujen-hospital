@@ -182,7 +182,7 @@ test('手動分類標註 20 個研究，不上傳診斷 CSV，再送出訓練到
   const allLabels = await labels.inputValue();
   note(TC, `步驟 9 Label（由標註資料集帶入）：${allLabels}`);
   await labels.fill('abnormal');
-  await train.getByRole('button', { name: '確認並送出訓練', exact: true }).click();
+  await train.getByRole('button', { name: '開始訓練', exact: true }).click();
   const alert = train.getByRole('alert');
   await expect(alert).toContainText('分類至少要有 2 個類別');
   note(TC, `步驟 9 只留 abnormal 送出：${flat(await alert.innerText())}`);
@@ -190,7 +190,7 @@ test('手動分類標註 20 個研究，不上傳診斷 CSV，再送出訓練到
   await labels.fill(allLabels);
 
   // 送出：直接進入單次訓練頁
-  await train.getByRole('button', { name: '確認並送出訓練', exact: true }).click();
+  await train.getByRole('button', { name: '開始訓練', exact: true }).click();
   await expect(page).toHaveURL(/\/training\/runs\/\d+$/, { timeout: 60_000 });
   const runId = /\/training\/runs\/(\d+)/.exec(page.url())![1];
   note(TC, `步驟 10 已送出訓練 #${runId}：${flat(await page.getByTestId('run-status').innerText())}`);
