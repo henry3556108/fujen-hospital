@@ -107,9 +107,18 @@ ADDED_COLUMNS = (
 )
 
 
+# 既有欄位後來放寬成可為 NULL（可重複執行）
+NULLABLE_COLUMNS = (
+    # 「服務呼叫」API 權杖（scope=invoke）不綁專案
+    ("api_tokens", "project_id"),
+)
+
+
 def add_columns(conn: Connection) -> None:
     for table, column, ddl in ADDED_COLUMNS:
         conn.exec_driver_sql(f"ALTER TABLE {_q(table)} ADD COLUMN IF NOT EXISTS {_q(column)} {ddl}")
+    for table, column in NULLABLE_COLUMNS:
+        conn.exec_driver_sql(f"ALTER TABLE {_q(table)} ALTER COLUMN {_q(column)} DROP NOT NULL")
 
 
 def grant(conn: Connection, role: str) -> None:

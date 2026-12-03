@@ -187,7 +187,10 @@ export const fhirHandlers = [
     if (kind !== 'sql' && !String(b.content ?? '').trim()) return detail(422, `${kind} 來源需要 content`);
     const s: FhirSource = {
       id: state.nextId++, project_id: Number(params.pid), name, kind,
-      config: kind === 'sql' ? { ...config, dsn: String(config.dsn ?? '').replace(/:[^:@/]+@/, ':***@') } : {},
+      config: kind === 'sql'
+        ? { ...config, dsn: String(config.dsn ?? '').replace(/:[^:@/]+@/, ':****@'),
+            password: config.password || /:[^:@/]+@/.test(String(config.dsn ?? '')) ? '****' : '' }
+        : {},
       content_bytes: new TextEncoder().encode(String(b.content ?? '')).length, created_by: 'admin01', created_at: new Date().toISOString(),
     };
     t.sources.push(s);

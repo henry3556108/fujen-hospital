@@ -536,6 +536,18 @@ export const schedulingHandlers = [
     if (a instanceof Response) return a;
     return json(mockAlertRouting());
   }),
+  // 發送測試告警（後端 app/scheduling/alert_test.py）：沒帶 test_id 是新的一則，帶上一次的 test_id 是同一則再送一次
+  http.post(`${API}/admin/monitoring/test-alert`, async ({ request }) => {
+    const a = requireAdmin(request);
+    if (a instanceof Response) return a;
+    const b = (await jsonBody(request)) as { category?: string; test_id?: string | null };
+    const labels: Record<string, string> = { 'job-failure': '平台工作失敗', resource: '資源異常', node: '節點失聯' };
+    if (!b.category || !labels[b.category]) return json({ detail: 'category 不正確' }, 422);
+    const testId = b.test_id ?? `t${String(++testAlertSeq).padStart(6, '0')}`;
+    return json({ category: b.category, label: labels[b.category], test_id: testId, repeat: !!b.test_id,
+      labels: { alertname: 'PlatformTestAlert', category: b.category, test: 'true', test_id: testId },
+      starts_at: '2026-12-03T08:00:00Z', ends_at: '2026-12-03T08:10:00Z' });
+  }),
   http.get(`${API}/admin/cluster/shared-scheduling`, ({ request }) => {
     const a = requireAdmin(request);
     if (a instanceof Response) return a;
@@ -557,6 +569,8 @@ export const schedulingHandlers = [
     return json(s.settings);
   }),
 ];
+
+let testAlertSeq = 0;
 
 /** Dashboard 模擬用：GPU 群組數。 */
 export function mockGpuGroupCount(): number {

@@ -89,11 +89,16 @@ describe('叢集節點', () => {
     const gpu = row(table, '^ai-platform-worker4');
     expect(gpu).toHaveTextContent('gpu-shared');
     expect(gpu).toHaveTextContent('就緒');
-    expect(within(gpu).getAllByRole('cell').slice(-3).map((c) => c.textContent)).toEqual(['1', '4', '4']);
+    // 實體 GPU、總份數、常駐服務、排程工作使用中、可用
+    await waitFor(() =>
+      expect(within(gpu).getAllByRole('cell').slice(-5).map((c) => c.textContent)).toEqual(['1', '4', '0', '0', '4']),
+    );
     const summary = screen.getByRole('list', { name: '叢集摘要' });
     expect(summary).toHaveTextContent('節點數5');
     expect(summary).toHaveTextContent('實體 GPU3');
-    expect(summary).toHaveTextContent('可排程 GPU 份數6');
+    expect(summary).toHaveTextContent('GPU 總份數6');
+    expect(summary).toHaveTextContent('常駐服務占用0');
+    expect(summary).toHaveTextContent('可用份數6');
   });
 
   it('503 when the scheduler backend is not configured', async () => {
@@ -240,7 +245,8 @@ describe('GPU Dashboard', () => {
     const board = screen.getByRole('list', { name: 'GPU Dashboard' });
     expect(board).toHaveTextContent('gpu-exclusive · GPU 0');
     expect(board).toHaveTextContent('工作 1（admin01）');
-    expect(board).toHaveTextContent('使用中 0／4 份');
+    expect(board).toHaveTextContent('總份數 4：常駐服務 0・排程工作使用中 0・可用 4');
+    expect(screen.getByLabelText('GPU 份數')).toHaveTextContent('總份數 6：常駐服務 0（LLM、自動標註）・排程工作使用中 2・可用 4');
   });
 
   it('single node with the shared pool pinned to GPU 0: each card shows its own pool and slots, resident services first', async () => {
@@ -266,17 +272,61 @@ describe('GPU Dashboard', () => {
     expect(cards.map((c) => c.querySelector('.sch-gpu__title')?.textContent?.replace(/\s+/g, ' ').trim())).toEqual([
       'gpu-shared · GPU 0', 'gpu-exclusive · GPU 1', 'gpu-exclusive · GPU 2',
     ]);
-    expect(cards[0]).toHaveTextContent('使用中 3／4 份（含常駐服務 2 份）');
-    expect(within(cards[0]).getAllByText('常駐服務（LLM、自動標註）')).toHaveLength(2);
-    expect(cards[0]).toHaveTextContent('工作 28（admin01）');
-    expect(cards[1]).toHaveTextContent('使用中 1／1 份');
-    expect(cards[2]).toHaveTextContent('閒置');
+    expect(cards[0]).toHaveTextContent('總份數 4：常駐服務 2・排程工作使用中 1・可用 1');
+    expect(within(cards[0]).getByText('常駐服務：LLM')).toBeInTheDocument();
+    expect(within(cards[0]).getByText('常駐服務：自動標註')).toBeInTheDocument();
+    expect(cards[0]).toHaveTextContent('排程工作 28（admin01）');
+    expect(cards[1]).toHaveTextContent('總份數 1：常駐服務 0・排程工作使用中 1・可用 0');
+    expect(cards[2]).toHaveTextContent('全部可用');
+    expect(cards[2]).not.toHaveTextContent('閒置');
 
     await renderApp('/admin/compute/nodes', 'admin01');
     const table = await screen.findByRole('table', { name: '叢集節點列表' });
     const r = await within(table).findByRole('row', { name: /^maies/ });
     expect(r).toHaveTextContent('gpu-shared、gpu-exclusive');
     expect(r).toHaveTextContent('GPU 共享、GPU 獨占');
+  });
+
+  it('一-2：正式機（未固定共享卡、常駐服務 2 份）常駐服務的格子不再標成閒置，三處數字一致', async () => {
+    const node = { name: 'maies', pool: 'gpu-shared', ready: true, gpu_capacity: 4, gpu_allocatable: 4, gpu_physical: 1, gpu_reserved: 2 };
+    const job = { node: 'maies', gpu_index: 0, slot: 2, k8s_name: 'job-7', project_id: 1, job_id: 7, training_id: 7, user: 'ra01' };
+    server.use(
+      http.get('*/api/admin/cluster/nodes', () => HttpResponse.json([node])),
+      http.get('*/api/admin/cluster/gpu-dashboard', () => HttpResponse.json([job])),
+    );
+    const dash = await renderApp('/admin/compute/gpu', 'admin01');
+    const board = await screen.findByRole('list', { name: 'GPU Dashboard' });
+    await waitFor(() => expect(board).toHaveTextContent('gpu-shared · GPU 0'));
+    expect(within(board).getAllByRole('listitem').filter((li) => li.classList.contains('sch-slot')).map((li) => li.textContent)).toEqual([
+      '常駐服務：LLM', '常駐服務：自動標註', '排程工作 7（ra01）', '可用',
+    ]);
+    expect(board).not.toHaveTextContent('閒置');
+    const line = '總份數 4：常駐服務 2（LLM、自動標註）・排程工作使用中 1・可用 1';
+    expect(screen.getByLabelText('GPU 份數')).toHaveTextContent(line);
+    dash.unmount();
+
+    const nodes = await renderApp('/admin/compute/nodes', 'admin01');
+    const table = await screen.findByRole('table', { name: '叢集節點列表' });
+    const r = await within(table).findByRole('row', { name: /^maies/ });
+    await waitFor(() => expect(within(r).getAllByRole('cell').slice(-5).map((c) => c.textContent)).toEqual(['1', '4', '2', '1', '1']));
+    const summary = screen.getByRole('list', { name: '叢集摘要' });
+    expect(summary).toHaveTextContent('GPU 總份數4');
+    expect(summary).toHaveTextContent('常駐服務占用2');
+    expect(summary).toHaveTextContent('排程工作使用中1');
+    expect(summary).toHaveTextContent('可用份數1');
+    nodes.unmount();
+
+    const mon = await renderApp('/admin/monitoring', 'admin01');
+    const tiles = await screen.findByLabelText('叢集狀態');
+    expect(tiles).toHaveTextContent('GPU 總份數4');
+    expect(tiles).toHaveTextContent('常駐服務占用2');
+    expect(tiles).toHaveTextContent('排程工作使用中1');
+    expect(tiles).toHaveTextContent('可用份數1');
+    mon.unmount();
+
+    await renderApp('/admin', 'admin01');
+    const status = await screen.findByRole('list', { name: '系統狀態' });
+    await waitFor(() => expect(status).toHaveTextContent(line));
   });
 
   it('shows an empty state when nothing is running', async () => {
@@ -301,10 +351,13 @@ describe('監控儀表板', () => {
     expect(tools).not.toHaveTextContent('Mailpit');
   });
 
-  it('十-2：GPU 份數顯示「已配置／總共」，已配置含常駐服務', async () => {
+  it('十-2：GPU 份數用統一說法：總份數／常駐服務／排程工作使用中／可用', async () => {
     await renderApp('/admin/monitoring', 'admin01');
     const tiles = await screen.findByLabelText('叢集狀態');
-    expect(tiles).toHaveTextContent('GPU 份數（已配置／總共）0 / 6');
+    expect(tiles).toHaveTextContent('GPU 總份數6');
+    expect(tiles).toHaveTextContent('常駐服務占用0');
+    expect(tiles).toHaveTextContent('排程工作使用中0');
+    expect(tiles).toHaveTextContent('可用份數6');
     expect(tiles).not.toHaveTextContent('可排程');
     expect(
       gpuShares(
@@ -315,6 +368,33 @@ describe('監控儀表板', () => {
         [{ node: 'maies', gpu_index: 0, slot: 2, k8s_name: 'job-1', project_id: 1, job_id: 1, training_id: null, user: 'ra01' }],
       ),
     ).toEqual({ allocated: 3, total: 4 });
+  });
+
+  it('十-4／C-02-4：發送測試告警（選類別），同一則再送一次示範重複抑制', async () => {
+    const sent: { category: string; test_id: string | null }[] = [];
+    server.use(
+      http.post('*/api/admin/monitoring/test-alert', async ({ request }) => {
+        const b = (await request.json()) as { category: string; test_id: string | null };
+        sent.push(b);
+        const label = { 'job-failure': '平台工作失敗', resource: '資源異常', node: '節點失聯' }[b.category];
+        const id = b.test_id ?? `id${sent.length}abcd`;
+        return HttpResponse.json({ category: b.category, label, test_id: id, repeat: !!b.test_id, labels: {}, starts_at: '', ends_at: '' });
+      }),
+    );
+    const { user } = await renderApp('/admin/monitoring', 'admin01');
+    const form = await screen.findByRole('form', { name: '發送測試告警' });
+    const again = within(form).getByRole('button', { name: '同一則再送一次（示範重複抑制）' });
+    expect(again).toBeDisabled();
+    await user.selectOptions(within(form).getByLabelText('測試哪一類告警'), 'node');
+    expect(form).toHaveTextContent('送到：Email（ops@ai-platform.local）');
+    await user.click(within(form).getByRole('button', { name: '發送測試告警' }));
+    expect(await within(form).findByText(/已送出測試告警「節點失聯」（測試編號 id1abcd）。約 5 秒後送到：Email（ops@ai-platform.local）/)).toBeInTheDocument();
+    await user.click(again);
+    expect(await within(form).findByText(/再送一次。Alertmanager 視為重複告警，4h 內不重送/)).toBeInTheDocument();
+    expect(sent).toEqual([{ category: 'node', test_id: null }, { category: 'node', test_id: 'id1abcd' }]);
+    // 換一類：沒送過，不能「再送一次」
+    await user.selectOptions(within(form).getByLabelText('測試哪一類告警'), 'resource');
+    expect(again).toBeDisabled();
   });
 
   it('十-4：每一類告警列出目前的發送管道', async () => {

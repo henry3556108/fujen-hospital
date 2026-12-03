@@ -209,7 +209,7 @@ describe('label datasets', () => {
     await waitFor(() => expect(within(picker).getAllByRole('option')).toHaveLength(2));
     await user.selectOptions(picker, '1');
     await waitFor(() => expect(screen.getByTestId('dataset-summary')).toHaveTextContent('胸部標註・第 1 版'));
-    expect(screen.getByTestId('dataset-summary')).toHaveTextContent('2026-10-01 08:00（pi01）');
+    expect(screen.getByTestId('dataset-summary')).toHaveTextContent('2026-10-01 16:00（pi01）'); // 08:00Z＝台灣 16:00
     expect(within(screen.getByTestId('dataset-summary')).getByRole('list', { name: '類別統計' })).toHaveTextContent('abnormal1（100.0%）');
     expect(screen.getByText(/下方明細是目前內容/)).toBeInTheDocument();
     // 明細仍是目前內容（2 筆）
@@ -513,6 +513,7 @@ describe('auto labeling', () => {
     expect(result).toHaveTextContent('已存為物件偵測標註 #1');
     const runs = await screen.findByRole('table', { name: '自動標註執行紀錄' });
     expect(within(runs).getByRole('row', { name: /#1.*fake_detection.*物件偵測.*md01/ })).toBeInTheDocument();
+    expect(runs).not.toHaveTextContent('UTC'); // 時間以台灣時間顯示（審查 3.8）
     expect(within(result).getByRole('link', { name: '在標註工作台開啟編輯' })).toHaveAttribute(
       'href', `/labeling/studies/${STUDY.study_instance_uid}?annotation=1`);
 

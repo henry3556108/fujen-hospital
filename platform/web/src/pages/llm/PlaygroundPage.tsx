@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { Link } from 'react-router-dom';
 import { useResource } from '../../api/useResource';
 import { useUnsavedChanges } from '../../components/unsaved';
+import { taipeiParts } from '../../components/format';
 import { Alert, ApiErrorAlert, Card, Icon, SegmentedTabs, SidePanel, SlideOver, SplitLayout, tabPanelId } from '../../components/ui';
 import { PARAM_FIELDS, externalHost, isRetryable, modelLabel, type ChatMessage, type GenerationParams, type KnowledgeBase, type LlmApi, type PromptTemplate } from './api';
 import { LlmHeader } from './LlmLayout';
@@ -86,7 +87,7 @@ function ParamsForm({ draft }: { draft: ParamsDraft }) {
       <ApiErrorAlert error={saveError} />
       {savedAt && (
         <Alert tone="success">
-          已儲存文字產生設定參數（{String(savedAt.getHours()).padStart(2, '0')}:{String(savedAt.getMinutes()).padStart(2, '0')}）
+          已儲存文字產生設定參數（{taipeiParts(savedAt).hour}:{taipeiParts(savedAt).minute}）
         </Alert>
       )}
       {PARAM_FIELDS.map((f) => (

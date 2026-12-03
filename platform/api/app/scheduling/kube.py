@@ -431,6 +431,8 @@ class KubernetesJobBackend:
             next_slot = next_shared = 0
             if self.pinned and info.gpus:   # 共享卡前面幾份是常駐服務，工作從後面開始排
                 next_shared = sum(c.reserved for c in info.gpus)
+            elif not self.pinned:           # 未固定共享卡：常駐服務占前面幾份（GPU_SHARED_RESERVED），工作排在後面
+                next_slot = info.gpu_reserved
             for p in sorted(node_pods, key=lambda p: (p.status.start_time is None, p.status.start_time or 0,
                                                       p.metadata.name)):
                 labels = p.metadata.labels or {}

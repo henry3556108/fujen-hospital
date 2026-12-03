@@ -55,6 +55,32 @@ def test_tc_b04_04_impute_and_onehot_match_sklearn(client, dataset, synth):
     assert kinds["smoker_current"] == "numeric" and kinds["glucose"] == "numeric"
 
 
+def test_preview_applies_missing_choice_like_training(client, dataset, synth):
+    """四-9：選「補值」時預覽也補上 Feature 欄位的缺值（數字補中位數、文字補最常見的值），並回報補了幾筆、用什麼方式；
+    選「不使用」時回報少了幾列；沒選時維持舊行為（不補）。"""
+    pid, headers, did = dataset
+    ref = pd.read_csv(synth / "cohort_01.csv", float_precision="round_trip")
+    gap = [c for c in ref.columns if ref[c].isna().any() and pd.api.types.is_numeric_dtype(ref[c])][0]
+    n_missing = int(ref[gap].isna().sum())
+    assert n_missing > 0
+
+    old = _preview(client, pid, did, headers, {"steps": [], "limit": 100}).json()
+    assert old["missing"] is None and pd.DataFrame(old["preview"]["rows"], columns=old["preview"]["columns"])[gap].isna().any()
+
+    body = _preview(client, pid, did, headers, {"steps": [], "limit": 100, "missing": "impute", "features": [gap, "age"]})
+    assert body.status_code == 200, body.text
+    body = body.json()
+    out = pd.DataFrame(body["preview"]["rows"], columns=body["preview"]["columns"])
+    assert not out[gap].isna().any()
+    assert body["missing"] == {"missing": "impute", "dropped_rows": 0,
+                               "filled": [{"column": gap, "count": n_missing, "method": "median",
+                                           "value": float(ref[gap].median())}]}
+    assert next(c for c in body["columns"] if c["name"] == gap)["missing"] == 0
+
+    dropped = _preview(client, pid, did, headers, {"steps": [], "limit": 100, "missing": "drop", "features": [gap]}).json()
+    assert dropped["missing"]["dropped_rows"] == n_missing and dropped["row_count"] == len(ref) - n_missing
+
+
 def test_preview_does_not_change_stored_dataset(client, dataset):
     pid, headers, did = dataset
     _preview(client, pid, did, headers, {"steps": [{"id": "drop_columns", "columns": ["age"]}]})

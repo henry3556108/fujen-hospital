@@ -143,3 +143,16 @@ def test_traffic_alert_is_marked_notified_when_webhook_succeeds(monkeypatch):
     assert "FHIR 流量異常" in post.calls[0]["json"]["title"]
     assert traffic._notify(traffic.WebhookNotifier("http://hook", post=FakePost(502)), alert,
                            datetime(2026, 12, 3, 8, 0, 30)) is False
+
+
+def test_traffic_alert_body_uses_taiwan_time():
+    """通知內文的時間以台灣時間顯示（資料庫存 UTC；SQLite 讀回沒有時區，視為 UTC）。"""
+    from datetime import datetime
+
+    from app.fhir.models import FhirTrafficAlert
+    post = FakePost()
+    alert = FhirTrafficAlert(project_id=7, actor="md01", window_start=datetime(2026, 12, 3, 8, 0), request_count=9,
+                             threshold=5)
+    assert traffic._notify(traffic.WebhookNotifier("http://hook", post=post), alert,
+                           datetime(2026, 12, 3, 8, 0, 30)) is True
+    assert "時間：2026-12-03 16:00:30（台灣時間）" in post.calls[0]["json"]["body"]

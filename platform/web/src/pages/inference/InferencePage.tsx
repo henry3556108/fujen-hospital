@@ -24,6 +24,7 @@ import {
 } from './api';
 import './inference.css';
 import { FileInput } from '../../components/FileInput';
+import { formatTime } from '../../components/format';
 
 const MODES = { batch: '資料集中的多位（批次）', upload: '上傳檔案', online: '程式呼叫', grpc: '程式呼叫（gRPC）' } as const;
 
@@ -283,7 +284,7 @@ export function ModelPanel({ inference, model, part }: { inference: InferenceApi
                     <td>{h.count}</td>
                     <td>{h.status === 'failed' ? `失敗：${h.message}` : STATUS_NAMES[h.status]}</td>
                     <td>{h.user}</td>
-                    <td>{new Date(h.created_at).toLocaleString('zh-TW')}</td>
+                    <td>{formatTime(h.created_at)}</td>
                     <td className="inference-actions">
                       {!isFinished(h.status) ? (
                         <>

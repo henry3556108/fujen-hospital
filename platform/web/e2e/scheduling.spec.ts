@@ -77,7 +77,7 @@ test.describe('GPU 群組與叢集', () => {
     const table = page.getByRole('table', { name: '叢集節點列表' });
     await expect(table.getByRole('row')).toHaveCount(6);
     await expect(table.getByRole('row', { name: /^ai-platform-worker3/ })).toContainText('gpu-exclusive');
-    await expect(page.getByRole('list', { name: '叢集摘要' })).toContainText('可排程 GPU 份數6');
+    await expect(page.getByRole('list', { name: '叢集摘要' })).toContainText('GPU 總份數6');
   });
 });
 

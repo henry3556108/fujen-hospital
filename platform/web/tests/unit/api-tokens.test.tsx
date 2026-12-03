@@ -71,11 +71,39 @@ describe('API 存取權杖', () => {
     expect(screen.queryByText('fjp_AbCdEfGh-secret-value')).not.toBeInTheDocument();
   });
 
+  it('沒有加入專案的帳號可申請「服務呼叫」權杖（不綁專案），範例是推論與 LLM 服務', async () => {
+    const calls = mock();
+    server.use(
+      http.post('*/api/me/api-tokens', async ({ request }) => {
+        const body = await request.json();
+        calls.push({ method: 'POST', url: request.url, body });
+        return HttpResponse.json(
+          { token: 'fjp_ZzYyXxWw-secret', api_token: row({ scope: 'invoke', project_id: null, project_name: null, username: 'user01' }) },
+          { status: 201 },
+        );
+      }),
+    );
+    const { user } = await renderApp('/api-tokens', 'user01');
+    const form = await screen.findByRole('form', { name: '申請新權杖' });
+    expect(within(form).queryByLabelText('專案')).not.toBeInTheDocument();
+    expect(within(form).getByRole('radio', { name: /服務呼叫/ })).toBeChecked();
+    expect(within(form).queryByRole('radio', { name: /唯讀/ })).not.toBeInTheDocument();
+    await user.type(within(form).getByLabelText('名稱（必填）'), 'HIS 推論');
+    await user.click(within(form).getByRole('button', { name: '產生權杖' }));
+    await screen.findByText('fjp_ZzYyXxWw-secret');
+    expect(calls.find((c) => c.method === 'POST')!.body).toEqual({ project_id: null, name: 'HIS 推論', days: 30, scope: 'invoke' });
+    expect(screen.getByText(/\/api\/inference\/<部署名稱>\/predict/)).toBeInTheDocument();
+    expect(screen.getByText(/\/api\/llm-services\/<服務代號>\/invoke/)).toBeInTheDocument();
+  });
+
   it('我的權杖列表顯示狀態，可以停用', async () => {
     const calls = mock({ mine: [row(), row({ id: 2, name: '舊的', status: 'revoked' })] });
     const { user } = await renderApp('/api-tokens', 'ra01');
     const table = await screen.findByRole('table', { name: '我的權杖' });
     expect(within(table).getByText('已失效（移出專案）')).toBeInTheDocument();
+    // 代號只顯示前綴＋4 碼（舊資料的代號較長也一樣截短）
+    expect(within(table).getAllByText('fjp_AbCd…').length).toBe(2);
+    expect(within(table).queryByText(/AbCdEfGh/)).not.toBeInTheDocument();
     await user.click(within(table).getByRole('button', { name: '停用權杖 每週統計腳本' }));
     await waitFor(() => expect(calls.some((c) => c.method === 'PATCH')).toBe(true));
     expect(calls.find((c) => c.method === 'PATCH')!.body).toEqual({ disabled: true });

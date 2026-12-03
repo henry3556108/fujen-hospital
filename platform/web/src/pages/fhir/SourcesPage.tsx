@@ -123,11 +123,32 @@ function RunResult({ run }: { run: FhirRun }) {
 /** SQL 來源可連的資料庫種類（後端 app/fhir/sources.py 的 DB_TYPES；連線字串只寫種類時自動用平台內建驅動） */
 type DbType = 'postgresql' | 'mysql' | 'mssql' | 'oracle';
 const DB_TYPES: { value: DbType; label: string; example: string }[] = [
-  { value: 'postgresql', label: 'PostgreSQL', example: 'postgresql://帳號:密碼@主機:5432/his' },
-  { value: 'mysql', label: 'MySQL／MariaDB', example: 'mysql://帳號:密碼@主機:3306/his（MariaDB 可寫 mariadb://）' },
-  { value: 'mssql', label: 'SQL Server', example: 'mssql://帳號:密碼@主機:1433/HISDB' },
-  { value: 'oracle', label: 'Oracle', example: 'oracle://帳號:密碼@主機:1521/?service_name=ORCLPDB1' },
+  { value: 'postgresql', label: 'PostgreSQL', example: 'postgresql://帳號@主機:5432/his' },
+  { value: 'mysql', label: 'MySQL／MariaDB', example: 'mysql://帳號@主機:3306/his（MariaDB 可寫 mariadb://）' },
+  { value: 'mssql', label: 'SQL Server', example: 'mssql://帳號@主機:1433/HISDB' },
+  { value: 'oracle', label: 'Oracle', example: 'oracle://帳號@主機:1521/?service_name=ORCLPDB1' },
 ];
+
+/** 連線字串若含密碼（帳號:密碼@），把密碼拿出來放到密碼欄（type=password），連線字串只留帳號；畫面不再明碼顯示密碼。 */
+export function splitDsnPassword(dsn: string): { dsn: string; password: string | null } {
+  const m = /^([A-Za-z][A-Za-z0-9+.-]*:\/\/[^:@/]*):([^@/]*)@/.exec(dsn);
+  if (!m) return { dsn, password: null };
+  let password = m[2];
+  try {
+    password = decodeURIComponent(password);
+  } catch {
+    // 不是合法的 URL 編碼：照原樣當密碼
+  }
+  return { dsn: `${m[1]}@${dsn.slice(m[0].length)}`, password };
+}
+
+/** 列表顯示：連線字串（密碼已由 API 換成 ****）＋密碼是否已設定 */
+export function sqlSourceText(config: Record<string, unknown>): string {
+  const dsn = String(config.dsn ?? '');
+  const pw = config.password;
+  if (pw === undefined) return dsn;
+  return `${dsn}（密碼：${pw ? '****' : '未設定'}）`;
+}
 
 function SourceForm({ onCreated }: { onCreated: (s: FhirSource) => void }) {
   const { api, project } = useSession();
@@ -136,6 +157,7 @@ function SourceForm({ onCreated }: { onCreated: (s: FhirSource) => void }) {
   const [content, setContent] = useState('');
   const [dbType, setDbType] = useState<DbType>('postgresql');
   const [dsn, setDsn] = useState('');
+  const [password, setPassword] = useState('');
   const [query, setQuery] = useState('SELECT * FROM patients');
   const [error, setError] = useState<unknown>(null);
   const [busy, setBusy] = useState(false);
@@ -145,10 +167,11 @@ function SourceForm({ onCreated }: { onCreated: (s: FhirSource) => void }) {
     setBusy(true);
     setError(null);
     try {
-      const body = kind === 'sql' ? { name, kind, config: { db_type: dbType, dsn, query } } : { name, kind, content };
+      const body = kind === 'sql' ? { name, kind, config: { db_type: dbType, dsn, query, ...(password ? { password } : {}) } } : { name, kind, content };
       const s = await api.post<FhirSource>(`/api/projects/${project!.id}/fhir/sources`, body);
       setName('');
       setContent('');
+      setPassword('');
       onCreated(s);
     } catch (err) {
       setError(err);
@@ -195,9 +218,35 @@ function SourceForm({ onCreated }: { onCreated: (s: FhirSource) => void }) {
           </div>
           <div className="field">
             <label htmlFor="src-dsn">連線字串</label>
-            <input id="src-dsn" className="input" value={dsn} onChange={(e) => setDsn(e.target.value)} aria-describedby="src-dsn-hint" />
+            <input
+              id="src-dsn"
+              className="input"
+              value={dsn}
+              autoComplete="off"
+              onChange={(e) => {
+                const split = splitDsnPassword(e.target.value);
+                setDsn(split.dsn);
+                if (split.password !== null) setPassword(split.password);
+              }}
+              aria-describedby="src-dsn-hint"
+            />
             <span id="src-dsn-hint" className="field__hint">
-              例如 {DB_TYPES.find((t) => t.value === dbType)?.example}。帳號請用只有 SELECT 權限的唯讀帳號；密碼存入後不會再顯示，含特殊字元請以 URL 編碼（例如 @ 寫成 %40）。
+              例如 {DB_TYPES.find((t) => t.value === dbType)?.example}。帳號請用只有 SELECT 權限的唯讀帳號；密碼請填在下方「密碼」欄（連線字串若貼上含密碼的格式，密碼會自動移到密碼欄並遮蔽）。
+            </span>
+          </div>
+          <div className="field">
+            <label htmlFor="src-password">密碼</label>
+            <input
+              id="src-password"
+              className="input"
+              type="password"
+              autoComplete="new-password"
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              aria-describedby="src-password-hint"
+            />
+            <span id="src-password-hint" className="field__hint">
+              存入後不會再顯示，列表與稽核都只顯示 ****。
             </span>
           </div>
           <div className="field">
@@ -418,7 +467,7 @@ export function SourcesPage() {
                   <tr key={s.id}>
                     <th scope="row">{s.name}</th>
                     <td>{SOURCE_KIND_LABELS[s.kind]}</td>
-                    <td className="fhir-code">{s.kind === 'sql' ? String(s.config.dsn ?? '') : `${s.content_bytes.toLocaleString()} bytes`}</td>
+                    <td className="fhir-code">{s.kind === 'sql' ? sqlSourceText(s.config) : `${s.content_bytes.toLocaleString()} bytes`}</td>
                     <td>{s.created_by}</td>
                   </tr>
                 ))}

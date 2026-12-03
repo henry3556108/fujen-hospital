@@ -102,3 +102,16 @@ def test_live_smtp_server():
            if k.startswith("ALERT_SMTP_TEST_")}
     m = traffic.mailer_from_env({"ALERT_EMAIL_TO": "it@hosp.test", **env})
     m.send("[AI 平台] SMTP 測試", "STARTTLS＋帳密")
+
+
+def test_mail_date_header_is_taiwan_time():
+    sent = []
+
+    class Capture(FakeSmtp):
+        def send_message(self, message):
+            sent.append(message)
+
+    m = mailer({})
+    m._smtp = Capture
+    m.send("s", "b")
+    assert sent[0]["Date"].endswith("+0800")

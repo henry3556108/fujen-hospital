@@ -30,6 +30,11 @@
   font-size: var(--font-size-small);
 }
 
+.sch-gpu-summary {
+  margin: 0 0 var(--space-3);
+  font-variant-numeric: tabular-nums;
+}
+
 .sch-gpu__count {
   font-weight: 600;
   font-variant-numeric: tabular-nums;
@@ -52,6 +57,11 @@
 
 .sch-slot--busy {
   background: var(--color-secondary-bg);
+  color: var(--color-text-primary);
+}
+
+.sch-slot--resident {
+  background: var(--color-accent-bg);
   color: var(--color-text-primary);
 }
 
@@ -348,4 +358,19 @@
 
 .sch-mon-routing__note {
   margin: var(--space-3) var(--space-4);
+}
+
+/* 發送測試告警（告警分類與發送管道卡下方） */
+.sch-mon-test {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  padding: var(--space-4);
+  border-top: 1px solid var(--color-border);
+}
+
+.sch-mon-test__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
 }

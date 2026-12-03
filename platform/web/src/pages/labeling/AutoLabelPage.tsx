@@ -7,6 +7,7 @@ import { Card, PageHeader } from '../../components/ui';
 import { useLabelingApi, type LabelingApi } from './api';
 import type { InstanceInfo } from './dicomweb';
 import { formatDate } from './parts';
+import { formatTime } from '../../components/format';
 import { KIND_LABELS, type Annotation, type AutolabelRun } from './types';
 import { LABELING_SUBTITLE, LabelingNav } from './LabelingNav';
 import './labeling.css';
@@ -164,7 +165,7 @@ function AutoLabel({ labeling }: { labeling: LabelingApi }) {
                     <td>{r.model}</td>
                     <td>{KIND_LABELS[r.model_type]}</td>
                     <td>{r.created_by}</td>
-                    <td>{r.created_at.replace('T', ' ').replace(/(\.\d+)?Z$/, ' UTC')}</td>
+                    <td>{formatTime(r.created_at)}</td>
                     <td>{r.duration_ms} 毫秒</td>
                     <td>
                       <Link

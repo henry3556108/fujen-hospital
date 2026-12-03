@@ -138,6 +138,14 @@ def test_global_prompts_are_readable_everywhere_but_editable_only_by_owner_or_ad
     for headers, url in ((outsider, other_base), (colleague, base)):
         assert client.patch(f"{url}/prompts/{gid}", headers=headers, json={"title": "x"}).status_code == 403
         assert client.delete(f"{url}/prompts/{gid}", headers=headers).status_code == 403
+        # 畫面依 can_manage 決定是否顯示「刪除」：非建立者一律 false（清單、單筆、全系統清單）
+        listed = {p["id"]: p for p in client.get(f"{url}/prompts", headers=headers).json()}
+        assert listed[gid]["can_manage"] is False
+        assert client.get(f"{url}/prompts/{gid}", headers=headers).json()["can_manage"] is False
+    assert client.get(f"{base}/prompts/{gid}", headers=coder).json()["can_manage"] is True
+    assert client.get(f"{other_base}/prompts/{gid}", headers=admin).json()["can_manage"] is True
+    assert [p["can_manage"] for p in client.get("/api/llm/prompts/global", headers=nobody).json()] == [False]
+    assert [p["can_manage"] for p in client.get("/api/llm/prompts/global", headers=coder).json()] == [True]
     assert client.patch(f"{other_base}/prompts/{gid}", headers=admin, json={"tags": ["衛教"]}).status_code == 200
     changed = client.patch(f"{base}/prompts/{gid}", headers=coder, json={"visibility": "personal"})
     assert changed.status_code == 200 and changed.json()["visibility"] == "personal"

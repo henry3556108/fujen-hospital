@@ -890,7 +890,10 @@ export const trainingHandlers = [
     if (ctx instanceof Response) return ctx;
     const run = findRun(ctx.project.id, params.rid);
     if (run instanceof Response) return run;
-    return json({ run_id: run.id, kind: run.kind, charts: chartsFor(run) });
+    // 影像訓練以病例／研究為單位切分：模擬資料每張影像各是一個研究
+    const samples = run.metrics.samples as Record<'train' | 'validation' | 'test', number> | undefined;
+    const groups = run.status === 'succeeded' && run.kind.startsWith('image_') && samples ? { train: samples.train ?? 0, validation: samples.validation ?? 0, test: samples.test ?? 0 } : null;
+    return json({ run_id: run.id, kind: run.kind, charts: chartsFor(run), split_groups: groups });
   }),
   http.get(`${P}/training/runs/:rid/report`, ({ request, params }) => {
     const ctx = requireProject(request, params.pid, 'training');

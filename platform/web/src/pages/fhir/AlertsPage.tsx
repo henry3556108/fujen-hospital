@@ -1,4 +1,5 @@
 import { useState, type FormEvent } from 'react';
+import { formatDay } from '../../components/format';
 import { Link } from 'react-router-dom';
 import { useResource } from '../../api/useResource';
 import { useSession } from '../../auth/SessionContext';
@@ -23,10 +24,7 @@ export function filterAlerts(list: TrafficAlert[], f: Filter): TrafficAlert[] {
 }
 
 function localDay(iso: string): string {
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return iso.slice(0, 10);
-  const pad = (n: number) => String(n).padStart(2, '0');
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+  return formatDay(iso);
 }
 
 /** FHIR 流量監測與告警（設計稿 B27）：篩選、告警清單、點一筆看詳情；門檻在 API Gateway 路由調整。 */

@@ -3,6 +3,7 @@
 import time
 
 import jwt
+import pytest
 
 from app.identity import session_id_of
 from app.models import AuditLog
@@ -97,3 +98,34 @@ def test_browser_label():
     assert browser_label(FIREFOX) == "Firefox 133 / Linux"
     assert browser_label(SAFARI) == "Safari 17 / macOS"
     assert browser_label("curl/8.5.0") == "其他"
+
+
+def test_login_audit_records_real_client_ip_behind_traefik_and_apisix(client, add_user, session, rsa_key):
+    """P02-03-11：經 Traefik→APISIX 進來時，X-Forwarded-For 右邊是叢集內代理（10.42.x）；要跳過代理記真實用戶端。"""
+    user, _ = add_user("pi02")
+    headers = {**_token(rsa_key, user.idp_subject, "pi02", sid="s-9"), "User-Agent": CHROME,
+               "X-Forwarded-For": "6.6.6.6, 192.168.1.50, 10.42.0.4"}   # 6.6.6.6 是用戶端自己帶的，不可信
+    assert client.post("/api/me/login-event", headers=headers).json() == {"recorded": True}
+    [row] = _login_rows(session)
+    assert row.source_ip == "192.168.1.50"
+
+
+@pytest.mark.parametrize("forwarded, peer, expected", [
+    ("192.168.1.50, 10.42.0.4", "10.42.0.247", "192.168.1.50"),    # Traefik 附加用戶端，APISIX 附加 Traefik
+    ("192.168.1.50", "10.42.0.4", "192.168.1.50"),
+    ("6.6.6.6, 192.168.1.50", "10.42.0.4", "192.168.1.50"),         # 左邊是用戶端偽造的
+    ("10.42.0.3", "10.42.0.4", "10.42.0.3"),                        # 全部是叢集內位址：只能記最左邊
+    ("6.6.6.6", "192.168.1.77", "192.168.1.77"),                    # 外部直接連入：不採用它自己帶的標頭
+    (None, "192.168.1.77", "192.168.1.77"),
+    ("203.0.113.5, 127.0.0.1", "127.0.0.1", "203.0.113.5"),
+])
+def test_forwarded_client_ip_trusts_only_cluster_proxies(forwarded, peer, expected):
+    from app.deps import forwarded_client_ip
+    assert forwarded_client_ip(forwarded, peer) == expected
+
+
+def test_trusted_proxy_cidrs_are_configurable(monkeypatch):
+    from app.deps import forwarded_client_ip
+    monkeypatch.setenv("TRUSTED_PROXY_CIDRS", "10.244.0.0/16")
+    assert forwarded_client_ip("192.168.1.50, 10.244.1.2", "10.244.0.9") == "192.168.1.50"
+    assert forwarded_client_ip("192.168.1.50, 10.42.0.4", "10.244.0.9") == "10.42.0.4"

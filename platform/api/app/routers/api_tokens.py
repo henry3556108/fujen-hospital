@@ -18,7 +18,7 @@ def interactive_user(request: Request, user: User = Depends(current_user)) -> Us
 
 
 class TokenIn(BaseModel):
-    project_id: int
+    project_id: int | None = None   # scope=invoke（服務呼叫）不綁專案，可不填
     name: str
     days: int
     scope: str = "read"

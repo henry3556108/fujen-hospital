@@ -88,7 +88,7 @@ def create_app(*, database_url: str = "sqlite://", verifier=None, idp=None, stor
         auth = request.headers.get("authorization", "")
         raw = auth[7:].strip() if auth.lower().startswith("bearer ") else ""
         marked = api_tokens.looks_like_token(raw) or integration_tokens.looks_like_token(raw)   # 個人或整合用權杖
-        reset = api_tokens.current_token_prefix.set(raw[:12] if marked else None)
+        reset = api_tokens.current_token_prefix.set(api_tokens.token_code(raw) if marked else None)
         try:
             return await call_next(request)
         finally:

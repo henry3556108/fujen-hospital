@@ -9,6 +9,7 @@ from datetime import datetime, timezone
 from html import escape
 from typing import Any
 
+from app.timefmt import taipei_time
 from app.training.config import AUGMENTATION, BACKBONE_NAMES, KIND_NAMES
 
 ALGORITHM_NAMES = {
@@ -524,7 +525,7 @@ def build(*, run: dict, charts: dict | None, generated_by: str, now: datetime | 
         ("資料版本", f"#{run['dataset_version_id']}"),
         ("亂數種子", run["seed"]),
         ("建立者", run["created_by"]),
-        ("開始／結束", f"{run.get('started_at') or '—'} ／ {run.get('finished_at') or '—'}"),
+        ("開始／結束（台灣時間）", f"{taipei_time(run.get('started_at'))} ／ {taipei_time(run.get('finished_at'))}"),
         ("模型檔 SHA-256", model.get("sha256", "—")),
     ]
     if not tabular:
@@ -541,7 +542,7 @@ def build(*, run: dict, charts: dict | None, generated_by: str, now: datetime | 
 <body>
 <h1>訓練報表：{_e(title or run['name'])}（訓練 #{run['id']}）</h1>
 {f'<p class="meta">模型名稱：{_e(model_name or run["name"])}</p>' if title else ''}
-<p class="meta">產生時間 {now.strftime('%Y-%m-%d %H:%M')} UTC，產生者 {_e(generated_by)}。用瀏覽器的「列印」可存成 PDF。</p>
+<p class="meta">產生時間 {taipei_time(now)[:16]}（台灣時間），產生者 {_e(generated_by)}。用瀏覽器的「列印」可存成 PDF。</p>
 <h2>設定</h2>
 <table><tbody>{fact_rows}</tbody></table>
 <h2>模型表現</h2>

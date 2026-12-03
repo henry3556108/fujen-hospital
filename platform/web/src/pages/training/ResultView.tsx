@@ -8,7 +8,7 @@ import { Beeswarm } from '../../components/charts/Beeswarm';
 import { LineChart } from '../../components/charts/LineChart';
 import { ScatterChart } from '../../components/charts/ScatterChart';
 import { formatNumber } from '../../components/format';
-import { isImageKind, type Charts, type RunCharts as RunChartsData, type TrainingApi, type TrainingRun } from './api';
+import { isImageKind, type Charts, type RunCharts as RunChartsData, type SplitGroups, type TrainingApi, type TrainingRun } from './api';
 import { Icon } from '../../components/Icon';
 import { MetricTiles } from './MetricTiles';
 import {
@@ -21,6 +21,8 @@ import {
   dataSentence,
   rowsOf,
   sortMetrics,
+  splitCountText,
+  splitSentence,
   splitScores,
   warnings,
   verdict,
@@ -112,12 +114,20 @@ export function ResultView({ api, run, actions, hideReport }: { api: TrainingApi
           {dataSentence(run)}
         </p>
       ) : null}
+      {splitSentence(run, charts.data?.split_groups) ? (
+        <p className="data-usage" data-testid="split-usage">
+          <strong>怎麼切分：</strong>
+          {splitSentence(run, charts.data?.split_groups)}
+        </p>
+      ) : null}
       {keys.length && source ? (
         <>
           <p className="text-muted">
             {source.key === 'cv' && cv
               ? `以下數字是 ${cv.folds} 折平均（${cv.rows} ${countUnit(run).unit}輪流當檢查資料）。`
-              : `以下是${SPLIT_NAMES[source.key] ?? source.label}${rowsOf(run, source.key) ? `（${rowsOf(run, source.key)} ${countUnit(run).unit}，訓練時沒看過）` : ''}的結果。`}
+              : source.key === 'train'
+                ? `沒有驗證集與測試集，以下是訓練集${rowsOf(run, 'train') ? `（${rowsOf(run, 'train')} ${countUnit(run).unit}）` : ''}本身的結果，不能代表模型對新資料的表現。`
+                : `以下是${SPLIT_NAMES[source.key] ?? source.label}${rowsOf(run, source.key) ? `（${rowsOf(run, source.key)} ${countUnit(run).unit}，訓練時沒看過）` : ''}的結果。`}
           </p>
           <MetricTiles
             label={`訓練 #${run.id} 的重點指標`}
@@ -152,7 +162,7 @@ export function ResultView({ api, run, actions, hideReport }: { api: TrainingApi
             </p>
           ))}
           {cv ? <CvTable runId={run.id} cv={cv} /> : null}
-          <AllMetrics run={run} />
+          <AllMetrics run={run} groups={charts.data?.split_groups} />
         </div>
       </details>
       {run.status === 'succeeded' ? <RunCharts run={run} charts={charts} /> : null}
@@ -205,7 +215,7 @@ function CvTable({ runId, cv }: { runId: number; cv: NonNullable<ReturnType<type
   );
 }
 
-function AllMetrics({ run }: { run: TrainingRun }) {
+function AllMetrics({ run, groups }: { run: TrainingRun; groups?: SplitGroups | null }) {
   const rows = splitScores(run).flatMap(([split, scores]) => sortMetrics(Object.keys(scores)).map((k) => [split, k, scores[k]] as const));
   if (!rows.length) return null;
   return (
@@ -226,7 +236,7 @@ function AllMetrics({ run }: { run: TrainingRun }) {
               <tr key={`${split}.${k}`}>
                 <td>
                   {SPLIT_NAMES[split]}
-                  {rowsOf(run, split) !== null ? `（${rowsOf(run, split)} 筆）` : ''}
+                  {splitCountText(run, split, groups) ? `（${splitCountText(run, split, groups)}）` : ''}
                 </td>
                 <th scope="row">{metricLabel(k)}</th>
                 <td>{formatMetric(k, v)}</td>

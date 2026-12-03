@@ -679,8 +679,19 @@ def run_log(store: ObjectStore, run: TrainingRun) -> str:
 
 def run_charts(store: ObjectStore, run: TrainingRun) -> dict[str, Any]:
     """結果圖表資料（範本另外寫的 charts.json）；影像分割與偵測、fake-trainer、舊訓練沒有時為 None。"""
-    charts = _json_artifact(store, run, "charts.json") if run.status == JobStatus.SUCCEEDED.value else None
-    return {"run_id": run.id, "kind": run.kind, "charts": charts}
+    done = run.status == JobStatus.SUCCEEDED.value
+    charts = _json_artifact(store, run, "charts.json") if done else None
+    return {"run_id": run.id, "kind": run.kind, "charts": charts,
+            "split_groups": split_groups(_json_artifact(store, run, "splits.json")) if done else None}
+
+
+def split_groups(splits: dict | None) -> dict[str, int] | None:
+    """影像訓練以病例／研究為單位切分（splits.json 的 groups）：回傳各組的病例／研究數，畫面據此說明「三組沒有重疊」。
+    結構式訓練（以列切分，沒有 groups）回 None。"""
+    groups = (splits or {}).get("groups")
+    if not isinstance(groups, dict):
+        return None
+    return {name: len(groups.get(name) or []) for name in ("train", "validation", "test")}
 
 
 def run_report(ctx: ProjectContext, state, backend: JobBackend, run: TrainingRun, *,

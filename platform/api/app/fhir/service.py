@@ -45,11 +45,24 @@ def _audit(session: Session, *, actor: str, action: str, target: str, source_ip:
            source_ip=source_ip, detail=detail)
 
 
+MASK = "****"
+
+
 def _masked_dsn(dsn: str) -> str:
     try:
-        return make_url(dsn).render_as_string(hide_password=True)
+        url = make_url(dsn)
     except ArgumentError:
-        return "***"
+        return MASK
+    # render_as_string(hide_password=True) 會以 *** 取代密碼；統一顯示成 ****
+    rendered = url.render_as_string(hide_password=True)
+    return rendered.replace(":***@", f":{MASK}@", 1) if url.password is not None else rendered
+
+
+def _dsn_has_password(dsn: str) -> bool:
+    try:
+        return make_url(dsn).password is not None
+    except ArgumentError:
+        return False
 
 
 def _iso(value) -> str | None:
@@ -60,8 +73,12 @@ def _iso(value) -> str | None:
 
 def source_out(s: FhirSource) -> dict:
     config = dict(s.config or {})
-    if "dsn" in config:
-        config["dsn"] = _masked_dsn(str(config["dsn"]))   # 密碼不回傳
+    if s.kind == "sql":
+        # 密碼一律不回傳：連線字串內的密碼與獨立的密碼欄位都換成 ****
+        has_password = bool(config.pop("password", None)) or _dsn_has_password(str(config.get("dsn") or ""))
+        if "dsn" in config:
+            config["dsn"] = _masked_dsn(str(config["dsn"]))
+        config["password"] = MASK if has_password else ""
     return {"id": s.id, "project_id": s.project_id, "name": s.name, "kind": s.kind, "config": config,
             "content_bytes": len(s.content.encode("utf-8")) if s.content else 0,
             "created_by": s.created_by, "created_at": _iso(s.created_at)}

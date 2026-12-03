@@ -47,7 +47,7 @@ describe('前處理', () => {
     expect(head.slice(0, 5)).toEqual(['列', 'patient_id', 'age', 'sex_F', 'sex_M']);
     expect(bodyRows(table)[1].slice(3, 5)).toEqual(['1', '0']);
     expect(bodyRows(table)[1][head.indexOf('glucose')]).not.toBe('（空）');
-    expect(within(result).getByRole('status')).toHaveTextContent('套用 2 個步驟後：100 列、13 欄，缺值合計 88 筆');
+    expect(within(result).getByRole('status')).toHaveTextContent('套用 2 個步驟與缺值處理後：100 列、13 欄，缺值合計 88 筆');
   });
 
   it('only offers columns the method applies to, and steps can be reordered and removed', async () => {

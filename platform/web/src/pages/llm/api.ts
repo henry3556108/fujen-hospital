@@ -147,6 +147,8 @@ export interface PromptTemplate {
   title: string;
   content: string;
   tags: string[];
+  /** 目前登入者可否修改／刪除（只有建立者與 Admin）；舊版 API 沒有這個欄位時由畫面依建立者判斷 */
+  can_manage?: boolean;
 }
 
 export interface CatalogModel {

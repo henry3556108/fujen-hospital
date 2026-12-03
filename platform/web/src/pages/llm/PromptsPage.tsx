@@ -1,5 +1,6 @@
 import { useState, type FormEvent } from 'react';
 import { useResource } from '../../api/useResource';
+import { useMe } from '../../auth/SessionContext';
 import { Alert, ApiErrorAlert, Badge, Card, ConfirmDialog, SegmentedTabs, SidePanel, SplitLayout, tabPanelId } from '../../components/ui';
 import { VISIBILITY_LABEL, type PromptTemplate, type PromptVisibility } from './api';
 import { LlmHeader } from './LlmLayout';
@@ -7,8 +8,15 @@ import { useLlm } from './useLlm';
 
 type Scope = 'all' | PromptVisibility;
 
+/** 只有建立者與 Admin 可以刪除；其他人（含全系統公開範本的其他使用者）只能檢視與在 Playground 套用。 */
+export function canManagePrompt(p: PromptTemplate, me: { username: string; account_type: string }): boolean {
+  if (typeof p.can_manage === 'boolean') return p.can_manage;
+  return me.account_type === 'admin' || p.owner === me.username;
+}
+
 export function PromptsPage() {
   const { llm } = useLlm();
+  const me = useMe();
   const [query, setQuery] = useState('');
   const [applied, setApplied] = useState('');
   const [scope, setScope] = useState<Scope>('all');
@@ -164,9 +172,13 @@ export function PromptsPage() {
                       </td>
                       <td>{p.owner}</td>
                       <td>
-                        <button type="button" className="btn btn--small btn--danger" onClick={() => setRemoving(p)}>
-                          刪除
-                        </button>
+                        {canManagePrompt(p, me) ? (
+                          <button type="button" className="btn btn--small btn--danger" onClick={() => setRemoving(p)}>
+                            刪除
+                          </button>
+                        ) : (
+                          <span className="text-muted" title="只有建立者與管理者可以修改或刪除">僅供檢視與套用</span>
+                        )}
                       </td>
                     </tr>
                   ))}

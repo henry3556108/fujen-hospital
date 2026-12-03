@@ -12,6 +12,9 @@ describe('FHIR 資料交換（WP6）', () => {
     expect(await within(stats).findByText('2')).toBeInTheDocument();
     const table = await screen.findByRole('table', { name: 'Patient 列表' });
     expect(await within(table).findByText('SYN-42-0001')).toBeInTheDocument();
+    // 十一-1：頁首寫出經 Gateway 的完整網址（不是直連 FHIR Server）
+    expect(document.querySelector('.fhir-scope')?.textContent).toMatch(
+      new RegExp(`${window.location.origin.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}/fhir/projects/\\d+/`));
   });
 
   it('非 Admin 直接輸入網址會看到拒絕頁', async () => {

@@ -15,6 +15,8 @@
 # - 同一告警群組只在第一次發送，之後 repeat_interval（4 小時）內不再重送；不送「已解除」通知。
 # - 節點未就緒時，抑制同一節點上的 warning 告警（避免一個根因洗版）。
 # 沒有 category 的告警（將來新增規則忘了分類）走最上層的預設路由（Email＋通訊軟體），仍會送出。
+# 時間：告警信的主旨與內文以台灣時間（Asia/Taipei，+08:00）顯示（taipei.tmpl；容器 TZ=Asia/Taipei，信件 Date 標頭也是 +0800）。
+#   Webhook 送出的是 Alertmanager 標準 JSON（startsAt 依規格為 UTC）；Webhook 記錄器的摘要會換算成台灣時間。
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -22,6 +24,8 @@ metadata:
   namespace: monitoring
 data:
   alertmanager.yml: |
+    templates:
+      - /etc/alertmanager/*.tmpl
     global:
       smtp_smarthost: mailpit.monitoring.svc:1025
       smtp_from: alertmanager@ai-platform.local
@@ -60,6 +64,8 @@ data:
         email_configs:
           - to: ops@ai-platform.local
             send_resolved: false
+            headers: { Subject: '{{ template "taipei.email.subject" . }}' }
+            html: '{{ template "taipei.email.html" . }}'
       # 管道二：通訊軟體（Webhook）。叢集內 Webhook 記錄器收 Alertmanager 的標準 JSON，網頁看收到的訊息
       - name: ops-webhook
         webhook_configs:
@@ -79,6 +85,8 @@ data:
         email_configs:
           - to: ops@ai-platform.local
             send_resolved: false
+            headers: { Subject: '{{ template "taipei.email.subject" . }}' }
+            html: '{{ template "taipei.email.html" . }}'
         webhook_configs:
           - url: http://alert-webhook.monitoring.svc:8080/alertmanager
             send_resolved: false
@@ -86,6 +94,26 @@ data:
       - source_matchers: [alertname = NodeNotReady]
         target_matchers: [severity = warning]
         equal: [node]
+  taipei.tmpl: |
+    {{/* 告警信：時間一律換成台灣時間（+08:00）。 */}}
+    {{ define "taipei.time" }}{{ . | tz "Asia/Taipei" | date "2006-01-02 15:04:05" }}（台灣時間）{{ end }}
+    {{ define "taipei.email.subject" }}[{{ .Status | toUpper }}{{ if eq .Status "firing" }}:{{ .Alerts.Firing | len }}{{ end }}] {{ .CommonLabels.alertname }}{{ with .CommonLabels.category }}（{{ . }}）{{ end }}{{ end }}
+    {{ define "taipei.email.html" }}<!doctype html><html lang="zh-Hant"><head><meta charset="utf-8"></head>
+    <body style="font-family:sans-serif">
+    <h2>{{ .CommonLabels.alertname }}：共 {{ .Alerts | len }} 則（{{ .Status }}）</h2>
+    <table style="border-collapse:collapse" border="1" cellpadding="6">
+    <tr><th>開始時間</th><th>告警</th><th>分類</th><th>嚴重度</th><th>摘要</th><th>標籤</th></tr>
+    {{ range .Alerts }}<tr>
+    <td>{{ template "taipei.time" .StartsAt }}</td>
+    <td>{{ .Labels.alertname }}</td>
+    <td>{{ .Labels.category }}</td>
+    <td>{{ .Labels.severity }}</td>
+    <td>{{ .Annotations.summary }}{{ with .Annotations.description }}<br>{{ . }}{{ end }}</td>
+    <td>{{ range .Labels.SortedPairs }}{{ .Name }}={{ .Value }}<br>{{ end }}</td>
+    </tr>{{ end }}
+    </table>
+    <p>本信由 Alertmanager 寄出（{{ template "taipei.time" now }}）。</p>
+    </body></html>{{ end }}
 ---
 apiVersion: apps/v1
 kind: Deployment
@@ -107,6 +135,8 @@ spec:
           args:
             - --config.file=/etc/alertmanager/alertmanager.yml
             - --storage.path=/alertmanager
+          env:
+            - { name: TZ, value: Asia/Taipei }   # 信件 Date 標頭與日誌用台灣時間
           ports: [{ name: http, containerPort: 9093 }]
           volumeMounts:
             - { name: config, mountPath: /etc/alertmanager }

@@ -5,6 +5,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from app.api_tokens import mask_detail
 from app.audit import AuditCategory
 from app.deps import get_session, require_admin
 from app.models import AuditLog, User
@@ -24,7 +25,8 @@ def _escape_like(value: str) -> str:
 
 def entry_out(e: AuditLog) -> dict:
     return {"id": e.id, "at": _utc(e.at), "actor": e.actor, "category": e.category, "action": e.action,
-            "target": e.target, "result": e.result, "source_ip": e.source_ip, "detail": e.detail}
+            "target": e.target, "result": e.result, "source_ip": e.source_ip,
+            "detail": mask_detail(e.detail)}
 
 
 @router.get("")

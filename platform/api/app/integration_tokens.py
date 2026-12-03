@@ -26,6 +26,7 @@ from fastapi import Depends, HTTPException, Request
 from sqlalchemy import JSON, DateTime, ForeignKey, String, select
 from sqlalchemy.orm import Mapped, Session, mapped_column
 
+from app.api_tokens import token_code
 from app.audit import AuditCategory, record
 from app.models import Base, Project, User, utcnow
 
@@ -149,14 +150,14 @@ def create(session: Session, actor: User, *, name: str, project_id: int, channel
     note = (note or "").strip()[:256]
     raw = PREFIX + secrets.token_urlsafe(32)
     now = utcnow()
-    token = IntegrationToken(name=name, project_id=project_id, token_hash=_hash(raw), prefix=raw[:12],
+    token = IntegrationToken(name=name, project_id=project_id, token_hash=_hash(raw), prefix=token_code(raw),
                              channels=channels, allowed_sources=sources, note=note, created_by=actor.username,
                              created_at=now, expires_at=None if days is None else now + timedelta(days=days))
     session.add(token)
     session.flush()
     record(session, actor=actor.username, category=AuditCategory.ACCOUNT, action="integration_token_create",
            target=f"integration_token:{token.id}", source_ip=source_ip,
-           detail={"name": name, "project_id": project_id, "prefix": token.prefix, "channels": channels,
+           detail={"name": name, "project_id": project_id, "prefix": token_code(token.prefix), "channels": channels,
                    "days": days, "allowed_sources": sources})
     session.commit()
     return token, raw
@@ -170,14 +171,14 @@ def revoke(session: Session, actor: User, token_id: int, *, source_ip: str | Non
         token.revoked_at, token.revoked_by = utcnow(), actor.username
         record(session, actor=actor.username, category=AuditCategory.ACCOUNT, action="integration_token_revoke",
                target=f"integration_token:{token.id}", source_ip=source_ip,
-               detail={"name": token.name, "project_id": token.project_id, "prefix": token.prefix})
+               detail={"name": token.name, "project_id": token.project_id, "prefix": token_code(token.prefix)})
         session.commit()
     return token
 
 
 def to_out(token: IntegrationToken, project_name: str | None = None) -> dict:
     iso = lambda d: _aware(d).isoformat() if d else None  # noqa: E731
-    return {"id": token.id, "name": token.name, "prefix": token.prefix, "project_id": token.project_id,
+    return {"id": token.id, "name": token.name, "prefix": token_code(token.prefix), "project_id": token.project_id,
             "project_name": project_name, "channels": list(token.channels or []),
             "allowed_sources": list(token.allowed_sources or []), "note": token.note,
             "created_by": token.created_by, "created_at": iso(token.created_at), "expires_at": iso(token.expires_at),
@@ -206,7 +207,7 @@ def _deny(session: Session, *, raw: str, actor: str, reason: str, path: str, ip:
           token_id: int | None = None) -> HTTPException:
     record(session, actor=actor, category=AuditCategory.DATA_EXCHANGE, action="integration_token_denied",
            target=(f"integration_token:{token_id}" if token_id else "integration_token")[:128], result="denied",
-           source_ip=ip, detail={"path": path[:256], "reason": reason, "prefix": raw[:12]})
+           source_ip=ip, detail={"path": path[:256], "reason": reason, "prefix": token_code(raw)})
     session.commit()
     return HTTPException(status, {"code": "integration_token_rejected", "message": reason})
 
@@ -238,7 +239,7 @@ def authenticate(session: Session, raw: str, *, project_id: int, path: str, meth
     if last is None or now - last >= _LAST_USED_EVERY or token.last_used_ip != source_ip:
         token.last_used_at, token.last_used_ip = now, source_ip
         session.commit()
-    return IntegrationUse(token.id, token.name, token.project_id, token.prefix)
+    return IntegrationUse(token.id, token.name, token.project_id, token_code(token.prefix))
 
 
 def bearer(request: Request) -> str:

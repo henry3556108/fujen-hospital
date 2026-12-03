@@ -164,7 +164,8 @@ test('TC-B04-04 補值與 One Hot Encoding 結果', async () => {
   await addStep('缺值處理', '平均數補值', 'glucose');
   await addStep('類別編碼', 'One Hot Encoding', 'sex');
   await page.getByRole('button', { name: '預覽處理結果' }).click();
-  await expect(page.getByText(/套用 2 個步驟後：100 列、13 欄，缺值合計 88 筆/)).toBeVisible();
+  // 前處理頁的預覽也套用「有缺值的病人怎麼處理」（四-9），已選的 Feature 欄位缺值會被補上，合計數依當時的 Feature 欄位而定
+  await expect(page.getByText(/套用 2 個步驟(與缺值處理)?後：100 列、13 欄，缺值合計 \d+ 筆/)).toBeVisible();
   await expect(page.getByText('105.132').first()).toBeVisible();
   await shot(page, tc, '01-資料清洗-補值與OneHot預覽');
   note(tc, 'glucose 平均數補值 105.132；sex 拆成 sex_F、sex_M；100 列、13 欄');

@@ -1,6 +1,7 @@
 // 標註資料集（設計稿 A04）：清單、建立、匯入診斷結果；
 // 單一資料集：資料集與版本選擇、繼續確認、已確認／待確認進度、明細表與分頁、右側資料集資訊（類別統計、來源統計）。
 import { useState, type FormEvent } from 'react';
+import { formatMinute } from '../../components/format';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { useResource } from '../../api/useResource';
 import { Alert, ApiErrorAlert } from '../../components/Alert';
@@ -59,7 +60,8 @@ function bars(counts: Record<string, number>, names?: Record<string, string>) {
     .map(([k, n]) => ({ label: names?.[k] ?? k, value: n }));
 }
 
-const when = (iso: string) => iso.slice(0, 16).replace('T', ' ');
+/** 台灣時間 YYYY-MM-DD HH:mm */
+const when = (iso: string) => formatMinute(iso);
 
 export function LabelDatasetsPage() {
   const labeling = useLabelingApi();

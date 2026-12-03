@@ -4,11 +4,49 @@ export function parseApiTime(value: string): Date {
   return new Date(hasZone ? value : `${value}Z`);
 }
 
-export function formatTime(value: string | null | undefined): string {
+/** 全站時間一律以台灣時間（Asia/Taipei，+08:00）顯示，不受瀏覽器或主機時區影響。 */
+export const DISPLAY_TIME_ZONE = 'Asia/Taipei';
+
+export function formatTime(value: string | Date | null | undefined): string {
   if (!value) return '—';
-  const d = parseApiTime(value);
-  if (Number.isNaN(d.getTime())) return value;
-  return d.toLocaleString('zh-TW', { hour12: false });
+  const d = typeof value === 'string' ? parseApiTime(value) : value;
+  if (Number.isNaN(d.getTime())) return String(value);
+  return d.toLocaleString('zh-TW', { hour12: false, timeZone: DISPLAY_TIME_ZONE });
+}
+
+const PARTS = new Intl.DateTimeFormat('en-CA', {
+  timeZone: DISPLAY_TIME_ZONE, hourCycle: 'h23',
+  year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit',
+});
+
+/** 台灣時間的年月日時分秒（皆為補零字串）。 */
+export function taipeiParts(d: Date): { year: string; month: string; day: string; hour: string; minute: string; second: string } {
+  const out: Record<string, string> = {};
+  for (const p of PARTS.formatToParts(d)) out[p.type] = p.value;
+  return { year: out.year, month: out.month, day: out.day, hour: out.hour, minute: out.minute, second: out.second };
+}
+
+/** datetime-local 欄位的值（YYYY-MM-DDTHH:mm[:ss]）視為台灣時間，轉成 UTC ISO 字串。 */
+export function taipeiInputToIso(value: string): string {
+  const m = /^(\d{4}-\d{2}-\d{2})T(\d{2}:\d{2})(:\d{2})?$/.exec(value);
+  const d = m ? new Date(`${m[1]}T${m[2]}${m[3] ?? ':00'}+08:00`) : new Date(value);
+  return d.toISOString();
+}
+
+/** 台灣時間的日期 YYYY-MM-DD；無法解析時回原字串前 10 碼。 */
+export function formatDay(value: string | Date): string {
+  const d = typeof value === 'string' ? parseApiTime(value) : value;
+  if (Number.isNaN(d.getTime())) return String(value).slice(0, 10);
+  const p = taipeiParts(d);
+  return `${p.year}-${p.month}-${p.day}`;
+}
+
+/** 台灣時間 YYYY-MM-DD HH:mm。 */
+export function formatMinute(value: string | Date): string {
+  const d = typeof value === 'string' ? parseApiTime(value) : value;
+  if (Number.isNaN(d.getTime())) return String(value);
+  const p = taipeiParts(d);
+  return `${p.year}-${p.month}-${p.day} ${p.hour}:${p.minute}`;
 }
 
 /** DICOM 日期 YYYYMMDD → YYYY-MM-DD */

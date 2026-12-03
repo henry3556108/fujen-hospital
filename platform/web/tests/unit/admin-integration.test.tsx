@@ -23,6 +23,7 @@ describe('admin integration page', () => {
     const row = (await within(table).findByRole('rowheader', { name: '院方介面引擎' })).closest('tr')!;
     expect(within(row).getByText('HL7 V2 即時送入、生理監視器讀數')).toBeInTheDocument();
     expect(within(row).getByText('不過期')).toBeInTheDocument();
+    expect(within(row).getByText('fji_mock…')).toBeInTheDocument();   // 代號只有前綴＋4 碼
     expect(within(row).getByText('10.1.2.3、10.1.3.0/24')).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: '我已複製，關閉' }));
     expect(screen.queryByText(/fji_mock0001abc/)).not.toBeInTheDocument();
@@ -87,12 +88,28 @@ describe('FHIR SQL source database type', () => {
     await user.selectOptions(screen.getByLabelText('來源類型'), 'sql');
     expect(screen.getByLabelText('資料庫種類')).toHaveValue('postgresql');
     await user.selectOptions(screen.getByLabelText('資料庫種類'), 'mssql');
-    expect(screen.getByText(/例如 mssql:\/\/帳號:密碼@主機:1433\/HISDB/)).toBeInTheDocument();
-    await user.type(screen.getByLabelText('連線字串'), 'mssql://reader:pw@10.1.2.3:1433/HISDB');
+    expect(screen.getByText(/例如 mssql:\/\/帳號@主機:1433\/HISDB/)).toBeInTheDocument();
+    await user.type(screen.getByLabelText('連線字串'), 'mssql://reader@10.1.2.3:1433/HISDB');
+    expect(screen.getByLabelText('密碼')).toHaveAttribute('type', 'password');
+    await user.type(screen.getByLabelText('密碼'), 'pw');
     await user.click(screen.getByRole('button', { name: '新增來源' }));
     expect(await screen.findByText('已新增來源「his」')).toBeInTheDocument();
     server.events.removeAllListeners();
-    expect(sent).toMatchObject({ kind: 'sql', config: { db_type: 'mssql', dsn: 'mssql://reader:pw@10.1.2.3:1433/HISDB' } });
+    expect(sent).toMatchObject({ kind: 'sql', config: { db_type: 'mssql', dsn: 'mssql://reader@10.1.2.3:1433/HISDB', password: 'pw' } });
+    const row = within(screen.getByRole('table', { name: '來源列表' })).getByRole('rowheader', { name: 'his' }).closest('tr')!;
+    expect(row).toHaveTextContent('密碼：****');
+    expect(row).not.toHaveTextContent('pw@');
+  });
+
+  it('貼上含密碼的連線字串時，密碼立刻移到密碼欄並遮蔽，連線字串欄不顯示密碼', async () => {
+    const { user } = await renderApp('/fhir/sources');
+    await user.selectOptions(await screen.findByLabelText('來源類型'), 'sql');
+    const dsn = screen.getByLabelText('連線字串');
+    await user.click(dsn);
+    await user.paste('mysql://zzreader:S3cr%40t@db:3306/his');
+    expect(dsn).toHaveValue('mysql://zzreader@db:3306/his');
+    expect(screen.getByLabelText('密碼')).toHaveValue('S3cr@t');
+    expect(screen.queryByDisplayValue(/S3cr/)).toBe(screen.getByLabelText('密碼'));
   });
 });
 

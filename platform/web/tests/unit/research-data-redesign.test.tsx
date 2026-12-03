@@ -157,4 +157,17 @@ describe('數據管理改版：結構式資料（B09、B10、A05）', () => {
     expect(before.querySelectorAll('.rd-cell--missing').length).toBeGreaterThan(0);
     expect(after.querySelectorAll('.rd-cell--filled').length).toBeGreaterThan(0);
   });
+
+  it('四-9：選「補值」時預覽也補上 Feature 欄位的缺值，並寫出補了幾筆、用什麼值', async () => {
+    const { user } = await renderApp('/data/tabular/2/prepare', 'ra01');
+    await user.click(await screen.findByRole('button', { name: '全部勾選（不含識別碼）' }));
+    await user.click(screen.getByRole('button', { name: '預覽處理結果' }));
+    const result = await screen.findByRole('region', { name: '處理前後預覽' });
+    const summary = within(result).getByTestId('preview-missing');
+    expect(summary).toHaveTextContent(/缺值處理：補值，.+ 補了 \d+ 筆（(中位數|最常見的值) /);
+    expect(summary).toHaveTextContent('訓練時改用訓練集的');
+    expect(within(result).getByRole('status')).toHaveTextContent('與缺值處理後');
+    const after = within(result).getByRole('table', { name: '處理後的資料' });
+    expect(after.querySelectorAll('.rd-cell--filled').length).toBeGreaterThan(0);
+  });
 });

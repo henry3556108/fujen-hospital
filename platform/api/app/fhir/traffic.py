@@ -20,6 +20,7 @@ from collections.abc import Callable
 from collections.abc import Mapping
 from datetime import datetime, timedelta
 from email.message import EmailMessage
+from email.utils import format_datetime
 from typing import Protocol
 
 import httpx
@@ -30,6 +31,7 @@ from sqlalchemy.orm import Session
 from app.audit import AuditCategory, record
 from app.fhir.models import FhirTrafficAlert
 from app.models import AuditLog, utcnow
+from app.timefmt import TAIPEI, taipei_time
 
 log = logging.getLogger("fhir.traffic")
 ACCESS_ACTION = "fhir.gateway.access"
@@ -74,6 +76,7 @@ class SmtpMailer:
     def send(self, subject: str, body: str) -> None:
         message = EmailMessage()
         message["Subject"], message["From"], message["To"] = subject, self.sender, ", ".join(self.recipients)
+        message["Date"] = format_datetime(datetime.now(TAIPEI))   # 信件時間以台灣時間（+0800）標示
         message.set_content(body)
         if self.security == "ssl":
             smtp = self._smtp_ssl(self.host, self.port, timeout=self.timeout, context=self._context())
@@ -227,7 +230,7 @@ def _notify(mailer: Mailer | None, alert: FhirTrafficAlert, moment: datetime) ->
     if mailer is None:
         return False
     subject = f"[AI 平台] FHIR 流量異常：專案 {alert.project_id}、使用者 {alert.actor}"
-    body = (f"時間：{moment.isoformat(timespec='seconds')}\n專案（租戶）：{alert.project_id}\n"
+    body = (f"時間：{taipei_time(moment)}（台灣時間）\n專案（租戶）：{alert.project_id}\n"
             f"使用者：{alert.actor}\n最近 {WINDOW_SECONDS} 秒請求數：{alert.request_count}\n"
             f"門檻：每分鐘 {alert.threshold} 次\n\n同一使用者在同一專案每分鐘只會通知一次。\n")
     try:

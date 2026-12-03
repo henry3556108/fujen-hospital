@@ -188,6 +188,27 @@ def test_receiver_records_alertmanager_and_platform_messages(receiver):
     assert "告警 Webhook 記錄器" in page and "HighPodCpu" in page
 
 
+def test_receiver_shows_alert_start_in_taiwan_time(receiver):
+    alertmanager = {"status": "firing", "alerts": [
+        {"status": "firing", "startsAt": "2026-12-03T03:04:05.123456789Z",
+         "labels": {"alertname": "NodeNotReady", "category": "node"}, "annotations": {"summary": "節點失聯"}}]}
+    assert post(receiver + "/alertmanager", alertmanager) == 200
+    [item] = json.loads(urllib.request.urlopen(receiver + "/api/messages", timeout=5).read())
+    assert item["summary"].endswith("（node），開始 2026-12-03 11:04:05（台灣時間）")
+    assert item["received_at"].endswith("+08:00")
+
+
+def test_alert_email_shows_taiwan_time():
+    [cm] = [d for d in load(KIND / "alertmanager.yaml") if d["kind"] == "ConfigMap"]
+    am = yaml.safe_load(cm["data"]["alertmanager.yml"])
+    assert am["templates"] == ["/etc/alertmanager/*.tmpl"]
+    assert 'tz "Asia/Taipei"' in cm["data"]["taipei.tmpl"]
+    emails = [e for r in am["receivers"] for e in r.get("email_configs", [])]
+    assert emails and all(e["html"] == '{{ template "taipei.email.html" . }}' for e in emails)
+    [dep] = [d for d in load(KIND / "alertmanager.yaml") if d["kind"] == "Deployment"]
+    assert {"name": "TZ", "value": "Asia/Taipei"} in dep["spec"]["template"]["spec"]["containers"][0]["env"]
+
+
 def test_receiver_escapes_html_and_rejects_huge_bodies(receiver):
     post(receiver + "/x", {"text": "<script>alert(1)</script>"})
     page = urllib.request.urlopen(receiver + "/", timeout=5).read().decode()
@@ -218,6 +239,13 @@ def test_monitoring_namespace_denies_ingress_by_default(rendered):
         for p in allowed:
             for rule in p["spec"]["ingress"]:
                 assert rule.get("from"), f"{p['metadata']['name']} 不可對所有來源開放"
-    # Alertmanager 只收 Prometheus（避免任何 Pod 建立靜音把告警藏起來）
+    # Alertmanager 只收 Prometheus 與平台 API（送測試告警，只開 9093）；避免任何 Pod 建立靜音把告警藏起來
     am = [p for p in policies if p["spec"].get("ingress") and selects(p, "alertmanager")]
-    assert all(r["from"] == [{"podSelector": {"matchLabels": {"app": "prometheus"}}}] for p in am for r in p["spec"]["ingress"])
+    platform_api = {"namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "ai-platform"}},
+                    "podSelector": {"matchLabels": {"app": "api"}}}
+    for p in am:
+        for r in p["spec"]["ingress"]:
+            assert r["from"] in ([{"podSelector": {"matchLabels": {"app": "prometheus"}}}], [platform_api])
+            if r["from"] == [platform_api]:
+                assert r["ports"] == [{"port": 9093, "protocol": "TCP"}]
+    assert any(r["from"] == [platform_api] for p in am for r in p["spec"]["ingress"])

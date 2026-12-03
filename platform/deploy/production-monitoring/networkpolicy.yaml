@@ -2,7 +2,7 @@
 # Prometheus、Alertmanager、Mailpit、kube-state-metrics 本身沒有登入；沒有這份政策時，叢集內任何 Pod
 # 都能查指標、建立 Alertmanager 靜音（把告警藏起來）、讀告警信。對外的網頁一律經 Traefik（kube-system）。
 #   Prometheus 9090        ← Grafana
-#   Alertmanager 9093      ← Prometheus
+#   Alertmanager 9093      ← Prometheus、平台 API（只有 app=api：「系統監控」的「發送測試告警」，POST /api/v2/alerts）
 #   Grafana 3000           ← Traefik（https :3443）、Prometheus（抓指標）
 #   kube-state-metrics     ← Prometheus
 #   dcgm-exporter 9400     ← Prometheus
@@ -59,3 +59,16 @@ spec:
         - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: ai-platform}}
           podSelector: {matchLabels: {app: api}}
       ports: [{port: 1025, protocol: TCP}, {port: 8080, protocol: TCP}]
+---
+# 平台 API 送測試告警（招標十-4／C-02-4，「系統監控 › 告警分類與發送管道 › 發送測試告警」，Admin 才能用、會留稽核）
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: alertmanager-from-platform-api, namespace: monitoring}
+spec:
+  podSelector: {matchLabels: {app: alertmanager}}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: ai-platform}}
+          podSelector: {matchLabels: {app: api}}
+      ports: [{port: 9093, protocol: TCP}]

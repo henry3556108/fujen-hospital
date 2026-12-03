@@ -174,6 +174,17 @@ export interface AlertRouting {
   inhibit_rules: number;
 }
 
+/** POST /api/admin/monitoring/test-alert（app/scheduling/alert_test.py） */
+export interface TestAlertResult {
+  category: string;
+  label: string;
+  test_id: string;
+  repeat: boolean;
+  labels: Record<string, string>;
+  starts_at: string;
+  ends_at: string;
+}
+
 /** 節點納管設定（平台資料庫；不改節點標籤） */
 export interface NodeSetting {
   node_name: string;
@@ -214,4 +225,37 @@ export interface RoutingCategory {
 export interface RoutingReport {
   categories: RoutingCategory[];
   nodes: { name: string; pool: string | null }[];
+}
+
+/**
+ * GPU 份數的統一說法（GPU Dashboard、節點頁、系統監控、管理後台 Dashboard 共用）：
+ * - 總份數：各節點可分配的 GPU 份數（實體張數 × 時間片份數）
+ * - 常駐服務：不經排程佇列、一直占用的份數（LLM＝Ollama、自動標註＝MONAI Label；GPU_SHARED_RESERVED）
+ * - 排程工作使用中：執行中的訓練／推論工作占用的份數
+ * - 可用：總份數 − 常駐服務 − 排程工作使用中
+ */
+export interface GpuShareSummary {
+  total: number;
+  resident: number;
+  jobs: number;
+  free: number;
+}
+
+export function gpuShareSummary(nodes: ClusterNode[], rows: GpuAllocation[] | null | undefined): GpuShareSummary {
+  const total = nodes.reduce((a, n) => a + n.gpu_allocatable, 0);
+  const resident = nodes.reduce((a, n) => a + (n.gpu_reserved ?? 0), 0);
+  const jobs = rows?.length ?? 0;
+  return { total, resident, jobs, free: Math.max(0, total - resident - jobs) };
+}
+
+/** 例：「總份數 4：常駐服務 2（LLM、自動標註）・排程工作使用中 1・可用 1」 */
+export function gpuShareText(s: GpuShareSummary): string {
+  return `總份數 ${s.total}：常駐服務 ${s.resident}（LLM、自動標註）・排程工作使用中 ${s.jobs}・可用 ${s.free}`;
+}
+
+/** 常駐服務依序占前面幾份：第 1 份 LLM（Ollama）、第 2 份自動標註（MONAI Label） */
+const RESIDENT_NAMES = ['常駐服務：LLM', '常駐服務：自動標註'];
+export function residentLabel(k: number, reserved: number): string {
+  if (reserved === 1) return '常駐服務：LLM／自動標註';
+  return RESIDENT_NAMES[k] ?? '常駐服務';
 }

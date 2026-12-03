@@ -219,7 +219,8 @@ describe('建模管理：送出訓練與狀態', () => {
     await waitFor(() => expect(screen.getByTestId('run-status')).toHaveTextContent('訓練中'));
     await user.click(screen.getByRole('button', { name: '重新整理' }));
     await waitFor(() => expect(screen.getByTestId('run-status')).toHaveTextContent('已完成'));
-    expect(screen.getByRole('table', { name: '訓練 #1 的指標' })).toHaveTextContent('測試集（2 筆）準確率');
+    // 影像訓練以研究為單位切分：寫出各組的研究數與張數（六-1）
+    await waitFor(() => expect(screen.getByRole('table', { name: '訓練 #1 的指標' })).toHaveTextContent('測試集（2 個研究、2 張）準確率'));
     await user.click(screen.getByRole('button', { name: '檢視訓練輸出' }));
     expect(await screen.findByLabelText('訓練 #1 的輸出')).toHaveTextContent('完成，輸出 model.h5');
 

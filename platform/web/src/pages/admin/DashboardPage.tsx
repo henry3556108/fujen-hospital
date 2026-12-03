@@ -3,9 +3,10 @@ import type { AdminDashboard } from '../../api/types';
 import { useResource } from '../../api/useResource';
 import { useSession } from '../../auth/SessionContext';
 import { ApiErrorAlert } from '../../components/Alert';
+import { formatTime } from '../../components/format';
 import { Card, Icon, PageHeader, StatTile, StatusDot, type IconName } from '../../components/ui';
 import type { GatewayRoute } from '../fhir/types';
-import type { ClusterNode, GpuAllocation } from '../scheduling/types';
+import { gpuShareSummary, gpuShareText, type ClusterNode, type GpuAllocation } from '../scheduling/types';
 import './admin.css';
 
 const JOB_STATUS_LABELS: Record<string, string> = {
@@ -17,7 +18,7 @@ const JOB_STATUS_LABELS: Record<string, string> = {
   held: '已暫存',
 };
 
-const formatAt = (iso: string) => new Date(iso).toLocaleString('zh-TW', { hour12: false });
+const formatAt = (iso: string) => formatTime(iso);
 
 /** 一格數字；有 to 時附上連結（03 規格第一節 Admin 1：總覽每一項都能點進去） */
 function Tile({ label, value, note, to, link }: { label: string; value: number; note?: string; to?: string; link?: string }) {
@@ -89,7 +90,6 @@ function SystemCard() {
   const routes = useResource(() => api.get<GatewayRoute[]>('/api/admin/gateway/routes'));
   const list = nodes.data;
   const notReady = list ? list.filter((n) => !n.ready).length : 0;
-  const capacity = list ? list.reduce((a, n) => a + n.gpu_capacity, 0) : 0;
   const enabledRoutes = routes.data ? routes.data.filter((r) => r.enabled).length : 0;
   return (
     <Card
@@ -123,14 +123,14 @@ function SystemCard() {
         </li>
         <li>
           <Icon name="grid" />
-          <span className="adm-status__name">GPU 使用份數</span>
+          <span className="adm-status__name">GPU 份數</span>
           {gpu.error || nodes.error ? (
             <StatusDot tone="neutral">無法讀取</StatusDot>
           ) : !gpu.data || !list ? (
             <span className="text-muted">載入中…</span>
           ) : (
             <Link to="/admin/compute/gpu" className="adm-status__value">
-              使用中 {gpu.data.length} / {capacity} 份
+              {gpuShareText(gpuShareSummary(list, gpu.data))}
             </Link>
           )}
         </li>

@@ -111,7 +111,10 @@ def sql_url(config: dict) -> tuple[str, URL]:
     driver = url.get_driver_name() if "+" in url.drivername else spec["drivers"][0]
     if driver not in spec["drivers"]:
         raise SourceError(f"{spec['label']} 只能使用平台內建的驅動（{backend}+{spec['drivers'][0]}）")
-    return db_type, url.set(drivername=f"{backend}+{driver}")
+    url = url.set(drivername=f"{backend}+{driver}")
+    if config.get("password"):   # 密碼另以獨立欄位提供（畫面 type=password），優先於連線字串內的密碼
+        url = url.set(password=str(config["password"]))
+    return db_type, url
 
 
 def _read_sql(config: dict) -> list[dict]:

@@ -3,7 +3,16 @@ import { useResource } from '../../api/useResource';
 import { useMe, useSession } from '../../auth/SessionContext';
 import { ApiErrorAlert, Card, StatusDot } from '../../components/ui';
 import { SchedulingPage } from './SchedulingRoutes';
-import { tierModelText, type ClusterNode, type GpuAllocation, type GpuCard, type GpuGroup } from './types';
+import {
+  gpuShareSummary,
+  gpuShareText,
+  residentLabel,
+  tierModelText,
+  type ClusterNode,
+  type GpuAllocation,
+  type GpuCard,
+  type GpuGroup,
+} from './types';
 
 const REFRESH_MS = 5000;
 
@@ -69,27 +78,41 @@ export function GpuDashboardPage() {
     >
       <p className="text-muted">
         每 5 秒自動更新。GPU 編號與時間片由工作標籤推得；沒有監測資料（DCGM）時不顯示實際使用率，已分配份數不等於使用率。
+        常駐服務（LLM、自動標註）不經排程佇列，一直占用共享池前面的份數。
       </p>
       <ApiErrorAlert error={board.error} />
       {board.loading && !board.data && <p role="status">載入中…</p>}
       {board.data && (
         <>
+          <p className="sch-gpu-summary" aria-label="GPU 份數">
+            <strong>GPU 份數</strong> {gpuShareText(gpuShareSummary(nodes, rows))}
+          </p>
           <ul className="sch-gpu-grid" aria-label="GPU Dashboard">
             {gpuNodes.flatMap((n) => {
               const even = Math.max(1, Math.floor(n.gpu_capacity / n.gpu_physical));
+              // 沒有每張卡的配置時以份數平均推算；常駐服務（gpu_reserved）依序占前面的卡與份數
+              let left = n.gpu_reserved ?? 0;
               const cards: GpuCard[] = n.gpus?.length
                 ? n.gpus
-                : Array.from({ length: n.gpu_physical }, (_, index) => ({ index, pool: n.pool ?? '', slots: even, reserved: 0 }));
+                : Array.from({ length: n.gpu_physical }, (_, index) => {
+                    const take = Math.min(left, even);
+                    left -= take;
+                    return { index, pool: n.pool ?? '', slots: even, reserved: take };
+                  });
+              const nodeReserved = cards.reduce((a, c) => a + c.reserved, 0);
+              let residentBefore = 0;
               return cards.map(({ index: gpu, pool, slots: replicas, reserved }) => {
                 const busy = rows.filter((r) => r.node === n.name && r.gpu_index === gpu);
                 const used = busy.length + reserved;
+                const firstResident = residentBefore;
+                residentBefore += reserved;
                 return (
                   <li key={`${n.name}-${gpu}`} className="ui-card sch-gpu">
                     <div className="sch-gpu__head">
                       <strong className="sch-gpu__title">
                         {pool} · GPU {gpu}
                       </strong>
-                      <StatusDot tone={used > 0 ? 'success' : 'neutral'}>{used > 0 ? '使用中' : '閒置'}</StatusDot>
+                      <StatusDot tone={used > 0 ? 'success' : 'neutral'}>{used > 0 ? '使用中' : '全部可用'}</StatusDot>
                     </div>
                     <div className="text-muted mono sch-gpu__node">{n.name}</div>
                     {poolGroupsText(board.data?.groups ?? [], pool) && (
@@ -97,15 +120,22 @@ export function GpuDashboardPage() {
                     )}
                     <SlotBar used={used} total={replicas} label={`${n.name} GPU ${gpu} 已分配時間片`} />
                     <div className="sch-gpu__count">
-                      使用中 {used}／{replicas} 份{reserved > 0 && `（含常駐服務 ${reserved} 份）`}
+                      總份數 {replicas}：常駐服務 {reserved}・排程工作使用中 {busy.length}・可用 {Math.max(0, replicas - used)}
                     </div>
                     <ul className="sch-gpu__slots" aria-label={`${n.name} GPU ${gpu} 目前執行`}>
                       {Array.from({ length: replicas }, (_, slot) => {
-                        const row = busy.find((r) => r.slot === slot);
                         const resident = slot < reserved;
+                        const row = resident ? undefined : busy.find((r) => r.slot === slot);
                         return (
-                          <li key={slot} className={`sch-slot ${row || resident ? 'sch-slot--busy' : 'sch-slot--free'}`}>
-                            {row ? `工作 ${row.job_id ?? '?'}（${row.user ?? '?'}）` : resident ? '常駐服務（LLM、自動標註）' : '閒置'}
+                          <li
+                            key={slot}
+                            className={`sch-slot ${resident ? 'sch-slot--resident' : row ? 'sch-slot--busy' : 'sch-slot--free'}`}
+                          >
+                            {resident
+                              ? residentLabel(firstResident + slot, nodeReserved)
+                              : row
+                                ? `排程工作 ${row.job_id ?? '?'}（${row.user ?? '?'}）`
+                                : '可用'}
                           </li>
                         );
                       })}

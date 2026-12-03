@@ -1,3 +1,4 @@
+import { formatTime as formatPlatformTime } from '../../components/format';
 // 與 platform/api/app/fhir 的回應形狀一致（router.py、service.py、gateway.py、traffic.py、graph.py）。
 
 export const RESOURCE_TYPES = ['Patient', 'Encounter', 'Observation'] as const;
@@ -165,9 +166,7 @@ export const TRIGGER_LABELS: Record<FhirRun['trigger'], string> = {
 };
 
 export function formatTime(iso: string | null): string {
-  if (!iso) return '—';
-  const d = new Date(iso);
-  return Number.isNaN(d.getTime()) ? iso : d.toLocaleString('zh-TW', { hour12: false });
+  return formatPlatformTime(iso);
 }
 
 export function writtenText(written: Record<string, number>): string {
