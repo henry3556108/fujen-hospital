@@ -163,6 +163,32 @@ def _remember_path(session: Session, instance: ImagingInstance, path: str) -> bo
     return True
 
 
+def _study_conflict(session: Session, orthanc: OrthancClient, project_id: int, info: DicomInfo) -> str | None:
+    """同一個 Study Instance UID 在平台（本專案、其他專案、平台節點）若已有不同的病歷號或 Accession Number，回傳原因。
+
+    平台節點是各專案共用的，DICOMweb 依 Study UID 回答整個研究；若允許用他人研究的 UID 匯入一張自製影像，
+    本專案就能經研究層級的 WADO／QIDO 取得別人的序列。所以同一個 UID 的病人與 Accession 必須一致。"""
+    mine = (info.patient_id.strip(), info.accession_number.strip())
+    own = session.scalar(select(ImagingStudy).where(ImagingStudy.project_id == project_id,
+                                                    ImagingStudy.study_instance_uid == info.study_instance_uid))
+    if own is not None:
+        known = {((own.patient_id or "").strip(), (own.accession_number or "").strip())}
+    else:
+        known = {((p or "").strip(), (a or "").strip()) for p, a in session.execute(
+            select(ImagingStudy.patient_id, ImagingStudy.accession_number)
+            .where(ImagingStudy.study_instance_uid == info.study_instance_uid)).all()}
+        lookup = getattr(orthanc, "study_identities", None)
+        if lookup is not None:
+            try:
+                known |= lookup(info.study_instance_uid)
+            except OrthancError as exc:
+                return f"無法確認 Study Instance UID 是否與平台既有研究衝突：{exc}"
+    if known - {mine}:
+        return (f"Study Instance UID {info.study_instance_uid} 已存在於平台，但病歷號或 Accession Number 不同；"
+                "為避免取得其他研究的影像，拒收")
+    return None
+
+
 def _import_one_dicom(session: Session, orthanc: OrthancClient, project_id: int, name: str, data: bytes,
                       *, store_in_orthanc: bool = True, orthanc_id: str = "") -> ImportFileResult:
     if isinstance(data, (Oversize, Rejected)):
@@ -181,6 +207,9 @@ def _import_one_dicom(session: Session, orthanc: OrthancClient, project_id: int,
         return ImportFileResult(filename=name, status="duplicate",
                                 reason=f"SOP Instance UID {info.sop_instance_uid} 已匯入"
                                        + ("；已補記來源路徑" if noted else ""))
+    conflict = _study_conflict(session, orthanc, project_id, info)
+    if conflict:
+        return ImportFileResult(filename=name, status="failed", reason=conflict)
     if store_in_orthanc:
         try:
             orthanc_id = orthanc.store(data)
@@ -513,8 +542,15 @@ def list_files(session: Session, project_id: int) -> list[dict]:
                             .order_by(ImagingFile.id)).all()
     names = {f.id: f.filename for f in files}
     by_sop = _paired_studies(session, project_id, {sop for f in files for sop in (f.paired_sops or [])})
+    allowed = allowlist(session, project_id)
+    if allowed:     # Accession 清單外的研究不回（UID、Accession、描述都不露出）
+        by_sop = {sop: st for sop, st in by_sop.items() if st["accession_number"] in allowed}
+
+    def visible(sops: list[str] | None) -> list[str] | None:
+        return sops if not allowed or sops is None else [s for s in sops if s in by_sop]
+
     return [{"id": f.id, "filename": f.filename, "format": f.format, "role": f.role, "case": f.case,
              "meta": f.meta, "pairing": f.pairing, "pairing_note": f.pairing_note,
              "paired_image": names.get(f.paired_file_id) if f.paired_file_id else None,
-             "paired_sop_instance_uids": f.paired_sops,
+             "paired_sop_instance_uids": visible(f.paired_sops),
              "paired_studies": _studies_of(f.paired_sops or [], by_sop)} for f in files]

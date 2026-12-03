@@ -9,6 +9,7 @@
 #    base/alertmanager.yaml 的 smtp_smarthost／to（或在這裡加 patch），平台 API 改 overlay 的 ALERT_SMTP_*。
 #  - 通訊軟體通知：Alertmanager 同時送到叢集內 Webhook 記錄器（alert-webhook）；Teams／Slack 範例在 base/alertmanager.yaml
 #  - GPU 指標：每台 GPU 節點一份 NVIDIA DCGM exporter（dcgm-exporter.yaml）
+#  - 網路政策（networkpolicy.yaml）：monitoring 命名空間預設拒絕連入，只開 Grafana／Prometheus／告警通知彼此需要的來源與 Traefik
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 resources:
@@ -23,6 +24,7 @@ resources:
   - grafana-ingress.yaml
   - notify-ingress.yaml
   - dcgm-exporter.yaml
+  - networkpolicy.yaml
 patches:
   - target: {kind: Secret, name: grafana-admin}
     patch: |-

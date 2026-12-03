@@ -4,6 +4,7 @@ from app import scanning
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.deps import ProjectContext, client_ip
+from app.permissions import AccountType
 from app.llm import calls, chat, knowledge
 from app.llm.client import OllamaClient
 from app.llm.documents import MAX_DOCUMENT_BYTES
@@ -143,4 +144,7 @@ def list_calls(origin: str | None = None, ctx: ProjectContext = Depends(coding))
 @router.get("/calls/{call_id}")
 def get_call(call_id: int, ctx: ProjectContext = Depends(coding)) -> dict:
     with errors():
-        return calls.call_out(calls.get_call(ctx.session, project_id=ctx.project.id, call_id=call_id), full=True)
+        call = calls.get_call(ctx.session, project_id=ctx.project.id, call_id=call_id)
+    # 完整的請求與回應（含對話歷史、個人 Prompt 套用後的內容）只給呼叫者本人與 Admin；同專案其他人只看摘要
+    mine = call.username == ctx.user.username or ctx.user.account_type == AccountType.ADMIN
+    return calls.call_out(call, full=mine)

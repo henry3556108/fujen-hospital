@@ -184,3 +184,28 @@ def test_receiver_escapes_html_and_rejects_huge_bodies(receiver):
     with pytest.raises(urllib.error.HTTPError) as err:
         urllib.request.urlopen(req, timeout=5)
     assert err.value.code == 413
+
+
+def test_monitoring_namespace_denies_ingress_by_default(rendered):
+    """Prometheus／Alertmanager／Mailpit 沒有登入：monitoring 命名空間預設拒絕連入，每個 Pod 都只開給需要的來源。"""
+    policies = [d for d in rendered if d["kind"] == "NetworkPolicy"]
+    deny = find(rendered, "NetworkPolicy", "default-deny-ingress")
+    assert deny["spec"]["podSelector"] == {} and "ingress" not in deny["spec"]
+    pods = {d["spec"]["template"]["metadata"]["labels"]["app"] for d in rendered
+            if d["kind"] in ("Deployment", "DaemonSet")}
+
+    def selects(policy, app):
+        sel = policy["spec"]["podSelector"]
+        if sel.get("matchLabels", {}).get("app") == app:
+            return True
+        return any(e["key"] == "app" and app in e["values"] for e in sel.get("matchExpressions", []))
+
+    for app in pods:
+        allowed = [p for p in policies if p["spec"].get("ingress") and selects(p, app)]
+        assert allowed, f"{app} 沒有任何允許的來源"
+        for p in allowed:
+            for rule in p["spec"]["ingress"]:
+                assert rule.get("from"), f"{p['metadata']['name']} 不可對所有來源開放"
+    # Alertmanager 只收 Prometheus（避免任何 Pod 建立靜音把告警藏起來）
+    am = [p for p in policies if p["spec"].get("ingress") and selects(p, "alertmanager")]
+    assert all(r["from"] == [{"podSelector": {"matchLabels": {"app": "prometheus"}}}] for p in am for r in p["spec"]["ingress"])

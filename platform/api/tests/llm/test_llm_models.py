@@ -244,3 +244,16 @@ def test_inspect_with_only_a_repo_uses_the_configured_source_and_latest_commit(c
 
 def test_inspect_unknown_repo_is_not_found(client, llm, admin):
     assert client.post("/api/admin/llm/whitelist/inspect", headers=admin, json={"repo": "org/none"}).status_code == 404
+
+
+def test_load_config_of_shared_model_only_by_installer_or_admin(client, llm, whitelist, install, coder, admin, project,
+                                                                member, base):
+    """已安裝的模型全平台共用：同專案（或其他專案）的其他 coder 不能改它的載入設定。"""
+    install("small")
+    url = f"{base}/models/small/load-config"
+    config = {"quantization": "4bit", "cpu": 8, "memory_gb": 32, "gpu_type": "gpu-exclusive", "gpu_count": 1}
+    other = member(project, "ca02")
+    assert client.put(url, headers=other, json=config).status_code == 403
+    assert client.get(url, headers=other).json()["quantization"] == "none"
+    assert client.put(url, headers=coder, json=config).status_code == 200
+    assert client.put(url, headers=admin, json={**config, "quantization": "8bit"}).status_code == 200

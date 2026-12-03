@@ -144,6 +144,8 @@ class TokenUse:
 
 
 _PROJECT_PATH = re.compile(r"^/(?:api|fhir|dicomweb)/projects/(?P<pid>\d+)(?:/|$)")
+# 權杖是給程式存取資料用的：專案管理（成員與權限）與資料邊界設定（Accession 清單）一律要本人登入操作
+_MANAGE_PATH = re.compile(r"^/api/projects/\d+/(?:manage(?:/|$)|imaging/accession-allowlist/?$)")
 
 
 def _allowed_path(path: str, method: str, use: TokenUse) -> str | None:
@@ -157,6 +159,8 @@ def _allowed_path(path: str, method: str, use: TokenUse) -> str | None:
         return "這張權杖不屬於這個專案"
     if use.scope == "read" and method not in READ_METHODS:
         return "這張權杖是唯讀，只能用 GET 讀取"
+    if _MANAGE_PATH.match(path) and (method not in READ_METHODS or "/manage" in path):
+        return "專案成員管理與 Accession 清單設定不能用 API 權杖，請登入平台操作"
     return None
 
 

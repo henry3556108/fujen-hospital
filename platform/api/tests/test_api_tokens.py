@@ -245,3 +245,17 @@ def test_disabled_account_cannot_use_its_tokens(client, world, session):
     user.enabled = True
     session.commit()
     assert client.get(url, headers=_bearer(raw)).status_code == 200
+
+
+def test_token_cannot_manage_members_or_change_accession_allowlist(client, world):
+    """權杖只用來存取資料：PI 的完整權杖不能管理成員；Accession 清單（資料邊界）可讀不可改。"""
+    _, pi = world["pi01"]
+    raw, _ = _create(client, pi, world["p1"], scope="full")
+    pid = world["p1"]
+    assert client.get(f"/api/projects/{pid}/manage", headers=pi).status_code == 200      # 本人登入可以
+    for method, path in (("GET", f"/api/projects/{pid}/manage"),
+                         ("PUT", f"/api/projects/{pid}/manage/members/ra01"),
+                         ("PUT", f"/api/projects/{pid}/imaging/accession-allowlist")):
+        r = client.request(method, path, headers=_bearer(raw), json={})
+        assert r.status_code == 403 and "API 權杖" in r.text, (method, path, r.text)
+    assert client.get(f"/api/projects/{pid}/imaging/accession-allowlist", headers=_bearer(raw)).status_code == 200

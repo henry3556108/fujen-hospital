@@ -211,3 +211,35 @@ def test_extra_paths_stay_in_project(client, session, orthanc, project, member):
     client.post(f"/api/projects/{p2.id}/imaging/pacs/retrieve", headers=h2, json={"study_instance_uid": study_uid(1)})
     upload(client, h2, p2.id, [("makesense/m1.json", make_makesense(1))], kind="files")
     assert _files(client, h2, p2.id)["makesense/m1.json"]["pairing"] == "unpaired"
+
+
+def _forge(no: int, s: int, **tags) -> bytes:
+    """以研究 no 的影像為底，改掉指定的標籤（模擬自製影像冒用他人研究的 UID）。"""
+    import io
+    import pydicom
+    ds = pydicom.dcmread(io.BytesIO(make_dicom(no, s)))
+    for k, v in tags.items():
+        setattr(ds, k, v)
+    ds.file_meta.MediaStorageSOPInstanceUID = ds.SOPInstanceUID
+    buf = io.BytesIO()
+    ds.save_as(buf)
+    return buf.getvalue()
+
+
+def test_study_uid_of_another_study_cannot_be_claimed(client, orthanc, project, member):
+    """平台節點共用、DICOMweb 依 Study UID 回答整個研究：用別人研究的 UID（病歷號或 Accession 不同）自製影像匯入要拒收，
+    否則本專案可經研究層級 WADO／QIDO 取得別人的序列。病歷號與 Accession 都相同（同一個研究）仍可跨專案匯入。"""
+    p1, p2 = project(), project("P2")
+    h1, h2 = member("ra01", p1), member("ra02", p2)
+    upload(client, h1, p1.id, study_files(1))
+    forged = _forge(4, 1, StudyInstanceUID=study_uid(1), SOPInstanceUID="1.2.999.1", SeriesInstanceUID="1.2.999.2")
+    job = upload(client, h2, p2.id, [("x.dcm", forged)]).json()
+    assert job["counts"]["failed"] == 1 and "已存在於平台" in job["files"][0]["reason"]
+    assert client.get(f"/api/projects/{p2.id}/imaging/studies", headers=h2).json() == []
+    # 同一個研究（病歷號、Accession 都一致）可以匯入到另一個專案
+    same = upload(client, h2, p2.id, study_files(1)).json()
+    assert same["counts"]["failed"] == 0
+    # 只在平台節點（例如待指派的 DICOM 接收影像），還沒登記到任何專案的研究也一樣
+    orthanc.receive(make_dicom(2, 1), "ZZSUCAI")
+    forged2 = _forge(3, 1, StudyInstanceUID=study_uid(2), SOPInstanceUID="1.2.999.3", SeriesInstanceUID="1.2.999.4")
+    assert upload(client, h2, p2.id, [("y.dcm", forged2)]).json()["counts"]["failed"] == 1

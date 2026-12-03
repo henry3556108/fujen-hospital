@@ -35,6 +35,8 @@ class OrthancClient(Protocol):
     def pacs_move(self, study_uid: str) -> None: ...
     def study_instances(self, study_uid: str) -> list[bytes]: ...
     def delete(self, sop_instance_uid: str) -> None: ...
+    # 平台節點裡這個 Study Instance UID 的（PatientID, AccessionNumber）；匯入前比對，避免冒用他人研究的 UID
+    def study_identities(self, study_uid: str) -> set[tuple[str, str]]: ...
 
 
 class ReceiveNode(Protocol):
@@ -91,6 +93,14 @@ class InMemoryOrthanc:
 
     def store(self, data: bytes) -> str:
         return self._keep(data, {"Origin": "RestApi"})
+
+    def study_identities(self, study_uid: str) -> set[tuple[str, str]]:
+        found = set()
+        for data in self.instances.values():
+            info = parse_dicom(data)
+            if info.study_instance_uid == study_uid:
+                found.add((info.patient_id, info.accession_number))
+        return found
 
     def receive(self, data: bytes, remote_aet: str, remote_ip: str = "10.0.0.5") -> str:
         """模擬設備以 C-STORE 送進平台節點。"""
@@ -194,6 +204,13 @@ class HttpOrthanc:
     def store(self, data: bytes) -> str:
         return self._call("POST", "/instances", content=data,
                           headers={"Content-Type": "application/dicom"}).json()["ID"]
+
+    def study_identities(self, study_uid: str) -> set[tuple[str, str]]:
+        # Orthanc 依 PatientID＋StudyUID 分研究資源，同一個 UID 可能有多個；DICOMweb 依 UID 會把它們合在一起回答
+        found = self._call("POST", "/tools/find", json={"Level": "Study", "Expand": True,
+                                                        "Query": {"StudyInstanceUID": study_uid}}).json()
+        return {(str((f.get("PatientMainDicomTags") or {}).get("PatientID", "") or "").strip(),
+                 str((f.get("MainDicomTags") or {}).get("AccessionNumber", "") or "").strip()) for f in found}
 
     def pacs_find(self, query: Mapping[str, str]) -> list[dict]:
         q = {k: "" for k in _RETURN_KEYS}

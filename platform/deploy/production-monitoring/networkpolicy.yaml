@@ -1,0 +1,61 @@
+# monitoring 命名空間的網路政策（2026-12-03 資料存取盤點）：預設拒絕所有連入，只開必要的來源。
+# Prometheus、Alertmanager、Mailpit、kube-state-metrics 本身沒有登入；沒有這份政策時，叢集內任何 Pod
+# 都能查指標、建立 Alertmanager 靜音（把告警藏起來）、讀告警信。對外的網頁一律經 Traefik（kube-system）。
+#   Prometheus 9090        ← Grafana
+#   Alertmanager 9093      ← Prometheus
+#   Grafana 3000           ← Traefik（https :3443）、Prometheus（抓指標）
+#   kube-state-metrics     ← Prometheus
+#   dcgm-exporter 9400     ← Prometheus
+#   Mailpit SMTP 1025      ← Alertmanager、平台 API（ALERT_SMTP_HOST）；網頁 8025 ← Traefik（basicAuth，notify-ingress.yaml）
+#   alert-webhook 8080     ← Alertmanager、平台 API（ALERT_WEBHOOK_URL 示範）、Traefik（basicAuth，notify-ingress.yaml）
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: default-deny-ingress, namespace: monitoring}
+spec:
+  podSelector: {}
+  policyTypes: [Ingress]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: prometheus-from-grafana, namespace: monitoring}
+spec:
+  podSelector: {matchLabels: {app: prometheus}}
+  policyTypes: [Ingress]
+  ingress:
+    - from: [{podSelector: {matchLabels: {app: grafana}}}]
+      ports: [{port: 9090, protocol: TCP}]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: scrape-from-prometheus, namespace: monitoring}
+spec:
+  podSelector:
+    matchExpressions: [{key: app, operator: In, values: [alertmanager, grafana, kube-state-metrics, dcgm-exporter]}]
+  policyTypes: [Ingress]
+  ingress:
+    - from: [{podSelector: {matchLabels: {app: prometheus}}}]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: web-from-traefik, namespace: monitoring}
+spec:
+  podSelector:
+    matchExpressions: [{key: app, operator: In, values: [grafana, mailpit, alert-webhook]}]
+  policyTypes: [Ingress]
+  ingress:
+    - from: [{namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: kube-system}}}]
+      ports: [{port: 3000, protocol: TCP}, {port: 8025, protocol: TCP}, {port: 8080, protocol: TCP}]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: notify-from-senders, namespace: monitoring}
+spec:
+  podSelector:
+    matchExpressions: [{key: app, operator: In, values: [mailpit, alert-webhook]}]
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector: {matchLabels: {app: alertmanager}}
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: ai-platform}}
+          podSelector: {matchLabels: {app: api}}
+      ports: [{port: 1025, protocol: TCP}, {port: 8080, protocol: TCP}]

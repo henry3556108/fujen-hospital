@@ -233,7 +233,7 @@ def get_load_config(name: str, ctx: ProjectContext = Depends(coding)) -> dict:
 def put_load_config(name: str, body: LoadConfigIn, request: Request, ctx: ProjectContext = Depends(coding)) -> dict:
     with errors():
         c = registry.put_load_config(ctx.session, actor=ctx.user.username, source_ip=client_ip(request), name=name,
-                                     **body.model_dump())
+                                     is_admin=is_admin(ctx.user), **body.model_dump())
     return registry.load_config_out(c)
 
 

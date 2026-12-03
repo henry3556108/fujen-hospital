@@ -139,3 +139,14 @@ def test_loaded_whitelist_model_can_be_chosen(client, llm, whitelist, install, c
     assert client.get(f"{base}/models/available", headers=coder).json()["models"] == ["fake-llm-small", "small"]
     answer = client.post(f"{base}/chat", headers=coder, json={"mode": "free", "message": "x", "model": "small"})
     assert answer.status_code == 200 and llm.client.chat_calls[-1]["model"] == "small"
+
+
+def test_call_record_content_is_private_to_the_caller(client, llm, coder, admin, project, member, base):
+    """同專案其他成員只看得到呼叫紀錄的摘要，看不到別人的對話內容（請求與回應）；本人與 Admin 看得到。"""
+    body = client.post(f"{base}/chat", headers=coder, json={"mode": "free", "message": "病人主訴胸痛"}).json()
+    other = member(project, "ca02")
+    seen = client.get(f"{base}/calls/{body['call_id']}", headers=other)
+    assert seen.status_code == 200 and "request" not in seen.json() and "response" not in seen.json()
+    assert "病人主訴胸痛" not in seen.text
+    assert "病人主訴胸痛" in str(client.get(f"{base}/calls/{body['call_id']}", headers=coder).json()["request"])
+    assert "request" in client.get(f"{base}/calls/{body['call_id']}", headers=admin).json()

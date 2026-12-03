@@ -539,8 +539,12 @@ def get_load_config(session: Session, name: str, *, actor: str = "") -> ModelLoa
 
 
 def put_load_config(session: Session, *, actor: str, source_ip: str | None, name: str, quantization: str, cpu: int,
-                    memory_gb: int, gpu_type: str, gpu_count: int) -> ModelLoadConfig:
+                    memory_gb: int, gpu_type: str, gpu_count: int, is_admin: bool = True) -> ModelLoadConfig:
     _whitelisted(session, name)
+    # 已安裝的模型是全平台共用：載入設定（量化、CPU、記憶體、GPU）只有下載的人或管理者能改，與卸載、刪除一致
+    model = session.scalar(select(InstalledModel).where(InstalledModel.name == name))
+    if model is not None and model.installed_by != actor and not is_admin:
+        raise Forbidden("只有下載這個模型的人或管理者可以修改載入設定")
     if quantization not in QUANTIZATIONS:
         raise Invalid(f"量化方式只能是 {'、'.join(QUANTIZATIONS)}")
     if gpu_type not in GPU_TYPES:

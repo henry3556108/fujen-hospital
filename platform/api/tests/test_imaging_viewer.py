@@ -243,3 +243,7 @@ def test_makesense_view_maps_boxes_to_dicom(client, orthanc, project, member, ad
     hidden = client.get(f"/api/projects/{p.id}/imaging/files/{files['m1.json']}/view", headers=h).json()
     assert all(i["sop_instance_uid"] is None and "Accession" in i["note"] for i in hidden["images"])
     assert hidden["images"][0]["boxes"]
+    # 「檔案與配對」列表也不露出清單外研究的 UID、Accession、描述
+    listed = {f["filename"]: f for f in client.get(f"/api/projects/{p.id}/imaging/files", headers=h).json()}
+    assert listed["m1.json"]["paired_studies"] == [] and listed["m1.json"]["paired_sop_instance_uids"] == []
+    assert accession(1) not in str(listed) and study_uid(1) not in str(listed)
