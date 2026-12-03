@@ -1,12 +1,16 @@
 from fastapi import APIRouter, Depends, Query, Request, Response
 from pydantic import BaseModel, ConfigDict, Field
 
-from app.deps import ProjectContext, client_ip
+from sqlalchemy.orm import Session
+
+from app.deps import ProjectContext, client_ip, current_user, get_session
 from app.llm import prompts
 from app.llm.http import coding, errors, is_admin
 from app.llm.params import GenerationParams
+from app.models import User
 
 router = APIRouter(prefix="/api/projects/{project_id}/llm")
+global_router = APIRouter()
 
 
 class PromptIn(BaseModel):
@@ -74,3 +78,10 @@ def get_params(ctx: ProjectContext = Depends(coding)) -> dict:
 def put_params(body: GenerationParams, request: Request, ctx: ProjectContext = Depends(coding)) -> dict:
     return prompts.put_generation_params(ctx.session, project_id=ctx.project.id, actor=ctx.user.username,
                                          source_ip=client_ip(request), params=body).model_dump()
+
+
+@global_router.get("/api/llm/prompts/global")
+def list_global(q: str = "", tag: list[str] = Query(default_factory=list), user: User = Depends(current_user),
+                session: Session = Depends(get_session)) -> list[dict]:
+    """全系統公開的 Prompt：任何登入的帳號可讀（招標八-2「本系統上公開的 Prompt」）。"""
+    return [prompts.prompt_out(p) for p in prompts.global_prompts(session, q=q, tags=tag)]

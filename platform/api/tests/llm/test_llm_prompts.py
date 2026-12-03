@@ -98,3 +98,54 @@ def test_tc_b07_05_seven_generation_params_round_trip(client, llm, coder, projec
     for bad in ({"temperature": 3}, {"top_p": 1.5}, {"max_new_tokens": 0}, {"extra": 1}):
         assert client.put(url, headers=coder, json={**wanted, **bad}).status_code == 422, bad
     assert client.get(url, headers=coder).json() == wanted
+
+
+def test_global_prompts_are_readable_everywhere_but_editable_only_by_owner_or_admin(
+        client, llm, coder, admin, session, member, add_user, base):
+    """招標八-2「本系統上公開的 Prompt」：global＝全系統公開。任何登入者可讀（含其他專案、沒有專案的帳號），
+    只有作者與 Admin 可改、可刪；專案內公開（public）仍只在專案內。"""
+    from app.models import Project
+    made = client.post(f"{base}/prompts", headers=coder, json={
+        "title": "全院衛教範本", "content": "請用白話說明：{input}", "tags": ["衛教", "全院"], "visibility": "global"})
+    assert made.status_code == 201 and made.json()["visibility"] == "global"
+    local = client.post(f"{base}/prompts", headers=coder, json={
+        "title": "專案內範本", "content": "只給本專案", "tags": ["衛教"], "visibility": "public"}).json()
+    gid = made.json()["id"]
+
+    other_project = Project(name="P-global-other")
+    session.add(other_project)
+    session.commit()
+    outsider = member(other_project, "ca07")
+    other_base = f"/api/projects/{other_project.id}/llm"
+    # 其他專案：清單、搜尋、tag、單筆都看得到全系統公開的，看不到別專案的「專案內公開」
+    assert titles(client.get(f"{other_base}/prompts", headers=outsider)) == ["全院衛教範本"]
+    assert titles(client.get(f"{other_base}/prompts", headers=outsider, params={"tag": "衛教"})) == ["全院衛教範本"]
+    assert titles(client.get(f"{other_base}/prompts", headers=outsider, params={"visibility": "global"})) == ["全院衛教範本"]
+    assert client.get(f"{other_base}/prompts/{gid}", headers=outsider).status_code == 200
+    assert client.get(f"{other_base}/prompts/{local['id']}", headers=outsider).status_code == 404
+    # 不屬於任何專案的登入帳號：不分專案的唯讀清單
+    _, nobody = add_user("plain01")
+    assert titles(client.get("/api/llm/prompts/global", headers=nobody)) == ["全院衛教範本"]
+    assert titles(client.get("/api/llm/prompts/global", headers=nobody, params={"q": "白話"})) == ["全院衛教範本"]
+    assert titles(client.get("/api/llm/prompts/global", headers=nobody, params={"tag": "不存在"})) == []
+    assert client.get("/api/llm/prompts/global").status_code == 401
+    # 其他專案的使用者可在 Playground 套用
+    reply = client.post(f"{other_base}/chat", headers=outsider, json={"mode": "free", "message": "高血壓", "prompt_id": gid})
+    assert reply.status_code == 200, reply.text
+    assert llm.client.chat_calls[-1]["messages"][-1]["content"] == "請用白話說明：高血壓"
+    # 修改、刪除：非作者 403（不論同專案或其他專案），作者與 Admin 可以
+    colleague = member(session.get(Project, made.json()["project_id"]), "ca08")
+    for headers, url in ((outsider, other_base), (colleague, base)):
+        assert client.patch(f"{url}/prompts/{gid}", headers=headers, json={"title": "x"}).status_code == 403
+        assert client.delete(f"{url}/prompts/{gid}", headers=headers).status_code == 403
+    assert client.patch(f"{other_base}/prompts/{gid}", headers=admin, json={"tags": ["衛教"]}).status_code == 200
+    changed = client.patch(f"{base}/prompts/{gid}", headers=coder, json={"visibility": "personal"})
+    assert changed.status_code == 200 and changed.json()["visibility"] == "personal"
+    # 改回個人後，其他專案與全系統清單都看不到
+    assert client.get(f"{other_base}/prompts/{gid}", headers=outsider).status_code == 404
+    assert titles(client.get("/api/llm/prompts/global", headers=nobody)) == []
+    # 稽核記錄可見範圍的變更
+    from app.models import AuditLog
+    rows = session.query(AuditLog).filter(AuditLog.action == "llm.prompt.update").all()
+    assert any((r.detail or {}).get("visibility") == "personal" for r in rows)
+    assert any((r.detail or {}).get("owner") == "ca01" and r.actor == "admin01" for r in rows)
