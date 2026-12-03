@@ -104,8 +104,9 @@ def orthanc_platform() -> str:
     assert set(data["RegisteredUsers"]) == {"platform-api", "gateway", "autolabel"}
     data["RegisteredUsers"] = {"platform-api": "${ORTHANC_API_PASSWORD}", "gateway": "${ORTHANC_GATEWAY_PASSWORD}",
                                "autolabel": "${ORTHANC_AUTOLABEL_PASSWORD}"}
-    assert data["DicomModalities"]["pacs"] == ["PACS", "orthanc-pacs", 4242]
-    data["DicomModalities"]["pacs"] = ["${PACS_AET}", "${PACS_HOST}", "${PACS_PORT}"]
+    pacs = data["DicomModalities"]["pacs"]
+    assert (pacs["AET"], pacs["Host"], pacs["Port"]) == ("PACS", "orthanc-pacs", 4242)
+    pacs.update({"AET": "${PACS_AET}", "Host": "${PACS_HOST}", "Port": "${PACS_PORT}"})
     text = json.dumps(data, ensure_ascii=False, indent=2) + "\n"
     # Orthanc 在解析 JSON 前替換 ${VAR}；連接埠要是數字，所以去掉引號
     return replace(text, '"${PACS_PORT}"', "${PACS_PORT}", count=1)

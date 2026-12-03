@@ -6,6 +6,8 @@ const BASE = '*/api/admin/dicom-receive';
 const json = (body: unknown, status = 200) => HttpResponse.json(body as JsonBodyType, { status });
 const detail = (status: number, message: string) => json({ detail: message }, status);
 const AET = /^[!-[\]-~](?:[ -[\]-~]{0,14}[!-[\]-~])?$/;
+// 只模擬 IPv4 位址或網段（實際驗證在 platform/api 的 receive.clean_source_host）
+const HOST = /^(\d{1,3}\.){3}\d{1,3}(\/(1[6-9]|2\d|3[0-2]))?$/;
 
 interface State {
   routes: ReceiveRoute[];
@@ -68,13 +70,15 @@ export function createDicomReceiveHandlers(projectName: (id: number) => string |
       json({ counts: counts(), last_change: 3, checked_at: '2026-12-03T00:00:00Z', poll_seconds: 15, node_configured: true, routes: state.routes }),
     ),
     http.post(`${BASE}/routes`, async ({ request }) => {
-      const b = (await request.json()) as { calling_aet: string; project_id: number; note?: string };
+      const b = (await request.json()) as { calling_aet: string; source_host?: string; project_id: number; note?: string };
       const aet = (b.calling_aet ?? '').trim();
+      const host = (b.source_host ?? '').trim();
       if (!AET.test(aet)) return detail(422, 'AE Title 需為 1–16 個英數或符號字元（不可含反斜線）');
+      if (!HOST.test(host)) return detail(422, '設備來源需為 IP 位址（例如 192.168.10.21）或網段（例如 192.168.10.0/24），不接受主機名稱');
       const name = projectName(b.project_id);
       if (!name) return detail(404, `找不到專案 ${b.project_id}`);
       if (state.routes.some((r) => r.calling_aet === aet)) return detail(409, `AE Title「${aet}」已經有對應的專案`);
-      const route: ReceiveRoute = { id: state.nextId++, calling_aet: aet, project_id: b.project_id, project_name: name, note: b.note ?? '', created_by: 'admin01', created_at: null };
+      const route: ReceiveRoute = { id: state.nextId++, calling_aet: aet, source_host: host, project_id: b.project_id, project_name: name, note: b.note ?? '', created_by: 'admin01', created_at: null };
       state.routes.push(route);
       return json(route, 201);
     }),

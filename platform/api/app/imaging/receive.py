@@ -4,12 +4,16 @@
 - 讀 Orthanc 的變更紀錄 /changes（從上次讀到的序號往後），只看 NewInstance；
 - 影像的 Origin 是 DicomProtocol（經 DIMSE 收進來）才處理；網頁上傳、STOW-RS 由各自的流程登記；
 - 呼叫端 AE 是院內 PACS（平台 C-MOVE 取回）且沒有另設對應的，由「從影像儲傳系統取得」登記，這裡略過；
-- 呼叫端 AE 有對應專案 → 直接登記到該專案（匯入紀錄種類 dimse，來源顯示「DICOM 接收」）；
-  沒有對應 → 放「待指派」，由管理者指派到專案或捨棄。
+- 呼叫端 AE 有對應專案、且來源 IP 符合對應登錄的設備 IP（或網段）→ 直接登記到該專案
+  （匯入紀錄種類 dimse，來源顯示「DICOM 接收」）；
+  沒有對應、或 AE 有對應但來源 IP 不符 → 放「待指派」，由管理者指派到專案或捨棄。
 每一張都留一筆接收紀錄（dicom_received_instances）；登記到專案時寫匯入紀錄與稽核。
 
-對應的 AE 也替它在 Orthanc 登錄成 modality（名稱 recv-…），讓設備可以 C-ECHO、C-FIND（Orthanc 預設只回應已登錄的 AE）。
+對應的 AE 也替它在 Orthanc 登錄成 modality（名稱 recv-…，含來源主機），只允許 C-ECHO 與 C-STORE。
+DIMSE 只收不查：C-FIND／C-MOVE／C-GET 一律不允許（DIMSE 沒有平台身分，無法依專案與 Accession 範圍回答）；
+查詢影像請用 DICOMweb（QIDO-RS，需帶平台權杖）。
 """
+import ipaddress
 import logging
 import os
 import re
@@ -26,7 +30,7 @@ from app.audit import AuditCategory, record
 from app.imaging.dicom import InvalidDicom, parse_dicom
 from app.imaging.models import (DicomReceivedInstance, DicomReceiveRoute, DicomReceiveState, ImportFileResult,
                                 ImportJob)
-from app.imaging.orthanc import RECEIVE_PREFIX, OrthancError
+from app.imaging.orthanc import RECEIVE_PERMISSIONS, RECEIVE_PREFIX, OrthancError
 from app.imaging.service import _finish_job, _import_one_dicom, resolve_pairings
 from app.models import Project, utcnow
 
@@ -46,6 +50,43 @@ def _clean_aet(value: str) -> str:
     return aet
 
 
+# 來源網段最寬到 /16（IPv4）、/64（IPv6），避免一個對應涵蓋整個院內網路
+MIN_PREFIX = {4: 16, 6: 64}
+
+
+def clean_source_host(value: str) -> str:
+    """設備來源：一個 IP（192.168.10.21）或網段（192.168.10.0/24）。回傳正規化的字串。"""
+    text = (value or "").strip()
+    if not text:
+        raise HTTPException(422, "請填設備的 IP 位址（或網段，例如 192.168.10.0/24）")
+    try:
+        net = ipaddress.ip_network(text, strict=False)
+    except ValueError:
+        raise HTTPException(422, "設備來源需為 IP 位址（例如 192.168.10.21）或網段（例如 192.168.10.0/24），不接受主機名稱")
+    if net.prefixlen < MIN_PREFIX[net.version]:
+        raise HTTPException(422, f"網段太大：IPv{net.version} 最多 /{MIN_PREFIX[net.version]}")
+    return str(net.network_address) if net.num_addresses == 1 else str(net)
+
+
+def host_matches(source_host: str, remote_ip: str) -> bool:
+    """影像的來源 IP 是否在對應登錄的設備 IP／網段內；對應沒有填來源（舊資料）一律不符。"""
+    if not source_host or not remote_ip:
+        return False
+    try:
+        net = ipaddress.ip_network(source_host, strict=False)
+        ip = ipaddress.ip_address(remote_ip.strip())
+    except ValueError:
+        return False
+    if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped is not None:
+        ip = ip.ipv4_mapped
+    return ip.version == net.version and ip in net
+
+
+def modality_host(source_host: str) -> str:
+    """Orthanc modality 的 Host（DicomCheckModalityHost 逐字比對來源 IP；網段填網段位址）。"""
+    return str(ipaddress.ip_network(source_host, strict=False).network_address)
+
+
 def modality_name(aet: str) -> str:
     """Orthanc modality 名稱：recv- 加上 AE 轉成小寫英數（其他字元換成 -）。"""
     return RECEIVE_PREFIX + re.sub(r"[^a-z0-9]", "-", aet.lower())
@@ -55,7 +96,7 @@ def modality_name(aet: str) -> str:
 
 def route_out(session: Session, r: DicomReceiveRoute) -> dict:
     project = session.get(Project, r.project_id)
-    return {"id": r.id, "calling_aet": r.calling_aet, "project_id": r.project_id,
+    return {"id": r.id, "calling_aet": r.calling_aet, "source_host": r.source_host or "", "project_id": r.project_id,
             "project_name": project.name if project else "", "note": r.note, "created_by": r.created_by,
             "created_at": r.created_at.isoformat() if r.created_at else None}
 
@@ -64,19 +105,21 @@ def list_routes(session: Session) -> list[DicomReceiveRoute]:
     return list(session.scalars(select(DicomReceiveRoute).order_by(DicomReceiveRoute.calling_aet)))
 
 
-def create_route(session: Session, *, calling_aet: str, project_id: int, note: str = "", actor: str,
-                 source_ip: str | None) -> DicomReceiveRoute:
+def create_route(session: Session, *, calling_aet: str, source_host: str, project_id: int, note: str = "",
+                 actor: str, source_ip: str | None) -> DicomReceiveRoute:
     aet = _clean_aet(calling_aet)
+    host = clean_source_host(source_host)
     if session.get(Project, project_id) is None:
         raise HTTPException(404, f"找不到專案 {project_id}")
     if session.scalar(select(DicomReceiveRoute.id).where(DicomReceiveRoute.calling_aet == aet)) is not None:
         raise HTTPException(409, f"AE Title「{aet}」已經有對應的專案")
-    route = DicomReceiveRoute(calling_aet=aet, project_id=project_id, note=(note or "").strip()[:256],
+    route = DicomReceiveRoute(calling_aet=aet, source_host=host, project_id=project_id, note=(note or "").strip()[:256],
                               created_by=actor)
     session.add(route)
     session.flush()
     record(session, actor=actor, category=AuditCategory.DATASET, action="imaging.receive_route_create",
-           target=f"project:{project_id}", source_ip=source_ip, detail={"calling_aet": aet, "route_id": route.id})
+           target=f"project:{project_id}", source_ip=source_ip,
+           detail={"calling_aet": aet, "source_host": host, "route_id": route.id})
     session.commit()
     return route
 
@@ -87,18 +130,22 @@ def delete_route(session: Session, *, route_id: int, actor: str, source_ip: str 
         raise HTTPException(404, f"找不到對應 {route_id}")
     record(session, actor=actor, category=AuditCategory.DATASET, action="imaging.receive_route_delete",
            target=f"project:{route.project_id}", source_ip=source_ip,
-           detail={"calling_aet": route.calling_aet, "route_id": route.id})
+           detail={"calling_aet": route.calling_aet, "source_host": route.source_host, "route_id": route.id})
     session.delete(route)
     session.commit()
 
 
 def sync_modalities(session: Session, node) -> None:
-    """讓 Orthanc 登錄的 recv-* modality 與對應一致（新增、改 AE、刪除）。Orthanc 重啟後由下一次輪詢補回。"""
-    wanted = {modality_name(r.calling_aet): r.calling_aet for r in list_routes(session)}
+    """讓 Orthanc 登錄的 recv-* modality 與對應一致（新增、改 AE／來源、權限不符就重設、刪除）。
+    Orthanc 重啟後由下一次輪詢補回；舊版登錄的（允許 C-FIND）也在這裡改成只收不查。沒填來源的舊對應不登錄。"""
+    wanted = {modality_name(r.calling_aet): {"AET": r.calling_aet, "Host": modality_host(r.source_host),
+                                             **RECEIVE_PERMISSIONS}
+              for r in list_routes(session) if r.source_host}
     current = node.receive_modalities()
-    for name, aet in wanted.items():
-        if current.get(name) != aet:
-            node.put_receive_modality(name, aet)
+    for name, cfg in wanted.items():
+        have = current.get(name) or {}
+        if any(have.get(k) != v for k, v in cfg.items()):
+            node.put_receive_modality(name, cfg["AET"], cfg["Host"])
     for name in set(current) - set(wanted):
         node.delete_receive_modality(name)
 
@@ -160,7 +207,7 @@ def poll_once(session: Session, node, *, max_changes: int = 1000) -> dict:
         session.rollback()
         return {"skipped": True}
     try_sync_modalities(session, node)
-    routes = {r.calling_aet: r.project_id for r in list_routes(session)}
+    routes = {r.calling_aet: r for r in list_routes(session)}
     pacs_aet = node.pacs_aet()
     counts = {"changes": 0, "assigned": 0, "pending": 0, "failed": 0, "ignored": 0}
     groups: dict[tuple[int, str], list] = defaultdict(list)
@@ -183,7 +230,7 @@ def poll_once(session: Session, node, *, max_changes: int = 1000) -> dict:
     return counts
 
 
-def _handle(session: Session, node, orthanc_id: str, routes: dict[str, int], pacs_aet: str | None,
+def _handle(session: Session, node, orthanc_id: str, routes: dict[str, DicomReceiveRoute], pacs_aet: str | None,
             groups: dict) -> str:
     if session.scalar(select(DicomReceivedInstance.id).where(DicomReceivedInstance.orthanc_id == orthanc_id)):
         return "ignored"
@@ -193,8 +240,8 @@ def _handle(session: Session, node, orthanc_id: str, routes: dict[str, int], pac
     aet = (meta.get("RemoteAET") or "").strip()
     if pacs_aet and aet == pacs_aet and aet not in routes:
         return "ignored"            # 平台向 PACS 取像（C-MOVE）回送的，由「從影像儲傳系統取得」登記
-    rec = DicomReceivedInstance(orthanc_id=orthanc_id, remote_aet=aet[:16], remote_ip=(meta.get("RemoteIP") or "")[:64],
-                                status="pending")
+    remote_ip = (meta.get("RemoteIP") or "").strip()
+    rec = DicomReceivedInstance(orthanc_id=orthanc_id, remote_aet=aet[:16], remote_ip=remote_ip[:64], status="pending")
     session.add(rec)
     try:
         data = node.instance_file(orthanc_id)
@@ -208,9 +255,16 @@ def _handle(session: Session, node, orthanc_id: str, routes: dict[str, int], pac
     rec.study_date, rec.study_description = info.study_date[:8], info.study_description[:256]
     rec.modality = info.modality[:16]
     session.flush()
-    project_id = routes.get(aet)
-    if project_id is None:
+    route = routes.get(aet)
+    if route is None:
         return "pending"
+    if not host_matches(route.source_host, remote_ip):
+        # 設備身分＝AE Title＋來源：AE 對了但來源不符（冒用 AE 或設備換了 IP），不自動登記，交給管理者判斷
+        rec.reason = (f"呼叫端 AE {aet} 有對應，但來源 IP {remote_ip or '（不明）'} 不在登錄的設備來源"
+                      f"{' ' + route.source_host if route.source_host else '（尚未設定）'}")[:512]
+        session.flush()
+        return "pending"
+    project_id = route.project_id
     result = _register(session, node, rec, data, project_id)
     rec.handled_by, rec.handled_at = f"dicom:{aet}", utcnow()
     groups[(project_id, aet)].append((result, rec))

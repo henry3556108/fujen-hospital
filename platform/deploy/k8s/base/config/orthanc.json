@@ -22,13 +22,27 @@
   "DicomPort": 4242,
   "DicomCheckCalledAet": false,
   "DicomModalities": {
-    "pacs": [
-      "${PACS_AET}",
-      "${PACS_HOST}",
-      ${PACS_PORT}
-    ]
+    "pacs": {
+      "AET": "${PACS_AET}",
+      "Host": "${PACS_HOST}",
+      "Port": ${PACS_PORT},
+      "AllowEcho": true,
+      "AllowStore": true,
+      "AllowFind": false,
+      "AllowFindWorklist": false,
+      "AllowMove": false,
+      "AllowGet": false,
+      "AllowNAction": false,
+      "AllowEventReport": false
+    }
   },
+  "DicomCheckModalityHost": true,
+  "DicomAlwaysAllowEcho": true,
   "DicomAlwaysAllowStore": true,
+  "DicomAlwaysAllowFind": false,
+  "DicomAlwaysAllowFindWorklist": false,
+  "DicomAlwaysAllowMove": false,
+  "DicomAlwaysAllowGet": false,
   "DicomScuTimeout": 30,
   "ConcurrentJobs": 2,
   "DicomWeb": {

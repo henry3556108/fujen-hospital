@@ -14,6 +14,8 @@ import './admin.css';
 export interface ReceiveRoute {
   id: number;
   calling_aet: string;
+  /** 設備 IP 或網段；空白＝升級前建立的對應（收到的影像放待指派） */
+  source_host: string;
   project_id: number;
   project_name: string;
   note: string;
@@ -119,7 +121,7 @@ export function DicomReceivePage() {
     <div className="adm-page">
       <PageHeader
         title="DICOM 接收"
-        subtitle="院內設備以 DICOM（C-STORE）送到平台（AE Title PLATFORM）的影像，依呼叫端 AE Title 自動登記到專案；沒有對應的放在「待指派」，由管理者指派。"
+        subtitle="院內設備以 DICOM（C-STORE）送到平台（AE Title PLATFORM）的影像，依呼叫端 AE Title 與設備 IP 自動登記到專案；沒有對應或 IP 不符的放在「待指派」，由管理者指派。"
       />
       <ApiErrorAlert error={overview.error ?? error} />
       {notice && <Alert tone="success">{notice}</Alert>}
@@ -135,6 +137,8 @@ export function DicomReceivePage() {
         <InfoList
           items={[
             { label: '平台 DICOM 節點', value: 'AE Title PLATFORM；院內設備連主機 IP 的 DICOM 連接埠（依部署設定，預設 30424）' },
+            { label: '可用的 DICOM 指令', value: '只收不查：C-ECHO（測試連線）、C-STORE（送影像）。不接受 C-FIND、C-MOVE、C-GET' },
+            { label: '查詢影像', value: '請用 DICOMweb（QIDO-RS），需帶平台權杖；只回你有權限的專案與 Accession 範圍內的研究' },
             { label: '自動檢查', value: o ? (o.poll_seconds > 0 ? `每 ${o.poll_seconds} 秒` : '未開啟（請按「立即檢查」）') : '—' },
             { label: '最後檢查', value: o?.checked_at ? formatTime(o.checked_at) : '尚未檢查' },
             {
@@ -231,6 +235,7 @@ function ProjectSelect({ id, projects, value, onChange }: { id: string; projects
 function RoutesCard({ routes, projects, onChanged }: { routes: ReceiveRoute[]; projects: Project[]; onChanged: (message: string) => void }) {
   const { api } = useSession();
   const [aet, setAet] = useState('');
+  const [host, setHost] = useState('');
   const [projectId, setProjectId] = useState('');
   const [note, setNote] = useState('');
   const [error, setError] = useState<unknown>(null);
@@ -239,17 +244,23 @@ function RoutesCard({ routes, projects, onChanged }: { routes: ReceiveRoute[]; p
 
   async function add(e: FormEvent) {
     e.preventDefault();
-    if (!aet.trim() || !projectId) {
-      setError(new Error('請輸入呼叫端 AE Title 並選擇專案'));
+    if (!aet.trim() || !host.trim() || !projectId) {
+      setError(new Error('請輸入呼叫端 AE Title、設備 IP，並選擇專案'));
       return;
     }
     setBusy(true);
     setError(null);
     try {
-      const r = await api.post<ReceiveRoute>(`${BASE}/routes`, { calling_aet: aet.trim(), project_id: Number(projectId), note: note.trim() });
+      const r = await api.post<ReceiveRoute>(`${BASE}/routes`, {
+        calling_aet: aet.trim(),
+        source_host: host.trim(),
+        project_id: Number(projectId),
+        note: note.trim(),
+      });
       setAet('');
+      setHost('');
       setNote('');
-      onChanged(`已新增對應：${r.calling_aet} → ${r.project_name}。之後這個 AE Title 送來的影像會自動登記到這個專案。`);
+      onChanged(`已新增對應：${r.calling_aet}（${r.source_host}）→ ${r.project_name}。之後這台設備送來的影像會自動登記到這個專案。`);
     } catch (err) {
       setError(err);
     } finally {
@@ -274,13 +285,17 @@ function RoutesCard({ routes, projects, onChanged }: { routes: ReceiveRoute[]; p
 
   return (
     <Card title="呼叫端 AE Title 對應專案">
-      <p className="text-muted">設備送影像時的 AE Title（呼叫端）對應到哪個專案。設好對應的設備也可以用 C-ECHO、C-FIND 查詢平台。</p>
+      <p className="text-muted">
+        設備送影像時的 AE Title（呼叫端）加上設備 IP（或網段）對應到哪個專案；兩者都相符才自動登記，AE Title 相同但 IP 不符的放在待指派。平台 DICOM
+        節點只收不查：設備只能 C-ECHO 測試連線、C-STORE 送影像，不能用 C-FIND／C-MOVE／C-GET 查詢或取回。查詢影像請用 DICOMweb（QIDO-RS，需帶平台權杖）。
+      </p>
       <ApiErrorAlert error={error} />
       <div className="table-wrap">
         <table aria-label="AE Title 對應">
           <thead>
             <tr>
               <th scope="col">呼叫端 AE Title</th>
+              <th scope="col">設備 IP／網段</th>
               <th scope="col">專案</th>
               <th scope="col">備註</th>
               <th scope="col">建立者</th>
@@ -291,6 +306,7 @@ function RoutesCard({ routes, projects, onChanged }: { routes: ReceiveRoute[]; p
             {routes.map((r) => (
               <tr key={r.id}>
                 <th scope="row">{r.calling_aet}</th>
+                <td>{r.source_host || '未設定（影像放待指派，請刪除後重新新增並填設備 IP）'}</td>
                 <td>{r.project_name}</td>
                 <td>{r.note || '—'}</td>
                 <td>{r.created_by}</td>
@@ -303,7 +319,7 @@ function RoutesCard({ routes, projects, onChanged }: { routes: ReceiveRoute[]; p
             ))}
             {routes.length === 0 && (
               <tr>
-                <td colSpan={5}>尚未設定對應，收到的影像都會放在待指派</td>
+                <td colSpan={6}>尚未設定對應，收到的影像都會放在待指派</td>
               </tr>
             )}
           </tbody>
@@ -313,6 +329,21 @@ function RoutesCard({ routes, projects, onChanged }: { routes: ReceiveRoute[]; p
         <div className="field">
           <label htmlFor="recv-aet">呼叫端 AE Title</label>
           <input id="recv-aet" className="input" maxLength={16} value={aet} onChange={(e) => setAet(e.target.value)} placeholder="例如 CT01" />
+        </div>
+        <div className="field">
+          <label htmlFor="recv-host">設備 IP 或網段</label>
+          <input
+            id="recv-host"
+            className="input"
+            maxLength={64}
+            value={host}
+            onChange={(e) => setHost(e.target.value)}
+            placeholder="例如 192.168.10.21"
+            aria-describedby="recv-host-hint"
+          />
+          <span id="recv-host-hint" className="field__hint">
+            設備送影像時的來源 IP；同一個 AE Title 有多台時可填網段（例如 192.168.10.0/24，最大 /16）。不接受主機名稱。
+          </span>
         </div>
         <div className="field">
           <label htmlFor="recv-project">專案</label>

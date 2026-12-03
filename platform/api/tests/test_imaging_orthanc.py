@@ -110,3 +110,22 @@ def test_orthanc_from_env():
     o = orthanc_from_env({"ORTHANC_URL": "http://orthanc:8042", "ORTHANC_USERNAME": "api",
                           "ORTHANC_PASSWORD": "x", "ORTHANC_PACS_MODALITY": "pacs"})
     assert isinstance(o, HttpOrthanc) and o.pacs_modality == "pacs"
+
+
+def test_http_receive_modality_only_echo_and_store_with_host():
+    """DICOM 接收登錄的 modality：AE＋來源主機；只允許 C-ECHO、C-STORE，不回答 C-FIND／C-MOVE／C-GET。"""
+    seen = {}
+
+    def handler(request):
+        seen[(request.method, request.url.path)] = json.loads(request.content) if request.content else None
+        if request.method == "GET":
+            return httpx.Response(200, json={"pacs": {"AET": "PACS"}, "recv-ct01": {"AET": "CT01", "Host": "10.0.0.5"}})
+        return httpx.Response(200, json={})
+
+    node = _http(handler)
+    node.put_receive_modality("recv-ct01", "CT01", "10.0.0.5")
+    body = seen[("PUT", "/modalities/recv-ct01")]
+    assert body["AET"] == "CT01" and body["Host"] == "10.0.0.5"
+    assert body["AllowEcho"] is True and body["AllowStore"] is True
+    assert all(body[k] is False for k in ("AllowFind", "AllowFindWorklist", "AllowMove", "AllowGet"))
+    assert node.receive_modalities() == {"recv-ct01": {"AET": "CT01", "Host": "10.0.0.5"}}

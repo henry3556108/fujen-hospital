@@ -140,6 +140,8 @@ class DicomReceiveRoute(Base):
     __table_args__ = (UniqueConstraint("calling_aet"),)
     id: Mapped[int] = mapped_column(primary_key=True)
     calling_aet: Mapped[str] = mapped_column(String(16))
+    # 設備的來源 IP（或網段，例如 192.168.10.0/24）；AE Title 與來源都相符才自動登記到專案。空白＝舊對應未填，影像放待指派
+    source_host: Mapped[str] = mapped_column(String(64), default="")
     project_id: Mapped[int] = mapped_column(ForeignKey("projects.id", **_PROJECT_FK), index=True)
     note: Mapped[str] = mapped_column(String(256), default="")
     created_by: Mapped[str] = mapped_column(String(64))

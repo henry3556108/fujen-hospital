@@ -1,6 +1,7 @@
-# 招標四-4：讓院內設備（CT、MR、超音波…）以 DIMSE（C-ECHO／C-STORE／C-FIND）連到平台 DICOM 節點。
+# 招標四-4：讓院內設備（CT、MR、超音波…）以 DIMSE 送影像到平台 DICOM 節點：只收不查（C-ECHO、C-STORE）；
+# C-FIND／C-MOVE／C-GET 一律拒絕（orthanc.json），查詢影像請用 DICOMweb（QIDO-RS，需帶平台權杖）。
 # base 的 orthanc Service 只有 ClusterIP（叢集內）；本元件另開一個 NodePort Service，設備連「主機 IP:30424」，
-# 呼叫的 AE Title（Called AE）填 PLATFORM。送進來的影像依呼叫端 AE 登記到專案（管理後台「DICOM 接收」設定對應）。
+# 呼叫的 AE Title（Called AE）填 PLATFORM。送進來的影像依呼叫端 AE＋來源 IP 登記到專案（管理後台「DICOM 接收」設定對應）。
 # 用法：overlay 的 components 加上 ../../components/orthanc-dimse-nodeport
 # 改埠號：在 overlay 加 patch（nodePort 需在叢集的 NodePort 範圍內，k3s 預設 30000–32767），例如
 #   - target: {kind: Service, name: orthanc-dimse}

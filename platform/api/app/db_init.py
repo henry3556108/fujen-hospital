@@ -93,6 +93,8 @@ ADDED_COLUMNS = (
     ("model_deployments", "open_to_all", "BOOLEAN NOT NULL DEFAULT false"),
     # 標註資料集固定成員（診斷結果匯入建立的資料集只含那次匯入的標註）；NULL＝依條件篩選
     ("label_datasets", "pinned_annotation_ids", "JSON"),
+    # DICOM 接收對應的設備來源 IP／網段：既有對應為空白（收到的影像放待指派，直到重新設定）
+    ("dicom_receive_routes", "source_host", "VARCHAR(64) NOT NULL DEFAULT ''"),
 )
 
 

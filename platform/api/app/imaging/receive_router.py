@@ -20,6 +20,7 @@ def _node(request: Request):
 
 class RouteIn(BaseModel):
     calling_aet: str = Field(min_length=1, max_length=64)
+    source_host: str = Field("", max_length=64)     # 設備 IP 或網段（必填，空白由 receive.clean_source_host 回 422）
     project_id: int
     note: str = ""
 
@@ -42,7 +43,8 @@ def overview(request: Request, admin: User = Depends(require_admin), session: Se
 @router.post("/routes", status_code=201)
 def create_route(body: RouteIn, request: Request, admin: User = Depends(require_admin),
                  session: Session = Depends(get_session)) -> dict:
-    route = receive.create_route(session, calling_aet=body.calling_aet, project_id=body.project_id, note=body.note,
+    route = receive.create_route(session, calling_aet=body.calling_aet, source_host=body.source_host,
+                                 project_id=body.project_id, note=body.note,
                                  actor=admin.username, source_ip=client_ip(request))
     receive.try_sync_modalities(session, getattr(request.app.state, "orthanc", None))
     return receive.route_out(session, route)

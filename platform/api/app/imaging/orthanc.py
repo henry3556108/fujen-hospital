@@ -43,13 +43,17 @@ class ReceiveNode(Protocol):
     def instance_metadata(self, orthanc_id: str) -> dict | None: ...        # Origin、RemoteAET…；不存在回 None
     def instance_file(self, orthanc_id: str) -> bytes: ...
     def pacs_aet(self) -> str | None: ...
-    def receive_modalities(self) -> dict[str, str]: ...                     # 平台登錄的接收端：名稱 → AE Title
-    def put_receive_modality(self, name: str, aet: str) -> None: ...
+    def receive_modalities(self) -> dict[str, dict]: ...                    # 平台登錄的接收端：名稱 → 設定（AET、Host、Allow…）
+    def put_receive_modality(self, name: str, aet: str, host: str) -> None: ...
     def delete_receive_modality(self, name: str) -> None: ...
     def study_tags(self, study_uid: str) -> dict[str, str]: ...             # 研究與病人的主要標籤（查不到回空）
 
 
-RECEIVE_PREFIX = "recv-"   # 平台替 DICOM 接收對應登錄到 Orthanc 的 modality 名稱前綴（允許 C-ECHO／C-FIND）
+RECEIVE_PREFIX = "recv-"   # 平台替 DICOM 接收對應登錄到 Orthanc 的 modality 名稱前綴
+# 接收端只收不查：只允許 C-ECHO 與 C-STORE。查詢影像一律走 DICOMweb（QIDO-RS，需帶平台權杖、依專案與 Accession 範圍回答）；
+# DIMSE 沒有平台身分，不可回答 C-FIND／C-MOVE／C-GET（否則會回出整個節點、跨專案的研究）。
+RECEIVE_PERMISSIONS = {"AllowEcho": True, "AllowStore": True, "AllowFind": False, "AllowFindWorklist": False,
+                       "AllowMove": False, "AllowGet": False, "AllowNAction": False, "AllowEventReport": False}
 
 
 def _matches(value: str, pattern: str, key: str) -> bool:
@@ -70,7 +74,7 @@ class InMemoryOrthanc:
         self.pacs_aet_value = pacs_aet
         self.metadata: dict[str, dict] = {}       # Orthanc ID -> Origin、RemoteAET…
         self.change_log: list[dict] = []          # 與 Orthanc /changes 相同的欄位
-        self.modalities: dict[str, str] = {}      # 執行期登錄的 modality：名稱 -> AE Title
+        self.modalities: dict[str, dict] = {}     # 執行期登錄的 modality：名稱 -> 設定（與 Orthanc /modalities?expand 相同）
 
     def _keep(self, data: bytes, metadata: dict) -> str:
         try:
@@ -115,11 +119,11 @@ class InMemoryOrthanc:
     def pacs_aet(self) -> str | None:
         return self.pacs_aet_value
 
-    def receive_modalities(self) -> dict[str, str]:
-        return dict(self.modalities)
+    def receive_modalities(self) -> dict[str, dict]:
+        return {name: dict(cfg) for name, cfg in self.modalities.items()}
 
-    def put_receive_modality(self, name: str, aet: str) -> None:
-        self.modalities[name] = aet
+    def put_receive_modality(self, name: str, aet: str, host: str) -> None:
+        self.modalities[name] = {"AET": aet, "Host": host, "Port": 104, **RECEIVE_PERMISSIONS}
 
     def delete_receive_modality(self, name: str) -> None:
         self.modalities.pop(name, None)
@@ -242,15 +246,13 @@ class HttpOrthanc:
         except OrthancError:
             return None
 
-    def receive_modalities(self) -> dict[str, str]:
+    def receive_modalities(self) -> dict[str, dict]:
         found = self._call("GET", "/modalities", params={"expand": ""}).json()
-        return {name: (cfg or {}).get("AET", "") for name, cfg in found.items() if name.startswith(RECEIVE_PREFIX)}
+        return {name: dict(cfg or {}) for name, cfg in found.items() if name.startswith(RECEIVE_PREFIX)}
 
-    def put_receive_modality(self, name: str, aet: str) -> None:
-        # 只登錄 AE Title（Orthanc 預設不檢查來源主機），讓它可以 C-ECHO、C-FIND、C-STORE；不允許它要求 C-MOVE／C-GET
-        self._call("PUT", f"/modalities/{name}", json={
-            "AET": aet, "Host": "127.0.0.1", "Port": 104, "AllowEcho": True, "AllowFind": True,
-            "AllowStore": True, "AllowMove": False, "AllowGet": False})
+    def put_receive_modality(self, name: str, aet: str, host: str) -> None:
+        # AE Title＋來源主機（orthanc.json 開 DicomCheckModalityHost）；只允許 C-ECHO、C-STORE，不回答查詢與取像
+        self._call("PUT", f"/modalities/{name}", json={"AET": aet, "Host": host, "Port": 104, **RECEIVE_PERMISSIONS})
 
     def delete_receive_modality(self, name: str) -> None:
         self._call("DELETE", f"/modalities/{name}")

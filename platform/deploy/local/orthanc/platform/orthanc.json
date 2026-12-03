@@ -18,9 +18,20 @@
   "DicomPort": 4242,
   "DicomCheckCalledAet": false,
   "DicomModalities": {
-    "pacs": ["PACS", "orthanc-pacs", 4242]
+    "pacs": {
+      "AET": "PACS", "Host": "orthanc-pacs", "Port": 4242,
+      "AllowEcho": true, "AllowStore": true,
+      "AllowFind": false, "AllowFindWorklist": false, "AllowMove": false, "AllowGet": false,
+      "AllowNAction": false, "AllowEventReport": false
+    }
   },
+  "DicomCheckModalityHost": true,
+  "DicomAlwaysAllowEcho": true,
   "DicomAlwaysAllowStore": true,
+  "DicomAlwaysAllowFind": false,
+  "DicomAlwaysAllowFindWorklist": false,
+  "DicomAlwaysAllowMove": false,
+  "DicomAlwaysAllowGet": false,
   "DicomScuTimeout": 30,
   "ConcurrentJobs": 2,
   "DicomWeb": {
