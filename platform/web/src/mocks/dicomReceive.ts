@@ -61,7 +61,7 @@ export function resetDicomReceiveMock(): void {
 /** projectName：依專案 id 找名稱（由 handlers.ts 傳入模擬資料庫） */
 export function createDicomReceiveHandlers(projectName: (id: number) => string | undefined) {
   const counts = () => {
-    const c = { assigned: 0, pending: 0, discarded: 0, failed: 0 };
+    const c = { assigned: 0, pending: 0, discarded: 0, failed: 0, existing: 0 };
     for (const r of state.received) c[r.status] += 1;
     return c;
   };

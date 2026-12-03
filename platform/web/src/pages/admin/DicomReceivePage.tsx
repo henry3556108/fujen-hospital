@@ -24,7 +24,7 @@ export interface ReceiveRoute {
 }
 
 export interface ReceiveOverview {
-  counts: Record<'assigned' | 'pending' | 'discarded' | 'failed', number>;
+  counts: Record<'assigned' | 'pending' | 'discarded' | 'failed', number> & { existing?: number };
   last_change: number;
   checked_at: string | null;
   poll_seconds: number;
@@ -53,7 +53,8 @@ export interface ReceivedInstance {
   modality: string;
   remote_aet: string;
   remote_ip: string;
-  status: 'assigned' | 'pending' | 'discarded' | 'failed';
+  /** existing：設備重送平台已收過的影像，專案已有或已在待指派，不再重複處理 */
+  status: 'assigned' | 'pending' | 'discarded' | 'failed' | 'existing';
   status_label: string;
   project_id: number | null;
   project_name: string;
@@ -67,6 +68,7 @@ interface SyncResult {
   assigned?: number;
   pending?: number;
   failed?: number;
+  existing?: number;
 }
 
 const STATUS_TONE: Record<ReceivedInstance['status'], BadgeTone> = {
@@ -74,6 +76,7 @@ const STATUS_TONE: Record<ReceivedInstance['status'], BadgeTone> = {
   pending: 'warning',
   discarded: 'neutral',
   failed: 'error',
+  existing: 'neutral',
 };
 
 const BASE = '/api/admin/dicom-receive';
@@ -113,7 +116,8 @@ export function DicomReceivePage() {
     run(async () => {
       const r = await api.post<SyncResult>(`${BASE}/sync`, {});
       if (r.skipped) return '另一個檢查正在進行，請稍後再看。';
-      return `已檢查：新登記到專案 ${r.assigned ?? 0} 張，待指派 ${r.pending ?? 0} 張，失敗 ${r.failed ?? 0} 張。`;
+      const existing = r.existing ? `，已存在（專案已有或已在待指派）${r.existing} 張` : '';
+      return `已檢查：新登記到專案 ${r.assigned ?? 0} 張，待指派 ${r.pending ?? 0} 張，失敗 ${r.failed ?? 0} 張${existing}。`;
     });
 
   const o = overview.data;
@@ -144,7 +148,8 @@ export function DicomReceivePage() {
             {
               label: '累計',
               value: o
-                ? `已登記到專案 ${o.counts.assigned} 張、待指派 ${o.counts.pending} 張、已捨棄 ${o.counts.discarded} 張、失敗 ${o.counts.failed} 張`
+                ? `已登記到專案 ${o.counts.assigned} 張、待指派 ${o.counts.pending} 張、已捨棄 ${o.counts.discarded} 張、失敗 ${o.counts.failed} 張` +
+                  (o.counts.existing ? `、重送已存在 ${o.counts.existing} 張` : '')
                 : '—',
             },
           ]}

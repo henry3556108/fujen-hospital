@@ -46,6 +46,7 @@ configMapGenerator:
     files:
       - orthanc.json=config/orthanc.json
       - autolabel-readonly.lua=config/autolabel-readonly.lua
+      - dimse-resend.lua=config/dimse-resend.lua
   - name: clamav-config
     files:
       - clamd.conf=config/clamd.conf

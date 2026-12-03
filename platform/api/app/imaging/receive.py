@@ -9,11 +9,21 @@
   沒有對應、或 AE 有對應但來源 IP 不符 → 放「待指派」，由管理者指派到專案或捨棄。
 每一張都留一筆接收紀錄（dicom_received_instances）；登記到專案時寫匯入紀錄與稽核。
 
+設備重送平台已收過的影像（SOP Instance UID 相同）：Orthanc 不會再存一份，也不會有 NewInstance。
+平台節點的 dimse-resend.lua（ReceivedInstanceFilter）看到已存在的 UID 就不存新檔（保留第一份，避免設備覆蓋別的專案在用的影像），
+經 DIMSE 收到時在既有影像寫上 PlatformResend 中繼資料（呼叫端 AE、來源 IP、送來檔案的病歷號／Accession／UID），
+Orthanc 記一筆 UpdatedMetadata 變更；這裡照同樣的 AE＋IP 對應處理：
+- 有對應：專案還沒有就登記進去（匯入紀錄、稽核同上），已有就記「已存在，專案已有此影像」；
+- 沒有對應（或 IP 不符）：放待指派；已在待指派就不重複，記「已存在，已在待指派」；
+- 送來的病歷號／Accession／Study UID 與平台已存的不同：不登記，記失敗（不讓設備用相同 UID 把別人的影像拉進自己的專案）。
+每次重送都寫一列接收紀錄。
+
 對應的 AE 也替它在 Orthanc 登錄成 modality（名稱 recv-…，含來源主機），只允許 C-ECHO 與 C-STORE。
 DIMSE 只收不查：C-FIND／C-MOVE／C-GET 一律不允許（DIMSE 沒有平台身分，無法依專案與 Accession 範圍回答）；
 查詢影像請用 DICOMweb（QIDO-RS，需帶平台權杖）。
 """
 import ipaddress
+import json
 import logging
 import os
 import re
@@ -40,7 +50,9 @@ log = logging.getLogger(__name__)
 AET = re.compile(r"^[!-\[\]-~](?:[ -\[\]-~]{0,14}[!-\[\]-~])?$")
 PAGE = 100
 DEFAULT_POLL_SECONDS = 15
-STATUS_LABELS = {"assigned": "已登記到專案", "pending": "待指派", "discarded": "已捨棄", "failed": "失敗"}
+STATUS_LABELS = {"assigned": "已登記到專案", "pending": "待指派", "discarded": "已捨棄", "failed": "失敗",
+                 "existing": "已存在"}
+RESEND_METADATA = "PlatformResend"   # dimse-resend.lua 寫在既有影像上的中繼資料（orthanc.json UserMetadata 1024）
 
 
 def _clean_aet(value: str) -> str:
@@ -209,14 +221,18 @@ def poll_once(session: Session, node, *, max_changes: int = 1000) -> dict:
     try_sync_modalities(session, node)
     routes = {r.calling_aet: r for r in list_routes(session)}
     pacs_aet = node.pacs_aet()
-    counts = {"changes": 0, "assigned": 0, "pending": 0, "failed": 0, "ignored": 0}
+    counts = {"changes": 0, "assigned": 0, "pending": 0, "failed": 0, "existing": 0, "ignored": 0}
     groups: dict[tuple[int, str], list] = defaultdict(list)
     while counts["changes"] < max_changes:
         page = node.changes(state.last_change, PAGE)
         changes = page.get("Changes") or []
         for change in changes:
-            if change.get("ChangeType") == "NewInstance":
+            kind = change.get("ChangeType")
+            if kind == "NewInstance":
                 outcome = _handle(session, node, change["ID"], routes, pacs_aet, groups)
+                counts[outcome] += 1
+            elif kind == "UpdatedMetadata" and change.get("ResourceType") == "Instance":
+                outcome = _handle_resend(session, node, change["ID"], routes, pacs_aet, groups)
                 counts[outcome] += 1
         counts["changes"] += len(changes)
         state.last_change = max(state.last_change, int(page.get("Last", state.last_change)))
@@ -225,7 +241,7 @@ def poll_once(session: Session, node, *, max_changes: int = 1000) -> dict:
     for (project_id, aet), results in groups.items():
         _job(session, project_id, results, remote_aet=aet, actor=f"dicom:{aet or '-'}", source_ip=None)
     session.commit()
-    if counts["assigned"] or counts["pending"] or counts["failed"]:
+    if counts["assigned"] or counts["pending"] or counts["failed"] or counts["existing"]:
         log.info("DICOM 接收：%s", counts)
     return counts
 
@@ -269,6 +285,90 @@ def _handle(session: Session, node, orthanc_id: str, routes: dict[str, DicomRece
     rec.handled_by, rec.handled_at = f"dicom:{aet}", utcnow()
     groups[(project_id, aet)].append((result, rec))
     return "failed" if result.status == "failed" else "assigned"
+
+
+def _resend_note(meta: dict) -> dict | None:
+    raw = meta.get(RESEND_METADATA)
+    if not raw:
+        return None
+    try:
+        note = json.loads(raw)
+    except ValueError:
+        return None
+    return note if isinstance(note, dict) else None
+
+
+def _project_name(session: Session, project_id: int) -> str:
+    project = session.get(Project, project_id)
+    return project.name if project else str(project_id)
+
+
+def _handle_resend(session: Session, node, orthanc_id: str, routes: dict[str, DicomReceiveRoute],
+                   pacs_aet: str | None, groups: dict) -> str:
+    """設備重送平台已收過的影像（Orthanc 沒有存新檔，只在既有影像寫 PlatformResend）。"""
+    meta = node.instance_metadata(orthanc_id)
+    note = _resend_note(meta or {})
+    if note is None:
+        return "ignored"
+    aet = str(note.get("RemoteAET") or "").strip()
+    if pacs_aet and aet == pacs_aet and aet not in routes:
+        return "ignored"            # 向 PACS 取像時回送已有的影像，由「從影像儲傳系統取得」處理
+    remote_ip = str(note.get("RemoteIP") or "").strip()
+    rec = DicomReceivedInstance(orthanc_id=orthanc_id, remote_aet=aet[:16], remote_ip=remote_ip[:64], status="pending")
+    session.add(rec)
+    try:
+        data = node.instance_file(orthanc_id)
+        info = parse_dicom(data)
+    except (OrthancError, InvalidDicom) as exc:
+        rec.status, rec.reason = "failed", f"已存在：{exc}"[:512]
+        session.flush()
+        return "failed"
+    rec.sop_instance_uid, rec.study_instance_uid = info.sop_instance_uid, info.study_instance_uid
+    rec.accession_number, rec.patient_id = info.accession_number[:64], info.patient_id[:64]
+    rec.study_date, rec.study_description = info.study_date[:8], info.study_description[:256]
+    rec.modality = info.modality[:16]
+    sent = (str(note.get("PatientID") or "").strip(), str(note.get("AccessionNumber") or "").strip(),
+            str(note.get("StudyInstanceUID") or "").strip())
+    if sent != (info.patient_id.strip(), info.accession_number.strip(), info.study_instance_uid.strip()):
+        # 相同 SOP Instance UID、不同病人或研究：平台保留第一份，不把它登記到任何專案
+        rec.status, rec.handled_by, rec.handled_at = "failed", f"dicom:{aet or '-'}", utcnow()
+        rec.reason = ("已存在：平台已有相同 SOP Instance UID 的影像，但送來的病歷號／Accession Number／Study Instance UID"
+                      "與平台已存的不同，未登記（請確認設備是否重複使用 UID）")
+        session.flush()
+        return "failed"
+    route = routes.get(aet)
+    if route is None or not host_matches(route.source_host, remote_ip):
+        if route is None:
+            why = "呼叫端 AE 沒有對應的專案"
+        else:
+            why = (f"呼叫端 AE {aet} 有對應，但來源 IP {remote_ip or '（不明）'} 不在登錄的設備來源"
+                   f"{' ' + route.source_host if route.source_host else '（尚未設定）'}")
+        session.flush()
+        waiting = session.scalar(select(DicomReceivedInstance.id).where(
+            DicomReceivedInstance.status == "pending", DicomReceivedInstance.id != rec.id,
+            DicomReceivedInstance.sop_instance_uid == info.sop_instance_uid))
+        if waiting is not None:
+            rec.status, rec.reason = "existing", "已存在，已在待指派"
+            session.flush()
+            return "existing"
+        rec.reason = f"已存在：平台已收過此影像；{why}，放待指派"[:512]
+        session.flush()
+        return "pending"
+    project_id = route.project_id
+    name = _project_name(session, project_id)
+    result = _import_one_dicom(session, node, project_id, f"dimse/{aet or '-'}/{rec.sop_instance_uid}.dcm",
+                               data, store_in_orthanc=False, orthanc_id=orthanc_id)
+    rec.handled_by, rec.handled_at = f"dicom:{aet}", utcnow()
+    if result.status == "duplicate":
+        rec.status, rec.project_id, rec.reason = "existing", project_id, f"已存在，專案 {name} 已有此影像"[:512]
+        session.flush()
+        return "existing"
+    if result.status == "failed":
+        rec.status, rec.reason = "failed", f"已存在：{result.reason}"[:512]
+    else:
+        rec.status, rec.project_id, rec.reason = "assigned", project_id, f"已存在：已登記到專案 {name}"[:512]
+    groups[(project_id, aet)].append((result, rec))
+    return rec.status
 
 
 # ---------------------------------------------------------------- 待指派

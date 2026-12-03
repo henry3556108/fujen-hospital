@@ -157,11 +157,12 @@ class DicomReceiveState(Base):
 
 
 class DicomReceivedInstance(Base):
-    """經 DIMSE 收到的每一張影像：登記到哪個專案（assigned）、待指派（pending）、捨棄（discarded）或失敗（failed）。"""
+    """經 DIMSE 收到的每一張影像：登記到哪個專案（assigned）、待指派（pending）、捨棄（discarded）、失敗（failed），
+    或重送平台已收過的影像且不必再處理（existing：專案已有、已在待指派）。"""
     __tablename__ = "dicom_received_instances"
-    __table_args__ = (UniqueConstraint("orthanc_id"),)
+    # 同一張影像可以有多列：設備重送平台已收過的影像（UID 相同）也各寫一列接收紀錄（status existing 或依對應處理）
     id: Mapped[int] = mapped_column(primary_key=True)
-    orthanc_id: Mapped[str] = mapped_column(String(64))
+    orthanc_id: Mapped[str] = mapped_column(String(64), index=True)
     sop_instance_uid: Mapped[str] = mapped_column(String(64), default="")
     study_instance_uid: Mapped[str] = mapped_column(String(64), default="", index=True)
     accession_number: Mapped[str] = mapped_column(String(64), default="")

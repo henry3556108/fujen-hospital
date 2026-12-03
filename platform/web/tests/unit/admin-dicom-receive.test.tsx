@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { screen, within } from '@testing-library/react';
+import { http, HttpResponse } from 'msw';
+import { server } from '../../src/mocks/server';
 import { renderApp } from '../render';
 
 // 招標四-4：管理後台「DICOM 接收」：AE Title 對應專案、待指派指派到專案、接收紀錄
@@ -71,5 +73,28 @@ describe('admin DICOM receive page', () => {
     await user.click(screen.getByRole('button', { name: '捨棄' }));
     await user.click(await screen.findByRole('button', { name: '確認捨棄' }));
     expect(await screen.findByText('已捨棄 3 張影像（不登記到任何專案）。')).toBeInTheDocument();
+  });
+
+  it('reports re-sent images that already exist and shows them in the log', async () => {
+    const row = {
+      id: 9, sop_instance_uid: '2.25.9001.1', study_instance_uid: '2.25.9001', accession_number: 'ZZB0211',
+      patient_id: 'P0211', modality: 'CT', remote_aet: 'ZZSUCAI', remote_ip: '10.0.0.5', status: 'existing',
+      status_label: '已存在', project_id: 1, project_name: 'P1-lung-ct', reason: '已存在，專案 P1-lung-ct 已有此影像',
+      handled_by: 'dicom:ZZSUCAI', received_at: '2026-12-04T03:00:00Z',
+    };
+    server.use(
+      http.post('*/api/admin/dicom-receive/sync', () =>
+        HttpResponse.json({ changes: 3, assigned: 0, pending: 0, failed: 0, existing: 3, ignored: 0 }),
+      ),
+      http.get('*/api/admin/dicom-receive/received', () => HttpResponse.json([row])),
+    );
+    const { user } = await renderApp('/admin/dicom-receive', 'admin01');
+    await user.click(await screen.findByRole('button', { name: '立即檢查' }));
+    expect(
+      await screen.findByText('已檢查：新登記到專案 0 張，待指派 0 張，失敗 0 張，已存在（專案已有或已在待指派）3 張。'),
+    ).toBeInTheDocument();
+    const log = screen.getByRole('table', { name: '接收紀錄' });
+    expect(await within(log).findByText('已存在')).toBeInTheDocument();
+    expect(within(log).getByText('已存在，專案 P1-lung-ct 已有此影像')).toBeInTheDocument();
   });
 });
