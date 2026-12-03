@@ -10,10 +10,12 @@
 """
 import fnmatch
 import hashlib
+import ipaddress
 import json
 import logging
 import os
 import shutil
+import socket
 import time
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
@@ -21,6 +23,7 @@ from pathlib import Path, PurePosixPath
 from typing import Protocol
 from urllib.parse import quote
 
+import httpcore
 import httpx
 
 log = logging.getLogger(__name__)
@@ -202,6 +205,104 @@ class InMemoryModelSource:
         return listing
 
 
+# 查名稱（DNS）暫時失敗（EAI_AGAIN：Temporary failure in name resolution）時，同一次連線再查的間隔（秒）。
+# 實例（walk R11 八-1）：正式機的 CoreDNS 把對外查詢轉給主機的兩台 DNS，其中一台（DHCP 給的路由器）對所有名稱
+# 都回 SERVFAIL；CoreDNS 每次隨機挑一台、又把 SERVFAIL 快取幾秒，所以 Pod 內約一半時間查不到 huggingface.co，
+# 而且一失敗會連續失敗數秒。間隔拉開到超過 SERVFAIL 快取時間，重查時才會換到正常的那台。
+DNS_RETRY_DELAYS = (0.5, 1.0, 2.0, 4.0)
+
+
+def dial_name(host: str) -> str:
+    """連線查 DNS 用的名稱：有點的網域名稱結尾加點（FQDN），不套用 Pod 的搜尋網域（ndots:5 時 huggingface.co
+    會先查 huggingface.co.<命名空間>.svc.cluster.local…以及主機 DHCP 給的網域，多幾次經過外部 DNS 的查詢）。
+    只用在查位址：TLS SNI 與 Host 標頭仍用網址裡的名稱。IP、沒有點的名稱（叢集內服務、localhost）不變。"""
+    if not host or host.endswith(".") or "." not in host or _is_ip(host):
+        return host
+    return host + "."
+
+
+def _dns_error(exc: BaseException | None) -> socket.gaierror | None:
+    """連線錯誤是不是查名稱失敗（httpx → httpcore → socket.gaierror 一路往上包）。"""
+    for _ in range(5):
+        if exc is None or isinstance(exc, socket.gaierror):
+            return exc
+        exc = exc.__cause__ or exc.__context__
+    return None
+
+
+def _is_ip(host: str) -> bool:
+    try:
+        ipaddress.ip_address(host)
+        return True
+    except ValueError:
+        return False
+
+
+class ResilientDNSBackend(httpcore.NetworkBackend):
+    """httpcore 的連線層：以 FQDN 查位址；查名稱暫時失敗（EAI_AGAIN）時依 DNS_RETRY_DELAYS 再查。
+    FQDN 查無此名稱（例：鏡像站名稱靠院內搜尋網域補全）時改用原名稱再查一次。只在「還沒連上」時重試。
+    只走 IPv4（local_address=0.0.0.0）時只查 A 紀錄再逐一連線：系統預設的查法 A、AAAA 一起查，A 暫時失敗、
+    AAAA 查得到時只拿到 IPv6 位址，綁 0.0.0.0 連不出去，IPv4 備援就失效（walk R11 八-1 的實際情形）。"""
+
+    def __init__(self, inner: httpcore.NetworkBackend | None = None, delays: Iterable[float] = DNS_RETRY_DELAYS,
+                 sleep: Callable[[float], None] = time.sleep, getaddrinfo: Callable = socket.getaddrinfo):
+        self.inner = inner or httpcore.SyncBackend()
+        self.delays, self._sleep, self._getaddrinfo = tuple(delays), sleep, getaddrinfo
+
+    def _connect(self, name, port, timeout, local_address, socket_options):
+        if local_address != "0.0.0.0" or _is_ip(name):
+            return self.inner.connect_tcp(name, port, timeout=timeout, local_address=local_address,
+                                          socket_options=socket_options)
+        try:
+            infos = self._getaddrinfo(name, port, socket.AF_INET, socket.SOCK_STREAM)
+        except socket.gaierror as exc:
+            raise httpcore.ConnectError(str(exc)) from exc
+        last: Exception | None = None
+        for address in dict.fromkeys(info[4][0] for info in infos):
+            try:
+                return self.inner.connect_tcp(address, port, timeout=timeout, local_address=local_address,
+                                              socket_options=socket_options)
+            except httpcore.ConnectError as exc:
+                last = exc
+        raise last or httpcore.ConnectError(f"{name} 沒有 IPv4 位址")
+
+    def connect_tcp(self, host, port, timeout=None, local_address=None, socket_options=None):
+        name = dial_name(host)
+        attempt = 0
+        while True:
+            try:
+                return self._connect(name, port, timeout, local_address, socket_options)
+            except httpcore.ConnectError as exc:
+                dns = _dns_error(exc)
+                if dns is None:
+                    raise
+                if dns.errno != socket.EAI_AGAIN:
+                    if name != host:
+                        name = host          # FQDN 查無此名稱：改用原名稱（套搜尋網域）再查
+                        continue
+                    raise
+                if attempt >= len(self.delays):
+                    raise
+                delay = self.delays[attempt]
+                log.warning("查不到 %s 的位址（%s），%.1f 秒後再查（第 %d／%d 次）",
+                            host, dns, delay, attempt + 1, len(self.delays))
+                self._sleep(delay)
+                attempt += 1
+
+    def connect_unix_socket(self, path, timeout=None, socket_options=None):
+        return self.inner.connect_unix_socket(path, timeout=timeout, socket_options=socket_options)
+
+    def sleep(self, seconds: float) -> None:
+        self.inner.sleep(seconds)
+
+
+def _http_transport(**kwargs) -> httpx.HTTPTransport:
+    """httpx 的 HTTPTransport，連線層換成 ResilientDNSBackend（httpx 沒有公開的參數可換，直接設連線池的 backend）。"""
+    transport = httpx.HTTPTransport(**kwargs)
+    transport._pool._network_backend = ResilientDNSBackend()
+    return transport
+
+
 # 連線的 IP 版本（HF_IP_FAMILY）：
 # - auto（預設）：照系統解析的順序連；連線失敗（例：節點沒有 IPv6 路由，Errno 101 Network is unreachable）
 #   時同一個請求立刻改用 IPv4 再連一次。
@@ -215,13 +316,15 @@ class IPv4FallbackTransport(httpx.BaseTransport):
     只在「還沒連上」時改走 IPv4，所以不會重送已送出的請求本文。"""
 
     def __init__(self, primary: httpx.BaseTransport | None = None, ipv4: httpx.BaseTransport | None = None):
-        self.primary = primary or httpx.HTTPTransport()
-        self.ipv4 = ipv4 or httpx.HTTPTransport(local_address="0.0.0.0")
+        self.primary = primary or _http_transport()
+        self.ipv4 = ipv4 or _http_transport(local_address="0.0.0.0")
 
     def handle_request(self, request: httpx.Request) -> httpx.Response:
         try:
             return self.primary.handle_request(request)
         except httpx.ConnectError as exc:
+            if _dns_error(exc) is not None:
+                raise                         # 查不到位址：改走 IPv4 也是查同一個 DNS，不再多等一輪
             log.warning("連線 %s 失敗（%s），改用 IPv4 再試", request.url.host, exc)
             return self.ipv4.handle_request(request)
 
@@ -233,9 +336,9 @@ class IPv4FallbackTransport(httpx.BaseTransport):
 def hf_transport(family: str = "auto") -> httpx.BaseTransport:
     family = (family or "auto").strip().lower()
     if family == "ipv4":
-        return httpx.HTTPTransport(local_address="0.0.0.0")
+        return _http_transport(local_address="0.0.0.0")
     if family == "system":
-        return httpx.HTTPTransport()
+        return _http_transport()
     return IPv4FallbackTransport()
 
 
