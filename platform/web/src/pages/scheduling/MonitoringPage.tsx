@@ -1,9 +1,9 @@
 import { useResource } from '../../api/useResource';
 import { useSession } from '../../auth/SessionContext';
 import { platformEnv } from '../../runtimeConfig';
-import { ApiErrorAlert, Card, Icon, StatTile } from '../../components/ui';
+import { ApiErrorAlert, Badge, Card, Icon, StatTile } from '../../components/ui';
 import { SchedulingPage } from './SchedulingRoutes';
-import type { ClusterNode, GpuAllocation } from './types';
+import type { AlertChannel, AlertRouting, ClusterNode, GpuAllocation } from './types';
 
 export interface MonitoringLink {
   key: string;
@@ -65,6 +65,86 @@ interface Snapshot {
   rows: GpuAllocation[];
 }
 
+/**
+ * GPU 份數：總共＝各節點可分配的份數（時間片切出的份數）；已配置＝執行中 GPU 工作占用的份數＋常駐服務的份數。
+ * 與 Grafana「GPU 份數：已配置／總共」同一個語意。
+ */
+export function gpuShares(nodes: ClusterNode[], rows: GpuAllocation[]): { allocated: number; total: number } {
+  const total = nodes.reduce((a, n) => a + n.gpu_allocatable, 0);
+  const reserved = nodes.reduce((a, n) => a + (n.gpu_reserved ?? 0), 0);
+  return { allocated: rows.length + reserved, total };
+}
+
+const CHANNEL_TONE = { email: 'info', chat: 'success' } as const;
+
+function channelText(c: AlertChannel): string {
+  if (c.kind === 'email') return c.target ? `Email（${c.target}）` : 'Email';
+  return c.type === 'Webhook' ? '通訊軟體（Webhook）' : `通訊軟體（${c.type}）`;
+}
+
+/** 招標十-4「選擇發送管道」：每一類告警目前送到哪些管道（讀 Alertmanager 設定，唯讀） */
+function AlertRoutingCard() {
+  const { api } = useSession();
+  const routing = useResource(() => api.get<AlertRouting>('/api/admin/monitoring/alert-routing'));
+  const routes = routing.data ? [...routing.data.routes, routing.data.default] : [];
+  return (
+    <Card title="告警分類與發送管道" flush extra={<span className="text-muted">讀自 Alertmanager 設定</span>}>
+      {routing.error ? (
+        <div className="sch-mon-routing__note">
+          <ApiErrorAlert error={routing.error} />
+        </div>
+      ) : !routing.data ? (
+        <p role="status" className="sch-mon-routing__note">
+          載入中…
+        </p>
+      ) : (
+        <div className="table-wrap">
+          <table aria-label="告警分類與發送管道">
+            <thead>
+              <tr>
+                <th scope="col">告警分類</th>
+                <th scope="col">發送管道</th>
+                <th scope="col">分組依據</th>
+                <th scope="col">重複告警</th>
+              </tr>
+            </thead>
+            <tbody>
+              {routes.map((r) => (
+                <tr key={r.category ?? '_default'}>
+                  <th scope="row">
+                    {r.label}
+                    {r.category && <span className="text-muted mono sch-mon-routing__cat">category={r.category}</span>}
+                  </th>
+                  <td>
+                    <div className="sch-mon-routing__channels">
+                      {r.channels.length === 0 ? (
+                        <Badge tone="error">未設定管道</Badge>
+                      ) : (
+                        r.channels.map((c, i) => (
+                          <Badge key={i} tone={CHANNEL_TONE[c.kind]}>
+                            {channelText(c)}
+                          </Badge>
+                        ))
+                      )}
+                    </div>
+                    <span className="text-muted mono sch-mon-routing__cat">receiver：{r.receiver ?? '—'}</span>
+                  </td>
+                  <td className="mono">{r.group_by.join(', ') || '—'}</td>
+                  <td>{r.repeat_interval ? `${r.repeat_interval} 內不重送` : '—'}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+      <p className="text-muted sch-mon-routing__note">
+        每一類告警的管道由 Alertmanager 設定的 receiver 決定：ops-email（Email）、ops-webhook（通訊軟體）、ops-email-webhook（兩者）。
+        改管道請資訊室修改 Alertmanager 設定後重新套用；節點失聯時同節點的其他警告會被抑制。
+      </p>
+    </Card>
+  );
+}
+
 /** 平台自己知道的叢集狀態（節點與 GPU 份數）；CPU、記憶體曲線與告警規則在外部監控工具內 */
 function ClusterSnapshot() {
   const { api } = useSession();
@@ -79,12 +159,18 @@ function ClusterSnapshot() {
   if (!snap.data) return <p role="status">載入中…</p>;
   const { nodes, rows } = snap.data;
   const ready = nodes.filter((n) => n.ready).length;
-  const capacity = nodes.reduce((a, n) => a + n.gpu_capacity, 0);
+  const { allocated, total } = gpuShares(nodes, rows);
   return (
     <div className="sch-mon-tiles" aria-label="叢集狀態">
       <StatTile label="就緒節點" value={`${ready} / ${nodes.length}`} icon="server" tone={ready === nodes.length ? 'secondary' : 'error'} to="/admin/compute/nodes" />
       <StatTile label="執行中 GPU 工作" value={rows.length} icon="pulse" to="/admin/compute/gpu" />
-      <StatTile label="可排程 GPU 份數" value={capacity} icon="grid" tone="neutral" />
+      <StatTile
+        label="GPU 份數（已配置／總共）"
+        value={`${allocated} / ${total}`}
+        icon="grid"
+        tone="neutral"
+        hint={`尚可配置 ${Math.max(0, total - allocated)} 份；已配置含常駐服務（LLM、自動標註）`}
+      />
     </div>
   );
 }
@@ -95,6 +181,7 @@ export function MonitoringPage() {
   return (
     <SchedulingPage title="系統監控" subtitle="監控運算資源與服務狀態" tabs={false}>
       <ClusterSnapshot />
+      <AlertRoutingCard />
       <Card title="監控工具" extra={<span className="text-muted">在新分頁開啟，需使用各工具自己的帳號登入</span>}>
         <ul className="sch-mon-links" aria-label="監控工具">
           {links.map((l) => (
@@ -128,7 +215,7 @@ export function MonitoringPage() {
             在 Grafana 瀏覽所有儀表板（開新分頁）
           </a>
         </p>
-        <p className="text-muted">「平台叢集總覽」顯示各節點池 CPU、GPU 已配置與可用份數、執行中的 GPU 工作。告警規則、重複通知抑制與通知管道在 Alertmanager 設定。</p>
+        <p className="text-muted">「平台叢集總覽」顯示各節點池 CPU、GPU 份數（已配置／總共）、執行中的 GPU 工作。告警規則、重複通知抑制與通知管道在 Alertmanager 設定。</p>
       </Card>
     </SchedulingPage>
   );

@@ -131,7 +131,7 @@ def delete_group(session: Session, *, actor: str, name: str, source_ip: str | No
 
 def node_out(n) -> dict:
     return {"name": n.name, "pool": n.pool, "ready": n.ready, "gpu_capacity": n.gpu_capacity,
-            "gpu_allocatable": n.gpu_allocatable, "gpu_physical": n.gpu_physical,
+            "gpu_allocatable": n.gpu_allocatable, "gpu_physical": n.gpu_physical, "gpu_reserved": n.gpu_reserved,
             "gpus": [{"index": g.index, "pool": g.pool, "slots": g.slots, "reserved": g.reserved} for g in n.gpus]}
 
 

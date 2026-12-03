@@ -99,6 +99,8 @@ class NodeInfo:
     # 共享池固定在指定實體卡時（GPU_SHARED_DEVICES），共享份數另以自訂資源宣告；gpu_capacity 已含這些份數
     shared_capacity: int = 0
     gpus: tuple[GpuCard, ...] = ()
+    # 不經 Kueue 的常駐服務（Ollama、MONAI Label）在這個節點占用的份數（GPU_SHARED_RESERVED），已配置份數要算進去
+    gpu_reserved: int = 0
 
 
 @dataclass(frozen=True)

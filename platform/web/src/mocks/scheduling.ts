@@ -1,6 +1,8 @@
 // 模擬 platform/api 的排程 API（app/scheduling）：語意照 FakeJobBackend（StrictFIFO、獨占一卡一件、共享池時間片）。
 import { http } from 'msw';
 import type {
+  AlertChannel,
+  AlertRouting,
   ClusterNode,
   GpuAllocation,
   GpuGroup,
@@ -169,6 +171,7 @@ function nodeOut(n: SimNode): ClusterNode {
     gpu_capacity: n.capacity,
     gpu_allocatable: n.capacity,
     gpu_physical: n.physical,
+    gpu_reserved: 0,
   };
 }
 
@@ -472,6 +475,11 @@ export const schedulingHandlers = [
     sync(s);
     return json(dashboard(s));
   }),
+  http.get(`${API}/admin/monitoring/alert-routing`, ({ request }) => {
+    const a = requireAdmin(request);
+    if (a instanceof Response) return a;
+    return json(mockAlertRouting());
+  }),
   http.get(`${API}/admin/cluster/shared-scheduling`, ({ request }) => {
     const a = requireAdmin(request);
     if (a instanceof Response) return a;
@@ -497,4 +505,34 @@ export const schedulingHandlers = [
 /** Dashboard 模擬用：GPU 群組數。 */
 export function mockGpuGroupCount(): number {
   return state().groups.length;
+}
+
+/** 與 platform/deploy/kind/monitoring/alertmanager.yaml 相同的路由（後端 app/scheduling/alert_routing.py 的回應形狀） */
+export function mockAlertRouting(): AlertRouting {
+  const email = { kind: 'email' as const, type: 'Email', target: 'ops@ai-platform.local' };
+  const webhook = { kind: 'chat' as const, type: 'Webhook' };
+  const route = (category: string | null, label: string, receiver: string, channels: AlertChannel[], group_by: string[]) => ({
+    category,
+    label,
+    receiver,
+    channels,
+    group_by,
+    group_wait: '5s',
+    group_interval: '1m',
+    repeat_interval: '4h',
+  });
+  return {
+    routes: [
+      route('job-failure', '平台工作失敗', 'ops-email-webhook', [email, webhook], ['alertname', 'namespace', 'job_name']),
+      route('resource', '資源異常', 'ops-webhook', [webhook], ['alertname', 'namespace', 'pod', 'node']),
+      route('node', '節點失聯', 'ops-email', [email], ['alertname', 'node']),
+    ],
+    default: route(null, '未分類（預設路由）', 'ops-email-webhook', [email, webhook], ['alertname', 'namespace', 'job_name', 'node', 'pod']),
+    receivers: [
+      { name: 'ops-email', channels: [email] },
+      { name: 'ops-webhook', channels: [webhook] },
+      { name: 'ops-email-webhook', channels: [email, webhook] },
+    ],
+    inhibit_rules: 1,
+  };
 }

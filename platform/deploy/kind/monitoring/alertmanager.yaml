@@ -1,16 +1,20 @@
 # Alertmanager：告警寄到 Mailpit（monitoring 命名空間的收件匣；院方 SMTP 確定後改 global 的 smtp_* 與 to），
-# 同時送到叢集內的 Webhook 記錄器 alert-webhook（通訊軟體通知的示範接收端，alert-webhook.yaml）。
-# 通訊軟體（招標十-4「Email 或通訊軟體」）：receivers 的 ops-mail 下方有 Teams／Slack 的範例（預設註解＝不啟用）；
-# 取得院方 Webhook 網址後取消註解即可。LINE 沒有 Alertmanager 內建的通知方式，見 platform/deploy/production-monitoring/README.md。
+# 或送到叢集內的 Webhook 記錄器 alert-webhook（通訊軟體通知的示範接收端，alert-webhook.yaml）。
 # 3 類事件、3 條發送規則（合約 C-02「告警事件分類 3 類、告警發送規則 3 條」）：告警規則以 category 標籤分類，
-# route.routes 一類一條，各自的分組（group_by）與重寄間隔，都寄到維運信箱：
-#   job-failure  平台工作失敗（PlatformJobFailed）：依工作分組，每個失敗的 Job 一封
-#   resource     資源異常（HighPodCpu）：依 Pod 分組
-#   node         節點失聯（NodeNotReady）：依節點分組
+# route.routes 一類一條，各自的分組（group_by）、重寄間隔與發送管道（receiver）：
+#   job-failure  平台工作失敗（PlatformJobFailed）：依工作分組，每個失敗的 Job 一則 → Email＋通訊軟體（ops-email-webhook）
+#   resource     資源異常（HighPodCpu）：依 Pod 分組                           → 通訊軟體（ops-webhook）
+#   node         節點失聯（NodeNotReady）：依節點分組                          → Email（ops-email）
+# 選擇發送管道（招標十-4）：receivers 定義三種管道組合，改某一類的 receiver 就換管道：
+#   ops-email          只寄 Email
+#   ops-webhook        只送通訊軟體（Webhook；下方有 Teams／Slack 範例，取得院方網址後取消註解）
+#   ops-email-webhook  Email 與通訊軟體都送
+# LINE 沒有 Alertmanager 內建的通知方式，見 platform/deploy/production-monitoring/README.md。
+# 平台「系統監控」頁的「告警分類與發送管道」讀這份 ConfigMap（下方 Role 只給平台 API 讀這一份），列出每類目前的管道。
 # 重複抑制：
-# - 同一告警群組只在第一次寄出，之後 repeat_interval（4 小時）內不再重寄；不寄「已解除」通知。
+# - 同一告警群組只在第一次發送，之後 repeat_interval（4 小時）內不再重送；不送「已解除」通知。
 # - 節點未就緒時，抑制同一節點上的 warning 告警（避免一個根因洗版）。
-# 沒有 category 的告警（將來新增規則忘了分類）走最上層的預設路由，仍會寄出。
+# 沒有 category 的告警（將來新增規則忘了分類）走最上層的預設路由（Email＋通訊軟體），仍會送出。
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -23,39 +27,41 @@ data:
       smtp_from: alertmanager@ai-platform.local
       smtp_require_tls: false
     route:
-      receiver: ops-mail
+      receiver: ops-email-webhook
       group_by: [alertname, namespace, job_name, node, pod]
       group_wait: 5s
       group_interval: 1m
       repeat_interval: 4h
       routes:
-        # 發送規則 1：平台工作失敗
+        # 發送規則 1：平台工作失敗 → Email＋通訊軟體
         - matchers: [category = job-failure]
-          receiver: ops-mail
+          receiver: ops-email-webhook
           group_by: [alertname, namespace, job_name]
           group_wait: 5s
           group_interval: 1m
           repeat_interval: 4h
-        # 發送規則 2：資源異常
+        # 發送規則 2：資源異常 → 通訊軟體
         - matchers: [category = resource]
-          receiver: ops-mail
+          receiver: ops-webhook
           group_by: [alertname, namespace, pod, node]
           group_wait: 5s
           group_interval: 1m
           repeat_interval: 4h
-        # 發送規則 3：節點失聯
+        # 發送規則 3：節點失聯 → Email
         - matchers: [category = node]
-          receiver: ops-mail
+          receiver: ops-email
           group_by: [alertname, node]
           group_wait: 5s
           group_interval: 1m
           repeat_interval: 4h
     receivers:
-      - name: ops-mail
+      # 管道一：Email
+      - name: ops-email
         email_configs:
           - to: ops@ai-platform.local
             send_resolved: false
-        # 叢集內 Webhook 記錄器（Alertmanager 的標準 JSON）；網頁看收到的訊息
+      # 管道二：通訊軟體（Webhook）。叢集內 Webhook 記錄器收 Alertmanager 的標準 JSON，網頁看收到的訊息
+      - name: ops-webhook
         webhook_configs:
           - url: http://alert-webhook.monitoring.svc:8080/alertmanager
             send_resolved: false
@@ -68,6 +74,14 @@ data:
         #   - api_url: https://hooks.slack.com/services/CHANGE-ME
         #     channel: "#ai-platform-alerts"
         #     send_resolved: false
+      # 管道三：Email＋通訊軟體
+      - name: ops-email-webhook
+        email_configs:
+          - to: ops@ai-platform.local
+            send_resolved: false
+        webhook_configs:
+          - url: http://alert-webhook.monitoring.svc:8080/alertmanager
+            send_resolved: false
     inhibit_rules:
       - source_matchers: [alertname = NodeNotReady]
         target_matchers: [severity = warning]
@@ -113,3 +127,29 @@ spec:
   type: NodePort
   selector: { app: alertmanager }
   ports: [{ name: http, port: 9093, targetPort: 9093, nodePort: 30093 }]
+---
+# 平台 API（ai-platform/platform-api）只能讀這一份設定，在「系統監控」頁列出每類告警目前的發送管道
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: platform-api-alert-config
+  namespace: monitoring
+rules:
+  - apiGroups: [""]
+    resources: ["configmaps"]
+    resourceNames: ["alertmanager-config"]
+    verbs: ["get"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: platform-api-alert-config
+  namespace: monitoring
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: platform-api-alert-config
+subjects:
+  - kind: ServiceAccount
+    name: platform-api
+    namespace: ai-platform

@@ -10,7 +10,7 @@ from sqlalchemy.orm import Session
 from app.deps import ProjectContext, client_ip, get_session, require_admin, require_project_permission
 from app.models import User
 from app.permissions import Permission
-from app.scheduling import service
+from app.scheduling import alert_routing, service
 from app.scheduling.backend import JobBackend, backend_from_env
 from app.scheduling.models import GpuGroup
 
@@ -211,6 +211,20 @@ def gpu_dashboard(admin: User = Depends(require_admin), backend: JobBackend = De
         return service.gpu_dashboard(backend)
     except Exception as exc:
         raise HTTPException(503, f"無法讀取 GPU 配置：{exc}")
+
+
+@router.get("/api/admin/monitoring/alert-routing")
+def get_alert_routing(request: Request, admin: User = Depends(require_admin)) -> dict:
+    """每一類告警目前的發送規則與管道（唯讀，讀 Alertmanager 設定）。"""
+    state = request.app.state
+    if not hasattr(state, "alert_config_reader"):
+        state.alert_config_reader = alert_routing.reader_from_env()
+    if state.alert_config_reader is None:
+        raise HTTPException(503, "尚未設定 Alertmanager 設定來源（ALERTMANAGER_CONFIG_FILE 或 JOB_BACKEND=kubernetes）")
+    try:
+        return alert_routing.read_routing(state.alert_config_reader)
+    except alert_routing.RoutingUnavailable as exc:
+        raise HTTPException(503, str(exc))
 
 
 @router.get("/api/admin/cluster/shared-scheduling")

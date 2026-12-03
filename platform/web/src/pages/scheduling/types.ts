@@ -41,6 +41,8 @@ export interface ClusterNode {
   gpu_capacity: number;
   gpu_allocatable: number;
   gpu_physical: number;
+  /** 不經 Kueue 的常駐服務（LLM、自動標註）在這個節點占用的份數；舊版 API 沒有這個欄位 */
+  gpu_reserved?: number;
   /** 每張卡的配置（共享池固定在指定卡時才有）；沒有時前端以份數平均推算 */
   gpus?: GpuCard[];
 }
@@ -131,4 +133,29 @@ export interface QueueOverview {
   running: QueueJob[];
   waiting: QueueJob[];
   held: QueueJob[];
+}
+
+/** GET /api/admin/monitoring/alert-routing（app/scheduling/alert_routing.py） */
+export interface AlertChannel {
+  kind: 'email' | 'chat';
+  type: string;
+  target?: string;
+}
+
+export interface AlertRoute {
+  category: string | null;
+  label: string;
+  receiver: string | null;
+  channels: AlertChannel[];
+  group_by: string[];
+  group_wait: string | null;
+  group_interval: string | null;
+  repeat_interval: string | null;
+}
+
+export interface AlertRouting {
+  routes: AlertRoute[];
+  default: AlertRoute;
+  receivers: { name: string; channels: AlertChannel[] }[];
+  inhibit_rules: number;
 }

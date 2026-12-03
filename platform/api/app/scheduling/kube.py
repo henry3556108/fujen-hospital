@@ -347,7 +347,16 @@ class KubernetesJobBackend:
     def nodes(self) -> list[NodeInfo]:
         resource = self.pinned.resource if self.pinned else None
         infos = [node_info(n, resource) for n in self.core.list_node().items]
-        return [self._with_layout(i) for i in infos] if self.pinned else infos
+        if self.pinned:
+            return [self._with_layout(i) for i in infos]
+        # 常駐服務的份數依節點名稱順序算在有真 GPU 的節點上（單節點部署就是那一台）
+        left, out = self.shared_reserved, []
+        for info in sorted(infos, key=lambda i: i.name):
+            take = min(left, info.gpu_allocatable) if info.real_gpu else 0
+            left -= take
+            out.append(replace(info, gpu_reserved=take) if take else info)
+        order = {i.name: k for k, i in enumerate(infos)}
+        return sorted(out, key=lambda i: order[i.name])
 
     def _with_layout(self, info: NodeInfo) -> NodeInfo:
         """共享卡固定時，每張卡的池與份數不同：GPU 0…（共享卡）各分到時間片份數，常駐服務占用的份數排在前面；
@@ -364,7 +373,7 @@ class KubernetesJobBackend:
             cards.append(GpuCard(index=i, pool="gpu-shared", slots=slots, reserved=take))
         for k in range(max(0, info.gpu_physical - shared_cards)):
             cards.append(GpuCard(index=shared_cards + k, pool="gpu-exclusive", slots=1))
-        return replace(info, gpus=tuple(cards))
+        return replace(info, gpus=tuple(cards), gpu_reserved=sum(c.reserved for c in cards))
 
     def allocations(self) -> list[Allocation]:
         nodes = {n.name: n for n in self.nodes()}

@@ -117,6 +117,18 @@ def test_dashboard_has_node_and_service_memory_curves():
     assert svc["type"] == "timeseries" and "by (namespace, container)" in svc["targets"][0]["expr"]
 
 
+def test_gpu_share_panel_says_allocated_out_of_total():
+    """招標十-2：「已配置 4、可用 4」語意矛盾。總共＝節點可分配份數；已配置＝執行中 Pod 的請求；尚可配置＝相減。"""
+    panels = {p["title"]: p for p in dashboard()["panels"]}
+    panel = panels["GPU 份數：已配置／總共"]
+    targets = {t["legendFormat"]: t["expr"] for t in panel["targets"]}
+    assert list(targets) == ["已配置", "總共", "尚可配置"]
+    assert "kube_pod_container_resource_requests" in targets["已配置"] and targets["已配置"].endswith("or vector(0)")
+    assert targets["總共"] == 'sum(kube_node_status_allocatable{resource="nvidia_com_gpu"})'
+    assert targets["尚可配置"].startswith("clamp_min(" + targets["總共"] + " - (")
+    assert "可用" not in json.dumps(panel, ensure_ascii=False)
+
+
 def test_gpu_panels_use_dcgm_metrics():
     exprs = " ".join(t["expr"] for p in dashboard()["panels"] for t in p["targets"])
     for metric in ("DCGM_FI_DEV_GPU_UTIL", "DCGM_FI_DEV_FB_USED", "DCGM_FI_DEV_GPU_TEMP", "DCGM_FI_DEV_POWER_USAGE"):
@@ -158,7 +170,7 @@ def post(url: str, body: dict) -> int:
 
 
 def test_receiver_records_alertmanager_and_platform_messages(receiver):
-    alertmanager = {"status": "firing", "receiver": "ops-mail", "alerts": [
+    alertmanager = {"status": "firing", "receiver": "ops-webhook", "alerts": [
         {"status": "firing", "labels": {"alertname": "HighPodCpu", "category": "resource"},
          "annotations": {"summary": "ai-platform/api CPU 使用率超過 0.8 核"}}]}
     assert post(receiver + "/alertmanager", alertmanager) == 200

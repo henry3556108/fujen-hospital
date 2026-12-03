@@ -12,7 +12,7 @@ def test_tc_c01_01_node_list_matches_backend(client, backend, admin):
     assert sorted(r["name"] for r in rows) == sorted(n.name for n in backend.nodes())
     gpu = next(r for r in rows if r["name"] == "gpu-exclusive-1")
     assert gpu == {"name": "gpu-exclusive-1", "pool": "gpu-exclusive", "ready": True, "gpu_capacity": 2,
-                   "gpu_allocatable": 2, "gpu_physical": 2, "gpus": []}
+                   "gpu_allocatable": 2, "gpu_physical": 2, "gpu_reserved": 0, "gpus": []}
 
 
 def test_new_node_appears_without_configuration(client, backend, admin):
