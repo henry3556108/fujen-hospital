@@ -2,18 +2,27 @@
 
 API 映像建置時把匯入程式打包成 zip（安裝檔、相依套件、README），放在 IMPORTER_DIST_DIR（映像內 /app/importer-dist），
 並寫一份 importer.json（版本、檔名、大小、SHA-256）。登入的使用者都可以下載；沒有打包檔的環境回 available=false。
+
+/api/tools/ca-cert：院內 CA 憑證（公開檔案，不需登入）。批次匯入程式（SSL_CERT_FILE）、curl、grpcurl 連平台時
+要信任這張 CA。檔案由部署時的 ConfigMap ai-platform-ca 掛在 PLATFORM_CA_CERT_FILE（預設 /etc/ai-platform/ca/ca.crt）；
+沒有掛的環境回 available=false。只回檔案裡的 CERTIFICATE 區塊；檔案裡若出現私鑰，整個檔案都不提供。
 """
+import hashlib
 import json
+import logging
 import os
+import re
+import ssl
 from pathlib import Path
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Response
 from fastapi.responses import FileResponse
 
 from app.deps import current_user
 from app.models import User
 
 router = APIRouter(prefix="/api/tools", tags=["tools"])
+log = logging.getLogger(__name__)
 
 MANIFEST = "importer.json"
 
@@ -53,3 +62,83 @@ def importer_download(user: User = Depends(current_user)) -> FileResponse:
     headers = {"X-Content-SHA256": data["sha256"]} if data.get("sha256") else None
     return FileResponse(dist_dir() / data["filename"], media_type="application/zip",
                         filename=data["filename"], headers=headers)
+
+
+# ---- 院內 CA 憑證（公開）----
+
+CA_DEFAULT_FILE = "/etc/ai-platform/ca/ca.crt"
+CA_MAX_BYTES = 64 * 1024
+_PEM_CERT = re.compile(rb"-----BEGIN CERTIFICATE-----\r?\n[A-Za-z0-9+/=\r\n]+?-----END CERTIFICATE-----")
+
+
+def ca_file() -> Path:
+    return Path(os.environ.get("PLATFORM_CA_CERT_FILE", "").strip() or CA_DEFAULT_FILE)
+
+
+def _fingerprint(der: bytes) -> str:
+    """SHA-256 指紋，格式同 openssl x509 -fingerprint -sha256（大寫、冒號分隔）。"""
+    digest = hashlib.sha256(der).hexdigest().upper()
+    return ":".join(digest[i:i + 2] for i in range(0, len(digest), 2))
+
+
+def _ca() -> tuple[bytes, dict] | None:
+    """讀院內 CA 憑證：回 (只含憑證的 PEM, 說明)。沒有檔案、不是憑證、或混了私鑰時回 None。"""
+    path = ca_file()
+    try:
+        if path.stat().st_size > CA_MAX_BYTES:
+            log.warning("院內 CA 憑證檔 %s 太大，不提供下載", path)
+            return None
+        raw = path.read_bytes()
+    except OSError:
+        return None
+    if b"PRIVATE KEY" in raw:
+        log.error("院內 CA 憑證檔 %s 含有私鑰，不提供下載；請只放公開的 CA 憑證", path)
+        return None
+    blocks = _PEM_CERT.findall(raw)
+    if not blocks:
+        return None
+    certs, info = [], None
+    for block in blocks:
+        try:
+            der = ssl.PEM_cert_to_DER_cert(block.decode("ascii"))
+        except (ValueError, UnicodeDecodeError):
+            return None
+        certs.append(ssl.DER_cert_to_PEM_cert(der))
+        if info is None:
+            info = _describe(der)
+    return "".join(certs).encode("ascii"), {**info, "count": len(certs)}
+
+
+def _describe(der: bytes) -> dict:
+    info = {"sha256": _fingerprint(der), "subject": "", "not_after": None}
+    try:
+        from cryptography import x509
+        cert = x509.load_der_x509_certificate(der)
+        info["subject"] = cert.subject.rfc4514_string()
+        info["not_after"] = cert.not_valid_after_utc.isoformat()
+    except Exception:          # 只是顯示用；解析不到就不顯示
+        pass
+    return info
+
+
+@router.get("/ca-cert")
+def ca_cert_info() -> dict:
+    """公開：院內 CA 憑證的說明（主旨、到期日、SHA-256 指紋）。不需登入（CA 憑證本來就是公開的）。"""
+    found = _ca()
+    if found is None:
+        return {"available": False}
+    _, info = found
+    return {"available": True, "filename": "ca.crt", **info}
+
+
+@router.get("/ca-cert/download")
+def ca_cert_download() -> Response:
+    """公開：下載院內 CA 憑證（ca.crt，PEM）。"""
+    found = _ca()
+    if found is None:
+        raise HTTPException(404, "這個環境沒有設定院內 CA 憑證，請洽系統管理者")
+    pem, info = found
+    return Response(pem, media_type="application/x-x509-ca-cert",
+                    headers={"Content-Disposition": 'attachment; filename="ca.crt"',
+                             "X-Certificate-SHA256": info["sha256"],
+                             "Cache-Control": "no-cache"})

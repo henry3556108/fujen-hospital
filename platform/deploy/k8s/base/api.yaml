@@ -96,6 +96,7 @@ spec:
           volumeMounts:
             - {name: objects, mountPath: /data/objects}
             - {name: gateway-routes, mountPath: /etc/platform/gateway, readOnly: true}
+            - {name: platform-ca, mountPath: /etc/ai-platform/ca, readOnly: true}
       volumes:
         - name: objects
           persistentVolumeClaim: {claimName: api-objects}
@@ -104,3 +105,11 @@ spec:
           configMap:
             name: apisix-config
             items: [{key: apisix.yaml, path: apisix.yaml}]
+        # 院內 CA 憑證（只放公開的 ca.crt，不放私鑰）：匯入資料面板與 API 存取權杖頁提供公開下載（/api/tools/ca-cert）。
+        # 部署時建立：kubectl -n ai-platform create configmap ai-platform-ca --from-file=ca.crt=<CA 憑證>
+        # 沒有這個 ConfigMap 時（optional）頁面不顯示下載連結，其他照常。
+        - name: platform-ca
+          configMap:
+            name: ai-platform-ca
+            optional: true
+            items: [{key: ca.crt, path: ca.crt}]

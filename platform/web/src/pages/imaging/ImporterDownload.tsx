@@ -3,6 +3,7 @@ import { ApiError } from '../../api/client';
 import { useResource } from '../../api/useResource';
 import { useSession } from '../../auth/SessionContext';
 import { ApiErrorAlert } from '../../components/Alert';
+import { CaCertDownload } from '../../components/CaCertDownload';
 import { Icon } from '../../components/Icon';
 import { platformEnv } from '../../runtimeConfig';
 
@@ -74,6 +75,17 @@ export function ImporterDownload() {
         檔案很多或要匯入整批資料夾時，請下載批次匯入程式，在自己的電腦（Windows 或 Linux，需要 Python 3.12 以上）安裝後執行。
         用程式匯入的工作，在「匯入紀錄」的來源顯示「批次匯入程式」。
       </p>
+      <div className="importer-download__prereq" role="note" aria-label="安裝前置需求">
+        <strong>安裝前請先準備：</strong>
+        <ul>
+          <li>Windows：到 python.org 安裝 Python 3.12 以上，安裝時勾選「Add python.exe to PATH」。</li>
+          <li>
+            Linux（Ubuntu／Debian）：Python 3.12 以上，另需 venv 模組：<code>sudo apt install python3-venv</code>
+            （已安裝 uv 的電腦可省略，安裝程式會自動改用 uv）。
+          </li>
+          <li>平台使用院內憑證：先下載下方的院內 CA 憑證（ca.crt），安裝後設定 SSL_CERT_FILE 指到這個檔案。</li>
+        </ul>
+      </div>
       <ApiErrorAlert error={info.error ?? error} />
       {info.loading && !data && <p role="status">載入中…</p>}
       {data && !data.available && <p className="text-muted">這個環境沒有附批次匯入程式，請洽系統管理者。</p>}
@@ -89,11 +101,18 @@ export function ImporterDownload() {
             </button>
           </div>
           {data.sha256 && <p className="field__hint">SHA-256：{data.sha256}</p>}
+          <CaCertDownload />
           <details className="importer-download__help">
             <summary>使用說明</summary>
             <ol>
-              <li>解壓縮下載的 zip，Windows 按兩下 install.bat；Linux 執行 sh install.sh。</li>
-              <li>設定平台網址：GATEWAY_URL（平台網址）、KEYCLOAK_URL（登入服務網址）；院內自簽憑證另設 SSL_CERT_FILE。</li>
+              <li>
+                解壓縮下載的 zip，Windows 按兩下 install.bat；Linux 執行 sh install.sh（出現「沒有 venv 模組」時先執行
+                sudo apt install python3-venv 再裝一次）。
+              </li>
+              <li>
+                設定平台網址：GATEWAY_URL（平台網址）、KEYCLOAK_URL（登入服務網址）；院內憑證另設 SSL_CERT_FILE（上面下載的
+                ca.crt 的路徑）。
+              </li>
               <li>
                 登入：importer login（瀏覽器輸入代碼）；或用右上角帳號選單「API 存取權杖」建立的權杖：importer login --api-token。
               </li>

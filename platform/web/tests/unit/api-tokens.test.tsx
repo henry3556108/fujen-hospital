@@ -54,6 +54,16 @@ function mock({ canManage = false, mine = [] as ApiTokenRow[], managed = [] as A
 }
 
 describe('API 存取權杖', () => {
+  it('「我的權杖」下方有院內 CA 憑證下載與 SHA-256 指紋', async () => {
+    mock();
+    await renderApp('/api-tokens', 'ra01');
+    const card = await screen.findByRole('region', { name: '院內 CA 憑證' });
+    const link = await within(card).findByRole('link', { name: '下載院內 CA 憑證（ca.crt）' });
+    expect(link.getAttribute('href')).toMatch(/\/api\/tools\/ca-cert\/download$/);
+    expect(card).toHaveTextContent('SHA-256 指紋：D8:C0:86:27');
+    expect(card).toHaveTextContent('不需登入');
+  });
+
   it('申請權杖：選專案、期限、唯讀，完整權杖只顯示一次並附使用範例', async () => {
     const calls = mock();
     const { user } = await renderApp('/api-tokens', 'ra01');

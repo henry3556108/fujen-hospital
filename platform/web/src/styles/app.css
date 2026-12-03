@@ -1032,3 +1032,7 @@ tr:last-child td {
   margin: 1rem 0 0;
   font-size: 0.9375rem;
 }
+
+/* 院內 CA 憑證下載（components/CaCertDownload.tsx；匯入資料面板與 API 存取權杖頁） */
+.ca-cert-download { margin-top: 0.75rem; }
+.ca-cert-download code { overflow-wrap: anywhere; }

@@ -4,6 +4,7 @@ import { ApiError } from "../../api/client";
 import { useResource } from "../../api/useResource";
 import { useMe, useSession } from "../../auth/SessionContext";
 import { Alert, ApiErrorAlert } from "../../components/Alert";
+import { CaCertDownload } from "../../components/CaCertDownload";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
 import { formatTime } from "../../components/format";
 import {
@@ -500,6 +501,7 @@ function MyTokensPanel({
           onChanged={reload}
         />
       </Card>
+      <CaCertDownload variant="card" />
     </div>
   );
 }
