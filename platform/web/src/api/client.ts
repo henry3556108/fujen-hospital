@@ -103,6 +103,25 @@ export interface ApiClient {
 }
 
 /** 組查詢字串：略過 undefined／null／空字串；陣列展開成重複參數。 */
+/**
+ * 下載回應 Content-Disposition 的檔名：優先用 RFC 5987 的 filename*=UTF-8''…（保留中文），
+ * 沒有才用 filename="…"（只含英數字的備用名稱），兩者都沒有時用 fallback。
+ */
+export function filenameFromDisposition(header: string | null | undefined, fallback: string): string {
+  const value = header ?? '';
+  const star = /filename\*\s*=\s*([^']*)'[^']*'([^;]+)/i.exec(value);
+  if (star) {
+    try {
+      const name = decodeURIComponent(star[2].trim().replace(/^"|"$/g, ''));
+      if (name) return name;
+    } catch {
+      // 編碼不正確：改用備用名稱
+    }
+  }
+  const plain = /filename\s*=\s*"([^"]+)"/i.exec(value) ?? /filename\s*=\s*([^;\s]+)/i.exec(value);
+  return plain?.[1] ?? fallback;
+}
+
 export function withQuery(path: string, params: Record<string, string | number | string[] | null | undefined>): string {
   const q = new URLSearchParams();
   for (const [k, v] of Object.entries(params)) {

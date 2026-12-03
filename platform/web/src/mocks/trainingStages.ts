@@ -6,7 +6,7 @@ import type { Deployment, PackageMapping, StageEntry, StageId, StageLock, StageO
 import { API, detail, isoNow, json, jsonBody, moduleState, requireProject } from './support';
 import { KIND_NAMES } from '../pages/inference/api';
 import { mockDatasetList } from './tabular';
-import { trainingMock } from './training';
+import { contentDisposition, trainingMock } from './training';
 
 const P = `${API}/projects/:pid/training/settings/:sid`;
 const STAGES: StageId[] = ['import', 'labels', 'preprocess', 'train', 'deploy'];
@@ -305,7 +305,7 @@ function unlockDeploy(before: Obj) {
 
 function zip(name: string) {
   return new HttpResponse(new Blob(['PK\u0005\u0006' + '\0'.repeat(18)]), {
-    headers: { 'Content-Type': 'application/zip', 'Content-Disposition': `attachment; filename="${name}"` },
+    headers: { 'Content-Type': 'application/zip', 'Content-Disposition': contentDisposition(name) },
   });
 }
 

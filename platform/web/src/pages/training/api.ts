@@ -1,11 +1,11 @@
 // 建模管理（B-05）與 AI 模型部署（B-06 部署）的 API 呼叫。形狀照 platform/api/app/training（router.py、service.py、config.py）。
 // 頁面只透過 useTrainingApi() 取用，不直接組路徑。
 import { useMemo } from 'react';
-import { ApiError, withQuery, type ApiClient } from '../../api/client';
+import { ApiError, filenameFromDisposition, withQuery, type ApiClient } from '../../api/client';
 import { useSession } from '../../auth/SessionContext';
 import type { Study } from '../imaging/types';
 import type { ColumnInfo, Dataset, DatasetDetail, MissingChoice, Step, TargetFeature } from '../tabular/types';
-import type { Model, ModelKind } from '../inference/api';
+import type { InferenceRecord, Model, ModelKind } from '../inference/api';
 import { platformEnv } from '../../runtimeConfig';
 
 export type TrainingKind = ModelKind;
@@ -281,6 +281,8 @@ export interface Deployment {
   /** 授權帳號中不是本專案成員或沒有推論權限的人：在「推論服務管理」看不到這個模型 */
   cannot_use_in_platform?: string[];
   allowed_users: string[];
+  /** 開放給所有帳號（含之後新增的帳號）；為真時 allowed_users 不影響誰能呼叫 */
+  open_to_all?: boolean;
   endpoint: string;
   /** 由匯入的 deploy.json 控制時的匯入資訊 */
   stage_lock?: DeploymentLock | null;
@@ -398,8 +400,13 @@ export interface TrainingApi {
   downloadModel(modelId: number): Promise<Download>;
   deployments(): Promise<Deployment[]>;
   /** name 省略時伺服器自動產生技術名稱；title 是顯示名稱 */
-  deploy(body: { model_id: number; name?: string; title?: string; allowed_users: string[] }): Promise<Deployment>;
-  setAccess(id: number, users: string[]): Promise<Deployment>;
+  deploy(body: { model_id: number; name?: string; title?: string; allowed_users: string[]; open_to_all?: boolean }): Promise<Deployment>;
+  /** openToAll 省略時不改「開放給所有帳號」 */
+  setAccess(id: number, users: string[], openToAll?: boolean): Promise<Deployment>;
+  /** 這個部署的推論紀錄（經部署端點的呼叫，新的在前） */
+  deploymentRecords(id: number): Promise<InferenceRecord[]>;
+  /** 下載一筆推論紀錄的結果（需要 Prediction 權限） */
+  downloadRecord(id: number): Promise<Download>;
   undeploy(id: number): Promise<void>;
   /** 以目前登入的帳號線上推論測試部署的線上端點：結構式送 JSON rows，影像上傳檔案 */
   callDeployment(endpoint: string, input: { rows: Record<string, unknown>[] } | File[]): Promise<OnlinePrediction>;
@@ -468,8 +475,8 @@ export function createTrainingApi(
       throw new ApiError(0, '無法連線到伺服器，請確認網路或稍後再試');
     }
     if (!res.ok) throw await errorOf(res);
-    const match = /filename="([^"]+)"/.exec(res.headers.get('content-disposition') ?? '');
-    return { blob: await res.blob(), filename: match?.[1] ?? fallback, sha256: res.headers.get('x-content-sha256') };
+    const filename = filenameFromDisposition(res.headers.get('content-disposition'), fallback);
+    return { blob: await res.blob(), filename, sha256: res.headers.get('x-content-sha256') };
   }
   return {
     projectId,
@@ -497,7 +504,10 @@ export function createTrainingApi(
     downloadModel: (modelId) => download(`${root}/models/${modelId}/download`, `model-${modelId}`),
     deployments: () => api.get(`${root}/deployments`),
     deploy: (body) => api.post(`${root}/deployments`, body),
-    setAccess: (id, users) => api.put(`${root}/deployments/${id}/access`, { allowed_users: users }),
+    setAccess: (id, users, openToAll) =>
+      api.put(`${root}/deployments/${id}/access`, { allowed_users: users, ...(openToAll === undefined ? {} : { open_to_all: openToAll }) }),
+    deploymentRecords: (id) => api.get(`${root}/deployments/${id}/inference`),
+    downloadRecord: (id) => download(`${root}/inference/${id}/download`, `inference-${id}`),
     undeploy: (id) => api.delete(`${root}/deployments/${id}`),
     callDeployment(endpoint, input) {
       if (!Array.isArray(input)) return api.post(endpoint, input);

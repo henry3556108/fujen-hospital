@@ -22,7 +22,7 @@ EXECUTORS = ("template", "fake")
 
 # 資料增強 6 項（位移分長、寬兩個設定值）：(名稱, 型別, 下限, 上限)
 AUGMENTATION = {
-    "rotation_range": ("旋轉角度範圍（度）", float, 0, 180),
+    "rotation_range": ("旋轉角度範圍（度）", float, 0, 360),
     "width_shift_range": ("寬度位移比例", float, 0, 1),
     "height_shift_range": ("長度位移比例", float, 0, 1),
     "shear_range": ("Shear 角度範圍（度）", float, 0, 89),
@@ -156,7 +156,9 @@ PARAM_HELP = {
     "var_smoothing": ("避免某個特徵的變化太小時算不出來的保險值；一般用預設值，不需要調整。", True),
     "hidden_units": ("神經網路的大小。越大越能學複雜的關係，但需要更多資料、也更容易只記住訓練資料；"
                      "資料只有幾百筆時建議 16～64。", False),
-    "rotation_range": ("隨機旋轉影像的最大角度，模擬擺位不同；建議 0～15 度。", False),
+    "rotation_range": ("可填 0～360。每張增強影像隨機旋轉「負設定值～正設定值」之間的角度（例如 15 = 順、逆時針各最多 15 度），"
+                       "模擬擺位不同；設 0 代表不旋轉，180 以上代表任何角度都可能出現，360 代表 0～360 度任意角度機會均等。"
+                       "一般建議 0～15 度。", False),
     "width_shift_range": ("隨機左右移動影像的最大比例（0.1 = 寬度的 10%）；建議 0～0.1。", False),
     "height_shift_range": ("隨機上下移動影像的最大比例（0.1 = 高度的 10%）；建議 0～0.1。", False),
     "shear_range": ("隨機把影像斜向拉扯的最大角度；一般用 0，最多 10 度。", False),

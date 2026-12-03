@@ -239,6 +239,24 @@ def test_deploy_stage_restores_an_existing_deployment_on_unlock(client, pi, memb
     assert row["allowed_users"] == ["pi01"] and row["title"] == "原名稱" and row["stage_lock"] is None
 
 
+def test_deploy_stage_open_to_all_round_trips_and_restores(client, pi, tab, trained, session):
+    """招標七-8：deploy.json 的 open_to_all（開放給所有帳號）可匯出、匯入；改回介面設定時還原。"""
+    pid = tab["project_id"]
+    created = ok(client.post(f"/api/projects/{pid}/deployments", headers=pi,
+                             json={"model_id": trained["model_id"], "name": "dm-risk", "allowed_users": ["pi01"]}), 201)
+    files, body = deploy_files(client, pi, tab, open_to_all=True)
+    ok(upload(client, pi, tab, "deploy", {**files, "deploy.json": json.dumps(body).encode()}))
+    session.expire_all()
+    assert session.get(Deployment, created["id"]).open_to_all is True
+    assert json.loads(export(client, pi, tab, "deploy")["deploy.json"])["deployment"]["open_to_all"] is True
+    ok(client.delete(base(tab, "/stages/deploy"), headers=pi))
+    session.expire_all()
+    assert session.get(Deployment, created["id"]).open_to_all is False
+    body["deployment"]["open_to_all"] = "yes"
+    response = upload(client, pi, tab, "deploy", {**files, "deploy.json": json.dumps(body).encode()})
+    assert response.status_code == 422 and any("open_to_all" in e for e in response.json()["detail"]["errors"])
+
+
 @pytest.mark.parametrize("change,expected", [
     ("sha", "本專案沒有 sha256 為 000000000000 的模型，請先匯入或重新訓練"),
     ("member", "以下帳號不是本專案成員：nobody"),

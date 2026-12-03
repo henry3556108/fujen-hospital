@@ -2,7 +2,7 @@
 // 批次推論是背景工作：POST .../inference/batch 回 202 與推論紀錄（status: queued），之後以 record(id) 輪詢
 // 到 succeeded／failed／cancelled；waitForRecord() 做這件事。上傳推論仍是同步，回 201 與結果。
 import { useMemo } from 'react';
-import { ApiError, type ApiClient } from '../../api/client';
+import { ApiError, filenameFromDisposition, type ApiClient } from '../../api/client';
 import { useSession } from '../../auth/SessionContext';
 import { platformEnv } from '../../runtimeConfig';
 
@@ -85,6 +85,8 @@ export const isFinished = (status: InferenceStatus) => status !== 'queued' && st
 export interface InferenceRecord {
   id: number;
   model_id: number;
+  /** 經部署端點（程式呼叫、線上推論測試）的紀錄：部署編號；其他方式為 null */
+  deployment_id?: number | null;
   mode: 'batch' | 'upload' | 'online';
   status: InferenceStatus;
   user: string;
@@ -207,8 +209,7 @@ export function createInferenceApi(
     },
     async download(id) {
       const res = await raw(`${root}/inference/${id}/download`);
-      const match = /filename="([^"]+)"/.exec(res.headers.get('content-disposition') ?? '');
-      return { blob: await res.blob(), filename: match?.[1] ?? `inference-${id}` };
+      return { blob: await res.blob(), filename: filenameFromDisposition(res.headers.get('content-disposition'), `inference-${id}`) };
     },
   };
 }

@@ -89,6 +89,8 @@ ADDED_COLUMNS = (
     ("users", "enabled", "BOOLEAN NOT NULL DEFAULT true"),
     # 匯入工作的來源程式：既有工作一律視為網頁上傳
     ("imaging_import_jobs", "source", "VARCHAR(16) NOT NULL DEFAULT 'web'"),
+    # 部署開放給所有帳號：既有部署一律為否（照原本的授權帳號清單）
+    ("model_deployments", "open_to_all", "BOOLEAN NOT NULL DEFAULT false"),
 )
 
 

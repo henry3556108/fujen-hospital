@@ -313,3 +313,13 @@ describe('6 次要問題', () => {
     expect(screen.getByText('Feature 欄位')).toBeInTheDocument();
   });
 });
+
+describe('招標六：訓練設定的資料分群顯示百分比', () => {
+  it('K 折設定的詳細面板把比例 0.2 顯示成「測試集 20%」，不是 0.2%', async () => {
+    seed('kf20', tabularConfig('tabular_classification', { split: { train: 0.8, validation: 0, test: 0.2 }, validation: { method: 'kfold', folds: 5 } }));
+    await renderApp('/training/settings', 'pi01');
+    const panel = await screen.findByRole('complementary', { name: 'kf20' });
+    expect(panel).toHaveTextContent('測試集 20%，其餘做 5 折交叉驗證');
+    expect(panel).not.toHaveTextContent('0.2%');
+  });
+});

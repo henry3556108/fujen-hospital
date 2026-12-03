@@ -1,5 +1,5 @@
-// AI 模型部署（B-06 部署）：模型清單與下載、部署並設定權限（顯示名稱、授權帳號；技術名稱由伺服器產生）、
-// 修改授權帳號、停止部署；端點、curl、Token 收在「給資訊人員：程式呼叫方式」，下方可用目前的帳號線上推論測試端點。
+// AI 模型部署（B-06 部署）：模型清單與下載、部署並設定權限（顯示名稱、授權帳號或開放給所有帳號；技術名稱由伺服器產生）、
+// 修改授權帳號、每個部署的推論紀錄、停止部署；端點、curl、Token 收在「給資訊人員：程式呼叫方式」，下方可用目前的帳號線上推論測試端點。
 // 授權帳號可輸入帳號開頭再點選（/user-lookup，不需要 Admin）。
 // 入口規則是 Prediction（看模型清單）；部署、下載模型的 API 需要 Training，沒有時只顯示清單與說明。
 import { useEffect, useRef, useState, type FormEvent } from 'react';
@@ -8,7 +8,7 @@ import { useResource } from '../../api/useResource';
 import { Alert, ApiErrorAlert } from '../../components/Alert';
 import { ConfirmDialog } from '../../components/ConfirmDialog';
 import { formatTime } from '../../components/format';
-import { KIND_NAMES, displayName, isImageModel, type Model } from '../inference/api';
+import { KIND_NAMES, STATUS_NAMES, displayName, isImageModel, type Model } from '../inference/api';
 import { ModelName } from '../inference/ModelName';
 import { parseUsers, useTrainingApi, type Deployment, type TrainingApi } from '../training/api';
 import { downloadAndSave, useHasPermission } from '../training/ModelExport';
@@ -53,7 +53,7 @@ function Deployments({ api, modelId }: { api: TrainingApi; modelId?: number }) {
   const [error, setError] = useState<unknown>(null);
   const [params] = useSearchParams();
   const wanted = modelId ?? (Number(params.get('model')) || null);
-  const [form, setForm] = useState({ model: wanted ? String(wanted) : '', title: '', users: '' });
+  const [form, setForm] = useState({ model: wanted ? String(wanted) : '', title: '', users: '', all: false });
   const formRef = useRef<HTMLFormElement>(null);
   const [prefilled, setPrefilled] = useState(false);
   // 從建模管理「部署並設定權限」進來：預選模型、建議顯示名稱、捲到部署表單
@@ -68,8 +68,9 @@ function Deployments({ api, modelId }: { api: TrainingApi; modelId?: number }) {
       formRef.current?.querySelector<HTMLInputElement>('#dep-users')?.focus();
     }, 0);
   }, [wanted, prefilled, models.data]);
-  const [editing, setEditing] = useState<{ id: number; users: string } | null>(null);
+  const [editing, setEditing] = useState<{ id: number; users: string; all: boolean } | null>(null);
   const [removing, setRemoving] = useState<Deployment | null>(null);
+  const [viewing, setViewing] = useState<number | null>(null);
 
   if (models.error) return <ApiErrorAlert error={models.error} />;
   if (!models.data) return <p role="status">載入中…</p>;
@@ -90,15 +91,16 @@ function Deployments({ api, modelId }: { api: TrainingApi; modelId?: number }) {
     e.preventDefault();
     if (!selected) return;
     const users = parseUsers(form.users);
-    if (!users.length) {
+    if (!users.length && !form.all) {
       setDone('');
-      return setError(new Error('請填要授權的帳號，例如 md01'));
+      return setError(new Error('請填要授權的帳號，例如 md01；或勾選「開放給所有帳號」'));
     }
     void act(async () => {
-      const d = await api.deploy({ model_id: selected.id, title: form.title.trim() || suggestTitle(selected.name), allowed_users: users });
+      const d = await api.deploy({ model_id: selected.id, title: form.title.trim() || suggestTitle(selected.name), allowed_users: users,
+        ...(form.all ? { open_to_all: true } : {}) });
       deployments.reload();
       models.reload();
-      setForm({ model: '', title: '', users: '' });
+      setForm({ model: '', title: '', users: '', all: false });
       return sharedMessage(d);
     });
   }
@@ -107,10 +109,10 @@ function Deployments({ api, modelId }: { api: TrainingApi; modelId?: number }) {
     e.preventDefault();
     if (!editing) return;
     void act(async () => {
-      const d = await api.setAccess(editing.id, parseUsers(editing.users));
+      const d = await api.setAccess(editing.id, parseUsers(editing.users), editing.all);
       deployments.reload();
       setEditing(null);
-      return `已更新「${titleOf(d)}」的授權帳號：${d.allowed_users.join('、') || '（無）'}。` + outsideNote(d);
+      return `已更新「${titleOf(d)}」的授權帳號：${audience(d)}。` + outsideNote(d);
     });
   }
 
@@ -211,9 +213,11 @@ function Deployments({ api, modelId }: { api: TrainingApi; modelId?: number }) {
             </div>
             <div className="field">
               <label htmlFor="dep-users">授權帳號（以逗號分隔）</label>
-              <UserPicker id="dep-users" value={form.users} placeholder="例如 md01" lookup={lookup} onChange={(users) => setForm({ ...form, users })} />
+              <UserPicker id="dep-users" value={form.users} placeholder={form.all ? '已開放給所有帳號，可不填' : '例如 md01'} lookup={lookup}
+                onChange={(users) => setForm({ ...form, users })} />
             </div>
           </div>
+          <OpenToAll id="dep-all" checked={form.all} onChange={(all) => setForm({ ...form, all })} />
           <div className="row-actions">
             <button type="submit" className="btn btn--primary">
               部署並設定權限
@@ -247,7 +251,7 @@ function Deployments({ api, modelId }: { api: TrainingApi; modelId?: number }) {
                       <th scope="row">{titleOf(d)}</th>
                       <td className="text-muted">{d.model_name ?? modelOf(d.model_id)?.name ?? `#${d.model_id}`}</td>
                       <td>
-                        {d.allowed_users.join('、') || '（無）'}
+                        {audience(d)}
                         {d.cannot_use_in_platform?.length ? (
                           <span className="field__hint">（{d.cannot_use_in_platform.join('、')} 不是本專案有推論權限的成員，平台上看不到）</span>
                         ) : null}
@@ -266,8 +270,12 @@ function Deployments({ api, modelId }: { api: TrainingApi; modelId?: number }) {
                       </td>
                       <td className="row-actions">
                         <button type="button" className="btn btn--small btn--secondary" disabled={Boolean(d.stage_lock)}
-                          onClick={() => setEditing({ id: d.id, users: d.allowed_users.join(', ') })}>
+                          onClick={() => setEditing({ id: d.id, users: d.allowed_users.join(', '), all: Boolean(d.open_to_all) })}>
                           修改授權帳號「{titleOf(d)}」
+                        </button>
+                        <button type="button" className="btn btn--small btn--secondary" aria-pressed={viewing === d.id}
+                          onClick={() => setViewing(viewing === d.id ? null : d.id)}>
+                          推論紀錄「{titleOf(d)}」
                         </button>
                         <button type="button" className="btn btn--small btn--danger" onClick={() => setRemoving(d)}>
                           停止部署「{titleOf(d)}」
@@ -287,6 +295,7 @@ function Deployments({ api, modelId }: { api: TrainingApi; modelId?: number }) {
                 </label>
                 <UserPicker id="dep-access" value={editing.users} lookup={lookup} onChange={(users) => setEditing({ ...editing, users })} />
               </div>
+              <OpenToAll id="dep-access-all" checked={editing.all} onChange={(all) => setEditing({ ...editing, all })} />
               <div className="row-actions">
                 <button type="submit" className="btn btn--primary">
                   儲存授權帳號
@@ -297,12 +306,16 @@ function Deployments({ api, modelId }: { api: TrainingApi; modelId?: number }) {
               </div>
             </form>
           ) : null}
+          {viewing !== null && deployments.data?.some((d) => d.id === viewing) ? (
+            <DeploymentRecords key={viewing} api={api} deployment={deployments.data.find((d) => d.id === viewing)!}
+              onDownload={(id) => void act(() => downloadAndSave(() => api.downloadRecord(id)))} onClose={() => setViewing(null)} />
+          ) : null}
           {deployments.data && deployments.data.length > 0 ? (
             <details className="training-details" data-testid="it-details">
               <summary>給資訊人員：程式呼叫方式</summary>
               <div className="stack">
                 <p className="text-muted">
-                  每個部署都有一個程式呼叫端點，經 Gateway 呼叫；呼叫者以「授權帳號」名單中的帳號登入取得 Token，其他帳號會收到 403（拒絕）並留下稽核紀錄。
+                  每個部署都有一個程式呼叫端點，經 Gateway 呼叫；呼叫者以「授權帳號」名單中的帳號（部署設為「開放給所有帳號」時，任何帳號）登入取得 Token，其他帳號會收到 403（拒絕）並留下稽核紀錄。
                 </p>
                 <div className="table-wrap">
                   <table className="table" aria-label="程式呼叫端點">
@@ -349,6 +362,87 @@ function Deployments({ api, modelId }: { api: TrainingApi; modelId?: number }) {
 
 const titleOf = (d?: Deployment) => (d ? d.title || d.name : '');
 
+/** 「授權給」欄：開放給所有帳號，或授權帳號清單。 */
+export function audience(d: Pick<Deployment, 'allowed_users' | 'open_to_all'>): string {
+  return d.open_to_all ? '所有帳號（含之後新增的帳號）' : d.allowed_users.join('、') || '（無）';
+}
+
+/** 「開放給所有帳號」勾選框：之後新增的帳號也自動可以呼叫。 */
+function OpenToAll({ id, checked, onChange }: { id: string; checked: boolean; onChange: (checked: boolean) => void }) {
+  return (
+    <div className="field">
+      <label htmlFor={id} className="checkbox">
+        <input id={id} type="checkbox" checked={checked} onChange={(e) => onChange(e.target.checked)} /> 開放給所有帳號
+      </label>
+      <p className="field__hint">
+        勾選後，平台上所有帳號（包含之後才新增的帳號）都可以用自己的 Token 呼叫這個部署，不必逐一填寫授權帳號；取消勾選後改回只有上面的授權帳號可以呼叫。
+        在平台內打開模型預測，仍需要是本專案有推論權限的成員。
+      </p>
+    </div>
+  );
+}
+
+/** 招標七-9：一個部署的推論紀錄（經部署端點的呼叫，含下方的線上推論測試）。 */
+function DeploymentRecords({ api, deployment, onDownload, onClose }: {
+  api: TrainingApi; deployment: Deployment; onDownload: (id: number) => void; onClose: () => void;
+}) {
+  const records = useResource(() => api.deploymentRecords(deployment.id), [api, deployment.id]);
+  const title = titleOf(deployment);
+  return (
+    <section className="stack" aria-label={`「${title}」的推論紀錄`}>
+      <h3>「{title}」的推論紀錄</h3>
+      <p className="field__hint">
+        經這個部署端點的呼叫（程式呼叫與下方的「線上推論測試」），新的在前。同樣的紀錄也列在模型的「推論服務歷史紀錄」，「方式」欄顯示「程式呼叫」。
+      </p>
+      <ApiErrorAlert error={records.error} />
+      {!records.data && !records.error ? <p role="status">載入中…</p> : null}
+      {records.data && records.data.length === 0 ? <p className="text-muted">這個部署還沒有被呼叫過。</p> : null}
+      {records.data && records.data.length > 0 ? (
+        <div className="table-wrap">
+          <table className="table" aria-label={`「${title}」的推論紀錄清單`}>
+            <thead>
+              <tr>
+                <th scope="col">編號</th>
+                <th scope="col">呼叫帳號</th>
+                <th scope="col">筆數</th>
+                <th scope="col">結果</th>
+                <th scope="col">時間</th>
+                <th scope="col">操作</th>
+              </tr>
+            </thead>
+            <tbody>
+              {records.data.map((r) => (
+                <tr key={r.id}>
+                  <td>#{r.id}</td>
+                  <td>{r.user}</td>
+                  <td>{r.count}</td>
+                  <td>{r.status === 'failed' ? `失敗：${r.message}` : STATUS_NAMES[r.status]}</td>
+                  <td>{formatTime(r.created_at)}</td>
+                  <td className="row-actions">
+                    {r.has_result ? (
+                      <button type="button" className="btn btn--small btn--secondary" onClick={() => onDownload(r.id)}>
+                        下載 #{r.id}
+                      </button>
+                    ) : null}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      ) : null}
+      <div className="row-actions">
+        <button type="button" className="btn btn--secondary btn--small" onClick={() => records.reload()}>
+          重新整理
+        </button>
+        <button type="button" className="btn btn--secondary btn--small" onClick={onClose}>
+          關閉推論紀錄
+        </button>
+      </div>
+    </section>
+  );
+}
+
 function outsideNote(d: Deployment): string {
   return d.cannot_use_in_platform?.length
     ? `注意：${d.cannot_use_in_platform.join('、')} 不是本專案有推論權限的成員，登入後在「模型部署與推論服務」看不到這個模型；需要時請專案負責人把他加入專案。`
@@ -356,6 +450,10 @@ function outsideNote(d: Deployment): string {
 }
 
 function sharedMessage(d: Deployment): string {
+  if (d.open_to_all) {
+    return `已把「${titleOf(d)}」開放給所有帳號（含之後新增的帳號），任何帳號都能用自己的 Token 程式呼叫。` +
+      `本專案有推論權限的成員登入後點左側「模型部署與推論服務」，打開模型「${titleOf(d)}」就能預測。`;
+  }
   const people = d.allowed_users.join('、');
   return `已把「${titleOf(d)}」授權給 ${people}。他們登入後點左側「模型部署與推論服務」，打開模型「${titleOf(d)}」就能預測。` + outsideNote(d);
 }
@@ -424,7 +522,7 @@ export function CallGuide({ modelId }: { modelId: number }) {
     <div className="stack">
       <Card title="呼叫說明">
         <ol className="stack">
-          <li>以「授權帳號」名單中的帳號登入平台取得 Token；其他帳號呼叫會收到 403（拒絕）並留下稽核紀錄。</li>
+          <li>以「授權帳號」名單中的帳號（部署設為「開放給所有帳號」時，任何帳號）登入平台取得 Token；其他帳號呼叫會收到 403（拒絕）並留下稽核紀錄。</li>
           <li>經 Gateway 以 POST 呼叫下表的端點，結構式模型送 JSON（rows），影像模型以 multipart 上傳 files。</li>
           <li>回應是 JSON，格式與「線上推論測試」看到的相同；可先在「模型部署」頁下方線上推論測試確認。</li>
         </ol>
@@ -450,7 +548,7 @@ export function CallGuide({ modelId }: { modelId: number }) {
                   <td className="training-endpoint">
                     <code>POST {d.endpoint}</code>
                   </td>
-                  <td>{d.allowed_users.join('、') || '（無）'}</td>
+                  <td>{audience(d)}</td>
                 </tr>
               ))}
             </tbody>

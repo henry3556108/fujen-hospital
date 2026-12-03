@@ -123,6 +123,17 @@ function store(ctx: { username: string; projectId: number }, model: Model, mode:
   return record;
 }
 
+/** 線上推論（部署端點）的紀錄：mode online、帶 deployment_id；結果存成 JSON。回傳紀錄編號。 */
+export function storeOnline(projectId: number, model: Model, username: string, deploymentId: number, count: number, body: string): number {
+  const id = records.length + 1;
+  records.push({
+    id, model_id: model.id, project_id: projectId, deployment_id: deploymentId, mode: 'online', user: username, count, message: '',
+    result_format: 'json', created_at: new Date().toISOString(), download: body, status: 'succeeded', has_result: true,
+    result: null, job_id: null, started_at: null, finished_at: null,
+  });
+  return id;
+}
+
 /** 批次推論往前推一步（每次查詢一步）。 */
 function advance(r: Stored) {
   const now = new Date().toISOString();
@@ -192,6 +203,13 @@ const inferenceHandlers = [
     const record = store(ctx, model, 'upload', tabular(model, rows, columns));
     record.input = { files: files.map((f) => ({ name: f.name, size: f.size })), ...(source === 'try' ? { source: 'try' } : {}) };
     return json(view(record), 201);
+  }),
+  // 招標七-9：一個部署的推論紀錄（照 router.deployment_inference；需要 Training，同部署清單）
+  http.get(`${API}/deployments/:did/inference`, ({ request, params }) => {
+    const ctx = authorize(request, params.pid, 'training');
+    if (ctx instanceof Response) return ctx;
+    const rows = records.filter((r) => r.project_id === ctx.projectId && r.deployment_id === Number(params.did));
+    return json(rows.map(({ result: _r, ...r }) => view({ ...r, result: undefined } as Stored)).reverse());
   }),
   http.get(`${API}/inference/:iid`, ({ request, params }) => {
     const ctx = authorize(request, params.pid, 'prediction');

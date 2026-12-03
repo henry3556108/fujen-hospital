@@ -71,8 +71,21 @@ def test_tc_b05_03_each_augmentation_is_independent_and_defaults_to_off():
         assert all(not v for k, v in out.items() if k != key), "沒設定的項目維持關閉"
 
 
+def test_tender_6_5_rotation_range_accepts_0_to_360_and_explains_meaning():
+    """招標六-5：旋轉角度範圍可填 0～360 度；畫面說明寫清楚是「隨機旋轉 −設定值～＋設定值」。"""
+    base_config = setting_body("image_classification", synth=None, dataset_id=None,
+                               source={"type": "dicom", "studies": "all",
+                                       "label_source": {"provider": "makesense"}})["config"]
+    for value in (0, 180, 270, 360):
+        config = copy.deepcopy(base_config) | {"augmentation": {"rotation_range": value}}
+        assert cfg.normalise(config)["augmentation"]["rotation_range"] == float(value)
+    spec = next(a for a in cfg.catalogue()["augmentation"] if a["name"] == "rotation_range")
+    assert (spec["minimum"], spec["maximum"]) == (0, 360)
+    assert "0～360" in spec["help"] and "負設定值～正設定值" in spec["help"]
+
+
 @pytest.mark.parametrize("change,message", [
-    ({"augmentation": {"rotation_range": 200}}, "旋轉角度"),
+    ({"augmentation": {"rotation_range": 361}}, "旋轉角度"),
     ({"augmentation": {"zoom_range": 1.5}}, "Zoom"),
     ({"augmentation": {"horizontal_flip": "yes"}}, "水平翻轉"),
     ({"augmentation": {"brightness": 0.2}}, "不支援的資料增強"),

@@ -81,3 +81,23 @@ def test_resize_keeps_mask_classes_and_scales_boxes():
     assert small.shape == (32, 32) and set(np.unique(small)) == {0, 2}
     assert imagekit.resize(np.ones((64, 64), dtype="float32"), (24, 40)).shape == (24, 40)
     assert imagekit.scale_boxes([{"label": "a", "bbox": [20, 10, 30, 20]}], (64, 64), (32, 32))[0]["bbox"] == [10, 5, 15, 10]
+
+
+def test_rotation_range_up_to_360_degrees_is_applied_as_entered():
+    """招標六-5：旋轉角度範圍可填 0～360，每張增強影像隨機旋轉 −設定值～＋設定值 度。"""
+    config = imagekit.normalise_augmentation({"rotation_range": 360})
+    assert config["rotation_range"] == 360.0
+    rng = np.random.RandomState(0)
+    angles = [imagekit.draw(config, rng)["rotation"] for _ in range(400)]
+    assert all(-360 <= a <= 360 for a in angles)
+    assert any(abs(a) > 180 for a in angles), "大於 180 度的角度確實會抽到"
+    # 轉 270 度與轉 −90 度是同一個結果；影像、遮罩、方框一起轉
+    image, mask, boxes = picture()
+    a_image, a_mask, a_boxes = imagekit.augment(image, {**NEUTRAL, "rotation": 270.0}, mask=mask, boxes=boxes)
+    b_image, b_mask, b_boxes = imagekit.augment(image, {**NEUTRAL, "rotation": -90.0}, mask=mask, boxes=boxes)
+    assert np.allclose(a_image, b_image, atol=1e-4) and (a_mask == b_mask).all()
+    assert a_boxes[0]["bbox"] == pytest.approx(b_boxes[0]["bbox"], abs=1e-3)
+    assert not np.array_equal(a_mask, mask), "變換確實發生"
+    # 轉 360 度等於沒轉
+    full, full_mask, _ = imagekit.augment(image, {**NEUTRAL, "rotation": 360.0}, mask=mask, boxes=boxes)
+    assert np.allclose(full, image, atol=1e-4) and (full_mask == mask).all()

@@ -19,7 +19,7 @@ import type {
   ValidationMethod,
 } from '../pages/training/api';
 import { labelDatasetIdOf } from '../pages/training/api';
-import { models as projectModels } from './inference';
+import { models as projectModels, storeOnline } from './inference';
 import { API, authUser, detail, isoNow, json, jsonBody, moduleState, noContent, requireProject } from './support';
 import { mockDb } from './handlers';
 import { dropDeploymentLocks, dropStages, lockedChange, lockedStages } from './trainingStages';
@@ -41,7 +41,7 @@ const SOURCE_TYPES: Record<TrainingKind, string[]> = {
 };
 type Spec = [title: string, type: 'int' | 'float' | 'bool' | 'choice', min: number | null, max: number | null, def: number | boolean | string | null];
 const AUGMENTATION: Record<string, Spec> = {
-  rotation_range: ['旋轉角度範圍（度）', 'float', 0, 180, 0],
+  rotation_range: ['旋轉角度範圍（度）', 'float', 0, 360, 0],
   width_shift_range: ['寬度位移比例', 'float', 0, 1, 0],
   height_shift_range: ['長度位移比例', 'float', 0, 1, 0],
   shear_range: ['Shear 角度範圍（度）', 'float', 0, 89, 0],
@@ -153,7 +153,7 @@ const PARAM_HELP: Record<string, [help: string, advanced: boolean]> = {
   distance_weighting: ['勾選時，越相近的病人影響越大；不勾選時參考的病人一樣重要。一般不勾選。', true],
   var_smoothing: ['避免某個特徵的變化太小時算不出來的保險值；一般用預設值，不需要調整。', true],
   hidden_units: ['神經網路的大小。越大越能學複雜的關係，但需要更多資料、也更容易只記住訓練資料；資料只有幾百筆時建議 16～64。', false],
-  rotation_range: ['隨機旋轉影像的最大角度，模擬擺位不同；建議 0～15 度。', false],
+  rotation_range: ['可填 0～360。每張增強影像隨機旋轉「負設定值～正設定值」之間的角度（例如 15 = 順、逆時針各最多 15 度），模擬擺位不同；設 0 代表不旋轉，180 以上代表任何角度都可能出現，360 代表 0～360 度任意角度機會均等。一般建議 0～15 度。', false],
   width_shift_range: ['隨機左右移動影像的最大比例（0.1 = 寬度的 10%）；建議 0～0.1。', false],
   height_shift_range: ['隨機上下移動影像的最大比例（0.1 = 高度的 10%）；建議 0～0.1。', false],
   shear_range: ['隨機把影像斜向拉扯的最大角度；一般用 0，最多 10 度。', false],
@@ -412,7 +412,17 @@ export function trainedModels(projectId: number): Model[] {
   return state().models.filter((m) => m.project_id === projectId).map(({ project_id: _p, ...m }) => m);
 }
 
-const slug = (name: string) => name.replace(/[^A-Za-z0-9._-]+/g, '-').replace(/^-+|-+$/g, '') || 'model';
+const slug = (name: string) => name.replace(/[^\p{L}\p{N}_.-]+/gu, '-').replace(/^-+|-+$/g, '') || 'model';
+
+/** 與 API 的 content_disposition 相同：filename* 保留中文，filename 是英數字備用名稱。 */
+export function contentDisposition(filename: string): string {
+  const dot = filename.lastIndexOf('.');
+  const [stem, ext] = dot >= 0 ? [filename.slice(0, dot), filename.slice(dot + 1)] : [filename, ''];
+  const asciiStem = stem.replace(/[^A-Za-z0-9._-]+/g, '-').replace(/^-+|-+$/g, '') || 'download';
+  const asciiExt = ext.replace(/[^A-Za-z0-9]+/g, '');
+  const fallback = asciiExt ? `${asciiStem}.${asciiExt}` : asciiStem;
+  return `attachment; filename="${fallback}"; filename*=UTF-8''${encodeURIComponent(filename)}`;
+}
 
 const r4 = (v: number) => Number(v.toFixed(4));
 
@@ -615,8 +625,8 @@ function deploymentOut(row: Deployment): Deployment {
   const able = new Set(db.memberships.filter((m) => m.project_id === row.project_id && m.permissions.includes('prediction'))
     .map((m) => db.users.find((u) => u.id === m.user_id)?.username));
   const model = projectModels(row.project_id).find((m) => m.id === row.model_id);
-  return { ...row, model_name: model?.name ?? null, model_kind: model?.kind ?? null,
-    cannot_use_in_platform: row.allowed_users.filter((u) => !able.has(u)) };
+  return { ...row, open_to_all: Boolean(row.open_to_all), model_name: model?.name ?? null, model_kind: model?.kind ?? null,
+    cannot_use_in_platform: row.open_to_all ? [] : row.allowed_users.filter((u) => !able.has(u)) };
 }
 
 /** 線上推論（照 service.online_predict）：結構式依輸入算出可重現的預測，影像每個檔案一個結果。 */
@@ -640,6 +650,13 @@ function onlineAnswer(row: Deployment, model: Model, rows: Record<string, unknow
   };
 }
 
+/** 線上推論寫一筆推論紀錄（mode online、deployment_id），回應的 inference_id 用紀錄編號（照 service._run_inference）。 */
+function recordOnline<T extends { inference_id: number }>(row: Deployment, model: Model, username: string, answer: T): T {
+  const count = 'predictions' in answer ? (answer.predictions as unknown[]).length : 'results' in answer ? (answer.results as unknown[]).length : 0;
+  const id = storeOnline(row.project_id, model, username, row.id, count, JSON.stringify(answer));
+  return { ...answer, inference_id: id };
+}
+
 /** 模型的顯示名稱（照 service.model_titles）：優先用授權給這位使用者的最新一次，否則用最新一次部署。 */
 export function modelTitles(projectId: number, username: string): Map<number, string> {
   const newest = new Map<number, string>();
@@ -647,7 +664,7 @@ export function modelTitles(projectId: number, username: string): Map<number, st
   for (const d of [...state().deployments].sort((a, b) => a.id - b.id)) {
     if (d.project_id !== projectId || !d.title) continue;
     newest.set(d.model_id, d.title);
-    if (d.allowed_users.includes(username)) mine.set(d.model_id, d.title);
+    if (allows(d, username)) mine.set(d.model_id, d.title);
   }
   return new Map([...newest, ...mine]);
 }
@@ -656,10 +673,13 @@ export function modelTitles(projectId: number, username: string): Map<number, st
 export function sharedWith(projectId: number, username: string): Map<number, string> {
   const out = new Map<number, string>();
   for (const d of state().deployments) {
-    if (d.project_id === projectId && d.allowed_users.includes(username) && d.created_by !== username && !out.has(d.model_id)) out.set(d.model_id, d.created_by);
+    if (d.project_id === projectId && allows(d, username) && d.created_by !== username && !out.has(d.model_id)) out.set(d.model_id, d.created_by);
   }
   return out;
 }
+
+/** 照 service.allows：開放給所有帳號，或在授權帳號清單內。 */
+const allows = (d: Deployment, username: string) => Boolean(d.open_to_all) || d.allowed_users.includes(username);
 
 function users(value: unknown): string[] | Response {
   if (!Array.isArray(value) || !value.every((n) => typeof n === 'string' && n)) return detail(422, 'allowed_users 必須是帳號名稱的清單');
@@ -673,7 +693,7 @@ function file(body: BodyInit, filename: string, type: string, sha256?: string) {
   return new HttpResponse(body, {
     headers: {
       'Content-Type': type,
-      'Content-Disposition': `attachment; filename="${filename}"`,
+      'Content-Disposition': contentDisposition(filename),
       ...(sha256 ? { 'X-Content-SHA256': sha256 } : {}),
     },
   });
@@ -924,8 +944,10 @@ export const trainingHandlers = [
     if (b.title !== undefined && b.title !== null && (typeof b.title !== 'string' || b.title.trim().length > 128)) return detail(422, '顯示名稱最多 128 字');
     const allowed = users(b.allowed_users ?? []);
     if (allowed instanceof Response) return allowed;
+    if (b.open_to_all !== undefined && typeof b.open_to_all !== 'boolean') return detail(422, 'open_to_all 必須是 true 或 false');
     if (s.deployments.some((d) => d.name === name)) return detail(409, `部署名稱「${name}」已被使用`);
     const row: Deployment = { id: s.nextDeployment++, project_id: ctx.project.id, model_id: model.id, name, allowed_users: allowed,
+      open_to_all: b.open_to_all === true,
       title: (typeof b.title === 'string' && b.title.trim()) || model.name,
       endpoint: `/api/inference/${name}/predict`, created_by: ctx.user.username, created_at: isoNow() };
     s.deployments.push(row);
@@ -937,9 +959,12 @@ export const trainingHandlers = [
     const row = state().deployments.find((d) => d.id === Number(params.did) && d.project_id === ctx.project.id);
     if (!row) return detail(404, `找不到部署 ${String(params.did)}`);
     if (row.stage_lock) return detail(409, '這個部署由匯入的 deploy.json 控制，可呼叫的帳號不能在這裡修改；請到建模管理該訓練設定的「各階段處理程式碼」修改部署階段，或改回用介面設定');
-    const allowed = users((await jsonBody(request)).allowed_users);
+    const b = await jsonBody(request);
+    const allowed = users(b.allowed_users);
     if (allowed instanceof Response) return allowed;
+    if (b.open_to_all !== undefined && b.open_to_all !== null && typeof b.open_to_all !== 'boolean') return detail(422, 'open_to_all 必須是 true 或 false');
     row.allowed_users = allowed;
+    if (typeof b.open_to_all === 'boolean') row.open_to_all = b.open_to_all;
     return json(deploymentOut(row));
   }),
   http.delete(`${P}/deployments/:did`, ({ request, params }) => {
@@ -958,19 +983,19 @@ export const trainingHandlers = [
     const user = authUser(request);
     if (user instanceof Response) return user;
     const row = state().deployments.find((d) => d.name === params.name);
-    if (!row || !row.allowed_users.includes(user.username)) return detail(403, '你沒有呼叫這個推論服務的授權');
+    if (!row || !allows(row, user.username)) return detail(403, '你沒有呼叫這個推論服務的授權');
     const model = projectModels(row.project_id).find((m) => m.id === row.model_id)!;
     if ((request.headers.get('content-type') ?? '').startsWith('multipart/form-data')) {
       const files = (await request.formData()).getAll('files').filter((f): f is File => typeof f !== 'string');
       if (!files.length || !model.kind.startsWith('image_')) return detail(422, '請上傳至少一個影像檔');
-      return json(onlineAnswer(row, model, null, files));
+      return json(recordOnline(row, model, user.username, onlineAnswer(row, model, null, files)));
     }
     const rows = (await jsonBody(request)).rows;
     if (!Array.isArray(rows) || !rows.length || !rows.every((r) => r && typeof r === 'object' && !Array.isArray(r))) {
       return detail(422, 'rows 必須是非空的物件清單，每個物件是一筆資料（欄位名稱 → 值）');
     }
     if (model.kind.startsWith('image_')) return detail(422, '請上傳至少一個影像檔');
-    return json(onlineAnswer(row, model, rows as Record<string, unknown>[], []));
+    return json(recordOnline(row, model, user.username, onlineAnswer(row, model, rows as Record<string, unknown>[], [])));
   }),
 
   // 授權對象的帳號查詢（照 routers/user_lookup.py）：training 或 coding 權限；帳號開頭比對、成員在前

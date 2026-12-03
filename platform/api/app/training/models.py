@@ -4,7 +4,7 @@
 """
 from datetime import datetime
 
-from sqlalchemy import JSON, Boolean, DateTime, ForeignKey, Integer, String, UniqueConstraint
+from sqlalchemy import JSON, Boolean, DateTime, ForeignKey, Integer, String, UniqueConstraint, false
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.models import Base, utcnow
@@ -96,13 +96,15 @@ class TrainedModel(Base):
 
 
 class Deployment(Base):
-    """線上即時推論服務。name 全平台唯一（出現在網址上）；allowed_users 是可呼叫的帳號清單。"""
+    """線上即時推論服務。name 全平台唯一（出現在網址上）；allowed_users 是可呼叫的帳號清單；
+    open_to_all 為真時所有（啟用中的）帳號都可呼叫，包含之後新增的帳號。"""
     __tablename__ = "model_deployments"
     id: Mapped[int] = mapped_column(primary_key=True)
     project_id: Mapped[int] = mapped_column(ForeignKey("projects.id", **_PROJECT), index=True)
     model_id: Mapped[int] = mapped_column(ForeignKey("trained_models.id", ondelete="CASCADE"))
     name: Mapped[str] = mapped_column(String(63), unique=True)
     allowed_users: Mapped[list] = mapped_column(JSON, default=list)
+    open_to_all: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
     created_by: Mapped[str] = mapped_column(String(64))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 

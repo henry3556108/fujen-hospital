@@ -1,11 +1,13 @@
 """訓練、模型、推論、部署的端點，以及只給 Job 容器用的工作 I/O 端點。"""
 import json
+import re
 from collections.abc import Iterator
 from contextlib import contextmanager
 from typing import Any
+from urllib.parse import quote
 
 from fastapi import APIRouter, Body, Depends, File, Form, Header, HTTPException, Query, Request, Response, UploadFile
-from pydantic import BaseModel
+from pydantic import BaseModel, StrictBool
 from sqlalchemy.orm import Session
 
 from app import scanning
@@ -39,9 +41,20 @@ def _errors() -> Iterator[None]:
         raise HTTPException(exc.status_code, str(exc))
 
 
+def content_disposition(filename: str) -> str:
+    """下載的 Content-Disposition：filename* 用 RFC 5987（UTF-8 百分比編碼）保留中文檔名；
+    filename 是只含英數字的備用名稱，給不認得 filename* 的舊程式。"""
+    stem, dot, ext = filename.rpartition(".")
+    if not dot:
+        stem, ext = filename, ""
+    ascii_stem = re.sub(r"[^A-Za-z0-9._-]+", "-", stem).strip("-") or "download"
+    ascii_ext = re.sub(r"[^A-Za-z0-9]+", "", ext)
+    fallback = f"{ascii_stem}.{ascii_ext}" if ascii_ext else ascii_stem
+    return f"attachment; filename=\"{fallback}\"; filename*=UTF-8''{quote(filename, safe='')}"
+
+
 def _download(data: bytes, filename: str, media_type: str = "application/octet-stream") -> Response:
-    return Response(content=data, media_type=media_type,
-                    headers={"Content-Disposition": f'attachment; filename="{filename}"'})
+    return Response(content=data, media_type=media_type, headers={"Content-Disposition": content_disposition(filename)})
 
 
 # ---------------------------------------------------------------- 設定
@@ -540,10 +553,12 @@ class DeploymentIn(BaseModel):
     name: str | None = None        # 技術名稱（網址上的）；省略時自動產生 model-{模型編號}
     title: str | None = None       # 顯示名稱，可用中文；省略時用模型名稱
     allowed_users: list[str] = []
+    open_to_all: StrictBool = False      # 開放給所有帳號（含之後新增的帳號）
 
 
 class AccessIn(BaseModel):
     allowed_users: list[str]
+    open_to_all: StrictBool | None = None    # 省略時不改
 
 
 @router.post(BASE + "/deployments", status_code=201)
@@ -551,7 +566,8 @@ def create_deployment(body: DeploymentIn, request: Request, ctx: ProjectContext 
     with _errors():
         model = service.get_model(ctx.session, ctx.project.id, body.model_id)
         row = service.create_deployment(ctx, request.app.state, model=model, name=body.name, title=body.title,
-                                        allowed_users=body.allowed_users, source_ip=client_ip(request))
+                                        allowed_users=body.allowed_users, open_to_all=body.open_to_all,
+                                        source_ip=client_ip(request))
         return service.deployment_out(row, ctx.session)
 
 
@@ -566,7 +582,16 @@ def set_access(deployment_id: int, body: AccessIn, request: Request,
     with _errors():
         deployment = service.get_deployment(ctx.session, ctx.project.id, deployment_id)
         return service.deployment_out(service.set_access(ctx, deployment, allowed_users=body.allowed_users,
+                                                         open_to_all=body.open_to_all,
                                                          source_ip=client_ip(request)), ctx.session)
+
+
+@router.get(BASE + "/deployments/{deployment_id}/inference")
+def deployment_inference(deployment_id: int, ctx: ProjectContext = Depends(can_train)) -> list[dict]:
+    """招標七-9：這個部署的推論紀錄（經部署端點的呼叫），與模型「推論服務歷史紀錄」是同一份資料。"""
+    with _errors():
+        deployment = service.get_deployment(ctx.session, ctx.project.id, deployment_id)
+        return [service.record_out(r) for r in service.deployment_records(ctx.session, deployment)]
 
 
 @router.delete(BASE + "/deployments/{deployment_id}", status_code=204)

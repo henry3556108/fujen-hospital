@@ -33,6 +33,21 @@ describe('模型下載的依賴清單與範例（B11）', () => {
   const model = { name: 'm', format: 'pkl' as const, filename: 'm.pkl', sha256: 'abc', card: { features: ['age'] } };
   it('uses the versions recorded on the model card, otherwise the platform list', () => {
     expect(requirementsOf({ ...model, card: { libraries: { 'scikit-learn': '1.5.2', numpy: '2.1.0' } } })).toEqual({ text: 'scikit-learn==1.5.2\nnumpy==2.1.0', recorded: true });
+  });
+
+  it('招標七：清單是 pip 能安裝的版本；Python 與映像的本地建置版本寫成註解', () => {
+    const h5 = { ...model, format: 'h5' as const, card: { libraries: {
+      h5py: '3.10.0', keras: '3.15.1', numpy: '1.26.4', python: '3.12.3', tensorflow: '2.17.0+nv25.2', torch: '2.8.0+cu128' } } };
+    const lines = requirementsOf(h5).text.split('\n');
+    const pins = lines.filter((l) => !l.startsWith('#'));
+    expect(pins).toEqual(['h5py==3.10.0', 'keras==3.15.1', 'numpy==1.26.4', 'tensorflow==2.17.0', 'torch==2.8.0']);
+    expect(pins.join('\n')).not.toMatch(/\+|python==/);
+    expect(lines).toContain('# Python 3.12.3（訓練時的版本；pip 不能安裝 Python 本身，請先準備 Python 3.12）');
+    expect(lines).toContain('# tensorflow：訓練映像實際安裝 2.17.0+nv25.2（NVIDIA 容器內建版），PyPI 上沒有這個版本號，對應的公開版本是 2.17.0');
+    expect(lines).toContain('# torch：訓練映像實際安裝 2.8.0+cu128（CUDA 12.8 版），PyPI 上是 2.8.0；要同一個 CUDA 版本時加 --extra-index-url https://download.pytorch.org/whl/cu128');
+  });
+
+  it('falls back to the platform list when the card has no versions', () => {
     const fallback = requirementsOf(model);
     expect(fallback.recorded).toBe(false);
     expect(fallback.text.split('\n')).toContain('scikit-learn');

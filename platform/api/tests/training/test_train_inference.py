@@ -4,6 +4,7 @@ import csv
 import hashlib
 import io
 import json
+from urllib.parse import quote
 
 import pytest
 
@@ -117,7 +118,7 @@ def test_tc_b06_05_download_model_three_times(client, pi, project, tabular_model
     for _ in range(3):
         response = client.get(f"{models(project.id)}/{tabular_model['id']}/download", headers=pi)
         assert response.status_code == 200
-        assert tabular_model["filename"] in response.headers["content-disposition"]
+        assert f"filename*=UTF-8''{quote(tabular_model['filename'])}" in response.headers["content-disposition"]
         hashes.add(hashlib.sha256(response.content).hexdigest())
         assert response.headers["x-content-sha256"] == tabular_model["sha256"]
     assert hashes == {tabular_model["sha256"]}
@@ -159,6 +160,72 @@ def test_tc_b06_06_online_deployment_authorisation(client, pi, member, admin, pr
     assert client.post(created["endpoint"], headers=other, json={"rows": rows}).status_code == 403
     actions = {a.action for a in session.query(AuditLog).filter_by(category="inference")}
     assert {"deployment.create", "deployment.access", "deployment.delete"} <= actions
+
+
+def test_tender_7_8_open_to_all_accounts_including_new_ones(client, pi, member, project, tabular_model, synth,
+                                                             add_user, session):
+    """招標七-8：「開放給所有帳號」後，任何帳號（含之後才新增的帳號）都可呼叫；改回後照授權清單；有稽核。"""
+    allowed = member("md01", Role.MEDICAL_DOCTOR)
+    outsider = add_user("user01")[1]
+    base = f"/api/projects/{project.id}/deployments"
+    created = ok(client.post(base, headers=pi, json={"model_id": tabular_model["id"], "name": "everyone",
+                                                     "allowed_users": ["md01"], "open_to_all": True}), 201)
+    assert created["open_to_all"] is True and created["allowed_users"] == ["md01"]
+    assert created["cannot_use_in_platform"] == []
+    rows = rows_of((synth / "tabular" / "cohort_02.csv").read_bytes())[:2]
+    for row in rows:
+        row.pop("diagnosis")
+    newcomer = add_user("user09")[1]          # 部署之後才新增的帳號
+    for headers in (allowed, outsider, newcomer, pi):
+        assert client.post(created["endpoint"], headers=headers, json={"rows": rows}).status_code == 200
+    assert client.post(created["endpoint"], json={"rows": rows}).status_code == 401, "仍需 Token"
+    listed = ok(client.get(base, headers=pi))
+    assert [d["open_to_all"] for d in listed] == [True]
+
+    # 只改授權帳號（不帶 open_to_all）不會關掉開放
+    ok(client.put(f"{base}/{created['id']}/access", headers=pi, json={"allowed_users": ["md01"]}))
+    assert client.post(created["endpoint"], headers=newcomer, json={"rows": rows}).status_code == 200
+    # 取消開放：回到授權清單
+    out = ok(client.put(f"{base}/{created['id']}/access", headers=pi,
+                        json={"allowed_users": ["md01"], "open_to_all": False}))
+    assert out["open_to_all"] is False
+    assert client.post(created["endpoint"], headers=newcomer, json={"rows": rows}).status_code == 403
+    assert client.post(created["endpoint"], headers=allowed, json={"rows": rows}).status_code == 200
+    assert client.put(f"{base}/{created['id']}/access", headers=pi,
+                      json={"allowed_users": [], "open_to_all": "yes"}).status_code == 422
+
+    audits = session.query(AuditLog).filter(AuditLog.action.in_(["deployment.create", "deployment.access"])) \
+        .order_by(AuditLog.id).all()
+    assert audits[0].detail["open_to_all"] is True
+    assert (audits[-1].detail["open_to_all_before"], audits[-1].detail["open_to_all_after"]) == (True, False)
+
+
+def test_tender_7_9_each_deployment_lists_its_own_inference_records(client, pi, member, project, tabular_model, synth,
+                                                                     add_user):
+    """招標七-9：「模型部署」可直接看該部署的推論紀錄；只列經這個部署端點的呼叫，與模型歷史紀錄同一份。"""
+    md = member("md01", Role.MEDICAL_DOCTOR)
+    base = f"/api/projects/{project.id}/deployments"
+    a = ok(client.post(base, headers=pi, json={"model_id": tabular_model["id"], "name": "dep-a",
+                                               "allowed_users": ["md01"]}), 201)
+    b = ok(client.post(base, headers=pi, json={"model_id": tabular_model["id"], "name": "dep-b",
+                                               "allowed_users": ["md01"]}), 201)
+    rows = rows_of((synth / "tabular" / "cohort_02.csv").read_bytes())[:2]
+    for row in rows:
+        row.pop("diagnosis")
+    ids_a = [ok(client.post(a["endpoint"], headers=md, json={"rows": rows}))["inference_id"] for _ in range(2)]
+    ids_b = [ok(client.post(b["endpoint"], headers=md, json={"rows": rows}))["inference_id"]]
+    upload = client.post(f"{models(project.id)}/{tabular_model['id']}/inference/upload", headers=pi,
+                         files=[("files", ("x.csv", (synth / "tabular" / "cohort_02.csv").read_bytes()))])
+    assert upload.status_code == 201
+    listed = ok(client.get(f"{base}/{a['id']}/inference", headers=pi))
+    assert [r["id"] for r in listed] == ids_a[::-1]
+    assert all(r["mode"] == "online" and r["deployment_id"] == a["id"] and r["user"] == "md01" and r["count"] == 2
+               for r in listed)
+    assert [r["id"] for r in ok(client.get(f"{base}/{b['id']}/inference", headers=pi))] == ids_b
+    history = {r["id"] for r in ok(client.get(f"{models(project.id)}/{tabular_model['id']}/inference", headers=pi))}
+    assert set(ids_a + ids_b) <= history, "與模型的推論服務歷史紀錄是同一份"
+    assert client.get(f"{base}/999/inference", headers=pi).status_code == 404
+    assert client.get(f"{base}/{a['id']}/inference", headers=md).status_code == 403, "需要 Training 權限（同部署清單）"
 
 
 def test_deployment_validation(client, pi, project, tabular_model):

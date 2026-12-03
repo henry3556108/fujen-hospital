@@ -54,7 +54,7 @@ def _sha(data: bytes) -> str:
 
 
 def _slug(name: str, fallback: str) -> str:
-    return re.sub(r"[^A-Za-z0-9._-]+", "-", name).strip("-") or fallback
+    return re.sub(r"[^\w.-]+", "-", name).strip("-") or fallback
 
 
 def _stage_dir() -> Path:
@@ -103,6 +103,8 @@ def deploy_config(session: Session, setting: TrainingSetting) -> dict[str, Any]:
         if row is not None:
             title = session.scalar(select(DeploymentTitle.title).where(DeploymentTitle.deployment_id == row.id))
             deployment = {"name": row.name, "title": title or model.name, "allowed_users": list(row.allowed_users)}
+            if row.open_to_all:     # 開放給所有帳號時才寫，舊的 deploy.json 不受影響
+                deployment["open_to_all"] = True
     return {"model": {"run_id": run.id, "format": model.format, "sha256": model.sha256} if model else None,
             "deployment": deployment, "batch": {"subset": "test"}}
 
@@ -213,8 +215,9 @@ def _requirements(session: Session, setting: TrainingSetting) -> bytes:
     versions = ((model.card or {}).get("libraries") or {}) if model else {}
     lines = []
     for name in bundle.REQUIREMENTS[image]:
-        lines.append(f"{name}=={versions[name]}" if "=" not in name and "<" not in name and versions.get(name)
-                     else name)
+        # 映像的本地建置標記（如 2.17.0+nv25.2）不在 PyPI 上：釘選公開版本
+        lines.append(f"{name}=={str(versions[name]).split('+')[0]}"
+                     if "=" not in name and "<" not in name and versions.get(name) else name)
     return ("\n".join(lines) + "\n").encode()
 
 
