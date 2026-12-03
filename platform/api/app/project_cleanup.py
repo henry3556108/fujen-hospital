@@ -29,8 +29,8 @@ from app.imaging.models import (AccessionAllowlist, ImagingFile, ImagingInstance
                                 ImagingScope, ImagingSeries, ImagingStudy, ImportFileResult, ImportJob)
 from app.labeling.models import LabelDataset, LabelDatasetVersion
 from app.llm.models import (ChatMessage, ChatSession, GenerationSettings, KbChunk, KbDocument, KnowledgeBase,
-                             LlmCallRecord, ModelDownload, PromptTemplate, PublishedService, WikiPageLink, Workflow,
-                             WorkflowNodeRecord, WorkflowRun)
+                             LlmCallRecord, ModelDownload, ModelProposal, PromptTemplate, PublishedService, WikiPageLink,
+                             Workflow, WorkflowNodeRecord, WorkflowRun)
 from app.llm.vectors import PgVectorStore
 from app.models import Base, LabelGroup, LabelGroupMember, Project, utcnow
 from app.scheduling.backend import backend_from_env
@@ -178,6 +178,7 @@ def _llm_deletes(session: Session, project_id: int) -> list:
         delete(GenerationSettings).where(GenerationSettings.project_id == project_id),
         delete(WikiPageLink).where(WikiPageLink.project_id == project_id),
         update(ModelDownload).where(ModelDownload.project_id == project_id).values(project_id=None),
+        update(ModelProposal).where(ModelProposal.project_id == project_id).values(project_id=None),
     ]
     if inspect(session.connection()).has_table(PgVectorStore.TABLE):   # 用交易內的連線，另借連線會在歸還時回滾
         statements.insert(0, text(f"DELETE FROM {PgVectorStore.TABLE} WHERE kb_id IN "

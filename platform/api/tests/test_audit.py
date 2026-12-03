@@ -4,9 +4,9 @@ from app.audit import AuditCategory, record
 from app.models import AuditLog
 
 
-def test_eight_audit_categories():
+def test_audit_categories():
     assert {c.value for c in AuditCategory} == {
-        "account", "role", "permission", "project", "dataset", "training", "inference", "data_exchange",
+        "account", "role", "permission", "project", "dataset", "training", "inference", "data_exchange", "login",
     }
 
 

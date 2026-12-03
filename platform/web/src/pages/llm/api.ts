@@ -114,6 +114,29 @@ export interface ModelInspection {
   total_bytes: number;
 }
 
+/** 使用者自行輸入 Hugging Face 模型名稱申請新增模型（招標八-1）；Token 不存、不回傳 */
+export interface ModelProposal {
+  id: number;
+  project_id: number | null;
+  name: string;
+  source: string;
+  repo: string;
+  revision: string;
+  sha256: string;
+  gated: boolean;
+  has_remote_code: boolean;
+  files: string[];
+  total_bytes: number;
+  note: string;
+  status: 'pending' | 'approved' | 'rejected';
+  user: string;
+  requested_at: string | null;
+  reviewer: string | null;
+  reviewed_at: string | null;
+  message: string;
+  download_id: number | null;
+}
+
 export interface Download {
   id: number;
   name: string;
@@ -323,6 +346,9 @@ export function llmApi(api: ApiClient, projectId: number, options: { auth?: Auth
     loadModel: (name: string) => api.post<{ loaded: boolean; trust_remote_code: boolean }>(`${base}/models/${name}/load`),
     unloadModel: (name: string) => api.post(`${base}/models/${name}/unload`),
     modelRuntime: (name: string) => api.get<ModelRuntimeStatus>(`${base}/models/${name}/runtime`),
+    proposals: () => api.get<ModelProposal[]>(`${base}/models/proposals`),
+    proposeModel: (repo: string, token: string, files: string[], note: string) =>
+      api.post<ModelProposal>(`${base}/models/proposals`, { repo, token: token || null, files, note }),
     adminDownloads: () => api.get<Download[]>('/api/admin/llm/downloads'),
     review: (id: number, approve: boolean) => api.post<Download>(`/api/admin/llm/downloads/${id}/${approve ? 'approve' : 'reject'}`, {}),
     inspectModel: (repo: string, token: string, files: string[]) =>

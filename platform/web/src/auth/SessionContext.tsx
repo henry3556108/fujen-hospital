@@ -94,6 +94,8 @@ export function SessionProvider({ auth, apiBase, children }: { auth: AuthAdapter
         setProjectChosen(valid);
         setRecentProjectIds(readRecent(data.username));
         setStatus('ready');
+        // 登入稽核（招標二-3）：後端以 token 的登入工作階段去重，重新整理頁面不會重複記；失敗不影響使用
+        api.post('/api/me/login-event').catch(() => undefined);
       } catch (e) {
         if (cancelled) return;
         if ((e as { status?: number }).status === 401) return; // onUnauthorized 已處理
@@ -164,11 +166,13 @@ export function SessionProvider({ auth, apiBase, children }: { auth: AuthAdapter
   );
 
   const logout = useCallback(async () => {
+    // 登出稽核：導向 Keycloak 登出前記一筆；最多等 3 秒，失敗也照常登出
+    await Promise.race([api.post('/api/me/logout-event').catch(() => undefined), new Promise((r) => setTimeout(r, 3000))]);
     await auth.logout();
     setMe(null);
     setExpired(false);
     setStatus('anonymous');
-  }, [auth]);
+  }, [auth, api]);
 
   const project = me?.projects.find((p) => p.id === projectId) ?? null;
 

@@ -1,0 +1,65 @@
+// 招標三-4：專案的計畫主持人（PI）在研究區「專案設定」管理自己主持的專案。
+import { describe, expect, it } from 'vitest';
+import { screen, waitFor, within } from '@testing-library/react';
+import { renderApp } from '../render';
+import { mockDb } from '../../src/mocks/handlers';
+
+const nav = () => screen.getByRole('navigation', { name: '功能選單' });
+
+describe('project settings (PI)', () => {
+  it('PI sees 專案設定 in the sidebar; viewer does not and is blocked by URL', async () => {
+    await renderApp('/', 'pi01');
+    expect(await within(await screen.findByRole('navigation', { name: '功能選單' })).findByRole('link', { name: '專案設定' })).toBeInTheDocument();
+  });
+
+  it('viewer is blocked', async () => {
+    await renderApp('/project-settings', 'vw01');
+    expect(await screen.findByText('無法存取此功能')).toBeInTheDocument();
+    expect(screen.getByText(/只有專案「P1-lung-ct」的計畫主持人（PI）或系統管理者可以使用「專案設定」/)).toBeInTheDocument();
+    expect(within(nav()).queryByRole('link', { name: '專案設定' })).toBeNull();
+  });
+
+  it('PI edits the description, adds, adjusts and removes a member', async () => {
+    const { user } = await renderApp('/project-settings', 'pi01');
+    const desc = await screen.findByLabelText('專案說明');
+    await user.clear(desc);
+    await user.type(desc, '肺部 CT 研究');
+    await user.click(screen.getByRole('button', { name: '儲存說明' }));
+    expect(await screen.findByText('已儲存專案說明')).toBeInTheDocument();
+    expect(mockDb().projects[0].description).toBe('肺部 CT 研究');
+
+    // 自己與 PI 只能由系統管理者調整
+    const table = screen.getByRole('table', { name: '專案成員' });
+    const piRow = within(table).getByRole('row', { name: /pi01/ });
+    expect(piRow).toHaveTextContent('由系統管理者調整');
+    // 角色選單沒有 PI
+    expect(within(screen.getByLabelText('角色')).queryByRole('option', { name: 'Principal Investigator' })).toBeNull();
+
+    // 加入 user01 為 Research Assistant
+    await user.type(screen.getByLabelText('帳號'), 'user01');
+    await user.selectOptions(screen.getByLabelText('角色'), 'research_assistant');
+    await user.click(screen.getByRole('button', { name: '加入成員' }));
+    expect(await screen.findByText(/已加入「user01」：Research Assistant/)).toBeInTheDocument();
+    await within(table).findByRole('row', { name: /user01/ });
+
+    // 調整：改成 Viewer
+    await user.click(screen.getByRole('button', { name: '調整 user01' }));
+    expect(screen.getByLabelText('帳號')).toHaveValue('user01');
+    await user.selectOptions(screen.getByLabelText('角色'), 'viewer');
+    await user.click(screen.getByRole('button', { name: '儲存變更' }));
+    expect(await screen.findByText(/已調整「user01」：Viewer/)).toBeInTheDocument();
+    const uid = mockDb().users.find((u) => u.username === 'user01')!.id;
+    expect(mockDb().memberships.find((m) => m.user_id === uid && m.project_id === 1)?.role).toBe('viewer');
+
+    // 移除
+    await user.click(await screen.findByRole('button', { name: '移除 user01' }));
+    const dialog = await screen.findByRole('dialog');
+    await user.click(within(dialog).getByRole('button', { name: '移除' }));
+    expect(await screen.findByText('已將「user01」移出專案')).toBeInTheDocument();
+    await waitFor(() => expect(mockDb().memberships.some((m) => m.user_id === uid && m.project_id === 1)).toBe(false));
+    // 稽核：操作者是 pi01
+    expect(mockDb().audit.filter((a) => a.actor === 'pi01').map((a) => `${a.category}:${a.action}`)).toEqual([
+      'project:update', 'role:assign', 'permission:grant', 'role:change', 'permission:change', 'role:revoke',
+    ]);
+  });
+});

@@ -10,6 +10,8 @@ import jwt
 class Identity:
     subject: str
     username: str
+    # 登入工作階段（Keycloak 的 sid）：同一次登入換發的 token 都相同，用來把「登入」稽核去重。API 權杖沒有。
+    session_id: str | None = None
 
 
 class TokenError(Exception):
@@ -35,7 +37,20 @@ class JwtVerifier:
                 raise TokenError("不是 access token")
         except Exception as exc:  # PyJWT 與取公鑰的錯誤一律視為無效 token
             raise TokenError(str(exc)) from exc
-        return Identity(subject=claims["sub"], username=claims.get("preferred_username", claims["sub"]))
+        return Identity(subject=claims["sub"], username=claims.get("preferred_username", claims["sub"]),
+                        session_id=session_id_of(claims))
+
+
+def session_id_of(claims: dict) -> str | None:
+    """登入工作階段識別：Keycloak 的 sid（舊版為 session_state）；都沒有時用 sub＋auth_time（同一次登入不變）。"""
+    for key in ("sid", "session_state"):
+        value = claims.get(key)
+        if isinstance(value, str) and value:
+            return value[:64]
+    auth_time = claims.get("auth_time")
+    if isinstance(auth_time, int):
+        return f"{claims['sub']}@{auth_time}"[:64]
+    return None
 
 
 class IdentityProvider(Protocol):

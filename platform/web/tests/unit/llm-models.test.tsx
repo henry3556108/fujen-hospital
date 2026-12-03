@@ -108,11 +108,34 @@ describe('模型管理', () => {
     expect(screen.queryByRole('button', { name: '加入白名單' })).not.toBeInTheDocument();
   });
 
-  it('only admins see 新增模型', async () => {
-    server.use(catalog(false, false));
-    await renderApp('/llm/models', 'ca01');
-    await screen.findByRole('rowheader', { name: 'gemma-test' });
-    expect(screen.queryByRole('button', { name: '新增模型' })).not.toBeInTheDocument();
+  it('a user enters a Hugging Face model name and token to apply; the token is not kept or shown', async () => {
+    const sent: Record<string, unknown>[] = [];
+    server.use(
+      catalog(false, false),
+      http.post(`${P}/models/proposals`, async ({ request }) => {
+        sent.push((await request.json()) as Record<string, unknown>);
+        return HttpResponse.json({ id: 7, project_id: 3, name: 'new-GGUF', source: 'huggingface.co', repo: 'ggml-org/new-GGUF',
+          revision: 'c'.repeat(40), sha256: 'd'.repeat(64), gated: true, has_remote_code: false, files: ['*Q4_K_M.gguf'], total_bytes: 10,
+          note: '門診問答', status: 'pending', user: 'ca01', requested_at: '2026-12-03T01:00:00Z', reviewer: null, reviewed_at: null,
+          message: '', download_id: null }, { status: 201 });
+      }),
+    );
+    const { user } = await renderApp('/llm/models', 'ca01');
+    await user.click(await screen.findByRole('button', { name: '新增模型' }));
+    const form = screen.getByRole('form', { name: '申請新增模型' });
+    // 一般使用者沒有「檢查模型／加入白名單」（那是管理者直接加入）
+    expect(screen.queryByRole('button', { name: '加入白名單' })).not.toBeInTheDocument();
+    await user.type(within(form).getByLabelText('Hugging Face 模型名稱'), 'ggml-org/new-GGUF');
+    const token = within(form).getByLabelText('Token（選填）');
+    expect(token).toHaveAttribute('type', 'password');
+    expect(token).toHaveAttribute('autocomplete', 'off');
+    await user.type(token, 'hf_secret_x');
+    await user.type(within(form).getByLabelText('只下載這些檔案（選填）'), '*Q4_K_M.gguf');
+    await user.type(within(form).getByLabelText('用途說明（選填）'), '門診問答');
+    await user.click(within(form).getByRole('button', { name: '送出申請' }));
+    expect(await screen.findByText(/已送出「new-GGUF」的新增申請/)).toBeInTheDocument();
+    expect(sent).toEqual([{ repo: 'ggml-org/new-GGUF', token: 'hf_secret_x', files: ['*Q4_K_M.gguf'], note: '門診問答' }]);
+    expect(document.body.innerHTML).not.toContain('hf_secret_x');
   });
 
   it('刪除模型 is a visible button on both the catalog and 載入設定 tabs', async () => {

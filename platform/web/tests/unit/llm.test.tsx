@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { http, HttpResponse } from 'msw';
 import { server } from '../../src/mocks/server';
 import { renderApp } from '../render';
@@ -63,6 +63,24 @@ describe('LLM No-code 開發', () => {
     await user.click(await screen.findByRole('button', { name: '設定' }));
     expect(await screen.findByTestId('chat-settings')).toHaveTextContent('在「LLM 模型管理」分頁設定');
     expect(screen.getByTestId('chat-settings')).not.toHaveTextContent('「模型」分頁');
+  });
+
+  it('admin approves a user 新增模型 application', async () => {
+    const { user } = await renderApp('/llm/models', 'ca01');
+    await user.click(await screen.findByRole('button', { name: '新增模型' }));
+    await user.type(screen.getByLabelText('Hugging Face 模型名稱'), 'org/clinic-GGUF');
+    await user.click(screen.getByRole('button', { name: '送出申請' }));
+    await screen.findByText(/已送出「clinic-GGUF」的新增申請/);
+    await user.click(screen.getByRole('tab', { name: '下載申請' }));
+    const mine = await screen.findByRole('table', { name: '新增模型申請' });
+    expect(within(mine).getByRole('row', { name: /clinic-GGUF/ })).toHaveTextContent('待審核');
+    cleanup();
+
+    const admin = await renderApp('/admin/approvals', 'admin01');
+    const table = await screen.findByRole('table', { name: '待審核的新增模型申請' });
+    expect(within(table).getByRole('row', { name: /clinic-GGUF/ })).toHaveTextContent('org/clinic-GGUF@eeeeeeee');
+    await admin.user.click(within(table).getByRole('button', { name: '核准新增 clinic-GGUF' }));
+    expect(await screen.findByText('目前沒有待審核的新增模型申請。')).toBeInTheDocument();
   });
 
   it('empty download approvals point to the LLM 模型管理 tab', async () => {

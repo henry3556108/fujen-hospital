@@ -1,5 +1,6 @@
 """模型白名單、下載申請／審核／執行／刪除、遠端程式碼核准、載入設定（B-07、D-01）。"""
 import hashlib
+import re
 import shutil
 import threading
 import time
@@ -11,7 +12,7 @@ from sqlalchemy.orm import Session
 
 from app.audit import AuditCategory, record
 from app.llm.errors import Conflict, Forbidden, Invalid, LlmServiceError, NotFound, Unavailable
-from app.llm.models import (InstalledModel, KnowledgeBase, ModelDownload, ModelLoadConfig, ModelWhitelist,
+from app.llm.models import (InstalledModel, KnowledgeBase, ModelDownload, ModelLoadConfig, ModelProposal, ModelWhitelist,
                             PublishedService, RemoteCodeApproval)
 from app.llm.runtime import LoadRequest, ModelRuntime, RuntimeLoadError, digests_path, write_digests
 from app.llm.sources import (HF_SOURCE_HOST, ModelSource, SourceAuthError, SourceError, SourceIntegrityError, SourceListing,
@@ -65,7 +66,8 @@ def list_catalog(session: Session) -> list[dict]:
 
 def add_whitelist(session: Session, *, actor: str, source_ip: str | None, name: str, source: str, repo: str,
                   revision: str, sha256: str, license: str = "", requires_token: bool = False,
-                  has_remote_code: bool = False, note: str = "", files: list[str] | None = None) -> ModelWhitelist:
+                  has_remote_code: bool = False, note: str = "", files: list[str] | None = None,
+                  commit: bool = True) -> ModelWhitelist:
     if session.scalar(select(ModelWhitelist).where(ModelWhitelist.name == name)):
         raise Conflict(f"白名單已有模型 {name}")
     entry = ModelWhitelist(name=name, source=source, repo=repo, revision=revision, sha256=sha256.lower(),
@@ -75,7 +77,8 @@ def add_whitelist(session: Session, *, actor: str, source_ip: str | None, name: 
     record(session, actor=actor, category=AuditCategory.PROJECT, action="llm.whitelist.add", target=f"model:{name}",
            source_ip=source_ip, detail={"source": source, "repo": repo, "revision": revision, "sha256": sha256,
                                         "files": list(files or [])})
-    session.commit()
+    if commit:
+        session.commit()
     return entry
 
 
@@ -123,6 +126,93 @@ def _whitelisted(session: Session, name: str) -> ModelWhitelist:
     if entry is None:
         raise NotFound(f"白名單沒有模型 {name}")
     return entry
+
+
+# ---------------------------------------------------------------- 使用者申請新增模型（招標八-1）
+
+MODEL_NAME_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
+REPO_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*/[A-Za-z0-9][A-Za-z0-9._-]*$")
+TOKEN_MAX = 512
+
+
+def proposal_out(p: ModelProposal) -> dict:
+    return {"id": p.id, "project_id": p.project_id, "name": p.name, "source": p.source, "repo": p.repo,
+            "revision": p.revision, "sha256": p.sha256, "gated": p.gated, "has_remote_code": p.has_remote_code,
+            "files": list(p.files or []), "total_bytes": p.total_bytes, "note": p.note, "status": p.status,
+            "user": p.requested_by, "requested_at": iso(p.requested_at), "reviewer": p.reviewer,
+            "reviewed_at": iso(p.reviewed_at), "message": p.message, "download_id": p.download_id}
+
+
+def propose_model(session: Session, sources: dict[str, ModelSource], *, actor: str, source_ip: str | None,
+                  project_id: int | None, repo: str, token: str | None = None, files: list[str] | None = None,
+                  note: str = "") -> ModelProposal:
+    """使用者輸入 Hugging Face 模型名稱（組織/模型）與 Token（選填）申請新增模型。
+    Token 只用來向來源查詢版本與內容（需要授權的模型才查得到），不存、不寫稽核、不回傳。"""
+    repo = repo.strip()
+    if not REPO_PATTERN.match(repo) or len(repo) > 256:
+        raise Invalid("Hugging Face 模型名稱格式是「組織/模型」，例如 ggml-org/gemma-3-4b-it-GGUF")
+    if token is not None and len(token) > TOKEN_MAX:
+        raise Invalid(f"Token 太長（上限 {TOKEN_MAX} 字元）")
+    name = repo.split("/")[-1][:128]
+    if session.scalar(select(ModelWhitelist).where(ModelWhitelist.name == name)):
+        raise Conflict(f"白名單已有模型 {name}，請在清單上直接按「申請下載」")
+    open_one = session.scalar(select(ModelProposal).where(ModelProposal.name == name, ModelProposal.status == "pending"))
+    if open_one:
+        raise Conflict(f"模型 {name} 已有待審核的新增申請（編號 {open_one.id}）")
+    listing = inspect_source(sources, repo=repo, token=token or None, files=files or [])
+    # 使用者有填 Token 就當作需要授權：下載時也要求 Token
+    proposal = ModelProposal(project_id=project_id, name=name, source=listing["source"], repo=repo,
+                             revision=listing["commit"], sha256=listing["sha256"], gated=bool(listing["gated"] or token),
+                             has_remote_code=bool(listing["has_remote_code"]), files=list(files or []),
+                             total_bytes=int(listing["total_bytes"] or 0), note=note, status="pending",
+                             requested_by=actor)
+    session.add(proposal)
+    session.flush()
+    record(session, actor=actor, category=AuditCategory.INFERENCE, action="llm.model.propose",
+           target=f"model:{name}", source_ip=source_ip,
+           detail={"proposal_id": proposal.id, "source": proposal.source, "repo": repo, "revision": proposal.revision,
+                   "sha256": proposal.sha256, "files": list(files or []), "token_provided": bool(token)})
+    session.commit()
+    return proposal
+
+
+def list_proposals(session: Session, *, project_id: int | None = None) -> list[ModelProposal]:
+    query = select(ModelProposal).order_by(ModelProposal.id.desc())
+    if project_id is not None:
+        query = query.where(ModelProposal.project_id == project_id)
+    return list(session.scalars(query))
+
+
+def review_proposal(session: Session, *, actor: str, source_ip: str | None, proposal_id: int, approve: bool,
+                    reason: str = "") -> ModelProposal:
+    """核准：加入白名單（版本與 hash 用申請時查到的），並替申請人建立已核准的下載申請。全部同一個交易。"""
+    proposal = session.get(ModelProposal, proposal_id)
+    if proposal is None:
+        raise NotFound(f"找不到新增模型申請 {proposal_id}")
+    if proposal.status != "pending":
+        raise Conflict(f"新增模型申請 {proposal_id} 目前是 {proposal.status}，不能再審核")
+    proposal.reviewer, proposal.reviewed_at, proposal.message = actor, utcnow(), reason[:512]
+    if approve:
+        add_whitelist(session, actor=actor, source_ip=source_ip, name=proposal.name, source=proposal.source,
+                      repo=proposal.repo, revision=proposal.revision, sha256=proposal.sha256,
+                      requires_token=proposal.gated, has_remote_code=proposal.has_remote_code,
+                      note=f"{proposal.requested_by} 申請新增（申請編號 {proposal.id}）", files=list(proposal.files or []),
+                      commit=False)
+        download = ModelDownload(project_id=proposal.project_id, name=proposal.name, source=proposal.source,
+                                 repo=proposal.repo, status="approved", requested_by=proposal.requested_by,
+                                 reviewer=actor, reviewed_at=utcnow())
+        session.add(download)
+        session.flush()
+        proposal.status, proposal.download_id = "approved", download.id
+    else:
+        proposal.status = "rejected"
+    record(session, actor=actor, category=AuditCategory.INFERENCE,
+           action="llm.model.propose.approve" if approve else "llm.model.propose.reject",
+           target=f"model:{proposal.name}", source_ip=source_ip,
+           detail={"proposal_id": proposal.id, "requested_by": proposal.requested_by, "reason": reason[:200],
+                   **({"download_id": proposal.download_id} if approve else {})})
+    session.commit()
+    return proposal
 
 
 # ---------------------------------------------------------------- 下載
