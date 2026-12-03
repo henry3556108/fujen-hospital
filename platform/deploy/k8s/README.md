@@ -141,6 +141,8 @@ LLM（`overlays/production/ollama.yaml`，與 `platform/deploy/local/compose.oll
 - **出口**：api 要能以 HTTPS 連 `huggingface.co` 與 `cas-bridge.xethub.hf.co`（Hugging Face 把大檔轉址到這裡）；Ollama 不需要對外。
   經甲方核准的鏡像站時在 `api-env` 加 `HF_ENDPOINT`。不能上網時改用離線預載目錄（`/opt/llm-preload`，每個模型一個資料夾＋`manifest.json`，
   另掛 PVC 並設 `LLM_PRELOAD_DIR`；格式見 `platform/deploy/local/llm/README.md`）。
+  連線預設 `HF_IP_FAMILY=auto`：節點沒有 IPv6 路由（Errno 101 Network is unreachable）時同一個請求立刻改走 IPv4；
+  要一律走 IPv4 時在 `api-env` 加 `HF_IP_FAMILY=ipv4`，要完全照系統預設時設 `system`。
 
 自動標註（B-03，`overlays/production/autolabel-monai.yaml`，說明見 `platform/autolabel/README.md`）：
 - `monai-label`：MONAI Label 0.8.5（radiology app，預訓練 `segmentation_spleen`、`segmentation`，權重在映像內，不需連網），

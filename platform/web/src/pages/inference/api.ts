@@ -2,7 +2,7 @@
 // 批次推論是背景工作：POST .../inference/batch 回 202 與推論紀錄（status: queued），之後以 record(id) 輪詢
 // 到 succeeded／failed／cancelled；waitForRecord() 做這件事。上傳推論仍是同步，回 201 與結果。
 import { useMemo } from 'react';
-import { ApiError, filenameFromDisposition, type ApiClient } from '../../api/client';
+import { ApiError, apiErrorFromResponse, filenameFromDisposition, type ApiClient } from '../../api/client';
 import { useSession } from '../../auth/SessionContext';
 import { platformEnv } from '../../runtimeConfig';
 
@@ -162,17 +162,7 @@ export async function multipartFiles(files: File[], fields: Record<string, strin
   return { body, contentType: `multipart/form-data; boundary=${boundary}` };
 }
 
-async function errorOf(res: Response): Promise<ApiError> {
-  const data = (await res.json().catch(() => null)) as { detail?: unknown } | null;
-  const d = data?.detail;
-  const message =
-    typeof d === 'string'
-      ? d
-      : d && typeof d === 'object' && 'message' in d
-        ? String((d as { message: unknown }).message)
-        : `伺服器錯誤（HTTP ${res.status}）`;
-  return new ApiError(res.status, message);
-}
+const errorOf = apiErrorFromResponse;
 
 export function createInferenceApi(
   api: ApiClient,

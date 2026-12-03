@@ -16,7 +16,7 @@ import { EMPTY_FILTER, filterRuns, fixLink, queuePositions } from '../../src/pag
 import { labelDatasetProblem, splitProblem, versionText } from '../../src/pages/training/NewTrainingPage';
 import { matchSetting } from '../../src/pages/training/TrainingPage';
 import { FEW_TESTS, keyMetrics, sameTestData, testCount } from '../../src/pages/models/keyMetrics';
-import { ENTRY_NOTES, loadExample } from '../../src/pages/models/ModelsPage';
+import { ENTRY_NOTES, guideText, loadExample } from '../../src/pages/models/ModelsPage';
 import type { TrainingRun } from '../../src/pages/training/api';
 
 trainingMockOptions.stepMs = 0;
@@ -109,6 +109,15 @@ describe('模型部署與推論服務：純函式', () => {
     expect(loadExample({ format: 'pkl', filename: 'm.pkl', card: { features: ['age'] } })).toContain('joblib.load("m.pkl")');
     expect(loadExample({ format: 'h5', filename: 'm.h5', card: {} })).toContain('keras.models.load_model("m.h5")');
     expect(ENTRY_NOTES.deployment).toContain('模型部署');
+  });
+
+  it('pkl 載入範例與使用說明列出模型的全部 Feature（walk B #5：少了 glucose）', () => {
+    const card = { features: ['age', 'bmi', 'dbp', 'glucose'] };
+    const code = loadExample({ format: 'pkl', filename: 'm.pkl', card });
+    expect(code).toContain('rows = pd.DataFrame([{"age": ..., "bmi": ..., "dbp": ..., "glucose": ...}])');
+    expect(code).toContain('全部 4 個欄位：age、bmi、dbp、glucose');
+    const guide = guideText({ format: 'pkl', filename: 'm.pkl', card, sha256: 'x', name: 'm' });
+    expect(guide).toContain('"glucose": ...');
   });
 });
 
