@@ -139,6 +139,22 @@ describe('模型管理', () => {
     expect(document.body.innerHTML).not.toContain('hf_secret_x');
   });
 
+  it('a second application for a model already awaiting review shows the 409 message and keeps the form open', async () => {
+    server.use(
+      catalog(false, false),
+      http.post(`${P}/models/proposals`, () =>
+        HttpResponse.json({ detail: '已有待審核的申請（#7），請等管理者審核' }, { status: 409 })),
+    );
+    const { user } = await renderApp('/llm/models', 'ca01');
+    await user.click(await screen.findByRole('button', { name: '新增模型' }));
+    const form = screen.getByRole('form', { name: '申請新增模型' });
+    await user.type(within(form).getByLabelText('Hugging Face 模型名稱'), 'ggml-org/new-GGUF');
+    await user.click(within(form).getByRole('button', { name: '送出申請' }));
+    expect(await screen.findByText(/已有待審核的申請（#7），請等管理者審核/)).toBeInTheDocument();
+    expect(screen.queryByText(/已送出「new-GGUF」的新增申請/)).not.toBeInTheDocument();
+    expect(screen.getByRole('form', { name: '申請新增模型' })).toBeInTheDocument();
+  });
+
   it('刪除模型 is a visible button on both the catalog and 載入設定 tabs', async () => {
     const deleted: string[] = [];
     server.use(

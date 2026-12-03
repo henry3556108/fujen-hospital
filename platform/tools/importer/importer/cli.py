@@ -133,8 +133,10 @@ def cmd_login(args, cfg: Config, http: httpx.Client, out: TextIO, err: TextIO, s
         print(f"登入失敗：無法啟動 device-code 登入（{r.status_code}）", file=err)
         return 2
     d = r.json()
-    print(f"請用瀏覽器開啟 {d.get('verification_uri_complete') or d['verification_uri']}"
-          f"，輸入代碼 {d['user_code']} 完成登入。", file=out)
+    # 網址單獨一行、後面不接標點：終端機才不會把全形逗號等文字算進連結（驗證碼會失效）
+    print("請用瀏覽器開啟下列網址：", file=out)
+    print(f"  {d.get('verification_uri_complete') or d['verification_uri']}", file=out)
+    print(f"輸入代碼 {d['user_code']} 完成登入。", file=out)
     interval, deadline = d.get("interval", 5), time.time() + d.get("expires_in", 600)
     while time.time() < deadline:
         time.sleep(interval)

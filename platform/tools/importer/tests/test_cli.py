@@ -240,3 +240,24 @@ def test_itk_nrrd_goes_to_files_endpoint():
     assert _kind("itk/c_label.nrrd") == "files"
     assert _kind("itk/c_image.mha") == "files"
     assert _kind("itk/c_image.nhdr") is None
+
+
+def test_device_login_prints_url_on_its_own_line(env, monkeypatch):
+    """驗證網址單獨一行、後面不緊接標點：終端機才不會把「，」等算進連結。"""
+    monkeypatch.setattr(time, "sleep", lambda s: None)
+    url = f"{KEYCLOAK}/realms/ai-platform/device?user_code=ABCD-EFGH"
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/auth/device"):
+            return httpx.Response(200, json={"device_code": "DC", "user_code": "ABCD-EFGH",
+                                             "verification_uri": f"{KEYCLOAK}/realms/ai-platform/device",
+                                             "verification_uri_complete": url, "interval": 1, "expires_in": 60})
+        return httpx.Response(200, json={"access_token": "AT", "refresh_token": "RT", "expires_in": 300,
+                                         "refresh_expires_in": 1800})
+
+    code, out, _ = run(["login"], handler)
+    assert code == 0 and "已登入" in out
+    lines = out.splitlines()
+    url_lines = [ln for ln in lines if "http" in ln]
+    assert url_lines == [f"  {url}"]          # 網址那行只有網址
+    assert "ABCD-EFGH 完成登入" in out

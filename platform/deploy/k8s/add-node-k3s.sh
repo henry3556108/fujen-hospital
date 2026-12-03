@@ -90,6 +90,9 @@ cmd_join() {
   [ -n "$POOL" ] || die "缺 --pool"
   check_pool "$POOL"
   case "$POOL" in gpu-*) [ -n "$GPU" ] || die "GPU 池要加 --gpu（節點需有 NVIDIA 驅動與 container toolkit）" ;; esac
+  # token-file 會寫進 /etc/rancher/k3s/config.yaml，由 systemd 啟動的 k3s-agent 讀取（工作目錄不同）：一律轉成絕對路徑
+  [ -f "$TOKEN_FILE" ] || die "找不到 --token-file 指定的檔案：$TOKEN_FILE（檔案不存在，或目前身分沒有權限看到它，請用 sudo 執行）"
+  TOKEN_FILE="$(cd "$(dirname -- "$TOKEN_FILE")" && pwd -P)/$(basename -- "$TOKEN_FILE")"
   if [ -n "$APPLY" ]; then
     [ "$(id -u)" = 0 ] || die "join 要以 root 執行（sudo）"
     [ -r "$TOKEN_FILE" ] || die "讀不到 $TOKEN_FILE"
