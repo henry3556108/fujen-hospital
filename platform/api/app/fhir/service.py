@@ -1,4 +1,5 @@
 """來源、對應規則、執行紀錄的管理，以及資源瀏覽。寫入類動作都寫 data_exchange 稽核（同一個交易）。"""
+import json
 from datetime import datetime, timedelta, timezone
 
 from sqlalchemy import select, update
@@ -15,6 +16,7 @@ from app.models import utcnow
 
 MAX_CONTENT_BYTES = 5 * 1024 * 1024
 MAX_PREVIEW_RECORDS = 50
+MAX_RULES_BYTES = 256 * 1024   # 一組對應規則（JSON）的大小上限
 
 
 class FhirServiceError(Exception):
@@ -126,31 +128,52 @@ def delete_source(session: Session, *, project_id: int, source_id: int, actor: s
 
 # ---------- 對應規則 ----------
 
+def is_builtin(m: FhirMapping) -> bool:
+    """以內建規則名稱加入的規則是內建規則的複本：唯讀（可刪除、可複製成自訂規則後修改）。"""
+    return m.name in BUILTIN
+
+
 def mapping_out(m: FhirMapping) -> dict:
     return {"id": m.id, "project_id": m.project_id, "name": m.name, "source_kind": m.source_kind, "rules": m.rules,
             "resource_types": [r["resourceType"] for r in m.rules.get("resources", [])],
-            "created_by": m.created_by, "updated_at": _iso(m.updated_at)}
+            "builtin": is_builtin(m), "created_by": m.created_by, "updated_at": _iso(m.updated_at)}
 
 
 def _check_rules(source_kind: str, rules) -> None:
     if source_kind not in sources.KINDS:
         raise Invalid(f"source_kind 必須是 {'、'.join(sources.KINDS)} 之一")
+    if len(json.dumps(rules, ensure_ascii=False).encode("utf-8")) > MAX_RULES_BYTES:
+        raise Invalid(f"對應規則不可超過 {MAX_RULES_BYTES // 1024} KB")
     problems = mapping_engine.validate_mapping(rules)
     if problems:
         raise Invalid("對應規則格式錯誤", {"problems": problems})
 
 
+def _reserved_name(name: str) -> None:
+    if name in BUILTIN:
+        raise Conflict(f"「{name}」是內建規則的名稱，自訂規則請換一個名稱")
+
+
 def create_mapping(session: Session, *, project_id: int, actor: str, source_ip: str | None, name: str,
-                   source_kind: str, rules: dict) -> FhirMapping:
+                   source_kind: str, rules: dict, builtin: str | None = None, copied_from: str | None = None
+                   ) -> FhirMapping:
     name = _clean_name(name)
+    if builtin is None:
+        _reserved_name(name)
     _check_rules(source_kind, rules)
     if _name_taken(session, FhirMapping, project_id, name):
         raise Conflict(f"對應規則名稱 {name} 已存在")
     m = FhirMapping(project_id=project_id, name=name, source_kind=source_kind, rules=rules, created_by=actor)
     session.add(m)
     session.flush()
+    detail = {"name": name, "source_kind": source_kind,
+              "resource_types": [r["resourceType"] for r in rules["resources"]]}
+    if builtin is not None:
+        detail["builtin"] = builtin
+    if copied_from:
+        detail["copied_from"] = copied_from[:128]
     _audit(session, actor=actor, action="fhir.mapping.create", target=f"project:{project_id}/mapping:{m.id}",
-           source_ip=source_ip, detail={"name": name, "source_kind": source_kind})
+           source_ip=source_ip, detail=detail)
     session.commit()
     return m
 
@@ -160,8 +183,11 @@ def create_builtin_mapping(session: Session, *, project_id: int, actor: str, sou
     if builtin not in BUILTIN:
         raise Invalid(f"沒有內建規則 {builtin}（可用：{'、'.join(BUILTIN)}）")
     spec = BUILTIN[builtin]
-    return create_mapping(session, project_id=project_id, actor=actor, source_ip=source_ip, name=name or builtin,
-                          source_kind=spec["source_kind"], rules=spec["mapping"])
+    if name and _clean_name(name) != builtin:   # 換了名稱＝複製成自訂規則（可編輯）
+        return create_mapping(session, project_id=project_id, actor=actor, source_ip=source_ip, name=name,
+                              source_kind=spec["source_kind"], rules=spec["mapping"], copied_from=builtin)
+    return create_mapping(session, project_id=project_id, actor=actor, source_ip=source_ip, name=builtin,
+                          source_kind=spec["source_kind"], rules=spec["mapping"], builtin=builtin)
 
 
 def list_mappings(session: Session, project_id: int) -> list[FhirMapping]:
@@ -179,17 +205,26 @@ def get_mapping(session: Session, project_id: int, mapping_id: int) -> FhirMappi
 def update_mapping(session: Session, *, project_id: int, mapping_id: int, actor: str, source_ip: str | None,
                    name: str | None, rules: dict | None) -> FhirMapping:
     m = get_mapping(session, project_id, mapping_id)
+    if is_builtin(m):
+        raise Conflict(f"「{m.name}」是內建規則，不能修改；請按「複製」建立自訂規則後再修改")
+    changes: dict = {}
     if name is not None:
         name = _clean_name(name)
+        _reserved_name(name)
         if _name_taken(session, FhirMapping, project_id, name, except_id=m.id):
             raise Conflict(f"對應規則名稱 {name} 已存在")
+        if name != m.name:
+            changes["renamed_from"] = m.name
         m.name = name
     if rules is not None:
         _check_rules(m.source_kind, rules)
+        if rules != m.rules:
+            changes["rules"] = {"resource_types": [r["resourceType"] for r in rules["resources"]],
+                                "fields": sum(len(r["fields"]) for r in rules["resources"])}
         m.rules = rules
     m.updated_at = utcnow()
     _audit(session, actor=actor, action="fhir.mapping.update", target=f"project:{project_id}/mapping:{m.id}",
-           source_ip=source_ip, detail={"name": m.name})
+           source_ip=source_ip, detail={"name": m.name, **changes})
     session.commit()
     return m
 
@@ -229,6 +264,18 @@ def preview(rules, records) -> list[dict]:
 
 # ---------- 執行紀錄 ----------
 
+def throughput(r: FhirRun) -> dict:
+    """處理筆數、耗時與吞吐量（招標十一-3「高效能資料交換通道」的展示）。耗時＝開始到完成；吞吐量＝筆數／耗時。"""
+    written = sum((r.resources_written or {}).values())
+    duration = None
+    if r.finished_at is not None and r.started_at is not None:
+        duration = max(0.0, (_aware(r.finished_at) - _aware(r.started_at)).total_seconds())
+    per_second = lambda n: round(n / duration, 1) if duration and n else None  # noqa: E731
+    return {"duration_ms": round(duration * 1000, 1) if duration is not None else None,
+            "records_per_second": per_second(r.records_read), "resources_total": written,
+            "resources_per_second": per_second(written), "timings": r.timings or {}}
+
+
 def run_out(r: FhirRun) -> dict:
     deviation = None
     if r.planned_at is not None:
@@ -237,7 +284,7 @@ def run_out(r: FhirRun) -> dict:
             "mapping_id": r.mapping_id, "schedule_id": r.schedule_id, "actor": r.actor, "status": r.status,
             "records_read": r.records_read, "resources_written": r.resources_written, "errors": r.errors,
             "planned_at": _iso(r.planned_at), "started_at": _iso(r.started_at), "finished_at": _iso(r.finished_at),
-            "deviation_seconds": deviation}
+            "deviation_seconds": deviation, **throughput(r)}
 
 
 def _aware(value):

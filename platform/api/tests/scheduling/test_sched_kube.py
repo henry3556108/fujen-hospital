@@ -486,3 +486,20 @@ def test_pinned_layout_shows_shared_and_exclusive_cards_with_resident_slots_firs
 def test_unpinned_nodes_have_no_layout():
     b = make_backend(core=FakeCore([single_node(shared=4, replicas=4)], []))
     assert all(n.gpus == () for n in b.nodes())
+
+
+def test_nodes_report_resident_service_slots_as_reserved():
+    """系統監控的「已配置」份數要含常駐服務：未固定共享卡時算在有真 GPU 的節點上，固定時是共享卡的常駐份數。"""
+    nodes = [node("w4", "gpu-shared", gpus=4, physical=1, real=True), node("w1", "cpu-data")]
+    b = make_backend(core=FakeCore(nodes, []))
+    b.shared_reserved = 2
+    by_name = {n.name: n for n in b.nodes()}
+    assert (by_name["w4"].gpu_reserved, by_name["w1"].gpu_reserved) == (2, 0)
+    assert [n.name for n in b.nodes()] == ["w4", "w1"]          # 順序與節點清單相同
+    fake = make_backend(core=FakeCore([node("w4", "gpu-shared", gpus=4, physical=1)], []))
+    fake.shared_reserved = 2
+    assert fake.nodes()[0].gpu_reserved == 0                     # 假 GPU（kind）沒有常駐服務
+    pinned = make_backend(core=FakeCore([single_node(shared=4, replicas=4)], []))
+    pinned.pinned, pinned.shared_reserved = PINNED, 2
+    from app.scheduling import service
+    assert service.node_out(pinned.nodes()[0])["gpu_reserved"] == 2

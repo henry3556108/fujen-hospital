@@ -175,8 +175,11 @@ def test_platform_job_failed_fires_once_per_failure_and_ignores_old_failures(tmp
 
 
 # 合約：「定義告警事件分類 3 類、告警發送規則 3 條並各觸發測試 1 次」。一類事件一條發送路由（Alertmanager route），
-# 由告警規則的 category 標籤對應；每條路由寄到維運信箱，各自設定分組與重寄間隔。
+# 由告警規則的 category 標籤對應；每條路由各自設定分組、重寄間隔與發送管道（招標十-4「選擇發送管道」）。
 CATEGORIES = {"PlatformJobFailed": "job-failure", "HighPodCpu": "resource", "NodeNotReady": "node"}
+# 每類目前的管道：Email、通訊軟體（Webhook）或兩者（平台「系統監控」頁讀同一份設定顯示）
+CHANNELS = {"job-failure": {"email_configs", "webhook_configs"}, "resource": {"webhook_configs"},
+            "node": {"email_configs"}}
 
 
 def alertmanager_config() -> dict:
@@ -190,16 +193,30 @@ def test_three_alert_rules_in_three_categories():
     assert {r["alert"]: r["labels"].get("category") for r in rules} == CATEGORIES
 
 
-def test_three_mail_routes_one_per_category():
+def test_three_routes_one_per_category_each_with_its_chosen_channels():
     config = alertmanager_config()
     routes = config["route"]["routes"]
     assert [r["matchers"] for r in routes] == [[f"category = {c}"] for c in CATEGORIES.values()]
-    mail = {r["name"] for r in config["receivers"] if r.get("email_configs")}
-    for r in routes:
-        assert r["receiver"] in mail
-        assert r.get("continue", False) is False   # 一則告警只走一條路由，只寄一封
+    receivers = {r["name"]: {k for k, v in r.items() if k.endswith("_configs") and v} for r in config["receivers"]}
+    for r, category in zip(routes, CATEGORIES.values()):
+        assert receivers[r["receiver"]] == CHANNELS[category], (category, r["receiver"])
+        assert r.get("continue", False) is False   # 一則告警只走一條路由，只送一次
         for key in ("group_by", "group_wait", "group_interval", "repeat_interval"):
             assert key in r, (r["matchers"], key)
+    # 三種管道組合都有定義，改 receiver 就能換管道
+    assert {frozenset(v) for v in receivers.values()} >= {frozenset({"email_configs"}), frozenset({"webhook_configs"}),
+                                                          frozenset({"email_configs", "webhook_configs"})}
+
+
+def test_platform_api_may_only_read_the_alertmanager_config():
+    docs = [d for d in yaml.safe_load_all((MONITORING / "alertmanager.yaml").read_text(encoding="utf-8")) if d]
+    [role] = [d for d in docs if d["kind"] == "Role"]
+    assert role["metadata"]["namespace"] == "monitoring"
+    assert role["rules"] == [{"apiGroups": [""], "resources": ["configmaps"], "resourceNames": ["alertmanager-config"],
+                              "verbs": ["get"]}]
+    [binding] = [d for d in docs if d["kind"] == "RoleBinding"]
+    assert binding["roleRef"]["name"] == role["metadata"]["name"]
+    assert binding["subjects"] == [{"kind": "ServiceAccount", "name": "platform-api", "namespace": "ai-platform"}]
 
 
 def test_amtool_routes_each_category_to_its_own_route(tmp_path):

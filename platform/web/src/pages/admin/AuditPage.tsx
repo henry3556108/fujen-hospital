@@ -54,6 +54,8 @@ const FIELD_LABELS: Record<string, string> = {
   reason: '原因',
   count: '筆數',
   accession_numbers: 'Accession Number',
+  accession_count: 'Accession Number 清單筆數',
+  via: '來源操作',
   browser: '瀏覽器',
   user_agent: '瀏覽器識別字串',
 };

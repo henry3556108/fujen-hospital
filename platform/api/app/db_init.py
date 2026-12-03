@@ -95,6 +95,8 @@ ADDED_COLUMNS = (
     ("label_datasets", "pinned_annotation_ids", "JSON"),
     # DICOM 接收對應的設備來源 IP／網段：既有對應為空白（收到的影像放待指派，直到重新設定）
     ("dicom_receive_routes", "source_host", "VARCHAR(64) NOT NULL DEFAULT ''"),
+    # FHIR 資料交換各階段耗時（吞吐量顯示用）：舊紀錄為 NULL
+    ("fhir_runs", "timings", "JSON"),
 )
 
 

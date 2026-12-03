@@ -765,3 +765,16 @@
   background: var(--color-bg-surface);
   color: var(--color-action-danger);
 }
+
+/* 新增專案：Accession Number 清單（招標四-6） */
+.adm-new-accessions {
+  border: 0;
+  padding: 0;
+  min-width: 0;
+}
+
+.adm-new-accessions legend {
+  font-weight: 600;
+  padding: 0;
+  margin-bottom: var(--space-2);
+}

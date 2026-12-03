@@ -3,8 +3,10 @@
 不論成功、資料不合格（rejected）或寫入失敗（failed），都留下一筆 FhirRun 與一筆 data_exchange 稽核，
 兩者在同一個資料庫交易內。寫入 FHIR 伺服器只有一次呼叫（整批），所以不會有寫到一半的狀態。
 """
+import time
 import uuid
 from collections import Counter
+from contextlib import contextmanager
 from datetime import datetime
 
 from sqlalchemy.orm import Session
@@ -22,6 +24,16 @@ TENANT_TAG_SYSTEM = "urn:ai-platform:tenant"
 MAX_ERRORS = 50          # FhirRun.errors 最多保留幾筆原因
 MAX_VITALS_BATCH = 500   # 一次請求最多幾筆監視器讀數
 VITAL_FIELDS = ("device_id", "patient_id", "sequence", "timestamp", "heart_rate", "spo2", "resp_rate")
+
+
+@contextmanager
+def _timed(run: FhirRun, stage: str):
+    """記錄一個階段的耗時（毫秒）到 run.timings[stage]；例外也照記。"""
+    start = time.perf_counter()
+    try:
+        yield
+    finally:
+        run.timings = {**(run.timings or {}), stage: round((time.perf_counter() - start) * 1000, 1)}
 
 
 def tenant_tag(tenant: int) -> dict:
@@ -100,7 +112,8 @@ def _write(session: Session, client: FhirClient, run: FhirRun, mapped: list[Mapp
     bundle = build_bundle(mapped, run.project_id)
     try:
         client.ensure_tenant(run.project_id)
-        client.transaction(run.project_id, bundle)
+        with _timed(run, "write"):
+            client.transaction(run.project_id, bundle)
     except FhirUnavailable as exc:
         return _finish(session, run, status="failed", action=action, target=target, source_ip=source_ip, now=now,
                        errors=[{"reasons": [exc.message, "整批未寫入；若連線在送出後中斷，請以查詢確認"],
@@ -126,12 +139,14 @@ def run_etl(session: Session, client: FhirClient, *, project: Project, source: F
         return _finish(session, run, status="rejected", **common, errors=[{"reasons": [
             f"對應規則適用的來源類型是 {mapping.source_kind}，與來源的 {source.kind} 不符"]}])
     try:
-        records = read_records(source.kind, source.config or {}, source.content)
+        with _timed(run, "read"):
+            records = read_records(source.kind, source.config or {}, source.content)
     except SourceError as exc:
         return _finish(session, run, status="rejected", **common,
                        errors=exc.items or [{"reasons": [exc.message]}])
     run.records_read = len(records)
-    mapped, errors = map_records(mapping.rules, records)
+    with _timed(run, "map"):
+        mapped, errors = map_records(mapping.rules, records)
     if errors:
         return _finish(session, run, status="rejected", **common, errors=errors)
     if not mapped:
@@ -153,7 +168,8 @@ def ingest_hl7(session: Session, client: FhirClient, *, project: Project, raw: s
     run.records_read = 1
     detail = {"control_id": row["message_control_id"], "message_type": row["message_type"]}
     common = dict(action=action, target=target, source_ip=source_ip, now=now, detail=detail)
-    mapped, errors = map_records(rules or BUILTIN["hl7v2-adt"]["mapping"], [row])
+    with _timed(run, "map"):
+        mapped, errors = map_records(rules or BUILTIN["hl7v2-adt"]["mapping"], [row])
     if errors:
         return _finish(session, run, status="rejected", **common,
                        errors=[{"control_id": row["message_control_id"], "reasons": errors[0]["reasons"]}])
@@ -170,7 +186,8 @@ def ingest_vitals(session: Session, client: FhirClient, *, project: Project, rea
                   now=now, detail={"devices": devices[:10]})
     errors = [{"index": i, "reasons": ["讀數必須是物件"]} for i, r in enumerate(readings) if not isinstance(r, dict)]
     if not errors:
-        mapped, errors = map_records(BUILTIN["monitor-vitals"]["mapping"], readings)
+        with _timed(run, "map"):
+            mapped, errors = map_records(BUILTIN["monitor-vitals"]["mapping"], readings)
     if errors:
         return _finish(session, run, status="rejected", **common, errors=errors)
     return _write(session, client, run, mapped, **common)

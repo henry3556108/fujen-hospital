@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends, Request, Response
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -20,6 +20,8 @@ class ProjectIn(BaseModel):
     name: str = Field(min_length=1)
     description: str = ""
     gpu_group: str | None = None
+    # 招標四-6：新增專案時一併設定 Accession Number 清單（限制專案能存取的影像）；省略或空清單＝不限制
+    accession_numbers: list[str] = Field(default_factory=list, max_length=100_000)
 
 
 class ProjectPatch(BaseModel):
@@ -41,8 +43,13 @@ def list_projects(admin: User = Depends(require_admin), session: Session = Depen
 @router.post("/projects", status_code=201)
 def create_project(body: ProjectIn, request: Request, admin: User = Depends(require_admin),
                    session: Session = Depends(get_session)) -> dict:
-    p = admin_service.create_project(session, actor=admin.username, source_ip=client_ip(request), **body.model_dump())
-    return project_out(p)
+    accessions = admin_service.clean_accessions(body.accession_numbers)
+    bad = admin_service.invalid_accessions(accessions)
+    if bad:   # 先驗證，不合格就不建立專案（與 PUT accession-allowlist 相同的格式與訊息）
+        raise HTTPException(422, f"Accession 格式錯誤：{', '.join(bad[:5])}")
+    p = admin_service.create_project(session, actor=admin.username, source_ip=client_ip(request),
+                                     **body.model_dump(exclude={"accession_numbers"}), accession_numbers=accessions)
+    return {**project_out(p), "accession_count": len(accessions)}
 
 
 @router.patch("/projects/{project_id}")

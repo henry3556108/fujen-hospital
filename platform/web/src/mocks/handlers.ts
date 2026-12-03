@@ -10,7 +10,7 @@ import { createInferenceHandlers } from './inference';
 import { llmHandlers, resetLlmMock } from './llm';
 import { trainingHandlers } from './training';
 import { trainingStageHandlers } from './trainingStages';
-import { mockStudyCounts } from './imaging';
+import { mockStudyCounts, setMockAllowlist } from './imaging';
 import { mockGpuGroupCount, mockJobs } from './scheduling';
 import { mockDatasetCounts } from './tabular';
 import { createOverviewHandlers } from './overview';
@@ -203,6 +203,11 @@ export const handlers = [
     const name = typeof b.name === 'string' ? b.name : '';
     if (!name) return validation(['name']);
     if (db.projects.some((p) => p.name === name)) return detail(409, `專案名稱「${name}」已存在`);
+    const accessions = Array.isArray(b.accession_numbers)
+      ? [...new Set((b.accession_numbers as unknown[]).map((x) => String(x).trim()).filter(Boolean))].sort()
+      : [];
+    const bad = accessions.filter((x) => !/^[A-Za-z0-9._-]{1,16}$/.test(x));
+    if (bad.length) return detail(422, `Accession 格式錯誤：${bad.slice(0, 5).join(', ')}`);
     const p = {
       id: db.nextProjectId++,
       name,
@@ -210,8 +215,12 @@ export const handlers = [
       gpu_group: typeof b.gpu_group === 'string' && b.gpu_group ? b.gpu_group : null,
     };
     db.projects.push(p);
-    audit(a, 'project', 'create', `project:${p.id}`, { name: p.name, gpu_group: p.gpu_group });
-    return json(p, 201);
+    audit(a, 'project', 'create', `project:${p.id}`, { name: p.name, gpu_group: p.gpu_group, accession_count: accessions.length });
+    if (accessions.length) {
+      setMockAllowlist(p.id, accessions);
+      audit(a, 'dataset', 'imaging.set_allowlist', `project:${p.id}`, { count: accessions.length, via: 'project.create' });
+    }
+    return json({ ...p, accession_count: accessions.length }, 201);
   }),
   http.patch(`${API}/admin/projects/:id`, async ({ request, params }) => {
     const a = requireAdmin(request);

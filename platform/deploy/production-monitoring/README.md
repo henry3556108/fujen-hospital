@@ -50,7 +50,7 @@ kubectl -n monitoring get pods -o wide        # 多出 mailpit、alert-webhook�
 kubectl get --raw '/api/v1/namespaces/monitoring/services/prometheus:9090/proxy/api/v1/query?query=DCGM_FI_DEV_GPU_UTIL'
 # 對照：主機上
 nvidia-smi --query-gpu=index,utilization.gpu,memory.used,temperature.gpu,power.draw --format=csv
-# Alertmanager 設定（應有 ops-mail 的 email_configs 與 webhook_configs）
+# Alertmanager 設定（三類告警各一條路由：job-failure→ops-email-webhook、resource→ops-webhook、node→ops-email）
 kubectl -n monitoring exec deploy/alertmanager -- amtool config show --alertmanager.url=http://localhost:9093
 ```
 
@@ -60,12 +60,22 @@ kubectl -n monitoring exec deploy/alertmanager -- amtool config show --alertmana
   「FHIR 流量監測與告警」（/admin/fhir/alerts）點告警看詳情，「通知狀態」顯示「已寄出」，
   Mailpit 收到主旨「[AI 平台] FHIR 流量異常：專案 …」。
 
+## 選擇每一類告警的發送管道（招標十-4）
+
+`base/alertmanager.yaml` 定義三種管道組合：`ops-email`（只寄 Email）、`ops-webhook`（只送通訊軟體）、
+`ops-email-webhook`（兩者都送）。`route.routes` 一類告警一條，改該條的 `receiver` 就換管道
+（預設：平台工作失敗→Email＋通訊軟體、資源異常→通訊軟體、節點失聯→Email）。改 kind 的檔再複製到 `base/`，
+`kubectl apply -k` 後 `rollout restart deploy/alertmanager`。
+
+平台「系統監控」頁的「告警分類與發送管道」讀同一份 ConfigMap（`alertmanager.yaml` 內的 Role 只給平台 API 讀
+`alertmanager-config` 這一份），列出每類目前的管道、分組與重送間隔；Webhook 網址不顯示。
+
 ## 改成院方的正式通知管道
 
 ### Email（院方 SMTP）
 
 - Alertmanager：`base/alertmanager.yaml` 的 `global.smtp_smarthost`、`smtp_from`、需要帳密時 `smtp_auth_username`／
-  `smtp_auth_password_file`（密碼放 Secret 掛進容器，不寫在 ConfigMap）、`smtp_require_tls`，以及 `receivers` 的 `to`。
+  `smtp_auth_password_file`（密碼放 Secret 掛進容器，不寫在 ConfigMap）、`smtp_require_tls`，以及 `ops-email`、`ops-email-webhook` 的 `to`。
   改完 `kubectl apply -k` 後 `rollout restart deploy/alertmanager`。
 - 平台 API：overlay 的 api-env 改 `ALERT_SMTP_HOST`、`ALERT_SMTP_PORT`、`ALERT_EMAIL_FROM`、`ALERT_EMAIL_TO`（多位以逗號分隔）。
 

@@ -67,6 +67,8 @@ class FhirRun(Base):
     records_read: Mapped[int] = mapped_column(Integer, default=0)
     resources_written: Mapped[dict] = mapped_column(JSON, default=dict)   # {"Patient": 20}
     errors: Mapped[list] = mapped_column(JSON, default=list)
+    # 各階段耗時（毫秒）：read（讀來源）、map（對應與驗證）、write（Transaction Bundle 寫入 FHIR）；舊紀錄為 NULL
+    timings: Mapped[dict | None] = mapped_column(JSON, default=None)
     planned_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
     started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)

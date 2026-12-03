@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { screen, waitFor, within } from '@testing-library/react';
 import { http, HttpResponse } from 'msw';
 import { server } from '../../src/mocks/server';
-import { monitoringLinks } from '../../src/pages/scheduling/MonitoringPage';
+import { gpuShares, monitoringLinks } from '../../src/pages/scheduling/MonitoringPage';
 import { advanceMockClock, mockJobs, setSchedulingAvailable } from '../../src/mocks/scheduling';
 import { renderApp } from '../render';
 
@@ -299,6 +299,46 @@ describe('監控儀表板', () => {
     expect(items[2]).toHaveTextContent('僅限資訊室於叢集內存取');
     expect(tools).not.toHaveTextContent('127.0.0.1:39090');
     expect(tools).not.toHaveTextContent('Mailpit');
+  });
+
+  it('十-2：GPU 份數顯示「已配置／總共」，已配置含常駐服務', async () => {
+    await renderApp('/admin/monitoring', 'admin01');
+    const tiles = await screen.findByLabelText('叢集狀態');
+    expect(tiles).toHaveTextContent('GPU 份數（已配置／總共）0 / 6');
+    expect(tiles).not.toHaveTextContent('可排程');
+    expect(
+      gpuShares(
+        [
+          { name: 'maies', pool: 'gpu-shared', ready: true, gpu_capacity: 4, gpu_allocatable: 4, gpu_physical: 1, gpu_reserved: 2 },
+          { name: 'old-api', pool: null, ready: true, gpu_capacity: 0, gpu_allocatable: 0, gpu_physical: 0 },
+        ],
+        [{ node: 'maies', gpu_index: 0, slot: 2, k8s_name: 'job-1', project_id: 1, job_id: 1, training_id: null, user: 'ra01' }],
+      ),
+    ).toEqual({ allocated: 3, total: 4 });
+  });
+
+  it('十-4：每一類告警列出目前的發送管道', async () => {
+    await renderApp('/admin/monitoring', 'admin01');
+    const table = await screen.findByRole('table', { name: '告警分類與發送管道' });
+    const rows = within(table).getAllByRole('row').slice(1);
+    expect(rows.map((r) => within(r).getByRole('rowheader').textContent)).toEqual([
+      '平台工作失敗category=job-failure',
+      '資源異常category=resource',
+      '節點失聯category=node',
+      '未分類（預設路由）',
+    ]);
+    expect(rows[0]).toHaveTextContent('Email（ops@ai-platform.local）通訊軟體（Webhook）receiver：ops-email-webhook');
+    expect(rows[1]).toHaveTextContent('通訊軟體（Webhook）receiver：ops-webhook');
+    expect(rows[1]).not.toHaveTextContent('Email');
+    expect(rows[2]).toHaveTextContent('Email（ops@ai-platform.local）receiver：ops-email');
+    expect(rows[0]).toHaveTextContent('4h 內不重送');
+  });
+
+  it('十-4：讀不到 Alertmanager 設定時顯示原因，其他區塊照常', async () => {
+    server.use(http.get('/api/admin/monitoring/alert-routing', () => HttpResponse.json({ detail: '無法讀取 Alertmanager 設定：ApiException（HTTP 403）' }, { status: 503 })));
+    await renderApp('/admin/monitoring', 'admin01');
+    expect(await screen.findByText(/無法讀取 Alertmanager 設定/)).toBeInTheDocument();
+    expect(screen.getByRole('list', { name: '監控工具' })).toBeInTheDocument();
   });
 
   it('addresses come from environment variables when set', () => {

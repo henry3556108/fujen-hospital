@@ -51,6 +51,8 @@ export interface FhirMapping {
   source_kind: SourceKind;
   rules: unknown;
   resource_types: ResourceType[];
+  /** 以內建規則名稱加入的複本：唯讀，可複製成自訂規則後修改 */
+  builtin?: boolean;
   created_by: string;
   updated_at: string | null;
 }
@@ -59,6 +61,7 @@ export interface BuiltinMapping {
   name: string;
   source_kind: SourceKind;
   resource_types: ResourceType[];
+  rules?: unknown;
 }
 
 export type RunStatus = 'succeeded' | 'rejected' | 'failed' | 'running';
@@ -79,6 +82,13 @@ export interface FhirRun {
   started_at: string | null;
   finished_at: string | null;
   deviation_seconds: number | null;
+  /** 開始到完成的耗時（毫秒）；未完成為 null。以下三項舊版 API 沒有 */
+  duration_ms?: number | null;
+  records_per_second?: number | null;
+  resources_total?: number;
+  resources_per_second?: number | null;
+  /** 各階段耗時（毫秒）：read 讀來源、map 對應與驗證、write 整批寫入 FHIR */
+  timings?: Partial<Record<'read' | 'map' | 'write', number>>;
 }
 
 export interface FhirSchedule {

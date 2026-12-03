@@ -169,7 +169,12 @@ def test_tc_c03_05_three_rule_sets_created_with_the_mapping_tool(client, admin, 
 
 
 def test_mapping_update_and_delete(client, admin, base):
-    made = client.post(f"{base}/mappings", headers=admin, json={"builtin": "sql-patient"}).json()
+    # 內建規則的複本唯讀；以內建規則換個名稱加入＝可編輯的自訂規則
+    builtin = client.post(f"{base}/mappings", headers=admin, json={"builtin": "sql-patient"}).json()
+    assert builtin["builtin"] is True
+    assert client.put(f"{base}/mappings/{builtin['id']}", headers=admin, json={"name": "x"}).status_code == 409
+    made = client.post(f"{base}/mappings", headers=admin, json={"builtin": "sql-patient", "name": "my-patient"}).json()
+    assert made["builtin"] is False and made["rules"] == BUILTIN["sql-patient"]["mapping"]
     rules = BUILTIN["sql-patient"]["mapping"]
     changed = {"resources": [{**rules["resources"][0], "fields": rules["resources"][0]["fields"][:2]}]}
     updated = client.put(f"{base}/mappings/{made['id']}", headers=admin, json={"name": "patients", "rules": changed})
