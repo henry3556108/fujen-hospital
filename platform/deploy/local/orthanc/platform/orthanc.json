@@ -10,7 +10,9 @@
     "gateway": "orthanc-gw-dev",
     "autolabel": "orthanc-autolabel-dev"
   },
-  "LuaScripts": ["/etc/orthanc/autolabel-readonly.lua"],
+  "LuaScripts": ["/etc/orthanc/autolabel-readonly.lua", "/etc/orthanc/dimse-resend.lua"],
+  "OverwriteInstances": true,
+  "UserMetadata": {"PlatformResend": 1024},
   "OrthancExplorerEnabled": false,
   "WebDavEnabled": false,
   "DicomServerEnabled": true,

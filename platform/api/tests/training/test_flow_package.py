@@ -120,3 +120,17 @@ def test_f10_package_reruns_locally_with_the_same_metrics(client, pi, project, t
         "同一份資料、設定、亂數種子：結構式指標與平台相同"
     for name in ("model.pkl", "preprocess.pkl", "splits.json", "model_card.json"):
         assert (root / "out" / name).is_file(), name
+
+
+def test_package_filename_date_is_taipei(client, pi, project, table, monkeypatch):
+    """下載檔名的日期用台灣時間：UTC 12/03 17:30＝台灣 12/04 01:30，檔名是 20261204。"""
+    from datetime import datetime, timezone
+
+    from app.training import flow
+    monkeypatch.setattr(flow, "_now", lambda: datetime(2026, 12, 3, 17, 30, tzinfo=timezone.utc))
+    setting = make(client, pi, project.id, dataset_id=table)
+    response = package(client, pi, setting)
+    assert response.status_code == 200
+    assert "-flow-20261204.zip" in response.headers["content-disposition"]
+    monkeypatch.setattr(flow, "_now", lambda: datetime(2026, 12, 3, 15, 59, tzinfo=timezone.utc))
+    assert flow.download_date() == "20261203"

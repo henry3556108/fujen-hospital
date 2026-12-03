@@ -75,6 +75,13 @@ describe('1 一個結論', () => {
     expect([0.95, 0.85, 0.75, 0.6, 0.5].map(auc)).toEqual(['優秀', '良好', '尚可', '偏弱', '接近亂猜']);
     const r2 = (v: number) => verdict(run({ test: { r2: v } }, 'tabular_regression'))?.grade;
     expect([0.92, 0.75, 0.55, 0.3, 0.1].map(r2)).toEqual(['優秀', '良好', '尚可', '偏弱', '幾乎沒有預測能力']);
+    // AUC 明顯低於 0.5 不是亂猜，是預測方向反了；R² 為負比猜平均值還差（與報表 report.py 相同）
+    expect([0.47, 0.45, 0.44, 0.04].map(auc)).toEqual(['接近亂猜', '接近亂猜',
+      '比亂猜還差（預測方向與標註相反，請檢查標註或正類設定）', '比亂猜還差（預測方向與標註相反，請檢查標註或正類設定）']);
+    expect(verdict(run({ test: { auc: 0.04 } }))?.text).toBe('比亂猜還差（預測方向與標註相反，請檢查標註或正類設定）（AUC 0.04，測試集）');
+    expect(r2(-0.3)).toBe('比每次都猜平均值還差');
+    const dice = (v: number) => verdict(run({ test: { dice: v } }, 'image_segmentation'))?.grade;
+    expect([0.85, 0.72, 0.5, 0.1].map(dice)).toEqual(['良好', '尚可', '偏弱', '幾乎沒有重疊']);
     // 多類別沒有 AUC：看準確率比「全部猜最常見的類別」高多少
     const acc = (v: number) => verdict(run({ test: { accuracy: v, baseline_accuracy: 0.4 } }))?.text;
     expect(acc(0.65)).toBe('良好（準確率 65%，測試集）');
@@ -88,7 +95,7 @@ describe('1 一個結論', () => {
     await finish(user, 'kf');
     const r = trainingMock().runs[0] as unknown as TrainingRun;
     const sentence = verdict(r)!.text;
-    expect(sentence).toMatch(/^(優秀|良好|尚可|偏弱|接近亂猜)（AUC 0\.\d\d，5 折平均）$/);
+    expect(sentence).toMatch(/^(優秀|良好|尚可|偏弱|接近亂猜|比亂猜還差.*)（AUC 0\.\d\d，5 折平均）$/);
     expect(screen.getByTestId('verdict')).toHaveTextContent(`整體表現：${sentence}`);
     // 重點指標卡用同一個來源（K 折平均）
     const cards = screen.getByRole('list', { name: '訓練 #1 的重點指標' });

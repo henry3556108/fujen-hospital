@@ -33,6 +33,7 @@ from app.deps import ProjectContext
 from app.models import Membership
 from app.permissions import AccountType, Role
 from app.storage import ObjectNotFound, ObjectStore
+from app.timefmt import TAIPEI
 from app.training import bundle, config as cfg, snapshot, stages
 from app.training.models import DatasetVersion, Deployment, DeploymentTitle, TrainedModel, TrainingRun, TrainingSetting
 
@@ -266,6 +267,15 @@ def _readme(setting: TrainingSetting, locked: list[str], has_data: bool, has_man
 """
 
 
+def _now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def download_date() -> str:
+    """下載檔名的日期：台灣時間（凌晨下載不會差一天）。"""
+    return _now().astimezone(TAIPEI).strftime("%Y%m%d")
+
+
 def export_package(ctx: ProjectContext, state, setting: TrainingSetting, *, include_data: bool,
                    source_ip: str | None) -> tuple[bytes, str]:
     session, store = ctx.session, state.store
@@ -340,7 +350,7 @@ def export_package(ctx: ProjectContext, state, setting: TrainingSetting, *, incl
            detail={"project_id": setting.project_id, "sha256": digest, "files": len(files),
                    "includes": flow_meta["includes"], "locked": locked})
     session.commit()
-    date = datetime.now(timezone.utc).strftime("%Y%m%d")
+    date = download_date()
     name = (f"{_slug(ctx.project.name, f'project-{ctx.project.id}')}-{_slug(setting.name, f'setting-{setting.id}')}"
             f"-flow-{date}.zip")
     return data, name

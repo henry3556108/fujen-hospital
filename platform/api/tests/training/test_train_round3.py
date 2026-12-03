@@ -64,3 +64,15 @@ def test_report_shap_colors_match_the_web_legend():
     svg = shap_svg([{"feature": "age", "points": [[0.1, 0.0], [-0.2, 1.0], [0.05, None]]}])
     assert "rgb(42,120,214)" in svg and "rgb(235,104,52)" in svg and "#8c959f" in svg
     assert "橘＝特徵值高" in svg and "紅" not in svg
+
+
+def test_grades_reversed_auc_negative_r2_and_no_overlap():
+    """六-3：AUC 明顯低於 0.5 是預測方向反了（不是接近亂猜）；R² 為負、Dice／IoU 幾乎沒有重疊另有說明（與網頁 metrics.ts 相同）。"""
+    from app.training.report import METRICS, grade
+    assert [grade("auc", v) for v in (0.6, 0.5, 0.45)] == ["偏弱", "接近亂猜", "接近亂猜"]
+    assert verdict("image_classification", {"test": {"auc": 0.04}}) == \
+        "比亂猜還差（預測方向與標註相反，請檢查標註或正類設定）（AUC 0.04，測試集）"
+    assert grade("r2", 0.1) == "幾乎沒有預測能力" and grade("r2", -0.3) == "比每次都猜平均值還差"
+    assert [grade("dice", v) for v in (0.85, 0.72, 0.5, 0.1)] == ["良好", "尚可", "偏弱", "幾乎沒有重疊"]
+    assert grade("mean_iou", 0.2) == "幾乎沒有重疊"
+    assert "明顯低於 0.5 代表預測方向與標註相反" in METRICS["auc"][1]

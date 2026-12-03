@@ -114,11 +114,22 @@ NULLABLE_COLUMNS = (
 )
 
 
+# 既有的唯一限制後來取消（可重複執行）：(資料表, 限制名稱, 改建的一般索引名稱, 欄位)
+DROPPED_UNIQUE = (
+    # DICOM 接收紀錄：設備重送平台已收過的影像也要各寫一列，同一個 Orthanc ID 可以有多列
+    ("dicom_received_instances", "dicom_received_instances_orthanc_id_key",
+     "ix_dicom_received_instances_orthanc_id", "orthanc_id"),
+)
+
+
 def add_columns(conn: Connection) -> None:
     for table, column, ddl in ADDED_COLUMNS:
         conn.exec_driver_sql(f"ALTER TABLE {_q(table)} ADD COLUMN IF NOT EXISTS {_q(column)} {ddl}")
     for table, column in NULLABLE_COLUMNS:
         conn.exec_driver_sql(f"ALTER TABLE {_q(table)} ALTER COLUMN {_q(column)} DROP NOT NULL")
+    for table, constraint, index, column in DROPPED_UNIQUE:
+        conn.exec_driver_sql(f"ALTER TABLE {_q(table)} DROP CONSTRAINT IF EXISTS {_q(constraint)}")
+        conn.exec_driver_sql(f"CREATE INDEX IF NOT EXISTS {_q(index)} ON {_q(table)} ({_q(column)})")
 
 
 def grant(conn: Connection, role: str) -> None:

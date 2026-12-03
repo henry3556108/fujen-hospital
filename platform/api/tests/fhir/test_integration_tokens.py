@@ -58,7 +58,7 @@ def test_only_interactive_admin_manages_tokens(client, admin, add_user, member, 
     assert client.post(URL, headers=pi, json=body).status_code == 403
     assert client.get(URL, headers=pi).status_code == 403
     raw, _ = make(p1)
-    assert client.get(URL, headers=bearer(raw)).status_code == 401   # 整合用權杖不能管理權杖
+    assert client.get(URL, headers=bearer(raw)).status_code == 403   # 整合用權杖不能管理權杖
 
 
 @pytest.mark.parametrize("body, field", [
@@ -90,13 +90,41 @@ def test_token_boundaries(client, make, p1, p2, fhir, hl7_messages, vitals, sess
     assert client.post(f"/api/projects/{p1.id}/fhir/vitals", headers=bearer(raw), json=vitals[0]).status_code == 403
     denied = session.scalars(select(AuditLog).where(AuditLog.action == "integration_token_denied")).all()
     assert [a.result for a in denied] == ["denied", "denied"] and all(a.actor == "integration:介面引擎" for a in denied)
-    # 讀取端點、管理區、個人資料：一律不認（不是登入身分）
+    # 讀取端點、管理區、個人資料：一律拒絕（403），訊息說明只能呼叫送入端點，並留下 denied 稽核
     for path in (f"/api/projects/{p1.id}/fhir/runs", f"/api/projects/{p1.id}/fhir/sources", "/api/me",
                  "/api/admin/users"):
-        assert client.get(path, headers=bearer(raw)).status_code == 401, path
-    assert client.post(f"/api/projects/{p1.id}/fhir/sources", headers=bearer(raw),
-                       json={"name": "x", "kind": "csv", "content": "a\n1\n"}).status_code == 401
+        r = client.get(path, headers=bearer(raw))
+        assert r.status_code == 403, path
+        assert r.json()["detail"] == {"code": "integration_token_rejected",
+                                      "message": "整合用權杖只能呼叫送入端點，不能讀取資料"}, path
+    r = client.post(f"/api/projects/{p1.id}/fhir/sources", headers=bearer(raw),
+                    json={"name": "x", "kind": "csv", "content": "a\n1\n"})
+    assert r.status_code == 403 and "只能呼叫送入端點" in r.json()["detail"]["message"]
     assert fhir.tenants() == []
+    denied = session.scalars(select(AuditLog).where(AuditLog.action == "integration_token_denied")).all()
+    assert len(denied) == 7 and denied[-1].detail["reason"] == "整合用權杖只能呼叫送入端點，不能讀取資料"
+    assert "登入已失效" not in r.text
+
+
+def test_reading_with_invalid_revoked_expired_or_wrong_ip_token(client, admin, make, p1, session):
+    """讀取端點：身分不成立的照實說原因（401）；來源 IP 不符也不能讀（403，同樣是只能送入）。"""
+    path = f"/api/projects/{p1.id}/fhir/sources"
+    msg = lambda r: r.json()["detail"]["message"]  # noqa: E731
+    r = client.get(path, headers=bearer("fji_not-a-token"))
+    assert (r.status_code, msg(r)) == (401, "整合用權杖無效")
+    raw, out = make(p1)
+    client.post(f"{URL}/{out['id']}/revoke", headers=admin)
+    r = client.get(path, headers=bearer(raw))
+    assert (r.status_code, msg(r)) == (401, "整合用權杖已撤銷")
+    raw2, out2 = make(p1, name="短期", days=30)
+    token = session.get(IntegrationToken, out2["id"])
+    token.expires_at = utcnow() - timedelta(seconds=1)
+    session.commit()
+    r = client.get(path, headers=bearer(raw2))
+    assert (r.status_code, msg(r)) == (401, "整合用權杖已過期")
+    raw3, _ = make(p1, name="限 IP", allowed_sources=["10.20.30.40"])
+    r = client.get(path, headers=bearer(raw3, "10.99.0.1"))
+    assert (r.status_code, msg(r)) == (403, "整合用權杖只能呼叫送入端點，不能讀取資料")
 
 
 def test_unknown_revoked_expired(client, admin, make, p1, fhir, hl7_messages, session):
@@ -116,7 +144,8 @@ def test_unknown_revoked_expired(client, admin, make, p1, fhir, hl7_messages, se
 
 def test_source_ip_allowlist(client, make, p1, fhir, hl7_messages):
     raw, _ = make(p1, allowed_sources=["10.20.30.40", "10.20.31.0/24"])
-    assert hl7(client, p1, bearer(raw, "10.99.0.1"), hl7_messages[0]).status_code == 403
+    r = hl7(client, p1, bearer(raw, "10.99.0.1"), hl7_messages[0])
+    assert r.status_code == 403 and r.json()["detail"]["message"] == "來源 10.99.0.1 不在這張整合用權杖允許的位址內"
     assert hl7(client, p1, bearer(raw, "10.20.30.40"), hl7_messages[0]).status_code == 201
     assert hl7(client, p1, bearer(raw, "10.20.31.7"), hl7_messages[1]).status_code == 201
 

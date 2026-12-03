@@ -13,8 +13,13 @@
     "autolabel": "${ORTHANC_AUTOLABEL_PASSWORD}"
   },
   "LuaScripts": [
-    "/etc/orthanc/autolabel-readonly.lua"
+    "/etc/orthanc/autolabel-readonly.lua",
+    "/etc/orthanc/dimse-resend.lua"
   ],
+  "OverwriteInstances": true,
+  "UserMetadata": {
+    "PlatformResend": 1024
+  },
   "OrthancExplorerEnabled": false,
   "WebDavEnabled": false,
   "DicomServerEnabled": true,

@@ -7,6 +7,7 @@ StudyDate（YYYYMMDD 或 YYYYMMDD-YYYYMMDD）、StudyDescription、Modality。
 """
 import fnmatch
 import io
+import json
 from collections.abc import Mapping
 from typing import Protocol
 
@@ -88,7 +89,17 @@ class InMemoryOrthanc:
             self.change_log.append({"Seq": len(self.change_log) + 1, "ChangeType": "NewInstance",
                                     "ResourceType": "Instance", "ID": oid})
             self.metadata[oid] = metadata
-        self.instances[sop] = data
+            self.instances[sop] = data
+        elif metadata.get("Origin") == "DicomProtocol":
+            # 與平台節點的 dimse-resend.lua 相同：已存在的不存新檔（保留第一份），經 DIMSE 收到的在既有影像寫 PlatformResend
+            info = parse_dicom(data)
+            self.metadata[oid]["PlatformResend"] = json.dumps({
+                "RemoteAET": metadata.get("RemoteAET", ""), "RemoteIP": metadata.get("RemoteIP", ""),
+                "CalledAET": metadata.get("CalledAET", ""), "PatientID": info.patient_id,
+                "AccessionNumber": info.accession_number, "StudyInstanceUID": info.study_instance_uid,
+                "SeriesInstanceUID": info.series_instance_uid, "SOPInstanceUID": sop})
+            self.change_log.append({"Seq": len(self.change_log) + 1, "ChangeType": "UpdatedMetadata",
+                                    "ResourceType": "Instance", "ID": oid})
         return oid
 
     def store(self, data: bytes) -> str:

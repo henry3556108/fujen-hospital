@@ -242,6 +242,26 @@ def authenticate(session: Session, raw: str, *, project_id: int, path: str, meth
     return IntegrationUse(token.id, token.name, token.project_id, token_code(token.prefix))
 
 
+OUTSIDE_INGEST = "整合用權杖只能呼叫送入端點，不能讀取資料"
+
+
+def reject_outside_ingest(session: Session, raw: str, *, path: str, source_ip: str | None) -> HTTPException:
+    """整合用權杖呼叫送入端點以外的 API（讀取、管理區、Gateway 讀 FHIR／DICOMweb）：一律拒絕並寫稽核。
+    仍先驗身分：無效、已撤銷、已過期、專案已不存在回 401 與各自的原因；身分成立但不是送入端點回 403。"""
+    token = session.scalar(select(IntegrationToken).where(IntegrationToken.token_hash == _hash(raw)))
+    if token is None:
+        return _deny(session, raw=raw, actor="unknown", reason="整合用權杖無效", path=path, ip=source_ip, status=401)
+    status = status_of(token)
+    if status != "active":
+        reason, code = {"revoked": "整合用權杖已撤銷", "expired": "整合用權杖已過期"}[status], 401
+    elif session.get(Project, token.project_id) is None:
+        reason, code = "整合用權杖綁定的專案已不存在", 401
+    else:
+        reason, code = OUTSIDE_INGEST, 403
+    return _deny(session, raw=raw, actor=actor_of(token), reason=reason, path=path, ip=source_ip, status=code,
+                 token_id=token.id)
+
+
 def bearer(request: Request) -> str:
     auth = request.headers.get("authorization", "")
     return auth[7:].strip() if auth.lower().startswith("bearer ") else ""

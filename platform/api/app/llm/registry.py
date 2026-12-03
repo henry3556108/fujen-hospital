@@ -90,7 +90,9 @@ def add_whitelist(session: Session, *, actor: str, source_ip: str | None, name: 
 def remove_whitelist(session: Session, *, actor: str, source_ip: str | None, name: str) -> None:
     entry = _whitelisted(session, name)
     if session.scalar(select(InstalledModel).where(InstalledModel.name == name)):
-        raise Conflict(f"模型 {name} 仍在平台上，請先刪除模型再移出白名單")
+        raise Conflict(f"模型 {name} 已下載，請先按「刪除模型」刪除模型檔，再移出清單")
+    if session.scalar(select(ModelDownload.id).where(ModelDownload.name == name, ModelDownload.status == "downloading")):
+        raise Conflict(f"模型 {name} 正在下載，請等下載結束並按「刪除模型」刪除模型檔後，再移出清單")
     session.delete(entry)
     for approval in session.scalars(select(RemoteCodeApproval).where(RemoteCodeApproval.name == name)):
         session.delete(approval)

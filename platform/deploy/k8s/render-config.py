@@ -142,6 +142,7 @@ def outputs() -> dict[Path, str | Path]:
         HERE / "base/config/realm-ai-platform.json": realm(production=False),
         HERE / "base/config/orthanc.json": orthanc_platform(),
         HERE / "base/config/autolabel-readonly.lua": LOCAL / "orthanc/platform/autolabel-readonly.lua",
+        HERE / "base/config/dimse-resend.lua": LOCAL / "orthanc/platform/dimse-resend.lua",
         HERE / "base/config/clamd.conf": clamd_conf(),
         HERE / "overlays/kind/config/orthanc-pacs.json": orthanc_pacs(),
         HERE / "overlays/kind/config/app-config.js": ohif("http://localhost:38180/realms/ai-platform"),
