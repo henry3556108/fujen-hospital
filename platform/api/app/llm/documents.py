@@ -134,8 +134,10 @@ def _json(data: bytes) -> str:
             for key, item in node.items():
                 walk(item, f"{path}.{key}" if path else str(key), depth + 1)
         elif isinstance(node, list):
+            # 陣列位置寫成「（第 n 筆）」，不用 [0]、[1]：「windows[1] window：5 號窗口」會讓模型把索引 1
+            # 當成窗口號碼（八-6 示範：問慢性病處方箋在幾號窗口，gemma-3-4b 答「1 號窗口」，文件寫 5 號）。
             for index, item in enumerate(node):
-                walk(item, f"{path}[{index}]", depth + 1)
+                walk(item, f"{path}（第 {index + 1} 筆）" if path else f"第 {index + 1} 筆", depth + 1)
         elif node is not None:
             lines.append(f"{path}：{node}" if path else str(node))
 

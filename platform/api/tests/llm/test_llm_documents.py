@@ -1,4 +1,5 @@
 import io
+import json
 import zipfile
 
 import pytest
@@ -34,6 +35,19 @@ def test_csv_rows_carry_their_headers():
 def test_json_flat_records_stay_on_one_line():
     _, text = extract_text("a.json", FILES[FILENAMES["json"]])
     assert any("code：HbA1c" in line and "糖化血色素" in line and "high：5.6" in line for line in text.splitlines())
+
+
+def test_json_array_positions_do_not_look_like_values():
+    """八-6：「windows[1] window：5 號窗口」讓模型把索引 1 當成窗口號碼；陣列位置改寫成「（第 n 筆）」。"""
+    data = json.dumps({"windows": [{"window": "1-3 號窗口", "service": "一般處方領藥"},
+                                   {"window": "5 號窗口", "service": "慢性病連續處方箋"}],
+                       "notes": ["領藥請攜帶領藥號碼單。"], "nested": [[1, 2]]}, ensure_ascii=False).encode()
+    lines = extract_text("pharmacy.json", data)[1].splitlines()
+    assert "windows（第 2 筆） window：5 號窗口；service：慢性病連續處方箋" in lines
+    assert "notes（第 1 筆）：領藥請攜帶領藥號碼單。" in lines
+    assert "nested（第 1 筆）（第 2 筆）：2" in lines
+    assert not any("[" in line for line in lines)
+    assert extract_text("list.json", b'[{"a": 1}, "x"]')[1].splitlines() == ["第 1 筆 a：1", "第 2 筆：x"]
 
 
 def test_big5_and_utf16_text_are_decoded():
