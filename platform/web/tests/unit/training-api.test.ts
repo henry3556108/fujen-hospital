@@ -34,7 +34,7 @@ describe('training mock normalisation (config.py)', () => {
   });
 
   it('rejects out-of-range augmentation and a split that does not add up to 1', () => {
-    expect(() => normalise({ ...IMAGE, augmentation: { rotation_range: 200 } })).toThrow('「旋轉角度範圍（度）」必須介於 0 與 180 之間');
+    expect(() => normalise({ ...IMAGE, augmentation: { rotation_range: 361 } })).toThrow('「旋轉角度範圍（度）」必須介於 0 與 360 之間');
     expect(() => normalise({ ...IMAGE, split: { train: 0.5, validation: 0.2, test: 0.2 } })).toThrow('比例總和必須等於 1');
     expect(() => normalise({ ...IMAGE, hyperparameters: { backbone: 'vgg16' } })).toThrow('「骨幹網路」必須是以下其中之一');
   });

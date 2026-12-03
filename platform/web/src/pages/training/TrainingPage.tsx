@@ -366,7 +366,7 @@ function SettingDetail({ setting, dataText, diff, onCopy, onDelete, onSubmit, on
     {
       label: '資料分群',
       value: kfold ? (
-        `測試集 ${c.split.test}%，其餘做 ${kfold} 折交叉驗證`
+        `測試集 ${Math.round(c.split.test * 1000) / 10}%，其餘做 ${kfold} 折交叉驗證`
       ) : (
         <SegmentBar label="資料分群" segments={[
           { label: '訓練集', value: c.split.train },

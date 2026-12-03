@@ -41,7 +41,7 @@ const SOURCE_TYPES: Record<TrainingKind, string[]> = {
 };
 type Spec = [title: string, type: 'int' | 'float' | 'bool' | 'choice', min: number | null, max: number | null, def: number | boolean | string | null];
 const AUGMENTATION: Record<string, Spec> = {
-  rotation_range: ['旋轉角度範圍（度）', 'float', 0, 180, 0],
+  rotation_range: ['旋轉角度範圍（度）', 'float', 0, 360, 0],
   width_shift_range: ['寬度位移比例', 'float', 0, 1, 0],
   height_shift_range: ['長度位移比例', 'float', 0, 1, 0],
   shear_range: ['Shear 角度範圍（度）', 'float', 0, 89, 0],
@@ -153,7 +153,7 @@ const PARAM_HELP: Record<string, [help: string, advanced: boolean]> = {
   distance_weighting: ['勾選時，越相近的病人影響越大；不勾選時參考的病人一樣重要。一般不勾選。', true],
   var_smoothing: ['避免某個特徵的變化太小時算不出來的保險值；一般用預設值，不需要調整。', true],
   hidden_units: ['神經網路的大小。越大越能學複雜的關係，但需要更多資料、也更容易只記住訓練資料；資料只有幾百筆時建議 16～64。', false],
-  rotation_range: ['隨機旋轉影像的最大角度，模擬擺位不同；建議 0～15 度。', false],
+  rotation_range: ['可填 0～360。每張增強影像隨機旋轉「負設定值～正設定值」之間的角度（例如 15 = 順、逆時針各最多 15 度），模擬擺位不同；設 0 代表不旋轉，180 以上代表任何角度都可能出現，360 代表 0～360 度任意角度機會均等。一般建議 0～15 度。', false],
   width_shift_range: ['隨機左右移動影像的最大比例（0.1 = 寬度的 10%）；建議 0～0.1。', false],
   height_shift_range: ['隨機上下移動影像的最大比例（0.1 = 高度的 10%）；建議 0～0.1。', false],
   shear_range: ['隨機把影像斜向拉扯的最大角度；一般用 0，最多 10 度。', false],
