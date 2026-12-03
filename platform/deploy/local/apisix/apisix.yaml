@@ -117,6 +117,10 @@ routes:
   # 上游用 DNS 服務發現（config.yaml 的 discovery.dns）：HAPI 擴充成多份時自動分流。
   # 使用者的 Bearer token 不往上游送；對外連接埠取自 Host 標頭（容器內看不到主機對應的連接埠）。
   # 需要 compose.fhir.yaml；沒啟動 HAPI 時這條路由回 503，不影響其他路由。
+  # 翻頁（招標十一-1）：HAPI 的分頁快取 ?_getpages=<id> 不分租戶（別的專案拿到 id 就讀得到），所以 forward-auth 一律拒絕
+  # _getpages（表單本文裡的由下面函式拒絕）。改成以 _offset 翻頁：搜尋（{型別}、{型別}/_search、Patient/{id}/$everything）
+  # 沒指定 _offset 時補上 _offset=0（沒指定 _total 時一併補 _total=accurate，維持回傳總筆數），HAPI 回應的 next 連結就是
+  # /fhir/projects/{pid}/{型別}?…&_offset=N，每一頁都在自己的專案路徑下重新查詢、照常經 forward-auth 與稽核。
   - id: fhir-rest
     uri: /fhir/projects/*
     methods: ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE"]
@@ -134,7 +138,39 @@ routes:
       serverless-post-function:
         phase: access
         functions:
-          - "return function(conf, ctx) local core = require('apisix.core'); core.request.set_header(ctx, 'Authorization', nil); local port = string.match(ngx.var.http_host or '', ':(%d+)$'); if port then core.request.set_header(ctx, 'X-Forwarded-Port', port) end end"
+          - |
+            return function(conf, ctx)
+              local core = require('apisix.core')
+              core.request.set_header(ctx, 'Authorization', nil)
+              local port = string.match(ngx.var.http_host or '', ':(%d+)$')
+              if port then core.request.set_header(ctx, 'X-Forwarded-Port', port) end
+              local method = ngx.req.get_method()
+              local body_args = {}
+              local ctype = string.lower(ngx.var.http_content_type or '')
+              if method == 'POST' and string.find(ctype, 'application/x-www-form-urlencoded', 1, true) then
+                local body = core.request.get_body(nil, ctx) or ''
+                if string.find(string.lower(ngx.unescape_uri(ngx.unescape_uri(body))), '_getpages', 1, true) then
+                  return core.response.exit(403, {detail = '不支援 _getpages 分頁（HAPI 的分頁快取不分專案）；請照回應中的 next 連結翻頁（_offset）'})
+                end
+                body_args = ngx.decode_args(body, 0) or {}
+              end
+              local path = ctx.var.uri or ''
+              local is_search = string.find(path, '^/fhir/projects/%d+/%u%a+$')
+                or string.find(path, '^/fhir/projects/%d+/%u%a+/_search$')
+                or string.find(path, '^/fhir/projects/%d+/Patient/[^/]+/%$everything$')
+              if not is_search then return end
+              if method == 'POST' then
+                if not string.find(path, '/_search$') then return end
+              elseif method ~= 'GET' and method ~= 'HEAD' then
+                return
+              end
+              local args = ngx.req.get_uri_args(0)
+              if args._offset or body_args._offset then return end
+              local extra = '_offset=0'
+              if not (args._total or body_args._total) then extra = extra .. '&_total=accurate' end
+              local up = ctx.var.upstream_uri or ''
+              ctx.var.upstream_uri = up .. (string.find(up, '?', 1, true) and '&' or '?') .. extra
+            end
     upstream:
       type: roundrobin
       discovery_type: dns

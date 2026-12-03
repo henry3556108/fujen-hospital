@@ -20,6 +20,14 @@ from app.permissions import Role
     ("GET", "/fhir/projects/1/Patient/1001/_history/2", (1, "Patient/1001/_history/2", "read")),
     ("GET", "/fhir/projects/1/Patient/1001/$everything", (1, "Patient/1001/$everything", "read")),
     ("POST", "/fhir/projects/1/Patient/_search", (1, "Patient/_search", "read")),
+    # 十一-1：POST 搜尋的 next 連結是 GET {型別}/_search?…&_offset=N
+    ("GET", "/fhir/projects/1/Patient/_search?_count=2&_offset=2&_total=accurate", (1, "Patient/_search", "read")),
+    ("PUT", "/fhir/projects/1/Patient/_search", None),
+    # HAPI 的分頁快取不分租戶：任何位置帶 _getpages 都不是允許的形式（check_fhir 另外記稽核後拒絕）
+    ("GET", "/fhir/projects/1?_getpages=abc&_getpagesoffset=2&_count=2", None),
+    ("GET", "/fhir/projects/1/Patient?_getpages=abc", None),
+    ("POST", "/fhir/projects/1?_getpages=abc", None),
+    ("POST", "/fhir/projects/1/Patient/_search?%5Fgetpages=abc", None),
     ("POST", "/fhir/projects/1/Patient/$validate", (1, "Patient/$validate", "read")),
     ("POST", "/fhir/projects/1", (1, "", "write")),
     ("POST", "/fhir/projects/1/Patient", (1, "Patient", "write")),
@@ -283,7 +291,14 @@ def test_metadata_uses_the_public_project_address(client, session, p1, p2, membe
     base = f"https://platform.example:30443/fhir/projects/{p1.id}"
     assert body["resourceType"] == "CapabilityStatement" and body["implementation"]["url"] == base
     assert "hapi:8080" not in response.text
-    assert body["rest"][0]["operation"][0]["definition"] == f"{base}/OperationDefinition/Patient-i-everything"
+    # 十一-1／-2：HAPI 快取的 definition 帶別的租戶（…/fhir/3/OperationDefinition/…），不可變成 …/{pid}/3/… 或 …/{pid}/{pid}/…
+    rest = body["rest"][0]
+    assert [o["definition"] for o in rest["operation"]] == [f"{base}/OperationDefinition/Patient-i-everything",
+                                                          f"{base}/OperationDefinition/Resource-t-validate"]
+    patient = next(r for r in rest["resource"] if r["type"] == "Patient")
+    assert patient["operation"][0]["definition"] == f"{base}/OperationDefinition/Patient-i-everything"
+    assert rest["searchParam"][0]["definition"] == "http://hl7.org/fhir/SearchParameter/Resource-id"   # 外部網址不動
+    assert f"/fhir/projects/{p1.id}/{p1.id}/" not in response.text and f"/fhir/projects/{p1.id}/3/" not in response.text
     assert client.head(url, headers={**pi, **forwarded}).status_code == 200
     rows = accesses(session)
     assert [(r.actor, r.result, r.target, r.source_ip) for r in rows][:1] == [
@@ -305,3 +320,84 @@ def test_metadata_checks_identity_permission_and_route_policy(client, admin, ses
     fhir.offline = True
     client.patch("/api/admin/gateway/routes/fhir-rest", headers=admin, json={"enabled": True})
     assert client.get(url, headers=pi).status_code == 503
+
+
+@pytest.mark.parametrize("internal, value, expected", [
+    ("http://hapi:8080/fhir", "http://hapi:8080/fhir", "B"),
+    ("http://hapi:8080/fhir", "http://hapi:8080/fhir/29/OperationDefinition/x", "B/OperationDefinition/x"),
+    ("http://hapi:8080/fhir", "http://hapi:8080/fhir/3/OperationDefinition/x", "B/OperationDefinition/x"),
+    ("http://hapi:8080/fhir", "http://hapi:8080/fhir/DEFAULT/OperationDefinition/x", "B/OperationDefinition/x"),
+    ("http://hapi:8080/fhir", "http://hapi:8080/fhir/OperationDefinition/x", "B/OperationDefinition/x"),
+    ("http://hapi:8080/fhir", "http://hapi:8080/fhir/29", "B"),
+    # 平台寫入專用的 hapi-ingest（FHIR_URL 指向它時，metadata 由它回）
+    ("http://hapi-ingest:8080/fhir", "http://hapi-ingest:8080/fhir/7/OperationDefinition/x", "B/OperationDefinition/x"),
+    # 不是內部位址開頭的網址不動；Observation 之類的型別名稱不會被當成租戶段
+    ("http://hapi:8080/fhir", "http://hapi:8080/fhirx/1/a", "http://hapi:8080/fhirx/1/a"),
+    ("http://hapi:8080/fhir", "http://hl7.org/fhir/29/x", "http://hl7.org/fhir/29/x"),
+    ("http://hapi:8080/fhir", "http://hapi:8080/fhir/Observation/29", "B/Observation/29"),
+])
+def test_rebase_drops_the_cached_tenant_segment(internal, value, expected):
+    assert gateway._rebase({"a": [value]}, internal, "B") == {"a": [expected]}
+
+
+def test_metadata_when_hapi_cached_a_tenant_in_the_implementation_url(client, p1, member, fhir, mailer, monkeypatch):
+    original = fhir.capability_statement
+
+    def cached_with_tenant(tenant):
+        body = original(tenant)
+        body["implementation"]["url"] = "http://hapi:8080/fhir/3"
+        return body
+    monkeypatch.setattr(fhir, "capability_statement", cached_with_tenant)
+    pi = member(p1, "pi01", Role.PRINCIPAL_INVESTIGATOR)
+    body = client.get(f"/api/projects/{p1.id}/fhir/gateway-metadata",
+                      headers={**pi, "X-Forwarded-Proto": "https", "Host": "h"}).json()
+    base = f"https://h/fhir/projects/{p1.id}"
+    assert body["implementation"]["url"] == base
+    assert {o["definition"] for o in body["rest"][0]["operation"]} == {
+        f"{base}/OperationDefinition/Patient-i-everything", f"{base}/OperationDefinition/Resource-t-validate"}
+
+
+def test_offset_paging_links_pass_forward_auth_and_are_audited(client, session, p1, p2, member, mailer):
+    """十一-1：Gateway 把搜尋改成 _offset 翻頁，next 連結是一般搜尋網址：照常驗權限、計流量、寫稽核；
+    別的專案的權杖拿同一條 next 連結會被拒絕。"""
+    pi = member(p1, "pi01", Role.PRINCIPAL_INVESTIGATOR)
+    other = member(p2, "pi02", Role.PRINCIPAL_INVESTIGATOR)
+    links = [f"/fhir/projects/{p1.id}/Patient?_count=2&_offset=2&_total=accurate",
+             f"/fhir/projects/{p1.id}/Patient/_search?_count=2&_offset=2&_total=accurate",
+             f"/fhir/projects/{p1.id}/Patient/1001/$everything?_count=2&_offset=2&_total=accurate"]
+    assert [check(client, pi, u).status_code for u in links] == [200, 200, 200]
+    assert [check(client, other, u).status_code for u in links] == [403, 403, 403]
+    rows = accesses(session)
+    assert [(r.actor, r.result) for r in rows] == [("pi01", "success")] * 3 + [("pi02", "denied")] * 3
+    assert rows[1].target == f"project:{p1.id}/Patient/_search"
+
+
+@pytest.mark.parametrize("query", [
+    "?_getpages=0b6c&_getpagesoffset=2&_count=2&_bundletype=searchset",
+    "?%5Fgetpages=0b6c", "?_GETPAGES=0b6c", "?x=1&_getpages=0b6c", "?%255Fgetpages=0b6c",
+])
+def test_cached_pages_are_never_served_even_to_the_own_project(client, session, p1, p2, member, add_user, admin,
+                                                                  mailer, query):
+    """HAPI 8.12 實測：A 專案搜尋產生的 _getpages id，用 /fhir/{B}?_getpages=… 也拿得到 A 的資料（分頁快取不分租戶）。
+    所以 Gateway 一律拒絕 _getpages，但仍依序驗身分、專案權限、路由政策，並計入流量與稽核。"""
+    pi = member(p1, "pi01", Role.PRINCIPAL_INVESTIGATOR)
+    other = member(p2, "pi02", Role.PRINCIPAL_INVESTIGATOR)
+    uri = f"/fhir/projects/{p1.id}{query}"
+    assert client.get("/authz/check", headers={"X-Forwarded-Uri": uri}).status_code == 401      # 身分
+    denied = check(client, other, uri)                                                           # 專案權限
+    assert denied.status_code == 403 and "權限" in denied.json()["detail"]
+    own = check(client, pi, uri)                                                                 # 自己的專案也不給
+    assert own.status_code == 403 and "_getpages" in own.json()["detail"]
+    assert check(client, admin, f"/fhir/projects/{p2.id}{query}", "POST").status_code == 403   # Admin 的 POST 也不給
+    assert check(client, other, f"/fhir/projects/{p2.id}/Patient{query}").status_code == 403    # 型別路徑上也不給
+    rows = accesses(session)
+    assert [(r.actor, r.result, r.target) for r in rows] == [
+        ("pi02", "denied", f"project:{p1.id}/_getpages"), ("pi01", "denied", f"project:{p1.id}/_getpages"),
+        ("admin01", "denied", f"project:{p2.id}/_getpages"), ("pi02", "denied", f"project:{p2.id}/_getpages")]
+
+
+def test_cached_page_request_respects_route_policy_order(client, admin, p1, member, mailer):
+    client.patch("/api/admin/gateway/routes/fhir-rest", headers=admin, json={"enabled": False})
+    pi = member(p1, "pi01", Role.PRINCIPAL_INVESTIGATOR)
+    response = check(client, pi, f"/fhir/projects/{p1.id}?_getpages=0b6c")
+    assert response.status_code == 403 and "停用" in response.json()["detail"]

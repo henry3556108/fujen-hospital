@@ -103,13 +103,23 @@ class InMemoryFhir:
         self._tenants.setdefault(tenant, {})
 
     def capability_statement(self, tenant: int) -> dict:
-        """模擬 HAPI：網址是伺服器快取的內部位址，不分租戶。"""
+        """模擬 HAPI 8：網址是伺服器快取的內部位址，不分租戶。implementation.url 不含租戶；
+        operation 的 definition 含第一個呼叫端的租戶（可能是別的專案），例如 …/fhir/3/OperationDefinition/…。"""
         self._check_online()
+        cached = "http://hapi:8080/fhir/3"
         return {"resourceType": "CapabilityStatement", "status": "active", "fhirVersion": "4.0.1",
                 "implementation": {"description": "HAPI FHIR R4 Server", "url": "http://hapi:8080/fhir"},
-                "rest": [{"mode": "server", "resource": [{"type": t} for t in sorted(SUPPORTED_TYPES)],
+                "rest": [{"mode": "server",
+                          "resource": [{"type": t, **({"operation": [{
+                              "name": "everything",
+                              "definition": f"{cached}/OperationDefinition/Patient-i-everything"}]}
+                              if t == "Patient" else {})} for t in sorted(SUPPORTED_TYPES)],
                           "operation": [{"name": "everything",
-                                         "definition": "http://hapi:8080/fhir/OperationDefinition/Patient-i-everything"}]}]}
+                                         "definition": f"{cached}/OperationDefinition/Patient-i-everything"},
+                                        {"name": "validate",
+                                         "definition": "http://hapi:8080/fhir/OperationDefinition/Resource-t-validate"}],
+                          "searchParam": [{"name": "_id", "type": "token",
+                                           "definition": "http://hl7.org/fhir/SearchParameter/Resource-id"}]}]}
 
     def _store(self, tenant: int) -> dict[str, dict[str, dict]]:
         if tenant not in self._tenants:
