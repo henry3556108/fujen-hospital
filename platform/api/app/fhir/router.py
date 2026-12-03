@@ -12,7 +12,7 @@ from sqlalchemy.orm import Session
 
 from app import integration_tokens, scanning
 from app.audit import AuditCategory, record
-from app.deps import ProjectContext, client_ip, get_session, require_admin, require_project_permission
+from app.deps import ProjectContext, client_ip, current_user, get_session, require_admin, require_project_permission
 from app.fhir import etl, gateway, graph, service, traffic
 from app.fhir.client import FhirClient, FhirError, FhirUnavailable, fhir_from_env
 from app.fhir.mapping import BUILTIN
@@ -392,6 +392,17 @@ def update_gateway_route(route_id: str, body: RoutePatch, request: Request, user
                                     **body.model_dump())
     except gateway.RouteError as exc:
         raise HTTPException(exc.status_code, exc.message)
+
+
+@router.api_route("/api/projects/{project_id}/fhir/gateway-metadata", methods=["GET", "HEAD"])
+def gateway_metadata(project_id: int, request: Request, user: User = Depends(current_user),
+                     session: Session = Depends(get_session)) -> Response:
+    """Gateway 的 /fhir/projects/{pid}/metadata 轉到這裡：CapabilityStatement 的網址改成對外位址。"""
+    client = get_fhir(request)
+    with _errors():
+        body = gateway.capability_statement(request, project_id, user, session, client)
+    content = b"" if request.method == "HEAD" else json.dumps(body, ensure_ascii=False).encode()
+    return Response(content=content, media_type="application/fhir+json")
 
 
 router.include_router(projects)

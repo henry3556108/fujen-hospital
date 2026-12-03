@@ -8,7 +8,7 @@ import hashlib
 import json
 from typing import Any
 
-from sqlalchemy import delete, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
 from app import audit
@@ -29,8 +29,9 @@ def _iso(value) -> str | None:
     return iso(value) if value is not None else None
 
 
-def _audit(session: Session, ds: LabelDataset, action: str, *, actor: str, source_ip: str | None, **detail) -> None:
-    audit.record(session, actor=actor, category=AuditCategory.DATASET, action=action,
+def _audit(session: Session, ds: LabelDataset, action: str, *, actor: str, source_ip: str | None,
+           result: str = "success", **detail) -> None:
+    audit.record(session, actor=actor, category=AuditCategory.DATASET, action=action, result=result,
                  target=f"project:{ds.project_id}/label_dataset:{ds.id}", source_ip=source_ip,
                  detail={"name": ds.name, "task": ds.task, **detail})
 
@@ -115,6 +116,14 @@ def dataset_out(session: Session, ds: LabelDataset) -> dict[str, Any]:
             "current": current(session, ds), "latest_version": version_out(latest) if latest else None}
 
 
+def study_list(session: Session, ds: LabelDataset) -> list[dict[str, str]]:
+    """資料集內（有已確認標註）的研究，依影像編號（Accession Number）排序；給訓練設定「部分影像」挑選用。"""
+    rows, studies = members(session, ds)
+    uids = {a.study_instance_uid for a in rows if a.status != "draft"}
+    out = [{"study_instance_uid": uid, "accession_number": studies.get(uid) or ""} for uid in uids]
+    return sorted(out, key=lambda s: (s["accession_number"] == "", s["accession_number"], s["study_instance_uid"]))
+
+
 def items(session: Session, ds: LabelDataset, *, offset: int = 0, limit: int = 50) -> dict[str, Any]:
     rows, studies = members(session, ds)
     page = rows[offset:offset + limit]
@@ -196,10 +205,48 @@ def update_dataset(session: Session, *, project_id: int, dataset_id: int, actor:
     return ds
 
 
-def delete_dataset(session: Session, *, project_id: int, dataset_id: int, actor: str, source_ip: str | None) -> None:
-    """刪除資料集與它的版本；標註本身不動。用過它的訓練紀錄保留版本號（名稱顯示為已刪除）。"""
+class DeleteForbidden(Exception):
+    """不是建立者，也沒有管理標註資料集的權限（Admin、計畫主持人）。"""
+
+
+def training_runs_using(session: Session, ds: LabelDataset) -> list[tuple[int, int | None]]:
+    """用過這個標註資料集的訓練紀錄：[(訓練編號, 標註資料集版本), ...]。"""
+    from app.training.models import TrainingRun
+
+    return [(r.id, r.label_dataset_version) for r in session.execute(
+        select(TrainingRun.id, TrainingRun.label_dataset_version).where(
+            TrainingRun.project_id == ds.project_id, TrainingRun.label_dataset_id == ds.id).order_by(TrainingRun.id))]
+
+
+def can_delete(ds: LabelDataset, *, actor: str, can_manage: bool) -> bool:
+    return can_manage or ds.created_by == actor
+
+
+def delete_dataset(session: Session, *, project_id: int, dataset_id: int, actor: str, source_ip: str | None,
+                   can_manage: bool = True) -> None:
+    """刪除資料集與它的版本；標註本身不動（仍在影像上，其他資料集照樣可用）。
+    - 只有建立者，或可管理標註資料集的人（Admin、計畫主持人）可以刪；
+    - 已被訓練使用的資料集不能刪：訓練紀錄的標註資料集版本是可追溯性的依據（重現訓練也靠它），
+      刪了版本快照，重現時會找不到當時用的標註。要刪請先刪除那些訓練紀錄。
+    拒絕與成功都寫稽核。"""
     ds = get_dataset(session, project_id, dataset_id)
-    _audit(session, ds, "label_dataset.delete", actor=actor, source_ip=source_ip)
+    if not can_delete(ds, actor=actor, can_manage=can_manage):
+        _audit(session, ds, "label_dataset.delete", actor=actor, source_ip=source_ip, result="denied",
+               reason="not_owner")
+        session.commit()
+        raise DeleteForbidden("只有建立這個標註資料集的人、計畫主持人或管理者可以刪除")
+    runs = training_runs_using(session, ds)
+    if runs:
+        _audit(session, ds, "label_dataset.delete", actor=actor, source_ip=source_ip, result="denied",
+               reason="used_by_training", training_runs=[r for r, _ in runs])
+        session.commit()
+        shown = "、".join(f"#{r}" for r, _ in runs[:10]) + (" 等" if len(runs) > 10 else "")
+        raise Conflict(f"標註資料集「{ds.name}」已被訓練 {shown} 使用，為保留訓練紀錄可追溯（重現訓練要用當時的標註版本），不能刪除。"
+                       "如確定不需要，請先到建模管理刪除這些訓練紀錄。")
+    versions = session.scalar(select(func.count()).select_from(LabelDatasetVersion)
+                              .where(LabelDatasetVersion.dataset_id == ds.id)) or 0
+    _audit(session, ds, "label_dataset.delete", actor=actor, source_ip=source_ip, versions=versions,
+           created_by=ds.created_by)
     session.execute(delete(LabelDatasetVersion).where(LabelDatasetVersion.dataset_id == ds.id))
     session.delete(ds)
     session.commit()

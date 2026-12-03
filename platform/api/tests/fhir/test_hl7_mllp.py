@@ -161,7 +161,12 @@ def test_disabled_route_rejects_and_events_list(client, admin, handle, route, p1
     made = route(p1)
     assert handle(hl7_messages[0])[0] == "AA"
     client.patch(f"{ROUTES}/{made['id']}", headers=admin, json={"enabled": False})
-    assert handle(hl7_messages[1])[0] == "AR"
+    code, ack = handle(hl7_messages[1])
+    assert code == "AR" and "對應已停用" in ack and "沒有對應" not in ack
     events = client.get("/api/admin/hl7-mllp/events", headers=admin).json()
     assert [e["ack"] for e in events] == ["AR", "AA"]
     assert events[1]["control_id"] == "MSG42-0001" and events[0]["source_ip"] == ENGINE_IP
+    assert "對應已停用" in events[0]["reason"]
+    # 其他來源仍是「沒有對應」，不會因為有停用的對應而改寫
+    code, ack = handle(hl7_messages[1], ip="10.99.0.1")
+    assert code == "AR" and "沒有對應" in ack

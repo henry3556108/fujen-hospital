@@ -72,6 +72,7 @@ describe('FHIR 資料交換（WP6）', () => {
     const edges = [...svg.querySelectorAll('[data-edge]')].map((e) => e.getAttribute('data-edge'));
     expect(edges.sort()).toEqual(['Encounter/1002->Patient/1000', 'Encounter/1003->Patient/1000', 'Observation/1004->Patient/1000']);
     expect(within(screen.getByRole('table', { name: '關聯清單' })).getAllByRole('row')).toHaveLength(5);
+    expect(screen.getByText('關聯清單（4 筆）')).toBeVisible();
   });
 
   it('十一-10 關聯圖可依資源類型篩選與收合', async () => {
@@ -83,6 +84,7 @@ describe('FHIR 資料交換（WP6）', () => {
     const ids = () => [...svg.querySelectorAll('[data-node-id]')].map((n) => n.getAttribute('data-node-id')).sort();
     expect(ids()).toEqual(['Encounter/1002', 'Encounter/1003', 'Patient/1000']);
     expect(within(screen.getByRole('table', { name: '關聯清單' })).getAllByRole('row')).toHaveLength(4);
+    expect(screen.getByText('關聯清單（3 筆）')).toBeVisible();
     await user.click(screen.getByRole('button', { name: '收合 Encounter' }));
     expect(ids()).toEqual(['Patient/1000', 'group:Encounter']);
     expect(screen.getByRole('button', { name: '展開 Encounter' })).toBeInTheDocument();

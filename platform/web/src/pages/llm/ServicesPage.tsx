@@ -4,7 +4,8 @@ import { useResource } from '../../api/useResource';
 import { useUserLookup } from '../../api/userLookup';
 import { UserPicker } from '../../components/UserPicker';
 import { platformTokenSteps, serviceCallExample } from '../../components/apiToken';
-import { Alert, ApiErrorAlert, Badge, Card, CodeBlock, EmptyState, InfoList, SidePanel, SplitLayout } from '../../components/ui';
+import { Alert, ApiErrorAlert, Badge, Card, CodeBlock, ConfirmDialog, EmptyState, InfoList, SidePanel, SplitLayout } from '../../components/ui';
+import type { PublishedService } from './api';
 import { PARAM_FIELDS, externalHost, modelLabel, promptOptionLabel } from './api';
 import { LlmHeader } from './LlmLayout';
 import { useLlm } from './useLlm';
@@ -23,6 +24,9 @@ export function ServicesPage() {
   const [form, setForm] = useState({ slug: '', name: '', kb: search.get('kb') ?? '', grants: '', model: search.get('model') ?? '', prompt: search.get('prompt') ?? '' });
   const [error, setError] = useState<unknown>(null);
   const [done, setDone] = useState('');
+  // 「RESTful API 呼叫方式」顯示哪一個服務的範例：預設最新發布的，剛發布的服務會自動選上
+  const [callId, setCallId] = useState<number | null>(null);
+  const [unpublishing, setUnpublishing] = useState<PublishedService | null>(null);
 
   async function publish(e: FormEvent) {
     e.preventDefault();
@@ -31,6 +35,7 @@ export function ServicesPage() {
       const s = await llm!.publish({ slug: form.slug, name: form.name, kb_id: form.kb ? Number(form.kb) : null,
         grants: form.grants.split(/[,，\s]+/).filter(Boolean), model: form.model || null, prompt_id: form.prompt ? Number(form.prompt) : null });
       setDone(`已發布「${s.name}」：POST ${s.endpoint}`);
+      setCallId(s.id);
       services.reload();
     } catch (err) {
       setError(err);
@@ -41,6 +46,10 @@ export function ServicesPage() {
   const chosenKb = (kbs.data ?? []).find((k) => String(k.id) === form.kb);
   const chatModel = form.model || available.data?.default || '';
   const usedModels = [chatModel && `${chatModel}（對話）`, chosenKb && `${chosenKb.embed_model}（RAG 知識庫檢索）`].filter(Boolean).join('、');
+
+  const serviceList = services.data ?? [];
+  const callTarget =
+    serviceList.find((s) => s.id === callId) ?? serviceList.reduce<PublishedService | null>((a, s) => (a && a.id > s.id ? a : s), null);
 
   const kbName = (id: number | null) => (id === null ? '不使用' : (kbs.data ?? []).find((k) => k.id === id)?.name ?? `#${id}`);
   const chosenPrompt = (prompts.data ?? []).find((p) => String(p.id) === form.prompt);
@@ -158,7 +167,7 @@ export function ServicesPage() {
                             <button type="button" className="btn btn--small btn--secondary" onClick={() => void llm!.setEnabled(s.id, !s.enabled).then(services.reload, setError)}>
                               {s.enabled ? '停用' : '啟用'}
                             </button>
-                            <button type="button" className="btn btn--small btn--danger" onClick={() => void llm!.unpublish(s.id).then(services.reload, setError)}>
+                            <button type="button" className="btn btn--small btn--danger" onClick={() => setUnpublishing(s)}>
                               取消發布
                             </button>
                           </div>
@@ -170,15 +179,42 @@ export function ServicesPage() {
               </div>
             )}
           </Card>
-          {(services.data ?? []).length > 0 && (
+          {callTarget && (
             <Card title="RESTful API 呼叫方式">
               <p className="text-muted">外部工具用授權帳號在「API 存取權杖」申請的權杖（沒有加入專案的帳號選「服務呼叫」）呼叫下方端點；不在授權名單的帳號會被拒絕。</p>
+              {serviceList.length > 1 && (
+                <div className="field">
+                  <label htmlFor="svc-call-target">要呼叫的服務</label>
+                  <select id="svc-call-target" className="select" value={callTarget.id} onChange={(e) => setCallId(Number(e.target.value))}>
+                    {serviceList.map((s) => (
+                      <option key={s.id} value={s.id}>
+                        {s.name}（{s.slug}）
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
               <CodeBlock code={platformTokenSteps()} title="取得 Token" />
-              <CodeBlock code={serviceCallExample(window.location.origin, services.data![0].endpoint)} title={`呼叫「${services.data![0].name}」`} />
+              <CodeBlock code={serviceCallExample(window.location.origin, callTarget.endpoint)} title={`呼叫「${callTarget.name}」`} />
             </Card>
           )}
         </SplitLayout>
       </div>
+      {unpublishing && (
+        <ConfirmDialog
+          title="取消發布"
+          confirmLabel="取消發布"
+          cancelLabel="保留服務"
+          onConfirm={() => {
+            const target = unpublishing;
+            setUnpublishing(null);
+            void llm!.unpublish(target.id).then(services.reload, setError);
+          }}
+          onCancel={() => setUnpublishing(null)}
+        >
+          取消發布「{unpublishing.name}」？端點 {unpublishing.endpoint} 會立即停止服務，授權帳號再呼叫會被拒絕；要恢復需要重新發布。只想暫停可以改按「停用」。
+        </ConfirmDialog>
+      )}
     </>
   );
 }

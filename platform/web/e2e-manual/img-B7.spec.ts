@@ -40,7 +40,7 @@ test('B7 看訓練結果、比較、決定用哪個', async ({ browser }) => {
   const epochs = form.getByLabel('訓練回合數', { exact: true });
   console.log(`[B7] 原本訓練回合數：${await epochs.inputValue()}`);
   await s.step('把「訓練回合數」改成 5', epochs, { fill: '5' });
-  await s.step('按「開始訓練」', form.getByRole('button', { name: '確認並送出訓練', exact: true }), 'click');
+  await s.step('按「開始訓練」', form.getByRole('button', { name: '開始訓練', exact: true }), 'click');
   await expect(p).toHaveURL(/\/training\/runs\/\d+$/, { timeout: 60_000 });
   const secondId = Number(/\/training\/runs\/(\d+)/.exec(p.url())![1]);
   const st = p.getByTestId('run-status');

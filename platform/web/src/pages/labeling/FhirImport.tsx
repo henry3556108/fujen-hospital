@@ -138,6 +138,7 @@ export function FhirImport({
           {problems.length > 0 ? (
             <div className="table-wrap">
               <table aria-label="未標註的病人">
+                <caption className="lb-table-caption">未標註的病人（{problems.length} 筆）</caption>
                 <thead>
                   <tr>
                     <th scope="col">病歷號</th>

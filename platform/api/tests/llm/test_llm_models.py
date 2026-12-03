@@ -99,6 +99,12 @@ def test_only_requester_or_admin_can_execute_and_delete(client, llm, whitelist, 
     url = f"{base}/models/downloads/{download_id}/execute"
     assert client.post(url, headers=other, json={}).status_code == 403
     assert client.post(url, headers=coder, json={}).status_code == 200
+    # 畫面依 can_manage 顯示「刪除模型」（walk B #15）：下載的人、管理者可以；別人不行；未安裝一律 False
+    def can_manage(headers):
+        return {m["name"]: m["can_manage"] for m in client.get(f"{base}/models/catalog", headers=headers).json()}
+    assert can_manage(coder) == {"small": True, "gated": False, "remote-code": False}
+    assert can_manage(other)["small"] is False
+    assert can_manage(admin)["small"] is True
     assert client.delete(f"{base}/models/small", headers=other).status_code == 403
     assert client.delete(f"{base}/models/small", headers=admin).status_code == 204
 

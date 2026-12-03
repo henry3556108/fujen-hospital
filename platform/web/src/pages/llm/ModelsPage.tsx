@@ -755,7 +755,7 @@ export function ModelsPage() {
                                   <button type="button" className="btn btn--small btn--ghost" onClick={() => showRecords(m.name)}>
                                     下載紀錄
                                   </button>
-                                  {m.installed && (
+                                  {m.installed && m.can_manage !== false && (
                                     <button type="button" className="btn btn--small btn--danger" onClick={() => setRemoving(m.name)}>
                                       刪除模型
                                     </button>
@@ -904,9 +904,11 @@ export function ModelsPage() {
                                 <button type="button" className="btn btn--small btn--secondary" aria-pressed={open?.name === m.name} onClick={() => setSelected(m.name)}>
                                   載入設定
                                 </button>
-                                <button type="button" className="btn btn--small btn--danger" onClick={() => setRemoving(m.name)}>
-                                  刪除模型
-                                </button>
+                                {m.can_manage !== false && (
+                                  <button type="button" className="btn btn--small btn--danger" onClick={() => setRemoving(m.name)}>
+                                    刪除模型
+                                  </button>
+                                )}
                               </div>
                             </td>
                           </tr>

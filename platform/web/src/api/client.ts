@@ -1,6 +1,7 @@
 // 呼叫 Gateway /api/* 的 fetch 包裝。錯誤形狀依 platform/api：
 //   401 {"detail": str}；403 {"detail": str} 或 {"detail": {"code","permission","message"}}；
-//   404/409 {"detail": str}；422 FastAPI 驗證 {"detail": [{loc, msg, type}, ...]}。
+//   404/409/503 {"detail": str}；422 FastAPI 驗證 {"detail": [{loc, msg, type}, ...]}，或自訂
+//   {"detail": {"message", "errors": [{field, message}]}}。
 
 export interface FieldError {
   field: string;
@@ -57,33 +58,67 @@ interface ValidationItem {
   type?: string;
 }
 
-function toApiError(status: number, body: unknown): ApiError {
-  const detail = (body as { detail?: unknown } | null)?.detail;
-  if (status === 422 && Array.isArray(detail)) {
-    const fieldErrors = (detail as ValidationItem[]).map((d) => {
-      const loc = (d.loc ?? []).filter((x) => x !== 'body');
+/** 錯誤清單的一項：字串、{field, message}、FastAPI 的 {loc, msg, type} 都轉成 FieldError（不會變成 [object Object]）。 */
+function toFieldError(item: unknown): FieldError {
+  if (typeof item === 'string') return { field: '', message: item };
+  if (item && typeof item === 'object') {
+    const o = item as ValidationItem & { field?: unknown; message?: unknown };
+    if (typeof o.message === 'string') return { field: typeof o.field === 'string' ? o.field : '', message: o.message };
+    if (Array.isArray(o.loc) || typeof o.msg === 'string' || typeof o.type === 'string') {
+      const loc = (o.loc ?? []).filter((x) => x !== 'body');
       const field = String(loc[0] ?? '');
       const label = FIELD_LABELS[field] ?? field;
-      return { field, message: `${label}：${validationMessage(d.type, d.msg)}` };
-    });
-    return new ApiError(status, `資料驗證失敗：${fieldErrors.map((f) => f.message).join('；')}`, fieldErrors);
+      const text = validationMessage(o.type, o.msg);
+      return { field, message: label ? `${label}：${text}` : text };
+    }
+    return { field: '', message: JSON.stringify(item) };
+  }
+  return { field: '', message: String(item) };
+}
+
+const FALLBACK_MESSAGES: Record<number, string> = {
+  401: '登入已失效，請重新登入',
+  403: '你沒有執行此操作的權限',
+  404: '找不到資料',
+  409: '資料衝突',
+  422: '資料驗證失敗',
+  502: '伺服器暫時無法回應（HTTP 502），請稍後再試',
+  503: '服務暫時無法使用（HTTP 503），請稍後再試',
+  504: '伺服器處理逾時（HTTP 504），請稍後再試',
+};
+
+/**
+ * 把有回應的錯誤（任何狀態碼）轉成 ApiError，一律優先顯示後端的 detail：
+ * 字串、{message, errors|problems}、422 的欄位清單（陣列）都支援；沒有 detail（例如 Gateway 回的 HTML）才用預設訊息。
+ */
+export function toApiError(status: number, body: unknown): ApiError {
+  const detail = (body as { detail?: unknown } | null)?.detail;
+  if (Array.isArray(detail)) {
+    const fieldErrors = detail.map(toFieldError);
+    const prefix = status === 422 ? '資料驗證失敗：' : '';
+    return new ApiError(status, `${prefix}${fieldErrors.map((f) => f.message).join('；')}`, fieldErrors);
   }
   if (detail && typeof detail === 'object' && 'message' in detail) {
-    const d = detail as { code?: string; permission?: string; message: string; errors?: unknown; problems?: unknown };
-    // 一次列出全部錯誤的回應（例如各階段處理程式碼不符合框架）：{"message", "errors": [str, ...]}；
+    const d = detail as { code?: string; permission?: string; message: unknown; errors?: unknown; problems?: unknown };
+    // 一次列出全部錯誤的回應（例如各階段處理程式碼不符合框架）：{"message", "errors": [str | {field, message}, ...]}；
     // FHIR 對應規則格式錯誤：{"message", "problems": [str, ...]}
     const items = Array.isArray(d.errors) ? d.errors : Array.isArray(d.problems) ? d.problems : [];
-    const list = items.map((m) => ({ field: '', message: String(m) }));
-    return new ApiError(status, d.message, list, d.code, d.permission);
+    return new ApiError(status, String(d.message), items.map(toFieldError), d.code, d.permission);
   }
-  if (typeof detail === 'string') return new ApiError(status, detail);
-  const fallback: Record<number, string> = {
-    401: '登入已失效，請重新登入',
-    403: '你沒有執行此操作的權限',
-    404: '找不到資料',
-    409: '資料衝突',
-  };
-  return new ApiError(status, fallback[status] ?? `伺服器錯誤（HTTP ${status}）`);
+  if (typeof detail === 'string' && detail) return new ApiError(status, detail);
+  return new ApiError(status, FALLBACK_MESSAGES[status] ?? `伺服器錯誤（HTTP ${status}）`);
+}
+
+/** 讀取 fetch 回應的錯誤本文（非 JSON 時視為沒有 detail）。 */
+export async function apiErrorFromResponse(res: Response): Promise<ApiError> {
+  const text = await res.text().catch(() => '');
+  let data: unknown = null;
+  try {
+    data = text ? JSON.parse(text) : null;
+  } catch {
+    data = null;
+  }
+  return toApiError(res.status, data);
 }
 
 export interface ApiClientOptions {

@@ -348,7 +348,7 @@ export async function trainingTab(page: Page, tab: '訓練紀錄' | '訓練設�
 
 /**
  * 建模管理 › 訓練設定：該設定按「套用「名稱」」開啟建立訓練任務精靈（帶入設定，直接到「確認並送出」）
- * → 按「確認並送出訓練」→ 進入這次訓練的頁面。回傳新訓練編號。
+ * → 按「開始訓練」→ 進入這次訓練的頁面。回傳新訓練編號。
  */
 export async function submitFromSetting(page: Page, name: string): Promise<number> {
   await trainingTab(page, '訓練設定');
@@ -356,7 +356,7 @@ export async function submitFromSetting(page: Page, name: string): Promise<numbe
   await expect(table).toBeVisible({ timeout: 30_000 });
   await table.getByRole('link', { name: `套用「${name}」`, exact: true }).click();
   await expect(page).toHaveURL(/\/training\/new\?setting=\d+/);
-  await page.getByRole('button', { name: '確認並送出訓練' }).click();
+  await page.getByRole('button', { name: '開始訓練' }).click();
   await expect(page).toHaveURL(/\/training\/runs\/\d+$/, { timeout: 60_000 });
   await expect(page.locator('.run-detail').getByTestId('run-status')).toBeVisible({ timeout: 30_000 });
   return Number(/\/training\/runs\/(\d+)$/.exec(page.url())![1]);

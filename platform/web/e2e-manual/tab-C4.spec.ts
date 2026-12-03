@@ -52,7 +52,7 @@ test('C4 訓練分類模型、預測新資料', async ({ browser }) => {
     detail: '也可以選隨機森林或梯度提升。不確定就保留預設值；其他參數收在「進階設定」，每個參數旁都有說明與建議值。',
   });
   await s.step(`「設定名稱」輸入 ${SETTING}`, p.getByRole('textbox', { name: '設定名稱' }), { fill: SETTING });
-  await s.step('按「開始訓練」', p.getByRole('button', { name: '確認並送出訓練' }), 'click');
+  await s.step('按「開始訓練」', p.getByRole('button', { name: '開始訓練' }), 'click');
   await expect(p).toHaveURL(/\/training\/runs\/\d+/, { timeout: 60_000 });
   const runId = /\/training\/runs\/(\d+)/.exec(p.url())![1];
   await s.step('進度條顯示：已送出 → 排隊中 → 訓練中 → 完成', p.getByRole('list', { name: `訓練 #${runId} 的進度` }));

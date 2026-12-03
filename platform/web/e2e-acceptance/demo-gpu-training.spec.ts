@@ -132,7 +132,7 @@ test('演示 2、4、5 段：匯入、標註、GPU 訓練、預測、部署', as
     await form.locator('summary', { hasText: /^進階設定：訓練回合/ }).click();
     await form.getByLabel('訓練回合數').fill(EPOCHS);
     await shot(page, TC, '31-建立訓練任務-確認並送出');
-    await form.getByRole('button', { name: '確認並送出訓練', exact: true }).click();
+    await form.getByRole('button', { name: '開始訓練', exact: true }).click();
     await expect(page).toHaveURL(/\/training\/runs\/\d+$/, { timeout: 60_000 });
     runId = Number(/\/training\/runs\/(\d+)/.exec(page.url())![1]);
     await expect(page.getByRole('status').or(page.getByRole('alert')).filter({ hasText: `訓練 #${runId}（${SETTING}）` }).first()).toBeVisible();

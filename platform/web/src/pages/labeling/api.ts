@@ -1,7 +1,7 @@
 // 影像標註的 API 呼叫。頁面只透過 useLabelingApi() 取用，不直接組路徑。
 import { useMemo } from 'react';
 import { taipeiParts } from '../../components/format';
-import { ApiError, withQuery, type ApiClient } from '../../api/client';
+import { ApiError, apiErrorFromResponse, withQuery, type ApiClient } from '../../api/client';
 import { useSession } from '../../auth/SessionContext';
 import { createDicomwebClient, type DicomwebClient } from './dicomweb';
 import type {
@@ -214,18 +214,8 @@ export function createLabelingApi(
       } catch {
         throw new ApiError(0, '無法連線到伺服器，請確認網路或稍後再試');
       }
-      const data = (await res.json().catch(() => null)) as { detail?: unknown } | null;
-      if (!res.ok) {
-        const d = data?.detail;
-        const message =
-          typeof d === 'string'
-            ? d
-            : d && typeof d === 'object' && 'message' in d
-              ? String((d as { message: unknown }).message)
-              : `伺服器錯誤（HTTP ${res.status}）`;
-        throw new ApiError(res.status, message);
-      }
-      return data as unknown as CsvResult;
+      if (!res.ok) throw await apiErrorFromResponse(res);
+      return (await res.json()) as CsvResult;
     },
   };
 }

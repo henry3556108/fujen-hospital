@@ -1,7 +1,7 @@
 // 建模管理（B-05）與 AI 模型部署（B-06 部署）的 API 呼叫。形狀照 platform/api/app/training（router.py、service.py、config.py）。
 // 頁面只透過 useTrainingApi() 取用，不直接組路徑。
 import { useMemo } from 'react';
-import { ApiError, filenameFromDisposition, withQuery, type ApiClient } from '../../api/client';
+import { ApiError, apiErrorFromResponse, filenameFromDisposition, withQuery, type ApiClient } from '../../api/client';
 import { useSession } from '../../auth/SessionContext';
 import type { Study } from '../imaging/types';
 import type { ColumnInfo, Dataset, DatasetDetail, MissingChoice, Step, TargetFeature } from '../tabular/types';
@@ -444,6 +444,8 @@ export interface TrainingApi {
   packageImport(file: File, choice: PackageChoice): Promise<PackageImported>;
   /** 標註資料集（建立訓練任務精靈選資料用） */
   labelDatasets(): Promise<LabelDataset[]>;
+  /** 標註資料集內（有已確認標註）的研究，依影像編號排序 */
+  labelDatasetStudies(id: number): Promise<{ study_instance_uid: string; accession_number: string }[]>;
 }
 
 function packageForm(file: File, choice: PackageChoice): FormData {
@@ -454,16 +456,7 @@ function packageForm(file: File, choice: PackageChoice): FormData {
   return form;
 }
 
-async function errorOf(res: Response): Promise<ApiError> {
-  const data = (await res.json().catch(() => null)) as { detail?: unknown } | null;
-  const d = data?.detail;
-  if (d && typeof d === 'object' && 'message' in d) {
-    const x = d as { message: unknown; code?: string; permission?: string; errors?: unknown };
-    const list = Array.isArray(x.errors) ? x.errors.map((m) => ({ field: '', message: String(m) })) : [];
-    return new ApiError(res.status, String(x.message), list, x.code, x.permission);
-  }
-  return new ApiError(res.status, typeof d === 'string' ? d : `伺服器錯誤（HTTP ${res.status}）`);
-}
+const errorOf = apiErrorFromResponse;
 
 export function createTrainingApi(
   api: ApiClient,
@@ -553,6 +546,7 @@ export function createTrainingApi(
     packageCheck: (file, choice) => api.postForm(`${root}/training/package-import/check`, packageForm(file, choice)),
     packageImport: (file, choice) => api.postForm(`${root}/training/package-import`, packageForm(file, choice)),
     labelDatasets: () => api.get(`${root}/labels/datasets`),
+    labelDatasetStudies: (id) => api.get(`${root}/labels/datasets/${id}/studies`),
     async targetFeature(id) {
       try {
         return await api.get<TargetFeature>(`${root}/tabular/datasets/${id}/target-feature`);

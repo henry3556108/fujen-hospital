@@ -16,7 +16,7 @@ import { EMPTY_FILTER, filterRuns, fixLink, queuePositions } from '../../src/pag
 import { labelDatasetProblem, splitProblem, versionText } from '../../src/pages/training/NewTrainingPage';
 import { matchSetting } from '../../src/pages/training/TrainingPage';
 import { FEW_TESTS, keyMetrics, sameTestData, testCount } from '../../src/pages/models/keyMetrics';
-import { ENTRY_NOTES, loadExample } from '../../src/pages/models/ModelsPage';
+import { ENTRY_NOTES, guideText, loadExample } from '../../src/pages/models/ModelsPage';
 import type { TrainingRun } from '../../src/pages/training/api';
 
 trainingMockOptions.stepMs = 0;
@@ -110,6 +110,15 @@ describe('模型部署與推論服務：純函式', () => {
     expect(loadExample({ format: 'h5', filename: 'm.h5', card: {} })).toContain('keras.models.load_model("m.h5")');
     expect(ENTRY_NOTES.deployment).toContain('模型部署');
   });
+
+  it('pkl 載入範例與使用說明列出模型的全部 Feature（walk B #5：少了 glucose）', () => {
+    const card = { features: ['age', 'bmi', 'dbp', 'glucose'] };
+    const code = loadExample({ format: 'pkl', filename: 'm.pkl', card });
+    expect(code).toContain('rows = pd.DataFrame([{"age": ..., "bmi": ..., "dbp": ..., "glucose": ...}])');
+    expect(code).toContain('全部 4 個欄位：age、bmi、dbp、glucose');
+    const guide = guideText({ format: 'pkl', filename: 'm.pkl', card, sha256: 'x', name: 'm' });
+    expect(guide).toContain('"glucose": ...');
+  });
 });
 
 describe('建模管理：頁面', () => {
@@ -133,7 +142,7 @@ describe('建模管理：頁面', () => {
     const name = within(form).getByLabelText('設定名稱');
     await user.clear(name);
     await user.type(name, '精靈分類');
-    await user.click(within(form).getByRole('button', { name: '確認並送出訓練' }));
+    await user.click(within(form).getByRole('button', { name: '開始訓練' }));
     expect(await screen.findByText(/訓練 #1（精靈分類）/)).toBeInTheDocument();
     expect(await screen.findByRole('heading', { name: /訓練 #1：精靈分類/ })).toBeInTheDocument();
     expect(trainingMock().settings.map((s) => s.name)).toEqual(['精靈分類']);
@@ -148,7 +157,7 @@ describe('建模管理：頁面', () => {
     const form = await screen.findByRole('form', { name: '確認並送出' });
     await first.user.type(within(form).getByLabelText('設定名稱'), 'A');
     await first.user.type(within(form).getByLabelText('Label（以逗號分隔）'), 'a, b');
-    await first.user.click(within(form).getByRole('button', { name: '確認並送出訓練' }));
+    await first.user.click(within(form).getByRole('button', { name: '開始訓練' }));
     await screen.findByText(/已送出訓練 #/);
     first.unmount();
 
@@ -170,7 +179,7 @@ describe('模型部署與推論服務：頁面', () => {
     const form = await screen.findByRole('form', { name: '確認並送出' });
     await first.user.type(within(form).getByLabelText('設定名稱'), 'M');
     await first.user.type(within(form).getByLabelText('Label（以逗號分隔）'), 'a, b');
-    await first.user.click(within(form).getByRole('button', { name: '確認並送出訓練' }));
+    await first.user.click(within(form).getByRole('button', { name: '開始訓練' }));
     await waitFor(() => expect(screen.getByTestId('run-status')).toHaveTextContent('已完成'), { timeout: 10_000 });
     first.unmount();
 
@@ -189,7 +198,7 @@ describe('模型部署與推論服務：頁面', () => {
     const form = await screen.findByRole('form', { name: '確認並送出' });
     await first.user.type(within(form).getByLabelText('設定名稱'), 'R');
     await first.user.type(within(form).getByLabelText('Label（以逗號分隔）'), 'a, b');
-    await first.user.click(within(form).getByRole('button', { name: '確認並送出訓練' }));
+    await first.user.click(within(form).getByRole('button', { name: '開始訓練' }));
     await waitFor(() => expect(screen.getByTestId('run-status')).toHaveTextContent('已完成'), { timeout: 10_000 });
     first.unmount();
 

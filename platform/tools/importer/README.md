@@ -11,7 +11,8 @@
 - Windows 10／11 或 Linux（Ubuntu 22.04 以上）。
 - Python 3.12 以上。
   - Windows：到 python.org 下載安裝，安裝時勾選「Add python.exe to PATH」。
-  - Ubuntu：`sudo apt install python3 python3-venv`（Ubuntu 24.04 內建 Python 3.12）。
+  - Ubuntu：`sudo apt install python3 python3-venv`（Ubuntu 24.04 內建 Python 3.12，但**沒有** python3-venv，要另外裝）。
+    已安裝 [uv](https://docs.astral.sh/uv/) 的電腦可以不裝 python3-venv，`install.sh` 會自動改用 uv。
 - 不需要連外網：所有相依套件都在 `wheels` 資料夾裡。
 
 ## 2. 安裝
@@ -37,6 +38,9 @@ sh install.sh
 
 程式會裝在 `~/.local/share/ai-platform-importer`，並建立 `~/.local/bin/importer`（請確認 `~/.local/bin` 在 PATH 裡）。
 
+出現「這台電腦的 Python 沒有 venv 模組」：執行 `sudo apt install python3-venv` 後再 `sh install.sh` 一次
+（仍出現時依訊息改裝 `python3.12-venv`）。
+
 ### 手動安裝（任何系統）
 
 ```bash
@@ -54,7 +58,7 @@ python3 -m venv 安裝位置
 |---|---|---|
 | `GATEWAY_URL` | 平台網址，和瀏覽器開啟平台的網址相同（不含路徑） | `https://ai-platform.example` |
 | `KEYCLOAK_URL` | 登入服務網址（瀏覽器登入頁網址的開頭） | `https://ai-platform.example:9443` |
-| `SSL_CERT_FILE` | 平台使用院內自簽憑證時，向系統管理者取得的 CA 憑證檔路徑 | `C:\certs\ai-platform-ca.crt` |
+| `SSL_CERT_FILE` | 平台使用院內自簽憑證時，院內 CA 憑證檔路徑（平台「匯入資料」面板或「API 存取權杖」頁的「下載院內 CA 憑證（ca.crt）」，不必登入；請核對網頁上的 SHA-256 指紋） | `C:\certs\ai-platform-ca.crt` |
 | `IMPORTER_API_TOKEN` | （可選）API 存取權杖，設了就不必 `importer login` | `fjp_…` |
 
 另有 `KEYCLOAK_REALM`（預設 ai-platform）、`IMPORTER_CLIENT_ID`（預設 ai-platform-importer）、
@@ -110,5 +114,5 @@ importer upload --project 專案名稱或ID 資料夾
 
 - 「尚未登入或登入已失效」：重新 `importer login`。
 - 「找不到專案或你不是成員」：確認專案名稱，或請專案的計畫主持人把你加入專案。
-- 「連線失敗：… CERTIFICATE_VERIFY_FAILED」：設定 `SSL_CERT_FILE` 指到平台的 CA 憑證。
+- 「連線失敗：… CERTIFICATE_VERIFY_FAILED」：設定 `SSL_CERT_FILE` 指到平台的院內 CA 憑證（下載位置見第 3 節）。
 - 某些檔案 failed「你沒有 labeling 權限」：請計畫主持人給你該專案的標註權限。

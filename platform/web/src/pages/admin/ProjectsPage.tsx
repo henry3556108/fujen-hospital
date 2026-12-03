@@ -191,7 +191,8 @@ export function ProjectForm({
 }
 
 export function ProjectsPage() {
-  const { api } = useSession();
+  // 新增／改名／刪除專案後重新讀取「我的專案」，其他頁的專案下拉（例如「測試工作」）不必重新整理就有新專案（walk A1 #20）
+  const { api, refreshMe } = useSession();
   const projects = useResource(() => api.get<Project[]>('/api/admin/projects'));
   const groups = useResource(() => api.get<GpuGroup[]>('/api/admin/gpu-groups'));
   const [notice, setNotice] = useState<string | null>(null);
@@ -213,6 +214,7 @@ export function ProjectsPage() {
         : `已新增專案「${p.name}」`,
     );
     projects.reload();
+    refreshMe();
   }
 
   async function update(v: FormValues) {
@@ -225,6 +227,7 @@ export function ProjectsPage() {
     setNotice(`已更新專案「${p.name}」`);
     setEditing(null);
     projects.reload();
+    refreshMe();
   }
 
   async function confirmDelete() {
@@ -236,6 +239,7 @@ export function ProjectsPage() {
       setNotice(`已刪除專案「${deleting.name}」`);
       setDeleting(null);
       projects.reload();
+      refreshMe();
     } catch (e) {
       setDeleteError(e);
       setDeleting(null);

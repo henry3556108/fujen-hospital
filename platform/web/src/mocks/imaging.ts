@@ -430,6 +430,9 @@ const THUMBNAIL_SVG =
   '<ellipse cx="44" cy="62" rx="18" ry="28" fill="black"/><ellipse cx="84" cy="62" rx="18" ry="28" fill="black"/>' +
   '<circle cx="64" cy="70" r="8" fill="white"/></svg>';
 
+const MOCK_CA_SHA256 = 'D8:C0:86:27:18:18:F8:75:5D:09:79:7B:E8:75:A8:D2:F0:20:0A:38:0A:7C:B7:45:B3:69:99:C2:1D:B8:5D:0E';
+const MOCK_CA_PEM = '-----BEGIN CERTIFICATE-----\nTU9DSw==\n-----END CERTIFICATE-----\n';
+
 export const imagingHandlers = [
   // 下載批次匯入程式（API 映像建置時打包；見 platform/api/app/routers/tools.py）
   http.get(`${API}/tools/importer`, ({ request }) => {
@@ -444,6 +447,16 @@ export const imagingHandlers = [
       headers: { 'Content-Type': 'application/zip', 'Content-Disposition': `attachment; filename="${MOCK_IMPORTER.filename}"` },
     });
   }),
+
+  // 院內 CA 憑證：公開、不需登入（platform/api/app/routers/tools.py）
+  http.get(`${API}/tools/ca-cert`, () =>
+    json({ available: true, filename: 'ca.crt', sha256: MOCK_CA_SHA256, subject: 'CN=AI Platform Internal CA,O=Mock', not_after: '2036-11-11T07:51:21+00:00', count: 1 }),
+  ),
+  http.get(`${API}/tools/ca-cert/download`, () =>
+    new HttpResponse(MOCK_CA_PEM, {
+      headers: { 'Content-Type': 'application/x-x509-ca-cert', 'Content-Disposition': 'attachment; filename="ca.crt"' },
+    }),
+  ),
 
   http.post(`${BASE}/dicom`, async ({ request, params }) => {
     const ctx = requireProject(request, params.pid, 'labeling');

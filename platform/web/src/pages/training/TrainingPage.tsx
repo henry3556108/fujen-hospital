@@ -109,7 +109,12 @@ function Settings({ api }: { api: TrainingApi }) {
   );
   const navigate = useNavigate();
   const [query, setQuery] = useState('');
-  const [mineOnly, setMineOnly] = useState(true);
+  // 「只看我建立的」記住使用者的選擇：切到其他分頁再回來不會自動勾回（walk A2 #16）
+  const [mineOnly, setMineOnlyState] = useState(() => readMineOnly(me?.username));
+  const setMineOnly = (value: boolean) => {
+    setMineOnlyState(value);
+    writeMineOnly(me?.username, value);
+  };
   const [editor, setEditor] = useState<{ form: FormState; editing: TrainingSetting | null; key: number; locks?: StageLock[] } | null>(null);
   const location = useLocation();
   const savedName = (location.state as { saved?: string } | null)?.saved;
@@ -435,4 +440,24 @@ function SettingDetail({ setting, dataText, diff, onCopy, onDelete, onSubmit, on
       </p>
     </SidePanel>
   );
+}
+
+const MINE_ONLY_KEY = 'training-settings-mine-only';
+
+/** 「只看我建立的」的選擇存在這個瀏覽器分頁（sessionStorage，依帳號）；沒存過預設勾選。讀寫失敗當成預設。 */
+export function readMineOnly(username: string | undefined): boolean {
+  try {
+    const v = window.sessionStorage.getItem(`${MINE_ONLY_KEY}:${username ?? ''}`);
+    return v === null ? true : v === '1';
+  } catch {
+    return true;
+  }
+}
+
+function writeMineOnly(username: string | undefined, value: boolean) {
+  try {
+    window.sessionStorage.setItem(`${MINE_ONLY_KEY}:${username ?? ''}`, value ? '1' : '0');
+  } catch {
+    // 無法存（例如瀏覽器停用儲存）：只在這次畫面有效
+  }
 }

@@ -231,7 +231,7 @@ P = "/api/projects/{project_id}/llm/models"
 
 @router.get(P + "/catalog")
 def catalog(ctx: ProjectContext = Depends(coding)) -> list[dict]:
-    return registry.list_catalog(ctx.session)
+    return registry.list_catalog(ctx.session, actor=ctx.user.username, is_admin=is_admin(ctx.user))
 
 
 @router.get(P + "/external")

@@ -914,3 +914,11 @@
   padding: 0 var(--space-4) var(--space-2);
   color: var(--viewer-text);
 }
+
+/* 匯入結果表格的標題（walk A2 五-6） */
+.lb-table-caption {
+  caption-side: top;
+  padding: var(--space-2) 0;
+  text-align: left;
+  font-weight: 600;
+}

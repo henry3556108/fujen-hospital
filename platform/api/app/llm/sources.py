@@ -202,6 +202,43 @@ class InMemoryModelSource:
         return listing
 
 
+# 連線的 IP 版本（HF_IP_FAMILY）：
+# - auto（預設）：照系統解析的順序連；連線失敗（例：節點沒有 IPv6 路由，Errno 101 Network is unreachable）
+#   時同一個請求立刻改用 IPv4 再連一次。
+# - ipv4：一律只用 IPv4。
+# - system：完全照系統預設，不改用 IPv4。
+IP_FAMILIES = ("auto", "ipv4", "system")
+
+
+class IPv4FallbackTransport(httpx.BaseTransport):
+    """先用系統預設連線；建立連線失敗（ConnectError）時改用只走 IPv4 的連線再送一次。
+    只在「還沒連上」時改走 IPv4，所以不會重送已送出的請求本文。"""
+
+    def __init__(self, primary: httpx.BaseTransport | None = None, ipv4: httpx.BaseTransport | None = None):
+        self.primary = primary or httpx.HTTPTransport()
+        self.ipv4 = ipv4 or httpx.HTTPTransport(local_address="0.0.0.0")
+
+    def handle_request(self, request: httpx.Request) -> httpx.Response:
+        try:
+            return self.primary.handle_request(request)
+        except httpx.ConnectError as exc:
+            log.warning("連線 %s 失敗（%s），改用 IPv4 再試", request.url.host, exc)
+            return self.ipv4.handle_request(request)
+
+    def close(self) -> None:
+        self.primary.close()
+        self.ipv4.close()
+
+
+def hf_transport(family: str = "auto") -> httpx.BaseTransport:
+    family = (family or "auto").strip().lower()
+    if family == "ipv4":
+        return httpx.HTTPTransport(local_address="0.0.0.0")
+    if family == "system":
+        return httpx.HTTPTransport()
+    return IPv4FallbackTransport()
+
+
 class HuggingFaceSource:
     """Hugging Face Hub 的 HTTP API：
     - 中繼資料：GET /api/models/{repo}/revision/{commit}?blobs=true（LFS 檔附內容 sha256）
@@ -210,9 +247,11 @@ class HuggingFaceSource:
 
     def __init__(self, endpoint: str = "https://huggingface.co", *, http: httpx.Client | None = None,
                  timeout: float = 30.0, retries: int = DEFAULT_RETRIES, backoff: float = RETRY_BASE_SECONDS,
-                 max_backoff: float = RETRY_MAX_SECONDS, sleep: Callable[[float], None] = time.sleep):
+                 max_backoff: float = RETRY_MAX_SECONDS, sleep: Callable[[float], None] = time.sleep,
+                 ip_family: str = "auto"):
         self.endpoint = endpoint.rstrip("/")
-        self._http = http or httpx.Client(follow_redirects=True, timeout=httpx.Timeout(timeout, read=120.0))
+        self._http = http or httpx.Client(follow_redirects=True, timeout=httpx.Timeout(timeout, read=120.0),
+                                          transport=hf_transport(ip_family))
         self.retries, self.backoff, self.max_backoff, self._sleep = max(0, retries), backoff, max_backoff, sleep
 
     def _retry(self, what: str, call: Callable[[], object]):
@@ -400,7 +439,8 @@ def fake_source() -> InMemoryModelSource:
 
 def sources_from_env(env: Mapping[str, str] = os.environ) -> dict[str, ModelSource]:
     """LLM_MODEL_SOURCE：逗號分隔，fake 和／或 huggingface。白名單的「來源」欄位填對應的主機名稱。
-    HF_ENDPOINT 可改指甲方核准的鏡像站（白名單來源仍記為 huggingface.co）。"""
+    HF_ENDPOINT 可改指甲方核准的鏡像站（白名單來源仍記為 huggingface.co）。
+    HF_IP_FAMILY：auto（預設，IPv6 等連不上時改用 IPv4）、ipv4（一律 IPv4）、system（照系統預設）。"""
     wanted = {s.strip().lower() for s in env.get("LLM_MODEL_SOURCE", "").split(",") if s.strip()}
     sources: dict[str, ModelSource] = {}
     if "fake" in wanted:
@@ -411,8 +451,17 @@ def sources_from_env(env: Mapping[str, str] = os.environ) -> dict[str, ModelSour
         except ValueError:
             retries = DEFAULT_RETRIES
         sources[HF_SOURCE_HOST] = HuggingFaceSource(env.get("HF_ENDPOINT") or "https://huggingface.co",
-                                                    retries=max(0, min(retries, 10)))
+                                                    retries=max(0, min(retries, 10)),
+                                                    ip_family=_ip_family(env.get("HF_IP_FAMILY", "auto")))
     return sources
+
+
+def _ip_family(value: str) -> str:
+    value = (value or "").strip().lower() or "auto"
+    if value not in IP_FAMILIES:
+        log.warning("HF_IP_FAMILY=%r 不認得，改用 auto", value)
+        return "auto"
+    return value
 
 
 def offline_from_env(env: Mapping[str, str] = os.environ) -> OfflinePreloadSource | None:

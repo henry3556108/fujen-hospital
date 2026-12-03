@@ -42,7 +42,7 @@ test('B6 送出訓練', async ({ browser }) => {
     detail: '「進階設定」裡有影像範圍、Label、Resize、訓練回合、學習率與資料增強；不熟悉可以直接用預設值。',
   });
   await s.step(`在「設定名稱」輸入 ${RUN1}`, form.getByLabel('設定名稱'), { fill: RUN1 });
-  await s.step('按「開始訓練」', form.getByRole('button', { name: '確認並送出訓練', exact: true }), 'click');
+  await s.step('按「開始訓練」', form.getByRole('button', { name: '開始訓練', exact: true }), 'click');
   await expect(p).toHaveURL(/\/training\/runs\/\d+$/, { timeout: 60_000 });
   const runId = /\/training\/runs\/(\d+)/.exec(p.url())![1];
   const st = p.getByTestId('run-status');

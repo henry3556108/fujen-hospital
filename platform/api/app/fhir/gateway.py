@@ -171,6 +171,8 @@ def update_route(session: Session, route_id: str, *, actor: str, source_ip: str 
             raise RouteError(409, f"路由 {route_id} 是部署設定檔內的靜態路由，請修改設定檔後重新部署")
         raise RouteError(404, f"找不到路由 {route_id}")
     changes: dict = {}
+    before = {"enabled": policy.enabled, "methods": list(policy.methods),
+              "alert_threshold_per_minute": policy.alert_threshold_per_minute}
     if enabled is not None and enabled != policy.enabled:
         policy.enabled = changes["enabled"] = enabled
     if methods is not None:
@@ -187,7 +189,8 @@ def update_route(session: Session, route_id: str, *, actor: str, source_ip: str 
     if changes:
         policy.updated_by, policy.updated_at = actor, utcnow()
         record(session, actor=actor, category=AuditCategory.DATA_EXCHANGE, action="fhir.gateway.route.update",
-               target=f"gateway-route:{route_id}", source_ip=source_ip, detail=changes)
+               target=f"gateway-route:{route_id}", source_ip=source_ip,
+               detail={"before": {k: before[k] for k in changes}, "after": changes})   # 變更前後都記
         session.commit()
     return policy_out(policy)
 
@@ -213,6 +216,49 @@ def check_fhir(request: Request, uri: str, user: User, session: Session) -> Resp
         raise HTTPException(403, reason)
     _ensure_tenant(request, target.project_id)
     return Response(status_code=200, headers={"X-User": user.username, "X-Fhir-Tenant": str(target.project_id)})
+
+
+def external_base(request: Request, project_id: int) -> str:
+    """用戶端看到的 FHIR 位址（Gateway 帶 X-Forwarded-Proto／Host；Traefik 終止 TLS 時是 https）。"""
+    proto = request.headers.get("x-forwarded-proto") or request.url.scheme
+    host = request.headers.get("x-forwarded-host") or request.headers.get("host") or request.url.netloc
+    return f"{proto}://{host}/fhir/projects/{project_id}"
+
+
+def _rebase(node, old: str, new: str):
+    """把 CapabilityStatement 內以 HAPI 內部位址開頭的網址換成對外位址（例：operation 的 definition）。"""
+    if isinstance(node, dict):
+        return {k: _rebase(v, old, new) for k, v in node.items()}
+    if isinstance(node, list):
+        return [_rebase(v, old, new) for v in node]
+    if isinstance(node, str) and old and (node == old or node.startswith(old + "/")):
+        return new + node[len(old):]
+    return node
+
+
+def capability_statement(request: Request, project_id: int, user: User, session: Session, client) -> dict:
+    """GET /fhir/projects/{pid}/metadata（Gateway 轉到平台 API）。和 forward-auth 相同：先驗權限與路由政策、
+    記流量與稽核，通過才向 HAPI 取 CapabilityStatement；HAPI 不分租戶又會快取第一個呼叫端的網址
+    （常是內部的 http://hapi:8080/fhir），所以把 implementation.url 等網址改成這個專案的對外位址。"""
+    method = request.method.upper() if request.method.upper() in _READ_METHODS else "GET"
+    target = FhirTarget(project_id, "metadata", "read")
+    policy = ensure_policy(session)
+    reason = _deny_reason(session, user, target, method, policy)
+    if session.get(Project, project_id) is not None:
+        traffic.record_access(session, actor=user.username, project_id=project_id, method=method,
+                              path=target.path, allowed=reason is None, reason=reason,
+                              source_ip=client_ip(request), threshold=policy.alert_threshold_per_minute,
+                              mailer=_mailer(request))
+        session.commit()
+    if reason is not None:
+        raise HTTPException(403, reason)
+    client.ensure_tenant(project_id)
+    body = client.capability_statement(project_id)
+    base = external_base(request, project_id)
+    internal = str((body.get("implementation") or {}).get("url") or "").rstrip("/")
+    body = _rebase(body, internal, base) if internal else body
+    body["implementation"] = {**(body.get("implementation") or {}), "url": base}
+    return body
 
 
 def _ensure_tenant(request: Request, project_id: int) -> None:

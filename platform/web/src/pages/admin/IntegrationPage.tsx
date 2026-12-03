@@ -455,7 +455,7 @@ function MllpPanel() {
           items={[
             { label: '連線位置', value: '院方介面引擎以 MLLP（TCP）連主機 IP 的 HL7 連接埠（依部署設定，預設 30575）；需部署 hl7-mllp 元件才會開啟' },
             { label: '支援的訊息', value: 'ADT^A01、ADT^A04、ADT^A08（病人與就診）、ORU^R01（檢驗結果，每個 OBX 一筆 Observation；病人需先建立）' },
-            { label: '回覆（HL7 ACK）', value: 'AA＝已寫入；AE＝內容不合格或暫時無法寫入（原因在 MSA-3／ERR）；AR＝拒收（來源沒有對應、不支援的訊息類型等）' },
+            { label: '回覆（HL7 ACK）', value: 'AA＝已寫入；AE＝內容不合格或暫時無法寫入（原因在 MSA-3／ERR）；AR＝拒收（來源沒有對應、對應已停用、不支援的訊息類型等）' },
             { label: '歸到哪個專案', value: '依下方對應表：來源 IP＋傳送端應用程式（MSH-3）＋傳送端機構（MSH-4）都相符才收；對不上回 AR 並記稽核' },
           ]}
         />

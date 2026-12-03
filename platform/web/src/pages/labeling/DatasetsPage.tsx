@@ -9,6 +9,7 @@ import {
   Badge,
   BarList,
   Card,
+  ConfirmDialog,
   ConfirmProgress,
   EmptyState,
   InfoList,
@@ -79,13 +80,32 @@ function Datasets({ labeling }: { labeling: LabelingApi }) {
   const datasets = useResource(() => labeling.datasets(), [labeling]);
   const summary = useResource(() => labeling.summary(), [labeling]);
   const list = datasets.data ?? [];
+  const [removing, setRemoving] = useState<LabelDataset | null>(null);
+  const [removeError, setRemoveError] = useState<unknown>(null);
+  const [removed, setRemoved] = useState('');
   const reload = () => {
     datasets.reload();
     summary.reload();
   };
+  function remove() {
+    const target = removing;
+    setRemoving(null);
+    if (!target) return;
+    setRemoveError(null);
+    setRemoved('');
+    labeling.removeDataset(target.id).then(
+      () => {
+        setRemoved(`已刪除標註資料集「${target.name}」。標註本身沒有刪除，仍保留在影像上。`);
+        reload();
+      },
+      setRemoveError,
+    );
+  }
   return (
     <>
       <ApiErrorAlert error={datasets.error} />
+      <ApiErrorAlert error={removeError} />
+      {removed ? <Alert tone="success">{removed}</Alert> : null}
       <Card title="全部資料集" flush className="section">
         {datasets.loading && !datasets.data ? (
           <p role="status" className="loading lb-card-note">
@@ -125,9 +145,20 @@ function Datasets({ labeling }: { labeling: LabelingApi }) {
                     <td>{distribution(d.current.by_class)}</td>
                     <td>{d.latest_version ? `第 ${d.latest_version.version} 版` : '尚未建版'}</td>
                     <td>
-                      <Link className="btn btn--secondary btn--small" to={`/labeling/datasets/${d.id}`} aria-label={`開啟資料集 ${d.name}`}>
-                        開啟
-                      </Link>
+                      <div className="row-actions">
+                        <Link className="btn btn--secondary btn--small" to={`/labeling/datasets/${d.id}`} aria-label={`開啟資料集 ${d.name}`}>
+                          開啟
+                        </Link>
+                        {d.can_delete ? (
+                          d.used_by_runs?.length ? (
+                            <span className="field__hint">已被訓練 {d.used_by_runs.map((r) => `#${r}`).join('、')} 使用，不能刪除</span>
+                          ) : (
+                            <button type="button" className="btn btn--danger btn--small" aria-label={`刪除資料集 ${d.name}`} onClick={() => setRemoving(d)}>
+                              刪除
+                            </button>
+                          )
+                        ) : null}
+                      </div>
                     </td>
                   </tr>
                 ))}
@@ -136,6 +167,11 @@ function Datasets({ labeling }: { labeling: LabelingApi }) {
           </div>
         )}
       </Card>
+      {removing ? (
+        <ConfirmDialog title="刪除標註資料集" confirmLabel="刪除" onConfirm={remove} onCancel={() => setRemoving(null)}>
+          刪除標註資料集「{removing.name}」？資料集與它的版本紀錄會一併刪除，無法復原；標註本身不會刪除，仍保留在影像上，其他資料集照樣可以使用。
+        </ConfirmDialog>
+      ) : null}
       <CreateDataset labeling={labeling} existing={list} onCreated={reload} />
       <CsvImport labeling={labeling} studies={summary.data?.studies ?? []} datasets={list} onDone={reload} />
       <FhirImport labeling={labeling} datasets={list} onDone={reload} />

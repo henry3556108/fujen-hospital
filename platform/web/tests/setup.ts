@@ -9,6 +9,9 @@ afterEach(() => {
   cleanup();
   server.resetHandlers();
   resetMockDb();
-  if (typeof window !== "undefined") window.localStorage.clear();
+  if (typeof window !== "undefined") {
+    window.localStorage.clear();
+    window.sessionStorage.clear();
+  }
 });
 afterAll(() => server.close());

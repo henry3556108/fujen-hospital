@@ -34,13 +34,16 @@ def token_fingerprint(token: str) -> str:
 
 
 def whitelist_out(w: ModelWhitelist, installed: InstalledModel | None = None,
-                  approval: RemoteCodeApproval | None = None) -> dict:
+                  approval: RemoteCodeApproval | None = None, *, actor: str | None = None,
+                  is_admin: bool = True) -> dict:
     return {"name": w.name, "source": w.source, "repo": w.repo, "revision": w.revision, "sha256": w.sha256,
             "license": w.license, "requires_token": w.requires_token, "has_remote_code": w.has_remote_code,
             "files": list(w.files or []), "note": w.note, "reviewed_by": w.reviewed_by,
             "created_at": iso(w.created_at),
             "installed": installed is not None, "loaded": bool(installed and installed.loaded),
-            "remote_code_approved": bool(approval and approval.commit == w.revision)}
+            "remote_code_approved": bool(approval and approval.commit == w.revision),
+            # 已安裝的模型只有下載的人或管理者能刪除、卸載、改載入設定（與 delete_model 等後端檢查一致），畫面依此顯示按鈕
+            "can_manage": bool(installed and (is_admin or installed.installed_by == actor))}
 
 
 def download_out(d: ModelDownload) -> dict:
@@ -59,10 +62,10 @@ def load_config_out(c: ModelLoadConfig) -> dict:
 
 # ---------------------------------------------------------------- 白名單（Admin）
 
-def list_catalog(session: Session) -> list[dict]:
+def list_catalog(session: Session, *, actor: str | None = None, is_admin: bool = True) -> list[dict]:
     installed = {m.name: m for m in session.scalars(select(InstalledModel))}
     approvals = {a.name: a for a in session.scalars(select(RemoteCodeApproval))}
-    return [whitelist_out(w, installed.get(w.name), approvals.get(w.name))
+    return [whitelist_out(w, installed.get(w.name), approvals.get(w.name), actor=actor, is_admin=is_admin)
             for w in session.scalars(select(ModelWhitelist).order_by(ModelWhitelist.name))]
 
 

@@ -127,6 +127,8 @@ kubectl -n ai-platform create job seed-$(date +%s) --from=cronjob/seed      # ki
    `ingress.yaml`（ingressClassName、TLS Secret）、`networkpolicy-production.yaml`（PACS 位址）、`config/app-config.js`（Keycloak 網域）。
    `deploy.sh production` 發現還有 `CHANGE-ME` 或 `example.invalid` 就停止。
 3. `./create-secrets.sh`（隨機產生，不進版控；`--print-keys` 列出所有鍵）；`kubectl -n ai-platform create secret tls ai-platform-tls --cert=… --key=…`。
+   院內 CA 簽發的憑證另建公開 CA 憑證的 ConfigMap（只放 CA 憑證，**不放私鑰**），平台的「匯入資料」面板與「API 存取權杖」頁就會提供
+   「下載院內 CA 憑證（ca.crt）」（不需登入）：`kubectl -n ai-platform create configmap ai-platform-ca --from-file=ca.crt=<CA 憑證>`；沒建則不顯示。
 4. `./deploy.sh production`：不跑種子，改跑 `bootstrap-admin` 把 realm 匯入的 `admin01` 登記為平台 Admin；admin01 第一次登入必須改密碼。
 5. 正式 realm 關閉所有 public client 的密碼授權（`directAccessGrantsEnabled`），匯入 CLI 用 device-code。
 6. LLM 模型：部署後執行一次（可重複執行；依 `config/llm-models.json` 登記白名單、從 Hugging Face 下載並核對 commit 與 hash、推進 Ollama 常駐）
@@ -141,6 +143,8 @@ LLM（`overlays/production/ollama.yaml`，與 `platform/deploy/local/compose.oll
 - **出口**：api 要能以 HTTPS 連 `huggingface.co` 與 `cas-bridge.xethub.hf.co`（Hugging Face 把大檔轉址到這裡）；Ollama 不需要對外。
   經甲方核准的鏡像站時在 `api-env` 加 `HF_ENDPOINT`。不能上網時改用離線預載目錄（`/opt/llm-preload`，每個模型一個資料夾＋`manifest.json`，
   另掛 PVC 並設 `LLM_PRELOAD_DIR`；格式見 `platform/deploy/local/llm/README.md`）。
+  連線預設 `HF_IP_FAMILY=auto`：節點沒有 IPv6 路由（Errno 101 Network is unreachable）時同一個請求立刻改走 IPv4；
+  要一律走 IPv4 時在 `api-env` 加 `HF_IP_FAMILY=ipv4`，要完全照系統預設時設 `system`。
 
 自動標註（B-03，`overlays/production/autolabel-monai.yaml`，說明見 `platform/autolabel/README.md`）：
 - `monai-label`：MONAI Label 0.8.5（radiology app，預訓練 `segmentation_spleen`、`segmentation`，權重在映像內，不需連網），

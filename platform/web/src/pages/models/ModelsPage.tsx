@@ -486,7 +486,9 @@ function Compare({ model, run, others }: { model: Model; run: TrainingRun; other
 /** Python 載入範例：PKL 用 joblib、H5 用 Keras（設計稿 B11 F8）。 */
 export function loadExample(model: Pick<Model, 'format' | 'filename' | 'card'>): string {
   if (model.format === 'pkl') {
-    const cols = (model.card.features ?? ['欄位1', '欄位2']).slice(0, 3);
+    // 欄位清單取自模型卡（訓練時的 Feature），全部列出：少一欄 predict 會出現 columns are missing
+    const recorded = model.card.features ?? [];
+    const cols = recorded.length ? recorded : ['欄位1', '欄位2'];
     return [
       '# 1. 載入必要套件',
       'import joblib',
@@ -495,8 +497,10 @@ export function loadExample(model: Pick<Model, 'format' | 'filename' | 'card'>):
       '# 2. 載入模型',
       `model = joblib.load("${model.filename}")`,
       '',
-      '# 3. 準備資料並預測（欄位要與訓練時相同）',
-      `rows = pd.DataFrame([{${cols.map((c) => `"${c}": ...`).join(', ')}}])`,
+      recorded.length
+        ? `# 3. 準備資料並預測（要有訓練時的全部 ${cols.length} 個欄位：${cols.join('、')}）`
+        : '# 3. 準備資料並預測（欄位要與訓練時相同）',
+      `rows = pd.DataFrame([{${cols.map((c) => `${JSON.stringify(c)}: ...`).join(', ')}}])`,
       'print(model.predict(rows))',
     ].join('\n');
   }

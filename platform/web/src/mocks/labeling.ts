@@ -955,6 +955,17 @@ const labelingHandlers = [
     return json({ total: rows.length, items });
   }),
 
+  http.get(`${LABELS}/datasets/:id/studies`, ({ request, params }) => {
+    const ctx = authorize(request, params.pid, 'project');
+    if (ctx instanceof Response) return ctx;
+    const d = getDataset(ctx, params.id);
+    if (d instanceof Response) return d;
+    const uids = [...new Set(datasetRows(d).filter((a) => (a.status ?? 'confirmed') !== 'draft').map((a) => a.study_instance_uid))];
+    const out = uids.map((uid) => ({ study_instance_uid: uid, accession_number: findStudy(ctx.projectId, uid)?.accession_number ?? '' }));
+    out.sort((x, y) => x.accession_number.localeCompare(y.accession_number, undefined, { numeric: true }));
+    return json(out);
+  }),
+
   http.get(`${LABELS}/datasets/:id/versions`, ({ request, params }) => {
     const ctx = authorize(request, params.pid, 'project');
     if (ctx instanceof Response) return ctx;

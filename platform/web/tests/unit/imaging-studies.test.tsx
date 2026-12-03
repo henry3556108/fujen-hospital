@@ -36,6 +36,19 @@ describe('研究列表', () => {
     ]);
   });
 
+  it('每個篩選欄位滑鼠移上去都有對應的 DICOM 欄位提示（walk A1 #19）', async () => {
+    await renderApp('/data/imaging', 'vw01');
+    const sex = await screen.findByLabelText("Patient's Sex");
+    expect(document.querySelector('label[for="f-sex"]')).toHaveAttribute('title', expect.stringContaining("DICOM 欄位 Patient's Sex"));
+    expect(sex).toHaveAttribute('title', "DICOM 欄位 Patient's Sex");
+    expect(document.getElementById('f-date-label')).toHaveAttribute('title', expect.stringContaining('DICOM 欄位 Study Date'));
+    expect(screen.getByLabelText('Study Date 起')).toHaveAttribute('title', 'DICOM 欄位 Study Date（起）');
+    expect(screen.getByLabelText('Study Date 迄')).toHaveAttribute('title', 'DICOM 欄位 Study Date（迄）');
+    for (const id of ['f-accession', 'f-modality', 'f-study-desc', 'f-series-desc']) {
+      expect(document.querySelector(`label[for="${id}"]`)).toHaveAttribute('title', expect.stringContaining('DICOM 欄位'));
+    }
+  });
+
   it('another project has no studies (project isolation)', async () => {
     const { user } = await renderApp('/data/imaging', 'admin01');
     await loaded(6);
