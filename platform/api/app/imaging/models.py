@@ -81,6 +81,8 @@ class ImportJob(Base):
     created_by: Mapped[str] = mapped_column(String(64))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     counts: Mapped[dict] = mapped_column(JSON, default=dict)
+    # 送出匯入的程式：web（網頁）| importer（批次匯入程式）。既有資料一律為 web（db_init 補欄位時的預設值）
+    source: Mapped[str] = mapped_column(String(16), default="web", server_default="web")
     files: Mapped[list["ImportFileResult"]] = relationship(cascade="all, delete-orphan", passive_deletes=True,
                                                            order_by="ImportFileResult.id")
 

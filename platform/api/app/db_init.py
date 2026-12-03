@@ -87,6 +87,8 @@ ADDED_COLUMNS = (
     ("training_runs", "test_count", "INTEGER"),
     # 帳號停用：既有帳號一律為啟用
     ("users", "enabled", "BOOLEAN NOT NULL DEFAULT true"),
+    # 匯入工作的來源程式：既有工作一律視為網頁上傳
+    ("imaging_import_jobs", "source", "VARCHAR(16) NOT NULL DEFAULT 'web'"),
 )
 
 

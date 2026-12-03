@@ -1,13 +1,17 @@
-"""批次影像匯入 CLI：先登入（Keycloak device-code；本機可用帳密），再把資料夾經 Gateway 上傳。
+"""批次影像匯入 CLI：先登入（Keycloak device-code；本機可用帳密；或用平台的 API 存取權杖），再把資料夾經 Gateway 上傳。
 
-    python -m importer login                                # device-code：開瀏覽器輸入代碼
-    python -m importer login --username ra01 --password-stdin   # 本機開發用
-    python -m importer upload --project P1-lung-ct ./data [--exclude manifest.json]
-    python -m importer logout
+    importer login                                # device-code：開瀏覽器輸入代碼
+    importer login --api-token                    # 貼上平台「API 存取權杖」（fjp_ 開頭）
+    importer login --username ra01 --password-stdin   # 本機開發用
+    importer upload --project P1-lung-ct ./data [--exclude manifest.json]
+    importer logout
+（沒有安裝成指令時，用 python -m importer 代替 importer）
 
 結束碼：0 全部成功（含重複）；1 有任何檔案失敗或資料夾沒有檔案；2 未登入、登入失效、參數或專案錯誤。
 環境變數：GATEWAY_URL（預設 http://localhost:9080）、KEYCLOAK_URL（預設 http://localhost:8080）、
-KEYCLOAK_REALM（ai-platform）、IMPORTER_CLIENT_ID（ai-platform-importer）、IMPORTER_TOKEN_FILE。
+KEYCLOAK_REALM（ai-platform）、IMPORTER_CLIENT_ID（ai-platform-importer）、IMPORTER_TOKEN_FILE、
+IMPORTER_API_TOKEN（設了就直接用這個 API 存取權杖，不看登入檔）、SSL_CERT_FILE（平台內部 CA 憑證）。
+每個請求都帶 X-Import-Client: importer/<版本>，平台的匯入紀錄會把來源標成「批次匯入程式」。
 """
 import argparse
 import fnmatch
@@ -20,9 +24,13 @@ from typing import TextIO
 
 import httpx
 
+from importer import __version__
+
 DICOM_EXT = ("", ".dcm", ".dicom", ".ima")
 FILE_EXT = (".nii", ".nii.gz", ".mha", ".json")
-LOGIN_HINT = "尚未登入或登入已失效，請先執行：python -m importer login"
+LOGIN_HINT = "尚未登入或登入已失效，請先執行：importer login（或 python -m importer login）"
+CLIENT_HEADER = {"X-Import-Client": f"importer/{__version__}"}
+API_TOKEN_PREFIX = "fjp_"
 
 
 class LoginRequired(Exception):
@@ -50,19 +58,20 @@ def _save(cfg: Config, token: dict) -> None:
     data = {"access_token": token["access_token"], "refresh_token": token.get("refresh_token", ""),
             "expires_at": now + token.get("expires_in", 60),
             "refresh_expires_at": now + token.get("refresh_expires_in", 0)}
-    cfg.token_file.parent.mkdir(parents=True, exist_ok=True)
-    fd = os.open(cfg.token_file, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    with os.fdopen(fd, "w") as f:
-        json.dump(data, f)
-    os.chmod(cfg.token_file, 0o600)
+    _write_private(cfg, data)
 
 
 def access_token(cfg: Config, http: httpx.Client) -> str:
     """回傳有效的 access token；沒有登入或無法續期就丟 LoginRequired（此時不會送出任何上傳）。"""
+    env_token = os.environ.get("IMPORTER_API_TOKEN", "").strip()
+    if env_token:
+        return env_token
     try:
         saved = json.loads(cfg.token_file.read_text())
     except (OSError, ValueError):
         raise LoginRequired
+    if saved.get("api_token"):
+        return saved["api_token"]   # API 存取權杖：到期或停用時伺服器回 401，再提示重新登入
     now = time.time()
     if saved.get("expires_at", 0) - 30 > now:
         return saved["access_token"]
@@ -76,7 +85,35 @@ def access_token(cfg: Config, http: httpx.Client) -> str:
     return r.json()["access_token"]
 
 
+def _write_private(cfg: Config, data: dict) -> None:
+    cfg.token_file.parent.mkdir(parents=True, exist_ok=True)
+    fd = os.open(cfg.token_file, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w") as f:
+        json.dump(data, f)
+    os.chmod(cfg.token_file, 0o600)
+
+
+def _login_api_token(args, cfg: Config, http: httpx.Client, out: TextIO, err: TextIO, stdin: TextIO) -> int:
+    if args.password_stdin:
+        token = stdin.readline().strip()
+    else:
+        import getpass
+        token = getpass.getpass("API 存取權杖（輸入時不會顯示）：").strip()
+    if not token.startswith(API_TOKEN_PREFIX):
+        print(f"登入失敗：API 存取權杖應以 {API_TOKEN_PREFIX} 開頭，請到平台「API 存取權杖」頁建立後貼上", file=err)
+        return 2
+    r = http.get(f"{cfg.gateway}/api/me", headers={"Authorization": f"Bearer {token}"})
+    if r.status_code != 200:
+        print(f"登入失敗：平台不接受這個權杖（{_detail(r)}）", file=err)
+        return 2
+    _write_private(cfg, {"api_token": token})
+    print(f"已用 API 存取權杖登入：{r.json().get('username', '')}", file=out)
+    return 0
+
+
 def cmd_login(args, cfg: Config, http: httpx.Client, out: TextIO, err: TextIO, stdin: TextIO) -> int:
+    if args.api_token:
+        return _login_api_token(args, cfg, http, out, err, stdin)
     if args.username:
         password = stdin.readline().rstrip("\n") if args.password_stdin else os.environ.get("IMPORTER_PASSWORD")
         if password is None:
@@ -164,6 +201,8 @@ def _detail(r: httpx.Response) -> str:
         return f"HTTP {r.status_code}"
     if isinstance(d, dict):
         d = d.get("message") or json.dumps(d, ensure_ascii=False)
+    if d is None:
+        return f"HTTP {r.status_code}"
     return f"HTTP {r.status_code}：{d}"
 
 
@@ -229,10 +268,12 @@ def cmd_upload(args, cfg: Config, http: httpx.Client, out: TextIO, err: TextIO, 
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="importer", description="經 Gateway 批次匯入醫療影像")
+    parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
     sub = parser.add_subparsers(dest="command", required=True)
     login = sub.add_parser("login", help="登入（預設 device-code）")
     login.add_argument("--username", help="本機開發用帳密登入")
-    login.add_argument("--password-stdin", action="store_true", help="從標準輸入讀密碼")
+    login.add_argument("--api-token", action="store_true", help="用平台的 API 存取權杖登入（fjp_ 開頭；輸入時不顯示）")
+    login.add_argument("--password-stdin", action="store_true", help="從標準輸入讀密碼（或 --api-token 的權杖）")
     sub.add_parser("logout", help="刪除本機 token")
     up = sub.add_parser("upload", help="上傳資料夾")
     up.add_argument("--project", required=True, help="專案 ID 或名稱")
@@ -249,9 +290,14 @@ def main(argv: list[str] | None = None, *, transport: httpx.BaseTransport | None
          stdout: TextIO = sys.stdout, stderr: TextIO = sys.stderr, stdin: TextIO = sys.stdin) -> int:
     args = build_parser().parse_args(argv)
     cfg = Config()
-    with httpx.Client(timeout=120, transport=transport) as http:
+    with httpx.Client(timeout=120, transport=transport, headers=CLIENT_HEADER) as http:
         try:
             return COMMANDS[args.command](args, cfg, http, stdout, stderr, stdin)
         except httpx.HTTPError as exc:
             print(f"連線失敗：{exc}", file=stderr)
             return 2
+
+
+def entry() -> None:
+    """安裝後的 importer 指令（pyproject 的 project.scripts）。"""
+    sys.exit(main())

@@ -8,3 +8,8 @@
   outline: 2px solid var(--button-primary-bg);
   outline-offset: -2px;
 }
+
+/* 四-1 批次匯入程式下載 */
+.importer-download__help > summary { cursor: pointer; font-weight: 600; padding: 0.25rem 0; }
+.importer-download__help ol { padding-left: 1.5rem; }
+.importer-download__readme { max-height: 24rem; overflow: auto; padding: 0.75rem; border-radius: 6px; background: var(--color-bg-subtle); white-space: pre-wrap; overflow-wrap: anywhere; font-size: 0.875rem; }

@@ -11,3 +11,10 @@ libs/tabular/tests
 # WP5b：匯出訓練原始碼時打包的範本
 !training/trainer/templates
 training/trainer/templates/__pycache__
+# 四-1：批次匯入程式打包（不含測試與 .venv）
+!tools/importer/pyproject.toml
+!tools/importer/uv.lock
+!tools/importer/README.md
+!tools/importer/package.py
+!tools/importer/importer
+!tools/importer/dist-files

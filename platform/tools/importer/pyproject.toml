@@ -5,6 +5,10 @@ description = "Batch image importer for the medical AI platform (uploads through
 requires-python = ">=3.12"
 dependencies = ["httpx>=0.27"]
 
+# 安裝後的指令（package.py 打包 wheel 時寫進 entry_points；版本號同 importer/__init__.py）
+[project.scripts]
+importer = "importer.cli:entry"
+
 [dependency-groups]
 dev = ["pytest>=8"]
 
