@@ -5,11 +5,28 @@ import json
 import re
 
 from sqlalchemy import create_engine, text
-from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.engine import URL, make_url
+from sqlalchemy.exc import ArgumentError, SQLAlchemyError
 
 from app.fhir import hl7v2
 
 KINDS = ("sql", "csv", "hl7v2", "json")
+
+# SQL 來源可連的資料庫種類。只載入這裡列的驅動（連線字串不能指定其他 SQLAlchemy 方言）；
+# 連線字串只寫種類（例如 mysql://）時自動換成平台內建的驅動。sqlite 只給測試與示範用。
+DB_TYPES: dict[str, dict] = {
+    "postgresql": {"label": "PostgreSQL", "backends": ("postgresql",), "drivers": ("psycopg",),
+                   "connect_args": {"connect_timeout": 10}, "read_only": "SET TRANSACTION READ ONLY"},
+    "mysql": {"label": "MySQL／MariaDB", "backends": ("mysql", "mariadb"), "drivers": ("pymysql",),
+              "connect_args": {"connect_timeout": 10, "read_timeout": 600},
+              "read_only": "SET TRANSACTION READ ONLY"},   # 套用到接下來的交易（就是這次查詢）
+    "mssql": {"label": "SQL Server", "backends": ("mssql",), "drivers": ("pymssql",),
+              "connect_args": {"login_timeout": 10, "timeout": 600}, "read_only": None},   # 沒有唯讀交易，靠唯讀帳號
+    "oracle": {"label": "Oracle", "backends": ("oracle",), "drivers": ("oracledb",),
+               "connect_args": {"tcp_connect_timeout": 10}, "read_only": "SET TRANSACTION READ ONLY"},
+    "sqlite": {"label": "SQLite（測試用）", "backends": ("sqlite",), "drivers": ("pysqlite",),
+               "connect_args": {}, "read_only": "PRAGMA query_only = ON"},
+}
 _WRITE_KEYWORDS = re.compile(
     r"\b(insert|update|delete|drop|alter|create|truncate|grant|revoke|copy|call|merge|attach|pragma|vacuum)\b",
     re.IGNORECASE)
@@ -31,6 +48,11 @@ def validate_config(kind: str, config: dict, content: str | None) -> list[str]:
         problems = []
         if not config.get("dsn"):
             problems.append("sql 來源需要 config.dsn")
+        else:
+            try:
+                sql_url(config)
+            except SourceError as exc:
+                problems.append(exc.message)
         problems.extend(_query_problems(config.get("query") or ""))
         return problems
     if content is None or not content.strip():
@@ -61,15 +83,53 @@ def read_records(kind: str, config: dict, content: str | None) -> list[dict]:
     raise SourceError(f"不支援的來源類型 {kind}")
 
 
+def db_type_of(config: dict) -> str | None:
+    """來源的資料庫種類：config.db_type；舊來源沒有這個欄位時由連線字串判斷。"""
+    if config.get("db_type"):
+        return str(config["db_type"])
+    try:
+        backend = make_url(str(config.get("dsn") or "")).get_backend_name()
+    except ArgumentError:
+        return None
+    return next((name for name, spec in DB_TYPES.items() if backend in spec["backends"]), None)
+
+
+def sql_url(config: dict) -> tuple[str, URL]:
+    """檢查連線字串與資料庫種類相符、驅動在允許清單內；回傳（種類, 要連線的 URL）。錯誤訊息不含連線字串。"""
+    try:
+        url = make_url(str(config.get("dsn") or ""))
+    except ArgumentError:
+        raise SourceError("連線字串格式錯誤（例如 mysql://帳號:密碼@主機:3306/資料庫）")
+    db_type = config.get("db_type") or db_type_of(config)
+    if db_type not in DB_TYPES:
+        names = "、".join(spec["label"] for spec in DB_TYPES.values())
+        raise SourceError(f"資料庫種類必須是 {names} 之一")
+    spec = DB_TYPES[db_type]
+    backend = url.get_backend_name()
+    if backend not in spec["backends"]:
+        raise SourceError(f"連線字串的資料庫種類（{backend}）與選擇的「{spec['label']}」不符")
+    driver = url.get_driver_name() if "+" in url.drivername else spec["drivers"][0]
+    if driver not in spec["drivers"]:
+        raise SourceError(f"{spec['label']} 只能使用平台內建的驅動（{backend}+{spec['drivers'][0]}）")
+    return db_type, url.set(drivername=f"{backend}+{driver}")
+
+
 def _read_sql(config: dict) -> list[dict]:
     problems = _query_problems(config.get("query") or "")
     if problems:
         raise SourceError(problems[0])
+    db_type, url = sql_url(config)
+    spec = DB_TYPES[db_type]
     query = config["query"].strip().rstrip(";")
     try:
-        engine = create_engine(config["dsn"])
+        if db_type == "oracle":
+            import oracledb
+            oracledb.defaults.fetch_lobs = False   # CLOB 直接讀成字串
+        engine = create_engine(url, connect_args=spec["connect_args"])
         try:
             with engine.connect() as conn:
+                if spec["read_only"]:   # 第二道防線：資料庫端也設成唯讀交易（第一道是只接受 SELECT）
+                    conn.execute(text(spec["read_only"]))
                 rows = conn.execute(text(query)).mappings().all()
                 conn.rollback()
         finally:
