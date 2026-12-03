@@ -30,6 +30,14 @@ export function poolGroupsText(groups: GpuGroup[], pool: string): string {
     .join('、');
 }
 
+/** 卡片標題：實際卡號與型號，例如「GPU 0（NVIDIA RTX PRO 6000 Blackwell）」。
+ *  型號取節點標籤 nvidia.com/gpu.product（連字號改空白），沒有時用該池 GPU 群組設定的型號，都沒有就只顯示卡號。 */
+export function gpuCardTitle(index: number, product: string | null | undefined, groups: GpuGroup[], pool: string): string {
+  const raw = product || groups.find((g) => g.pool === pool && g.model_label)?.model_label || '';
+  const model = raw.replace(/-/g, ' ');
+  return model ? `GPU ${index}（${model}）` : `GPU ${index}`;
+}
+
 /** 已分配份數的細橫條（數字另外顯示在下方，條本身不帶文字） */
 export function SlotBar({ used, total, label }: { used: number; total: number; label: string }) {
   const pct = total > 0 ? Math.min(100, (used / total) * 100) : 0;
@@ -40,7 +48,7 @@ export function SlotBar({ used, total, label }: { used: number; total: number; l
   );
 }
 
-/** TC-C01-04 GPU Dashboard（設計稿 B21）：每張 GPU 一張卡片，下方表格列出時間片上執行中的工作（Project ID、Training ID、使用者）。 */
+/** TC-C01-04 GPU Dashboard（設計稿 B21）：每張 GPU 一張卡片，下方表格列出時間片上執行中的工作（Project ID、Training ID、使用者、群組／佇列）。 */
 export function GpuDashboardPage() {
   const { api } = useSession();
   const me = useMe();
@@ -109,12 +117,12 @@ export function GpuDashboardPage() {
                 return (
                   <li key={`${n.name}-${gpu}`} className="ui-card sch-gpu">
                     <div className="sch-gpu__head">
-                      <strong className="sch-gpu__title">
-                        {pool} · GPU {gpu}
-                      </strong>
+                      <strong className="sch-gpu__title">{gpuCardTitle(gpu, n.gpu_product, board.data?.groups ?? [], pool)}</strong>
                       <StatusDot tone={used > 0 ? 'success' : 'neutral'}>{used > 0 ? '使用中' : '全部可用'}</StatusDot>
                     </div>
-                    <div className="text-muted mono sch-gpu__node">{n.name}</div>
+                    <div className="text-muted sch-gpu__node">
+                      節點 <span className="mono">{n.name}</span>・GPU 池 <span className="mono">{pool}</span>
+                    </div>
                     {poolGroupsText(board.data?.groups ?? [], pool) && (
                       <div className="text-muted sch-gpu__groups">GPU 群組：{poolGroupsText(board.data?.groups ?? [], pool)}</div>
                     )}
@@ -177,6 +185,7 @@ export function GpuDashboardPage() {
                       Training ID
                     </th>
                     <th scope="col">使用者</th>
+                    <th scope="col">群組／佇列</th>
                     <th scope="col">Kubernetes Job</th>
                     <th scope="col">狀態</th>
                   </tr>
@@ -192,6 +201,7 @@ export function GpuDashboardPage() {
                       <td className="num">{r.job_id ?? '—'}</td>
                       <td className="num">{r.training_id ?? '—'}</td>
                       <td>{r.user ?? '—'}</td>
+                      <td className="mono">{r.gpu_group || r.queue ? `${r.gpu_group ?? '—'}／${r.queue ?? '—'}` : '—'}</td>
                       <td className="mono">{r.k8s_name}</td>
                       <td>
                         <StatusDot tone="success">執行中</StatusDot>
@@ -200,7 +210,7 @@ export function GpuDashboardPage() {
                   ))}
                   {rows.length === 0 && (
                     <tr>
-                      <td colSpan={10}>目前沒有執行中的 GPU 工作</td>
+                      <td colSpan={11}>目前沒有執行中的 GPU 工作</td>
                     </tr>
                   )}
                 </tbody>

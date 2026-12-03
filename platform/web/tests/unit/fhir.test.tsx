@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { screen, within } from '@testing-library/react';
 import { renderApp } from '../render';
-import { layout } from '../../src/pages/fhir/GraphPage';
+import { COLLAPSE_AT, graphView, layout } from '../../src/pages/fhir/GraphPage';
+import { writtenText } from '../../src/pages/fhir/types';
 
 describe('FHIR 資料交換（WP6）', () => {
   it('Admin 從帳號管理的分頁進入，看到各資源筆數', async () => {
@@ -73,11 +74,57 @@ describe('FHIR 資料交換（WP6）', () => {
     expect(within(screen.getByRole('table', { name: '關聯清單' })).getAllByRole('row')).toHaveLength(5);
   });
 
+  it('十一-10 關聯圖可依資源類型篩選與收合', async () => {
+    const { user } = await renderApp('/fhir/graph');
+    await user.type(await screen.findByLabelText('病歷號'), 'SYN-42-0001');
+    await user.click(screen.getByRole('button', { name: '顯示關聯圖' }));
+    const svg = await screen.findByTestId('fhir-graph');
+    await user.click(screen.getByRole('checkbox', { name: /Observation（1 筆）/ }));
+    const ids = () => [...svg.querySelectorAll('[data-node-id]')].map((n) => n.getAttribute('data-node-id')).sort();
+    expect(ids()).toEqual(['Encounter/1002', 'Encounter/1003', 'Patient/1000']);
+    expect(within(screen.getByRole('table', { name: '關聯清單' })).getAllByRole('row')).toHaveLength(4);
+    await user.click(screen.getByRole('button', { name: '收合 Encounter' }));
+    expect(ids()).toEqual(['Patient/1000', 'group:Encounter']);
+    expect(screen.getByRole('button', { name: '展開 Encounter' })).toBeInTheDocument();
+  });
+
   it('找不到病人時顯示文字說明', async () => {
     const { user } = await renderApp('/fhir/graph');
     await user.type(await screen.findByLabelText('病歷號'), 'NOPE');
     await user.click(screen.getByRole('button', { name: '顯示關聯圖' }));
     expect(await screen.findByText('找不到病人 NOPE')).toBeInTheDocument();
+  });
+
+  it('十一-10 同類資源多時收合成群組節點，參照不重複；可依類型隱藏', () => {
+    const enc = Array.from({ length: COLLAPSE_AT + 3 }, (_, i) => ({
+      id: `Encounter/${i + 10}`, type: 'Encounter' as const, label: '', identifier: `VN${i}`,
+    }));
+    const graph = {
+      patient: 'X',
+      nodes: [
+        { id: 'Patient/1', type: 'Patient' as const, label: '', identifier: 'X' },
+        ...enc,
+        { id: 'Observation/3', type: 'Observation' as const, label: '', identifier: '' },
+      ],
+      edges: [
+        ...enc.map((n) => ({ from: n.id, to: 'Patient/1', relation: 'subject' })),
+        { from: 'Observation/3', to: 'Patient/1', relation: 'subject' },
+      ],
+      truncated: false,
+    };
+    const v = graphView(graph, new Set(), new Set(['Encounter']));
+    expect(v.nodes.map((n) => n.id).sort()).toEqual(['Observation/3', 'Patient/1', 'group:Encounter']);
+    expect(v.nodes.find((n) => n.id === 'group:Encounter')!.count).toBe(COLLAPSE_AT + 3);
+    expect(v.edges.map((e) => `${e.from}->${e.to}`).sort()).toEqual(['Observation/3->Patient/1', 'group:Encounter->Patient/1']);
+    const hidden = graphView(graph, new Set(['Encounter']), new Set());
+    expect(hidden.nodes.map((n) => n.id).sort()).toEqual(['Observation/3', 'Patient/1']);
+    expect(hidden.edges).toHaveLength(1);
+  });
+
+  it('十一-13 執行紀錄的寫入數量加上「筆」', () => {
+    expect(writtenText({ Observation: 3 })).toBe('Observation 3 筆');
+    expect(writtenText({ Patient: 20, Encounter: 20 })).toBe('Patient 20 筆、Encounter 20 筆');
+    expect(writtenText({})).toBe('—');
   });
 
   it('layout 把病人放在中心、其他資源在外圈', () => {
@@ -113,7 +160,7 @@ describe('FHIR 資料交換（WP6）', () => {
     await user.selectOptions(within(form).getByLabelText('來源'), 'encounters');
     await user.selectOptions(within(form).getByLabelText('對應規則'), 'csv-encounter');
     await user.click(within(form).getByRole('button', { name: '執行轉換' }));
-    expect(await screen.findByText(/成功：讀取 20 筆，寫入 Encounter 20/)).toBeInTheDocument();
+    expect(await screen.findByText(/成功：讀取 20 筆，寫入 Encounter 20 筆/)).toBeInTheDocument();
 
     await user.selectOptions(within(form).getByLabelText('對應規則'), 'sql-patient');
     await user.click(within(form).getByRole('button', { name: '執行轉換' }));

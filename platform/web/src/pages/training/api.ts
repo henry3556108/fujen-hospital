@@ -389,6 +389,8 @@ export interface TrainingApi {
   runPage(params: { limit: number; offset: number; mine: boolean }): Promise<RunPage>;
   run(id: number): Promise<TrainingRun>;
   cancel(id: number): Promise<TrainingRun>;
+  /** 刪除訓練紀錄（連同產生的模型與檔案）；等待中／執行中／已暫存或模型部署中時回 409 */
+  deleteRun(id: number): Promise<void>;
   rerun(id: number): Promise<TrainingRun>;
   /** 暫存等待中的訓練（移出佇列，稍後恢復排隊） */
   hold(id: number): Promise<TrainingRun>;
@@ -498,6 +500,7 @@ export function createTrainingApi(
       api.get(withQuery(`${root}/training/runs`, { limit, offset, mine: mine ? 'true' : undefined })),
     run: (id) => api.get(`${root}/training/runs/${id}`),
     cancel: (id) => api.post(`${root}/training/runs/${id}/cancel`),
+    deleteRun: (id) => api.delete(`${root}/training/runs/${id}`),
     rerun: (id) => api.post(`${root}/training/runs/${id}/rerun`),
     hold: (id) => api.post(`${root}/training/runs/${id}/hold`),
     resume: (id) => api.post(`${root}/training/runs/${id}/resume`),

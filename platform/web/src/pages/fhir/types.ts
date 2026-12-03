@@ -170,7 +170,7 @@ export function formatTime(iso: string | null): string {
 }
 
 export function writtenText(written: Record<string, number>): string {
-  const parts = Object.entries(written).map(([k, v]) => `${k} ${v}`);
+  const parts = Object.entries(written).map(([k, v]) => `${k} ${v} 筆`);
   return parts.length ? parts.join('、') : '—';
 }
 

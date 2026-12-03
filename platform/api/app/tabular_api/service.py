@@ -20,6 +20,7 @@ from tabular.window import WindowSpec, aggregate
 from app.audit import AuditCategory, record
 from app.deps import ProjectContext
 from app.storage import ObjectStore
+from app.models import utcnow
 from app.tabular_api.models import TabularColumnView, TabularDataset, TabularRecipe, TabularTargetFeature
 
 DEFAULT_MAX_UPLOAD_MB = 50
@@ -158,6 +159,8 @@ def save_target_feature(ctx: ProjectContext, frames: "FrameCache", ds: TabularDa
         row = TabularTargetFeature(dataset_id=ds.id, config={}, updated_by="")
         session.add(row)
     row.config, row.updated_by = config.to_dict(), ctx.user.username
+    # 設定和上次相同時 onupdate 不會觸發；每次按「儲存」都算一次儲存（也寫了稽核），「最後儲存」時間要跟著更新
+    row.updated_at = utcnow()
     record(session, actor=ctx.user.username, category=AuditCategory.TRAINING, action="target_feature_save",
            target=f"tabular_dataset:{ds.id}", source_ip=source_ip,
            detail={"project_id": ds.project_id, "target": config.target, "features": config.features,

@@ -30,7 +30,7 @@ describe('節點納管設定', () => {
 });
 
 describe('工作負載路由檢查', () => {
-  it('列出網頁功能與資料清洗應去的池與實際節點，可重新檢查', async () => {
+  it('列出網頁功能、平台基礎服務與資料清洗應去的池與實際節點，可重新檢查', async () => {
     const jobs = await renderApp('/admin/compute/jobs', 'admin01');
     const form = await screen.findByRole('form', { name: '送出工作' });
     await jobs.user.selectOptions(within(form).getByLabelText('工作種類'), 'data-cleaning');
@@ -44,7 +44,11 @@ describe('工作負載路由檢查', () => {
     expect(api).toHaveTextContent('網頁功能');
     expect(api).toHaveTextContent('cpu-web');
     expect(api).toHaveTextContent('符合');
-    expect(screen.getByText(/第 1 次檢查：網頁功能 3／3 符合，資料清洗 \d／1 符合/)).toBeInTheDocument();
+    expect(screen.getByText(/第 1 次檢查：網頁功能 3／3 符合，平台基礎服務 3／3 符合，資料清洗 \d／1 符合/)).toBeInTheDocument();
+    // B9：資料庫、物件儲存、身分驗證列在「平台基礎服務」，不在「網頁功能」
+    const pg = within(table).getByRole('rowheader', { name: 'postgres' }).closest('tr') as HTMLElement;
+    expect(pg).toHaveTextContent('平台基礎服務');
+    expect(pg).not.toHaveTextContent('網頁功能');
     const data = within(table).getAllByRole('row').find((r) => r.textContent?.startsWith('資料清洗')) as HTMLElement;
     expect(data).toHaveTextContent('cpu-data');
     await user.click(screen.getByRole('button', { name: '重新檢查' }));

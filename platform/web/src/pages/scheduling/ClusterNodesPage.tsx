@@ -119,7 +119,7 @@ function NodeSettingForm({ node, initial, onSave, onCancel }: {
 
 const RESULT: Record<string, string> = { true: '符合', false: '不符合', null: '尚未排到節點' };
 
-/** 招標九-4 路由檢查（只讀）：網頁功能、資料清洗、GPU 工作各自應去的池與實際所在節點。 */
+/** 招標九-4 路由檢查（只讀）：網頁功能、平台基礎服務、資料清洗、GPU 工作各自應去的池與實際所在節點。 */
 function RoutingCheck() {
   const { api } = useSession();
   const report = useResource(() => api.get<RoutingReport>('/api/admin/cluster/routing'));
@@ -137,6 +137,7 @@ function RoutingCheck() {
     >
       <p className="text-muted">
         列出各類工作負載應去的池（定義上的 platform/pool）與實際所在節點；只讀，不改任何設定。單節點時，非本機池的工作負載會由導向政策改到主機的池，結果顯示「單節點導向」。
+        「網頁功能」是使用者直接操作的網頁、API 與 Gateway；「平台基礎服務」是背後的資料庫、物件儲存、身分驗證、影像庫、FHIR、LLM 等服務。
         第 {checks} 次檢查{report.data ? `：${report.data.categories.map((c) => `${c.label} ${c.ok}／${c.total} 符合`).join('，')}` : ''}。
       </p>
       <ApiErrorAlert error={report.error} />

@@ -495,7 +495,7 @@ test('TC-A02-05 GPU 獨占模式（pi01、P1-lung-ct）', async ({ browser }) =>
       const rows = await tableRows(admin.page, '執行中的 GPU 工作');
       await shot(admin.page, tc, '04-GPU-Dashboard-執行中');
       note(tc, `GPU Dashboard：${dash}；表格 ${rows.map((r) => r.slice(0, 8).join('｜')).join('；')}`);
-      expect(dash).toMatch(/^gpu-exclusive · GPU \d .* 總份數 1：常駐服務 0・排程工作使用中 1・可用 0 排程工作 \d+（pi01）$/);
+      expect(dash).toMatch(/^GPU \d.* 節點 \S+・GPU 池 gpu-exclusive .* 總份數 1：常駐服務 0・排程工作使用中 1・可用 0 排程工作 \d+（pi01）$/);
       expect(rows.length).toBe(1);
     }
     if (c.status === '已完成' || c.status === '失敗') break;
@@ -540,7 +540,7 @@ test('TC-A02-06 GPU 共享模式（admin01、P2-tabular 3 件）', async ({ brow
   }
   await shot(page, tc, '01-送出3件');
   await schedulingTab(page, 'GPU Dashboard');
-  const card = page.getByRole('list', { name: 'GPU Dashboard' }).locator(':scope > li').filter({ hasText: 'gpu-shared · GPU 0' });
+  const card = page.getByRole('list', { name: 'GPU Dashboard' }).locator(':scope > li').filter({ hasText: 'GPU 池 gpu-shared' }).filter({ hasText: /^GPU 0/ });
   await expect(async () => {
     await page.getByRole('button', { name: '重新整理' }).click();
     await expect(card).toContainText('排程工作使用中 3・可用 1', { timeout: 4000 });

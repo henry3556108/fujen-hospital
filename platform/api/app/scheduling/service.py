@@ -251,16 +251,21 @@ def save_node_setting(session: Session, backend: JobBackend | None, *, actor: st
 def node_out(n) -> dict:
     return {"name": n.name, "pool": n.pool, "ready": n.ready, "gpu_capacity": n.gpu_capacity,
             "gpu_allocatable": n.gpu_allocatable, "gpu_physical": n.gpu_physical, "gpu_reserved": n.gpu_reserved,
+            "gpu_product": getattr(n, "gpu_product", None),
             "gpus": [{"index": g.index, "pool": g.pool, "slots": g.slots, "reserved": g.reserved} for g in n.gpus]}
 
 
-ROUTING_CATEGORIES = (("web", "網頁功能"), ("data", "資料清洗"), ("gpu", "GPU 訓練／推論"))
+ROUTING_CATEGORIES = (("web", "網頁功能"), ("platform", "平台基礎服務"), ("data", "資料清洗"),
+                      ("gpu", "GPU 訓練／推論"))
 ROUTING_JOB_LIMIT = 30   # 每類最多列出最近幾件工作
+# 「網頁功能」只算使用者經由瀏覽器／API 直接用到的服務；其餘常駐服務（資料庫、物件儲存、身分驗證、
+# 病毒掃描、MLflow、影像庫、FHIR 伺服器與介接、LLM、自動標註）歸「平台基礎服務」（B9）
+WEB_WORKLOADS = frozenset({"api", "web", "apisix", "ohif", "wiki", "inference"})
 
 
 def _routing_category(p) -> str | None:
     if p.kind != "Job":
-        return "web"
+        return "web" if p.workload in WEB_WORKLOADS else "platform"
     if (p.declared_pool or "").startswith("cpu-"):
         return "data"
     if (p.declared_pool or "").startswith("gpu-"):
@@ -282,7 +287,7 @@ def routing_check(backend: JobBackend) -> dict:
     out = []
     for key, label in ROUTING_CATEGORIES:
         rows = [p for p in placements if _routing_category(p) == key]
-        if key != "web":
+        if key not in ("web", "platform"):
             rows = sorted(rows, key=_job_number, reverse=True)[:ROUTING_JOB_LIMIT]
         else:
             rows = sorted(rows, key=lambda p: (p.workload, p.pod))
@@ -312,16 +317,25 @@ def _int_label(labels: dict, key: str) -> int | None:
     return int(value) if value and value.isdigit() else None
 
 
-def gpu_dashboard(backend: JobBackend) -> list[dict]:
-    """GPU Dashboard 只讀 Job 標籤（Mac 上沒有 DCGM），甲方環境同一張表再加上 DCGM 使用率。"""
+def gpu_dashboard(backend: JobBackend, session: Session | None = None) -> list[dict]:
+    """GPU Dashboard 只讀 Job 標籤（Mac 上沒有 DCGM），甲方環境同一張表再加上 DCGM 使用率。
+    有資料庫時依 Job ID 補上 GPU 群組與佇列（排程工作表，只給 Admin 看）。"""
+    allocations = backend.allocations()
     rows = [
         {"node": a.node, "gpu_index": a.gpu_index, "slot": a.slot, "k8s_name": a.job_name,
          "project_id": _int_label(a.labels, "platform/project-id"),
          "job_id": _int_label(a.labels, "platform/job-id"),
          "training_id": _int_label(a.labels, "platform/training-id"),
-         "user": a.labels.get("platform/user")}
-        for a in backend.allocations()
+         "user": a.labels.get("platform/user"), "gpu_group": None, "queue": None}
+        for a in allocations
     ]
+    ids = {r["job_id"] for r in rows if r["job_id"] is not None}
+    if session is not None and ids:
+        jobs = {j.id: j for j in session.scalars(select(Job).where(Job.id.in_(ids)))}
+        for r in rows:
+            job = jobs.get(r["job_id"])
+            if job is not None:
+                r["gpu_group"], r["queue"] = job.gpu_group, job.queue
     return sorted(rows, key=lambda r: (r["node"], r["gpu_index"], r["slot"]))
 
 

@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { screen, within } from '@testing-library/react';
+import { http, HttpResponse } from 'msw';
+import { server } from '../../src/mocks/server';
 import { renderApp } from '../render';
 
 function tile(list: HTMLElement, label: string) {
@@ -52,6 +54,20 @@ describe('admin Dashboard and Account pages', () => {
     const pending = await screen.findByRole('list', { name: '待處理事項' });
     expect(within(pending).getByRole('link', { name: '等待中的工作（0 件）' })).toHaveAttribute('href', '/admin/compute/queues');
     expect(screen.getByRole('link', { name: '系統監控與告警規則' })).toHaveAttribute('href', '/admin/monitoring');
+  });
+
+  it('pending model requests count both download requests and 新增模型 proposals (B14)', async () => {
+    server.use(
+      http.get('*/api/admin/llm/downloads', () => HttpResponse.json([{ id: 1, status: 'approved' }])),
+      http.get('*/api/admin/llm/proposals', () =>
+        HttpResponse.json([{ id: 3, status: 'pending' }, { id: 2, status: 'rejected' }]),
+      ),
+    );
+    await renderApp('/admin');
+    const pending = await screen.findByRole('list', { name: '待處理事項' });
+    const item = await within(pending).findByRole('link', { name: '模型下載待審（1 件）' });
+    expect(item).toHaveAttribute('href', '/admin/approvals');
+    expect(item).toHaveTextContent('下載 0 件、新增模型 1 件');
   });
 
   it('non-admin cannot open the Dashboard', async () => {

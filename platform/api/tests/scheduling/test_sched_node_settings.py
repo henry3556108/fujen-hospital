@@ -47,10 +47,13 @@ def test_routing_check_lists_each_workload_class(client, backend, admin, make_pr
         assert client.post(f"/api/projects/{p.id}/jobs", headers=ra, json={"kind": kind}).status_code == 201
     data = client.get(ROUTING, headers=admin).json()
     cats = {c["category"]: c for c in data["categories"]}
-    assert [c["label"] for c in data["categories"]] == ["網頁功能", "資料清洗", "GPU 訓練／推論"]
+    assert [c["label"] for c in data["categories"]] == ["網頁功能", "平台基礎服務", "資料清洗", "GPU 訓練／推論"]
     web = cats["web"]["items"]
     assert {i["workload"] for i in web} == {"api", "web", "apisix"}
     assert all(i["expected_pool"] == "cpu-web" and i["node"] == "cpu-web-1" and i["ok"] for i in web)
+    # B9：資料庫、物件儲存、身分驗證不算「網頁功能」，另列「平台基礎服務」
+    assert {i["workload"] for i in cats["platform"]["items"]} == {"postgres", "minio", "keycloak"}
+    assert cats["platform"]["ok"] == cats["platform"]["total"] == 3
     [data_job] = cats["data"]["items"]
     assert data_job["expected_pool"] == "cpu-data" and data_job["node_pool"] == "cpu-data" and data_job["ok"]
     [gpu_job] = cats["gpu"]["items"]
@@ -75,6 +78,7 @@ def test_routing_marks_single_node_redirect_and_mismatch(backend):
             ]
     cats = {c["category"]: c for c in service.routing_check(One())["categories"]}
     [api] = cats["web"]["items"]
+    assert cats["platform"]["items"] == []
     assert api["ok"] is True and "單節點導向：宣告 cpu-web，導到 gpu-shared" in api["note"]
     newest, older = cats["data"]["items"]
     assert newest["workload"] == "job-102-b" and newest["ok"] is False and "不同" in newest["note"]

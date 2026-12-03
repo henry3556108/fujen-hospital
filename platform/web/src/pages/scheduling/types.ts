@@ -59,6 +59,8 @@ export interface ClusterNode {
   gpu_reserved?: number;
   /** 每張卡的配置（共享池固定在指定卡時才有）；沒有時前端以份數平均推算 */
   gpus?: GpuCard[];
+  /** 節點標籤 nvidia.com/gpu.product（例如 NVIDIA-RTX-PRO-6000-Blackwell-Server-Edition）；沒有 GPU Feature Discovery 時為 null */
+  gpu_product?: string | null;
 }
 
 export interface GpuCard {
@@ -78,6 +80,9 @@ export interface GpuAllocation {
   job_id: number | null;
   training_id: number | null;
   user: string | null;
+  /** 工作的 GPU 群組與 Kueue 佇列（舊版 API 沒有） */
+  gpu_group?: string | null;
+  queue?: string | null;
 }
 
 export interface SharedSchedulingSettings {

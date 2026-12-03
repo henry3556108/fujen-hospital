@@ -5,7 +5,7 @@ import { useUserLookup } from '../../api/userLookup';
 import { UserPicker } from '../../components/UserPicker';
 import { platformTokenSteps, serviceCallExample } from '../../components/apiToken';
 import { Alert, ApiErrorAlert, Badge, Card, CodeBlock, EmptyState, InfoList, SidePanel, SplitLayout } from '../../components/ui';
-import { PARAM_FIELDS, VISIBILITY_LABEL, externalHost, modelLabel } from './api';
+import { PARAM_FIELDS, externalHost, modelLabel, promptOptionLabel } from './api';
 import { LlmHeader } from './LlmLayout';
 import { useLlm } from './useLlm';
 
@@ -91,7 +91,7 @@ export function ServicesPage() {
             <option value="">不使用</option>
             {(prompts.data ?? []).map((p) => (
               <option key={p.id} value={p.id}>
-                {p.title}（{VISIBILITY_LABEL[p.visibility] ?? p.visibility}）
+                {promptOptionLabel(p)}
               </option>
             ))}
           </select>

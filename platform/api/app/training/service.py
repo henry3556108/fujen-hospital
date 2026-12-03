@@ -6,13 +6,14 @@ import hashlib
 import hmac
 import io
 import json
+import logging
 import os
 import re
 import secrets
 from datetime import timezone
 from typing import Any
 
-from sqlalchemy import func, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session, object_session
 
 from app.audit import AuditCategory, record
@@ -27,8 +28,10 @@ from app.storage import ObjectNotFound, ObjectStore
 from app.training import bundle, config as cfg, report, snapshot, tracking
 from app.training.inference import (ImageInput, InferenceBackend, InferenceError, InferenceRejected,
                                     ModelNotLoaded)
-from app.training.models import (DatasetVersion, Deployment, DeploymentTitle, InferenceRecord, RunStages, TrainedModel,
-                                 TrainingRun, TrainingSetting)
+from app.training.models import (DatasetVersion, Deployment, DeploymentTitle, InferenceBatch, InferenceRecord,
+                                 RunStages, TrainedModel, TrainingRun, TrainingSetting)
+
+log = logging.getLogger(__name__)
 
 ARTIFACTS = ("model.h5", "model.pkl", "preprocess.pkl", "metrics.json", "splits.json", "model_card.json",
              "train.log", "charts.json")
@@ -826,6 +829,158 @@ def download_model(ctx: ProjectContext, store: ObjectStore, model: TrainedModel,
            detail={"project_id": model.project_id, "sha256": model.sha256, "format": model.format})
     ctx.session.commit()
     return data
+
+
+_BUSY_INFERENCE = ("queued", "running", "held")
+_ACTIVE_RUN = {"queued": "等待中", "running": "執行中", "held": "已暫存"}
+
+
+def _check_model_deletable(session: Session, model: TrainedModel, *, via_run: bool = False) -> None:
+    """部署中（有線上端點）或還有批次推論沒結束的模型不能刪（409）。"""
+    what = f"訓練 #{model.run_id} 產生的模型「{model.name}」" if via_run else f"模型「{model.name}」"
+    deployments = session.scalars(select(Deployment.name).where(Deployment.model_id == model.id)
+                                  .order_by(Deployment.id)).all()
+    if deployments:
+        raise Conflict(f"{what}部署中（{'、'.join(deployments)}），請先到「模型部署」停止部署再刪除")
+    busy = session.scalar(select(func.count()).select_from(InferenceRecord).where(
+        InferenceRecord.model_id == model.id, InferenceRecord.status.in_(_BUSY_INFERENCE))) or 0
+    if busy:
+        raise Conflict(f"{what}還有 {busy} 筆批次推論在排隊或執行，請等完成或取消後再刪除")
+
+
+def _drop_model_rows(session: Session, model: TrainedModel) -> list[int]:
+    """刪掉模型與它的推論紀錄（含批次排程資訊），不依賴資料庫的 ON DELETE CASCADE。只 flush；回傳推論紀錄編號。"""
+    records = session.scalars(select(InferenceRecord).where(InferenceRecord.model_id == model.id)
+                              .order_by(InferenceRecord.id)).all()
+    record_ids = [r.id for r in records]
+    if record_ids:
+        session.execute(delete(InferenceBatch).where(InferenceBatch.record_id.in_(record_ids))
+                        .execution_options(synchronize_session=False))
+    for row in records:
+        session.delete(row)
+    session.flush()
+    session.delete(model)
+    session.flush()
+    return record_ids
+
+
+def _delete_keys(store, keys: list[str], what: str) -> int:
+    """commit 之後盡力刪物件儲存的檔案；回傳失敗數。留下的是看不到的孤兒檔，刪除專案時整個專案前綴會清掉。"""
+    failed = 0
+    for key in keys:
+        try:
+            store.delete(key)
+        except Exception:
+            log.warning("刪除%s的檔案 %s 失敗", what, key, exc_info=True)
+            failed += 1
+    return failed
+
+
+def _after_model_delete(ctx: ProjectContext, state, project_id: int, model_id: int, record_ids: list[int]) -> int:
+    """commit 之後：刪推論結果檔、從推論服務卸下（失敗寫進待清理清單重試）。回傳結果檔刪除失敗數。"""
+    from app import project_cleanup
+
+    store = getattr(state, "store", None)
+    failed = 0
+    if store is not None:
+        for rid in record_ids:
+            try:
+                keys = store.list(f"projects/{project_id}/inference/{rid}/")
+            except Exception:
+                log.warning("列出推論結果檔失敗（紀錄 %s）", rid, exc_info=True)
+                failed += 1
+                continue
+            failed += _delete_keys(store, keys, f"模型 {model_id} 推論結果")
+    backend = project_cleanup.inference_backend(state)
+    if backend is not None:
+        try:
+            backend.unload(model_id)    # 沒有載入過的模型也回成功
+        except Exception:
+            log.warning("從推論服務卸下模型 %s 失敗，寫進待清理清單", model_id, exc_info=True)
+            ctx.session.add(project_cleanup.StorageCleanupTask(kind=project_cleanup.INFERENCE_MODEL,
+                                                              ref=str(model_id), project_id=project_id))
+            ctx.session.commit()
+    return failed
+
+
+def delete_model(ctx: ProjectContext, state, model: TrainedModel, *, source_ip: str | None) -> dict[str, Any]:
+    """從模型清單刪除模型（清理測試用的舊模型）。呼叫端已驗證 Training 權限與模型屬於這個專案。
+
+    - 部署中或批次推論未結束的模型不能刪（409）。
+    - 一併刪除：這個模型的推論服務歷史紀錄與結果檔（物件儲存 projects/{專案}/inference/{紀錄}/）。
+    - 保留：產生這個模型的訓練紀錄、訓練產物（模型檔是訓練產物的一部分，與訓練紀錄共用同一個物件）與 MLflow 紀錄；
+      訓練紀錄仍可在「建模管理」查看。要連檔案一起刪，改刪訓練紀錄（delete_run）。
+    - 推論服務記憶體裡載入過的模型盡力卸下；失敗時寫進待清理清單，之後的清理會重試。
+    """
+    _check_model_deletable(ctx.session, model)
+    project_id, model_id = model.project_id, model.id
+    detail = {"project_id": project_id, "name": model.name, "kind": model.kind, "run_id": model.run_id,
+              "sha256": model.sha256}
+    record_ids = _drop_model_rows(ctx.session, model)
+    record(ctx.session, actor=ctx.user.username, category=AuditCategory.TRAINING, action="model.delete",
+           target=f"model:{model_id}", source_ip=source_ip, detail=detail | {"inference_records": len(record_ids)})
+    ctx.session.commit()
+    failed = _after_model_delete(ctx, state, project_id, model_id, record_ids)
+    return {"id": model_id, "inference_records": len(record_ids), "result_files_failed": failed}
+
+
+def delete_run(ctx: ProjectContext, state, backend: JobBackend, run_id: int, *, source_ip: str | None
+               ) -> dict[str, Any]:
+    """刪除訓練紀錄（清理失敗或測試用的訓練）。呼叫端已驗證 Training 權限；這裡驗證訓練屬於這個專案。
+
+    - 等待中、執行中、已暫存（排程狀態不是已完成／失敗／已取消）的訓練不能刪（409）：要先按「取消」。
+    - 產生的模型部署中或批次推論未結束時不能刪（409），規則與刪除模型相同。
+    - 一併刪除：產生的模型（含推論紀錄與結果檔）、匯入環節紀錄，以及物件儲存中這次訓練的檔案
+      （projects/{專案}/training/runs/{編號}/：產出的模型檔、指標、日誌、原始碼）。被其他訓練共用的原始碼
+      （依原版本重跑會沿用同一份原始碼）不刪。
+    - 保留：資料版本（其他訓練可能共用）、排程工作紀錄（運算資源用量統計）、MLflow 紀錄（實驗追蹤的歷史；
+      平台的追蹤介面沒有刪除功能，避免刪錯其他紀錄）。
+    - 檔案在 commit 之後才刪；刪除失敗只留下看不到的孤兒檔，不影響刪除結果。
+    """
+    run = get_run(ctx.session, ctx.project.id, run_id)
+    sync_run(ctx.session, state, backend, run)
+    ctx.session.commit()
+    if run.status in _ACTIVE_RUN:
+        raise Conflict(f"訓練 #{run.id} {_ACTIVE_RUN[run.status]}，請先按「取消」停止這次訓練再刪除")
+    model = _model_of(ctx.session, run)
+    if model is not None:
+        _check_model_deletable(ctx.session, model, via_run=True)
+    project_id = run.project_id
+    prefix = run_prefix(run)
+    shared = set(ctx.session.scalars(select(TrainingRun.source_key).where(
+        TrainingRun.id != run.id, TrainingRun.source_key.is_not(None))))
+    detail = {"project_id": project_id, "name": run.name, "kind": run.kind, "status": run.status,
+              "created_by": run.created_by, "dataset_version_id": run.dataset_version_id,
+              "tracking_run_id": run.tracking_run_id}
+    model_id, record_ids = None, []
+    if model is not None:
+        model_id = model.id
+        detail |= {"model_id": model_id, "model_name": model.name, "model_sha256": model.sha256}
+        record_ids = _drop_model_rows(ctx.session, model)
+        detail["inference_records"] = len(record_ids)
+    stages = ctx.session.scalar(select(RunStages).where(RunStages.run_id == run.id))
+    if stages is not None:
+        ctx.session.delete(stages)
+        ctx.session.flush()
+    ctx.session.delete(run)
+    record(ctx.session, actor=ctx.user.username, category=AuditCategory.TRAINING, action="training.delete",
+           target=f"training_run:{run_id}", source_ip=source_ip, detail=detail)
+    ctx.session.commit()
+
+    failed = 0
+    if model_id is not None:
+        failed += _after_model_delete(ctx, state, project_id, model_id, record_ids)
+    store = getattr(state, "store", None)
+    files = 0
+    if store is not None:
+        try:
+            keys = [k for k in store.list(prefix) if k not in shared]
+        except Exception:
+            log.warning("列出訓練 %s 的檔案失敗", run_id, exc_info=True)
+            keys, failed = [], failed + 1
+        files = len(keys)
+        failed += _delete_keys(store, keys, f"訓練 {run_id}")
+    return {"id": run_id, "model_id": model_id, "files": files, "files_failed": failed}
 
 
 # ---------------------------------------------------------------- 推論

@@ -1,8 +1,8 @@
-"""批次影像匯入 CLI：先登入（Keycloak device-code；本機可用帳密；或用平台的 API 存取權杖），再把資料夾經 Gateway 上傳。
+"""批次影像匯入 CLI：先登入（在瀏覽器輸入一次性代碼；或用平台的 API 存取權杖；帳號密碼登入只在平台允許時可用），再把資料夾經 Gateway 上傳。
 
-    importer login                                # device-code：開瀏覽器輸入代碼
+    importer login                                # 預設：開瀏覽器輸入一次性代碼
     importer login --api-token                    # 貼上平台「API 存取權杖」（fjp_ 開頭）
-    importer login --username ra01 --password-stdin   # 本機開發用
+    importer login --username ra01 --password-stdin   # 帳號密碼登入（平台預設關閉，需管理者開放）
     importer upload --project P1-lung-ct ./data [--exclude manifest.json]
     importer logout
 （沒有安裝成指令時，用 python -m importer 代替 importer）
@@ -270,15 +270,15 @@ def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="importer", description="經 Gateway 批次匯入醫療影像")
     parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
     sub = parser.add_subparsers(dest="command", required=True)
-    login = sub.add_parser("login", help="登入（預設 device-code）")
-    login.add_argument("--username", help="本機開發用帳密登入")
+    login = sub.add_parser("login", help="登入（預設：在瀏覽器輸入一次性代碼完成登入）")
+    login.add_argument("--username", help="用帳號密碼登入（正式環境預設關閉，請改用 --api-token 或預設的瀏覽器登入）")
     login.add_argument("--api-token", action="store_true", help="用平台的 API 存取權杖登入（fjp_ 開頭；輸入時不顯示）")
     login.add_argument("--password-stdin", action="store_true", help="從標準輸入讀密碼（或 --api-token 的權杖）")
-    sub.add_parser("logout", help="刪除本機 token")
+    sub.add_parser("logout", help="登出（刪除這台電腦上保存的登入憑證）")
     up = sub.add_parser("upload", help="上傳資料夾")
     up.add_argument("--project", required=True, help="專案 ID 或名稱")
     up.add_argument("--exclude", action="append", default=[], help="略過的檔名或相對路徑樣式（可重複）")
-    up.add_argument("--batch-size", type=int, default=20)
+    up.add_argument("--batch-size", type=int, default=20, help="每批上傳的檔案數（預設 20）")
     up.add_argument("folder")
     return parser
 

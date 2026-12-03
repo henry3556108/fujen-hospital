@@ -37,6 +37,8 @@ export interface Model {
   shared_by?: string | null;
   /** 顯示名稱（部署時取的名稱）；沒有部署過為 null。部署多次時伺服器選一個（見 service.model_titles） */
   title?: string | null;
+  /** 有部署（線上端點）時為 true：要先停止部署才能刪除模型；舊版 API 沒有 */
+  deployed?: boolean;
   card: {
     label_names?: string[];
     input?: { resize?: number[] };
@@ -127,6 +129,8 @@ export interface InferenceApi {
   /** source: 'try' 表示網頁的即時推論（推論服務歷史紀錄顯示「即時推論」） */
   upload(modelId: number, files: File[], source?: 'try'): Promise<InferenceRecord>;
   download(id: number): Promise<{ blob: Blob; filename: string }>;
+  /** 刪除模型（需要 Training）；部署中或批次推論未結束時回 409。訓練紀錄保留。 */
+  deleteModel(modelId: number): Promise<void>;
 }
 
 /** 多個檔案的 multipart/form-data；內容是位元組陣列，瀏覽器與測試環境的 fetch 都能送。 */
@@ -198,6 +202,7 @@ export function createInferenceApi(
     record: (id) => api.get(`${root}/inference/${id}`),
     batch: (modelId, subset) => api.post(`${root}/models/${modelId}/inference/batch`, { subset }),
     cancel: (id) => api.post(`${root}/inference/${id}/cancel`),
+    deleteModel: (modelId) => api.delete(`${root}/models/${modelId}`),
     async upload(modelId, files, source) {
       const { body, contentType } = await multipartFiles(files, source ? { source } : {});
       const res = await raw(`${root}/models/${modelId}/inference/upload`, {

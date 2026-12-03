@@ -55,6 +55,8 @@ export function queuePositions(runs: Pick<TrainingRun, 'id' | 'status'>[]): Map<
 }
 
 export interface RunFilter {
+  /** 名稱關鍵字（不分大小寫，比對訓練名稱） */
+  name: string;
   status: '' | RunStatus;
   kind: '' | TrainingKind;
   creator: string;
@@ -62,7 +64,7 @@ export interface RunFilter {
   to: string;
 }
 
-export const EMPTY_FILTER: RunFilter = { status: '', kind: '', creator: '', from: '', to: '' };
+export const EMPTY_FILTER: RunFilter = { name: '', status: '', kind: '', creator: '', from: '', to: '' };
 
 /** 台灣時間的日期（YYYY-MM-DD）。 */
 function dayOf(iso: string): string {
@@ -71,7 +73,9 @@ function dayOf(iso: string): string {
 
 /** 依篩選條件過濾；「等待中」包含暫存；日期以建立日比較。 */
 export function filterRuns(runs: TrainingRun[], f: RunFilter): TrainingRun[] {
+  const words = f.name.trim().toLowerCase();
   return runs.filter((r) => {
+    if (words && !r.name.toLowerCase().includes(words)) return false;
     if (f.status && (f.status === 'queued' ? !(r.status === 'queued' || r.status === 'held') : r.status !== f.status)) return false;
     if (f.kind && r.kind !== f.kind) return false;
     if (f.creator.trim() && !r.created_by.toLowerCase().includes(f.creator.trim().toLowerCase())) return false;
@@ -97,6 +101,8 @@ export function Runs({ api, extra }: { api: TrainingApi; extra?: ReactNode }) {
   const { reload } = runs;
   const all = useMemo(() => [...(runs.data ?? [])].sort((a, b) => b.id - a.id), [runs.data]);
   const [cancelling, setCancelling] = useState<TrainingRun | null>(null);
+  const [deleting, setDeleting] = useState<TrainingRun | null>(null);
+  const [deleted, setDeleted] = useState('');
   const [error, setError] = useState<unknown>(null);
   const hasActive = all.some((r) => active(r.status));
   useEffect(() => {
@@ -132,6 +138,21 @@ export function Runs({ api, extra }: { api: TrainingApi; extra?: ReactNode }) {
     }
   }
 
+  async function remove() {
+    const target = deleting;
+    setDeleting(null);
+    if (!target) return;
+    setError(null);
+    setDeleted('');
+    try {
+      await api.deleteRun(target.id);
+      setDeleted(`已刪除訓練 #${target.id}「${target.name}」${target.model_id !== null ? '與它產生的模型' : ''}。`);
+      reload();
+    } catch (err) {
+      setError(err);
+    }
+  }
+
   return (
     <section className="card section stack" aria-labelledby="runs-title">
       <div className="training-head">
@@ -143,6 +164,10 @@ export function Runs({ api, extra }: { api: TrainingApi; extra?: ReactNode }) {
         </div>
       </div>
       <div className="form-grid" role="group" aria-label="篩選訓練紀錄">
+        <div className="field">
+          <label htmlFor="runs-name">名稱關鍵字</label>
+          <input id="runs-name" className="input" type="search" value={filter.name} placeholder="例如：試參" onChange={(e) => set('name', e.target.value)} />
+        </div>
         <div className="field">
           <label htmlFor="runs-status">狀態</label>
           <select id="runs-status" className="select" value={filter.status} onChange={(e) => set('status', e.target.value as RunFilter['status'])}>
@@ -190,6 +215,7 @@ export function Runs({ api, extra }: { api: TrainingApi; extra?: ReactNode }) {
           </button>
         </div>
       ) : null}
+      {deleted ? <Alert tone="success">{deleted}</Alert> : null}
       <ApiErrorAlert error={runs.error ?? error} />
       {hasActive ? <p className="text-muted">有訓練在排隊或訓練中，狀態每 {POLL_MS / 1000} 秒自動更新。</p> : null}
       {runs.data && all.length === 0 ? (
@@ -270,7 +296,11 @@ export function Runs({ api, extra }: { api: TrainingApi; extra?: ReactNode }) {
                         <button type="button" className="btn btn--small btn--danger" onClick={() => setCancelling(r)}>
                           取消 #{r.id}
                         </button>
-                      ) : null}
+                      ) : (
+                        <button type="button" className="btn btn--small btn--danger" onClick={() => setDeleting(r)}>
+                          刪除 #{r.id}
+                        </button>
+                      )}
                     </td>
                   </tr>
                 );
@@ -283,6 +313,13 @@ export function Runs({ api, extra }: { api: TrainingApi; extra?: ReactNode }) {
       {cancelling ? (
         <ConfirmDialog title="取消訓練" confirmLabel="確定取消訓練" cancelLabel="不要取消" onConfirm={() => void cancel()} onCancel={() => setCancelling(null)}>
           確定要取消訓練 #{cancelling.id}（{LABELS[cancelling.status]}）嗎？取消後無法恢復。
+        </ConfirmDialog>
+      ) : null}
+      {deleting ? (
+        <ConfirmDialog title="刪除訓練紀錄" confirmLabel="刪除" onConfirm={() => void remove()} onCancel={() => setDeleting(null)}>
+          確定要刪除訓練 #{deleting.id}「{deleting.name}」（{LABELS[deleting.status]}）嗎？
+          {deleting.model_id !== null ? '這次訓練產生的模型、推論服務歷史紀錄與' : ''}訓練的日誌、指標與產出檔案會一併刪除，刪除後無法復原。
+          {deleting.model_id !== null ? '模型部署中時無法刪除，請先到「模型部署」停止部署。' : ''}
         </ConfirmDialog>
       ) : null}
     </section>

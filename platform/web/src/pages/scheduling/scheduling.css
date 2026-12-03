@@ -17,13 +17,18 @@
 
 .sch-gpu__head {
   display: flex;
-  align-items: center;
+  align-items: flex-start; /* 標題含型號時可能折行，狀態固定在右上 */
   justify-content: space-between;
   gap: var(--space-2);
 }
 
 .sch-gpu__title {
+  min-width: 0;
   font-size: var(--font-size-card-title);
+}
+
+.sch-gpu__head > :last-child {
+  flex: none;
 }
 
 .sch-gpu__node {

@@ -45,7 +45,7 @@ interface PendingItem {
   tone: 'error' | 'warning' | 'info';
 }
 
-/** 待處理事項：待審下載、失敗／執行中／等待中工作。讀不到的項目就不顯示。 */
+/** 待處理事項：待審下載與新增模型申請、失敗／執行中／等待中工作。讀不到的項目就不顯示。 */
 function PendingCard({ items }: { items: PendingItem[] }) {
   const first = items.find((i) => i.value > 0);
   return (
@@ -157,12 +157,20 @@ export function DashboardPage() {
   const { api } = useSession();
   const board = useResource(() => api.get<AdminDashboard>('/api/admin/dashboard'));
   const downloads = useResource(() => api.get<{ status: string }[]>('/api/admin/llm/downloads'));
+  // 「新增模型」申請（使用者自填 Hugging Face 模型）也在「模型下載審核」頁審，一併算進待審件數
+  const proposals = useResource(() => api.get<{ status: string }[]>('/api/admin/llm/proposals'));
   const d = board.data;
-  const pendingDownloads = downloads.data ? downloads.data.filter((x) => x.status === 'pending').length : null;
+  const pendingDl = downloads.data ? downloads.data.filter((x) => x.status === 'pending').length : null;
+  const pendingProposals = proposals.data ? proposals.data.filter((x) => x.status === 'pending').length : null;
+  const pendingDownloads = pendingDl === null && pendingProposals === null ? null : (pendingDl ?? 0) + (pendingProposals ?? 0);
+  const pendingSub = [
+    pendingDl !== null ? `下載 ${pendingDl} 件` : '',
+    pendingProposals !== null ? `新增模型 ${pendingProposals} 件` : '',
+  ].filter(Boolean).join('、');
   const byStatus = d?.jobs.by_status ?? {};
   const items: PendingItem[] = [
     ...(pendingDownloads !== null
-      ? [{ label: '模型下載待審', sub: `申請 ${pendingDownloads} 件`, value: pendingDownloads, to: '/admin/approvals', icon: 'doc' as const, tone: 'error' as const }]
+      ? [{ label: '模型下載待審', sub: pendingSub, value: pendingDownloads, to: '/admin/approvals', icon: 'doc' as const, tone: 'error' as const }]
       : []),
     { label: '失敗工作', sub: `運算 ${byStatus.failed ?? 0} 件`, value: byStatus.failed ?? 0, to: '/admin/compute/jobs', icon: 'warning', tone: 'error' },
     { label: '執行中的工作', sub: '看 GPU 正在跑哪個專案', value: byStatus.running ?? 0, to: '/admin/compute/gpu', icon: 'gear', tone: 'info' },

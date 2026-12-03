@@ -74,3 +74,25 @@ def test_config_removed_with_dataset(client, dataset):
     client.put(_url(pid, did), headers=headers, json=CONFIGS[0])
     assert client.delete(f"/api/projects/{pid}/tabular/datasets/{did}", headers=headers).status_code == 204
     assert client.get(_url(pid, did), headers=headers).status_code == 404
+
+
+def test_saving_same_config_again_updates_last_saved_time(client, dataset, session):
+    """結構式資料「儲存前處理步驟」：設定與上次相同時再存，「最後儲存」時間也要更新（每次儲存都寫稽核）。"""
+    from datetime import datetime, timedelta
+
+    from app.tabular_api.models import TabularTargetFeature
+
+    pid, headers, did = dataset
+    first = client.put(_url(pid, did), headers=headers, json=CONFIGS[0]).json()
+    # 把上次儲存時間往前調，模擬「隔一段時間後再按一次儲存」
+    row = session.scalar(select(TabularTargetFeature).where(TabularTargetFeature.dataset_id == did))
+    row.updated_at = row.updated_at - timedelta(hours=1)
+    session.commit()
+    earlier = client.get(_url(pid, did), headers=headers).json()["updated_at"]
+    again = client.put(_url(pid, did), headers=headers, json=first["config"]).json()
+    assert again["config"] == first["config"]
+
+    def at(text):  # SQLite 讀回不帶時區，只比時間本身
+        return datetime.fromisoformat(text).replace(tzinfo=None)
+    assert at(again["updated_at"]) - at(earlier) > timedelta(minutes=59)
+    assert at(client.get(_url(pid, did), headers=headers).json()["updated_at"]) == at(again["updated_at"])
