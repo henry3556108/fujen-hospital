@@ -54,6 +54,8 @@ const FIELD_LABELS: Record<string, string> = {
   reason: '原因',
   count: '筆數',
   accession_numbers: 'Accession Number',
+  browser: '瀏覽器',
+  user_agent: '瀏覽器識別字串',
 };
 
 export interface DetailChange {
@@ -114,6 +116,19 @@ export function flattenAuditDetail(detail: Record<string, unknown> | null | unde
 
 const categoryLabel = (c: string) => AUDIT_CATEGORY_LABELS[c as AuditCategory] ?? c;
 const resultLabel = (r: string) => RESULT_LABELS[r] ?? r;
+
+// 動作的白話名稱；沒列到的照原代碼顯示
+const ACTION_LABELS: Record<string, string> = {
+  'auth.login': '登入',
+  'auth.logout': '登出',
+};
+const actionLabel = (a: string) => ACTION_LABELS[a] ?? a;
+
+/** 登入／登出紀錄的瀏覽器（例如「Chrome 131 / Windows」）；其他紀錄沒有 */
+export function browserOf(entry: Pick<AuditEntry, 'category' | 'detail'>): string | null {
+  const b = entry.category === 'login' ? (entry.detail as Record<string, unknown> | null)?.browser : undefined;
+  return typeof b === 'string' && b ? b : null;
+}
 const PAGE_SIZES = [20, 50, 100];
 
 interface Filters {
@@ -160,6 +175,7 @@ function DetailPanel({ entry, onClose }: { entry: AuditEntry | null; onClose: ()
           { label: '操作者', value: entry.actor },
           { label: '對象', value: <span className="mono">{entry.target}</span> },
           { label: '動作', value: <span className="mono">{entry.action}</span> },
+          ...(browserOf(entry) ? [{ label: '瀏覽器', value: browserOf(entry) }] : []),
           { label: '結果', value: resultLabel(entry.result) },
           { label: '來源', value: source.raw ? `${source.text}（${source.raw}）` : source.text },
         ]}
@@ -231,7 +247,7 @@ export function AuditPage() {
   return (
     <div className="adm-audit">
       <p className="text-muted">
-        帳號、角色、權限、專案、資料集等操作的紀錄，只能查詢，不能修改或刪除。時間以瀏覽器所在時區顯示。
+        登入、登出，以及帳號、角色、權限、專案、資料集等操作的紀錄，只能查詢，不能修改或刪除。時間以瀏覽器所在時區顯示。
       </p>
       <form aria-label="篩選稽核紀錄" className="ui-card adm-filter" onSubmit={apply} noValidate>
         <div className="adm-filter__fields">
@@ -334,7 +350,10 @@ export function AuditPage() {
                       </td>
                       <th scope="row">{e.actor}</th>
                       <td>{categoryLabel(e.category)}</td>
-                      <td className="mono">{e.action}</td>
+                      <td className="mono">
+                        {e.action}
+                        {ACTION_LABELS[e.action] && <div className="text-muted">{actionLabel(e.action)}</div>}
+                      </td>
                       <td className="mono">{e.target}</td>
                       <td>{resultLabel(e.result)}</td>
                       <td>
@@ -342,6 +361,7 @@ export function AuditPage() {
                         {source.raw && <div className="text-muted mono">{source.raw}</div>}
                       </td>
                       <td>
+                        {browserOf(e) && <div>{browserOf(e)}</div>}
                         {detail === '{}' ? (
                           '—'
                         ) : (

@@ -10,6 +10,17 @@
   ],
   "defaultLocale": "zh-Hant",
   "accessTokenLifespan": 300,
+  "eventsEnabled": true,
+  "eventsExpiration": 15552000,
+  "eventsListeners": [
+    "jboss-logging"
+  ],
+  "enabledEventTypes": [
+    "LOGIN",
+    "LOGIN_ERROR",
+    "LOGOUT",
+    "LOGOUT_ERROR"
+  ],
   "clients": [
     {
       "clientId": "ai-platform-importer",

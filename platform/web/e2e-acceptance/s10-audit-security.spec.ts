@@ -152,7 +152,7 @@ test('TC-SS-07 稽核不可被使用者修改', async ({ browser }) => {
   const tc = 'TC-SS-07';
   const { ctx, page } = await userPage(browser, 'admin01');
   await adminTab(page, '稽核紀錄');
-  await expect(page.getByText('帳號、角色、權限、專案、資料集等操作的紀錄，只能查詢，不能修改或刪除。時間以瀏覽器所在時區顯示。')).toBeVisible();
+  await expect(page.getByText('登入、登出，以及帳號、角色、權限、專案、資料集等操作的紀錄，只能查詢，不能修改或刪除。時間以瀏覽器所在時區顯示。')).toBeVisible();
   const table = page.getByRole('table', { name: '稽核紀錄' });
   await expect(table.locator('tbody tr').first()).toBeVisible();
   const buttons = await table.getByRole('button').count();
@@ -282,7 +282,7 @@ test('TC-A03-09 稽核抽查（4 類各 5 筆與資料庫逐欄比對）', async
   const tc = 'TC-A03-09';
   const { ctx, page } = await userPage(browser, 'admin01');
   await adminTab(page, '稽核紀錄');
-  await expect(page.getByText('帳號、角色、權限、專案、資料集等操作的紀錄，只能查詢，不能修改或刪除。時間以瀏覽器所在時區顯示。')).toBeVisible();
+  await expect(page.getByText('登入、登出，以及帳號、角色、權限、專案、資料集等操作的紀錄，只能查詢，不能修改或刪除。時間以瀏覽器所在時區顯示。')).toBeVisible();
   // 開始時間：本輪驗收（情境 1 起）第一筆稽核的當天 00:00（瀏覽器時區 Asia/Taipei）
   const first = psql(`select to_char(min(at) at time zone 'Asia/Taipei', 'YYYY-MM-DD') from audit_log where actor='admin01'`);
   const since = `${first}T00:00`;

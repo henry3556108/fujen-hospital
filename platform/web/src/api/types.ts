@@ -146,6 +146,7 @@ export const AUDIT_CATEGORIES = [
   'training',
   'inference',
   'data_exchange',
+  'login',
 ] as const;
 export type AuditCategory = (typeof AUDIT_CATEGORIES)[number];
 
@@ -158,6 +159,7 @@ export const AUDIT_CATEGORY_LABELS: Record<AuditCategory, string> = {
   training: '訓練',
   inference: '推論',
   data_exchange: '資料交換',
+  login: '登入',
 };
 
 /** 稽核紀錄（GET /api/admin/audit） */

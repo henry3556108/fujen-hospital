@@ -113,6 +113,14 @@ export const handlers = [
     if (u instanceof Response) return u;
     return json(meFor(db, u.username) as unknown as JsonBodyType);
   }),
+  // 登入／登出稽核：test 登入模式的 token 沒有登入工作階段（sid），後端不記（與真實 API 相同）
+  ...['login-event', 'logout-event'].map((name) =>
+    http.post(`${API}/me/${name}`, ({ request }) => {
+      const u = authUser(request);
+      if (u instanceof Response) return u;
+      return json({ recorded: false });
+    }),
+  ),
 
   http.get(`${API}/admin/dashboard`, ({ request }) => {
     const a = requireAdmin(request);

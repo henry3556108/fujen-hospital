@@ -14,6 +14,7 @@ class AuditCategory(StrEnum):
     TRAINING = "training"
     INFERENCE = "inference"
     DATA_EXCHANGE = "data_exchange"
+    LOGIN = "login"
 
 
 def record(
