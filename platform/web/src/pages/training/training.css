@@ -1,5 +1,5 @@
 .training-head { display: flex; justify-content: space-between; align-items: center; gap: 1rem; flex-wrap: wrap; }
-.training-studies { display: flex; flex-direction: column; gap: 0.25rem; max-height: 16rem; overflow: auto; }
+.training-studies { display: flex; flex-direction: column; gap: 0.25rem; max-height: 28rem; overflow: auto; }
 .training-facts { display: grid; grid-template-columns: max-content 1fr; gap: 0.25rem 1rem; margin: 0; }
 .training-facts dt { font-weight: 600; }
 .training-facts dd { margin: 0; overflow-wrap: anywhere; }

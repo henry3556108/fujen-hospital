@@ -116,6 +116,14 @@ def dataset_out(session: Session, ds: LabelDataset) -> dict[str, Any]:
             "current": current(session, ds), "latest_version": version_out(latest) if latest else None}
 
 
+def study_list(session: Session, ds: LabelDataset) -> list[dict[str, str]]:
+    """資料集內（有已確認標註）的研究，依影像編號（Accession Number）排序；給訓練設定「部分影像」挑選用。"""
+    rows, studies = members(session, ds)
+    uids = {a.study_instance_uid for a in rows if a.status != "draft"}
+    out = [{"study_instance_uid": uid, "accession_number": studies.get(uid) or ""} for uid in uids]
+    return sorted(out, key=lambda s: (s["accession_number"] == "", s["accession_number"], s["study_instance_uid"]))
+
+
 def items(session: Session, ds: LabelDataset, *, offset: int = 0, limit: int = 50) -> dict[str, Any]:
     rows, studies = members(session, ds)
     page = rows[offset:offset + limit]

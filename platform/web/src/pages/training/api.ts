@@ -444,6 +444,8 @@ export interface TrainingApi {
   packageImport(file: File, choice: PackageChoice): Promise<PackageImported>;
   /** 標註資料集（建立訓練任務精靈選資料用） */
   labelDatasets(): Promise<LabelDataset[]>;
+  /** 標註資料集內（有已確認標註）的研究，依影像編號排序 */
+  labelDatasetStudies(id: number): Promise<{ study_instance_uid: string; accession_number: string }[]>;
 }
 
 function packageForm(file: File, choice: PackageChoice): FormData {
@@ -544,6 +546,7 @@ export function createTrainingApi(
     packageCheck: (file, choice) => api.postForm(`${root}/training/package-import/check`, packageForm(file, choice)),
     packageImport: (file, choice) => api.postForm(`${root}/training/package-import`, packageForm(file, choice)),
     labelDatasets: () => api.get(`${root}/labels/datasets`),
+    labelDatasetStudies: (id) => api.get(`${root}/labels/datasets/${id}/studies`),
     async targetFeature(id) {
       try {
         return await api.get<TargetFeature>(`${root}/tabular/datasets/${id}/target-feature`);

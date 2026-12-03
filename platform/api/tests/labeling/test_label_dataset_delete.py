@@ -76,3 +76,26 @@ def test_dataset_used_by_training_cannot_be_deleted(client, lab, session):
     session.expire_all()
     assert session.scalar(select(LabelDatasetVersion).where(LabelDatasetVersion.dataset_id == ds["id"])) is None
     assert _audits(session, ds["id"])[-1].detail["versions"] == 1
+
+
+def test_dataset_studies_sorted_by_accession_and_only_members(client, lab):
+    """六-3「部分影像」：只列資料集內（已確認標註）的研究，依影像編號排序（walk A2 #3）。"""
+    from imaging_support import STUDIES, accession, study_uid
+
+    picked = sorted(STUDIES)[:3]
+    for no in reversed(picked):
+        r = client.post(f"{lab.base}/annotations", headers=lab.doctor,
+                        json={**lab.target(no, None), "kind": "classification", "payload": {"label": "nodule"}})
+        assert r.status_code == 201, r.text
+    ds = client.post(f"{lab.base}/datasets", headers=lab.doctor,
+                     json={"name": "結節", "task": "classification", "classes": ["nodule"]}).json()
+    got = client.get(f"{lab.base}/datasets/{ds['id']}/studies", headers=lab.viewer)
+    assert got.status_code == 200
+    expected = sorted(({"study_instance_uid": study_uid(no), "accession_number": accession(no)} for no in picked),
+                      key=lambda s: s["accession_number"])
+    assert got.json() == expected
+    assert all(s["study_instance_uid"] != study_uid(no) for s in got.json() for no in STUDIES if no not in picked)
+    # 別的專案的人看不到
+    other_pid = lab.pid + 999
+    assert client.get(f"/api/projects/{other_pid}/labels/datasets/{ds['id']}/studies",
+                      headers=lab.viewer).status_code == 403

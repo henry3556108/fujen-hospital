@@ -298,3 +298,18 @@ describe('模型匯出', () => {
     expect(screen.getByText(/匯出原始程式碼需要 Coding 權限/)).toBeInTheDocument();
   });
 });
+
+describe('部分影像研究清單（walk A2 六-3）', () => {
+  it('依影像編號排序，可搜尋影像編號', async () => {
+    const { user } = await renderApp('/training/settings', 'ra01');
+    const form = await openForm(user);
+    await user.click(within(form).getByRole('radio', { name: '部分影像' }));
+    const studies = await within(form).findByRole('group', { name: '研究清單' });
+    await within(studies).findAllByRole('checkbox');
+    const names = within(studies).getAllByRole('checkbox').map((c) => c.closest('label')!.textContent!.split('（')[0]);
+    expect(names).toEqual([...names].sort((a, b) => a.localeCompare(b, undefined, { numeric: true })));
+    await user.type(within(form).getByLabelText('搜尋影像編號'), names[1]);
+    expect(within(studies).getAllByRole('checkbox').map((c) => c.closest('label')!.textContent!.split('（')[0])).toEqual([names[1]]);
+    expect(within(form).getByText(/依影像編號排序；已選 0 個，共 \d+ 個。/)).toBeInTheDocument();
+  });
+});

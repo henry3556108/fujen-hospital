@@ -543,6 +543,30 @@ function ChoiceField({ id, spec, value, onChange }: { id: string; spec: ParamSpe
   );
 }
 
+interface StudyChoice {
+  uid: string;
+  accession: string;
+  modalities: string;
+  description: string;
+}
+
+/** 「部分影像」的研究清單：有標註資料集時只取資料集內的研究；依影像編號（自然排序，ZZC2 在 ZZC10 前）排序。 */
+export function studyChoices(
+  all: { study_instance_uid: string; accession_number?: string | null; modalities: string[]; study_description?: string | null }[] | null | undefined,
+  inDataset: { study_instance_uid: string; accession_number: string }[] | null | undefined,
+): StudyChoice[] {
+  const info = new Map((all ?? []).map((s) => [s.study_instance_uid, s]));
+  const base = inDataset
+    ? inDataset.map((d) => ({ uid: d.study_instance_uid, accession: d.accession_number || info.get(d.study_instance_uid)?.accession_number || '' }))
+    : (all ?? []).map((s) => ({ uid: s.study_instance_uid, accession: s.accession_number ?? '' }));
+  const out = base.map(({ uid, accession }) => {
+    const s = info.get(uid);
+    return { uid, accession, modalities: s?.modalities.join('／') ?? '', description: s?.study_description ?? '' };
+  });
+  const collator = new Intl.Collator('zh-Hant', { numeric: true });
+  return out.sort((a, b) => (a.accession ? 0 : 1) - (b.accession ? 0 : 1) || collator.compare(a.accession, b.accession) || collator.compare(a.uid, b.uid));
+}
+
 function paramHint(s: ParamSpec): string | undefined {
   const fallback = s.default === null || s.default === undefined ? '不限制' : String(s.default);
   const def = s.type === 'choice' ? (s.choices?.find((c) => c.value === s.default)?.title ?? fallback) : fallback;
@@ -557,7 +581,21 @@ function ImageSource({ api, form, set, sourceTypes, labelsLocked, preprocessLock
   sourceLocked?: boolean;
 }) {
   const studies = useResource(() => (form.sourceType === 'dicom' ? api.studies() : Promise.resolve([])), [api, form.sourceType]);
+  // 選了標註資料集時只列資料集內的研究（walk A2 六-3）；清單一律依影像編號排序，可搜尋
+  const inDataset = useResource(
+    () =>
+      form.sourceType === 'dicom' && form.studiesMode === 'selected' && form.labelDatasetId
+        ? api.labelDatasetStudies(Number(form.labelDatasetId))
+        : Promise.resolve(null),
+    [api, form.sourceType, form.studiesMode, form.labelDatasetId],
+  );
+  const [query, setQuery] = useState('');
   const toggle = (uid: string) => set('studies', form.studies.includes(uid) ? form.studies.filter((s) => s !== uid) : [...form.studies, uid]);
+  const studyList = studyChoices(studies.data, inDataset.data);
+  const q = query.trim().toLowerCase();
+  const shownStudies = q
+    ? studyList.filter((s) => `${s.accession} ${s.uid} ${s.description}`.toLowerCase().includes(q))
+    : studyList;
   return (
     <fieldset>
       <legend>影像範圍與 Label</legend>
@@ -585,24 +623,36 @@ function ImageSource({ api, form, set, sourceTypes, labelsLocked, preprocessLock
               </label>
             </div>
             {form.studiesMode === 'selected' ? (
+              <div className="stack">
+              <div className="field">
+                <label htmlFor="ts-study-search">搜尋影像編號</label>
+                <input id="ts-study-search" className="input" type="search" value={query} placeholder="例如 ZZC0001" onChange={(e) => setQuery(e.target.value)} />
+                <span className="field__hint">
+                  {inDataset.data ? '只列所選標註資料集內的研究，' : ''}依影像編號排序；已選 {form.studies.length} 個，共 {studyList.length} 個。
+                </span>
+              </div>
               <div role="group" aria-label="研究清單" className="training-studies">
-                <ApiErrorAlert error={studies.error} />
-                {studies.data && studies.data.length === 0 ? <p className="text-muted">這個專案還沒有影像研究。</p> : null}
-                {(studies.data ?? []).map((s) => (
-                  <label key={s.study_instance_uid} className="checkbox">
-                    <input type="checkbox" checked={form.studies.includes(s.study_instance_uid)} onChange={() => toggle(s.study_instance_uid)} />
-                    {s.accession_number ?? s.study_instance_uid}（{s.modalities.join('／') || '—'}，{s.study_description ?? '無說明'}）
+                <ApiErrorAlert error={studies.error ?? inDataset.error} />
+                {studies.data && studyList.length === 0 ? (
+                  <p className="text-muted">{inDataset.data ? '所選標註資料集內還沒有已確認標註的研究。' : '這個專案還沒有影像研究。'}</p>
+                ) : null}
+                {studyList.length > 0 && shownStudies.length === 0 ? <p className="text-muted">沒有符合「{query.trim()}」的研究。</p> : null}
+                {shownStudies.map((s) => (
+                  <label key={s.uid} className="checkbox">
+                    <input type="checkbox" checked={form.studies.includes(s.uid)} onChange={() => toggle(s.uid)} />
+                    {s.accession || s.uid}（{s.modalities || '—'}，{s.description || '無說明'}）
                   </label>
                 ))}
-                {/* 已選但不在目前清單內的研究（例如已被刪除）仍保留在設定中 */}
+                {/* 已選但不在目前清單內的研究（例如已被刪除、不在所選資料集）仍保留在設定中 */}
                 {form.studies
-                  .filter((uid) => studies.data && !studies.data.some((s) => s.study_instance_uid === uid))
+                  .filter((uid) => studies.data && !studyList.some((s) => s.uid === uid))
                   .map((uid) => (
                     <label key={uid} className="checkbox">
                       <input type="checkbox" checked onChange={() => toggle(uid)} />
                       {uid}（不在目前的研究清單）
                     </label>
                   ))}
+              </div>
               </div>
             ) : null}
             </fieldset>

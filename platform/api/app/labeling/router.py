@@ -240,6 +240,13 @@ def dataset_items(dataset_id: int, offset: int = Query(0, ge=0), limit: int = Qu
     return label_datasets.items(ctx.session, ds, offset=offset, limit=limit)
 
 
+@router.get("/datasets/{dataset_id}/studies")
+def dataset_studies(dataset_id: int, ctx: ProjectContext = Depends(can_read)) -> list[dict]:
+    """資料集內的研究（依影像編號排序）。研究範圍已受專案與資料範圍限制（members）。"""
+    ds = label_datasets.get_dataset(ctx.session, ctx.project.id, dataset_id)
+    return label_datasets.study_list(ctx.session, ds)
+
+
 @router.get("/datasets/{dataset_id}/versions")
 def dataset_versions(dataset_id: int, ctx: ProjectContext = Depends(can_read)) -> list[dict]:
     ds = label_datasets.get_dataset(ctx.session, ctx.project.id, dataset_id)
