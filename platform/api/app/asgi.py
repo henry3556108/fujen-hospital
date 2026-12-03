@@ -2,6 +2,7 @@ import os
 
 import jwt
 
+from app import grpc_inference
 from app.identity import JwtVerifier
 from app.imaging.orthanc import orthanc_from_env
 from app.imaging.receive import start_poller
@@ -22,6 +23,7 @@ def build():
     app = create_app(database_url=s.database_url, verifier=verifier, idp=idp, store=store)
     app.state.orthanc = orthanc_from_env(os.environ)  # 未設定 ORTHANC_URL 時影像端點回 503
     start_poller(app, os.environ)  # DICOM 接收：每 DICOM_RECEIVE_POLL_SECONDS 秒（預設 15，0＝關閉）檢查新收到的影像
+    grpc_inference.start(app, os.environ)  # 招標七-8：gRPC 推論介面（GRPC_PORT，預設不啟動；components/grpc-inference）
     return app, idp
 
 

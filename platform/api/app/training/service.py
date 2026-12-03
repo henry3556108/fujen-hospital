@@ -1328,11 +1328,12 @@ def authorised_deployment(session: Session, *, name: str, user: User, source_ip:
 
 def online_predict(session: Session, state, *, name: str, user: User, rows: Any = None,
                    files: list[tuple[str, bytes]] | None = None, source_ip: str | None,
-                   blocked: list[dict] | None = None) -> dict[str, Any]:
+                   blocked: list[dict] | None = None, mode: str = "online") -> dict[str, Any]:
+    """mode：推論紀錄的方式。REST 為 online（程式呼叫），gRPC 為 grpc（程式呼叫（gRPC））；其餘處理完全相同。"""
     deployment = authorised_deployment(session, name=name, user=user, source_ip=source_ip)
     model = session.get(TrainedModel, deployment.model_id)
     backend = inference_backend(state)
-    common = dict(model=model, mode="online", user=user.username, source_ip=source_ip, action="inference.online",
+    common = dict(model=model, mode=mode, user=user.username, source_ip=source_ip, action="inference.online",
                   deployment=deployment)
     if model.kind in cfg.TABULAR_KINDS:
         data = rows_to_csv(model, rows)

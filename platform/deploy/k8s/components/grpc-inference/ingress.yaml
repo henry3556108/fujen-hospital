@@ -1,0 +1,21 @@
+# https://<主機>:50051 → api-grpc:50051（Traefik entrypoint grpc；TLS 在 Traefik 終止，憑證同平台入口）。
+# Traefik 會在轉送時加上 X-Forwarded-For（用戶端 IP），平台 API 取最右邊的值寫稽核，與 REST 相同。
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: ai-platform-grpc
+  namespace: ai-platform
+  annotations:
+    traefik.ingress.kubernetes.io/router.entrypoints: grpc
+    traefik.ingress.kubernetes.io/router.tls: "true"
+spec:
+  ingressClassName: traefik
+  tls:
+    - secretName: ai-platform-tls
+  rules:
+    - http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service: {name: api-grpc, port: {number: 50051}}

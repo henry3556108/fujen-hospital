@@ -25,7 +25,7 @@ import {
 import './inference.css';
 import { FileInput } from '../../components/FileInput';
 
-const MODES = { batch: '資料集中的多位（批次）', upload: '上傳檔案', online: '程式呼叫' } as const;
+const MODES = { batch: '資料集中的多位（批次）', upload: '上傳檔案', online: '程式呼叫', grpc: '程式呼叫（gRPC）' } as const;
 
 /** 推論服務歷史紀錄的「方式」：網頁的即時推論（input.source = try）另外標示。 */
 export function modeName(record: Pick<InferenceRecord, 'mode' | 'input'>): string {

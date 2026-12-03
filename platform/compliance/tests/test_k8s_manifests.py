@@ -360,3 +360,45 @@ def test_autoscaling_component_targets_only_stateless_services(tmp_path):
     for name in ("keycloak", "wiki", "inference", "monai-autolabel", "ollama", "monai-label"):
         assert deployments[name]["spec"]["replicas"] == 1, name
     assert not [d for d in docs if d["kind"] == "StatefulSet" and d["metadata"]["name"] in hpas]
+
+
+def test_grpc_inference_component_only_lets_traefik_reach_the_grpc_port(tmp_path):
+    """招標七-8：gRPC 推論介面。api 開 50051（GRPC_PORT）、Traefik 入口 grpc 以 h2c 轉進來、網路政策只開給 Traefik。"""
+    if shutil.which("kubectl") is None:
+        pytest.skip("需要 kubectl")
+    import os
+    rel = lambda p: os.path.relpath(p, tmp_path)   # noqa: E731
+    (tmp_path / "kustomization.yaml").write_text(
+        "apiVersion: kustomize.config.k8s.io/v1beta1\nkind: Kustomization\n"
+        f"resources: [{rel(K8S / 'overlays/production')}]\n"
+        f"components: [{rel(K8S / 'components/grpc-inference')}]\n", encoding="utf-8")
+    out = subprocess.run(["kubectl", "kustomize", str(tmp_path)], check=True, capture_output=True, text=True).stdout
+    docs = [d for d in yaml.safe_load_all(out) if d]
+    find = lambda kind, name: next(d for d in docs if d["kind"] == kind and d["metadata"]["name"] == name)  # noqa: E731
+    [api] = pod_spec(find("Deployment", "api"))["containers"]
+    assert {"name": "GRPC_PORT", "value": "50051"} in api["env"]
+    assert {"name": "grpc", "containerPort": 50051, "protocol": "TCP"} in api["ports"]
+    svc = find("Service", "api-grpc")
+    assert svc["metadata"]["namespace"] == "ai-platform" and svc["spec"].get("type", "ClusterIP") == "ClusterIP"
+    assert svc["metadata"]["annotations"]["traefik.ingress.kubernetes.io/service.serversscheme"] == "h2c"
+    assert [p["port"] for p in svc["spec"]["ports"]] == [50051]
+    ing = find("Ingress", "ai-platform-grpc")
+    notes = ing["metadata"]["annotations"]
+    assert notes["traefik.ingress.kubernetes.io/router.tls"] == "true"
+    traefik = yaml.safe_load(yaml.safe_load(
+        (PLATFORM / "deploy/production-monitoring/traefik-config.yaml").read_text(encoding="utf-8"))
+        ["spec"]["valuesContent"])["ports"]
+    entry = traefik[notes["traefik.ingress.kubernetes.io/router.entrypoints"]]
+    assert entry["exposedPort"] == 50051 and entry["http"]["tls"]["enabled"] is True
+    assert ing["spec"]["rules"][0]["http"]["paths"][0]["backend"]["service"] == {"name": "api-grpc", "port": {"number": 50051}}
+    # 50051 只有 Traefik 能連；其他允許連 api 的政策都只開 8000
+    for policy in (d for d in docs if d["kind"] == "NetworkPolicy"
+                   and d["spec"]["podSelector"].get("matchLabels", {}).get("app") == "api"):
+        for rule in policy["spec"]["ingress"]:
+            ports = {p["port"] for p in rule["ports"]}
+            if 50051 in ports:
+                assert policy["metadata"]["name"] == "api-grpc-from-traefik" and ports == {50051}
+                assert rule["from"] == [{"namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "kube-system"}},
+                                         "podSelector": {"matchLabels": {"app.kubernetes.io/name": "traefik"}}}]
+            else:
+                assert ports == {8000}, policy["metadata"]["name"]

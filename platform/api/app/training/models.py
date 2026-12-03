@@ -126,7 +126,7 @@ class InferenceRecord(Base):
     model_id: Mapped[int] = mapped_column(ForeignKey("trained_models.id", ondelete="CASCADE"), index=True)
     deployment_id: Mapped[int | None] = mapped_column(ForeignKey("model_deployments.id", ondelete="SET NULL"),
                                                       default=None)
-    mode: Mapped[str] = mapped_column(String(16))              # batch | upload | online
+    mode: Mapped[str] = mapped_column(String(16))              # batch | upload | online | grpc
     # 上傳與線上：succeeded | failed；批次另有 queued | running | cancelled（與排程工作相同）
     status: Mapped[str] = mapped_column(String(16))
     user: Mapped[str] = mapped_column(String(64))

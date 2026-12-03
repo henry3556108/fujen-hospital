@@ -1,0 +1,23 @@
+# 招標七-8：部署模型的 gRPC 推論介面（與 REST POST /api/inference/{部署名稱}/predict 同一份程式、同一套檢查）。
+# 平台 API 同一個容器另開 gRPC 埠 50051（明文 HTTP/2，h2c）；對外由 k3s 內建 Traefik 的 grpc 入口
+# （https://<主機>:50051，TLS 在 Traefik 終止，憑證同平台的 ai-platform-tls）轉進來，不經 APISIX。
+#   Traefik 入口：platform/deploy/production-monitoring/traefik-config.yaml 的 ports.grpc（exposedPort 50051）
+#   網路政策：api 的 50051 只讓 kube-system（Traefik）連；base 的 api 政策只開 8000，不受影響
+# 身分、授權（授權帳號清單／開放給所有帳號）、帳號停用、掃毒、大小上限、推論紀錄、稽核都在平台 API 內做（app/grpc_inference），
+# 與 REST 共用同一組函式；Traefik 只負責 TLS 與轉送。
+# 用法：overlay 的 components 加上 ../../components/grpc-inference
+apiVersion: kustomize.config.k8s.io/v1alpha1
+kind: Component
+resources:
+  - service.yaml
+  - ingress.yaml
+  - networkpolicy.yaml
+patches:
+  - target: {kind: Deployment, name: api}
+    patch: |-
+      - op: add
+        path: /spec/template/spec/containers/0/env/-
+        value: {name: GRPC_PORT, value: "50051"}
+      - op: add
+        path: /spec/template/spec/containers/0/ports/-
+        value: {name: grpc, containerPort: 50051, protocol: TCP}

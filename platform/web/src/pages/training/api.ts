@@ -408,6 +408,8 @@ export interface TrainingApi {
   /** 下載一筆推論紀錄的結果（需要 Prediction 權限） */
   downloadRecord(id: number): Promise<Download>;
   undeploy(id: number): Promise<void>;
+  /** 招標七-8：gRPC 推論介面的定義檔 inference.proto（需登入） */
+  grpcProto(): Promise<Download>;
   /** 以目前登入的帳號線上推論測試部署的線上端點：結構式送 JSON rows，影像上傳檔案 */
   callDeployment(endpoint: string, input: { rows: Record<string, unknown>[] } | File[]): Promise<OnlinePrediction>;
   studies(): Promise<Study[]>;
@@ -508,6 +510,7 @@ export function createTrainingApi(
       api.put(`${root}/deployments/${id}/access`, { allowed_users: users, ...(openToAll === undefined ? {} : { open_to_all: openToAll }) }),
     deploymentRecords: (id) => api.get(`${root}/deployments/${id}/inference`),
     downloadRecord: (id) => download(`${root}/inference/${id}/download`, `inference-${id}`),
+    grpcProto: () => download('/api/inference/grpc/proto', 'inference.proto'),
     undeploy: (id) => api.delete(`${root}/deployments/${id}`),
     callDeployment(endpoint, input) {
       if (!Array.isArray(input)) return api.post(endpoint, input);

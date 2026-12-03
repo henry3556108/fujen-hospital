@@ -1,0 +1,37 @@
+// 部署模型的 gRPC 推論介面（招標七-8）。與 REST 的 POST /api/inference/{部署名稱}/predict 是同一套功能：
+// 同樣的身分驗證、授權（授權帳號清單或「開放給所有帳號」）、掃毒、大小上限、推論紀錄與稽核。
+//
+// 身分：每個呼叫都要在 metadata 帶 `authorization: Bearer <登入 Token>`（與 REST 相同的 Token）。
+//   沒帶或無效 → UNAUTHENTICATED；沒有授權或部署不存在 → PERMISSION_DENIED。
+// 下載：網頁「模型部署」分頁 › 給資訊人員：程式呼叫方式 › 「下載 inference.proto」，或 GET /api/inference/grpc/proto（需登入）。
+syntax = "proto3";
+
+package aiplatform.inference.v1;
+
+import "google/protobuf/struct.proto";
+
+service Inference {
+  // 線上即時推論。結構式模型送 rows；影像模型送 files（DICOM、PNG、JPEG…）。
+  rpc Predict(PredictRequest) returns (PredictResponse);
+}
+
+message PredictRequest {
+  // 部署的技術名稱（REST 網址 /api/inference/{deployment}/predict 中間那一段）
+  string deployment = 1;
+  // 結構式模型：每一筆是一位病人的欄位名稱 → 值，與 REST JSON 的 "rows" 相同
+  repeated google.protobuf.Struct rows = 2;
+  // 影像模型：上傳的檔案，與 REST multipart 的 files 相同
+  repeated File files = 3;
+}
+
+message File {
+  string name = 1;
+  bytes data = 2;
+}
+
+message PredictResponse {
+  // 推論紀錄編號（模型的「推論服務歷史紀錄」看得到，方式為「程式呼叫（gRPC）」）
+  int64 inference_id = 1;
+  // 推論結果，內容與 REST 回應的 JSON 相同（predictions／probabilities…，或影像的 results／blocked）
+  google.protobuf.Struct result = 2;
+}
