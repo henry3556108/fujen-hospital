@@ -1,0 +1,45 @@
+# HL7 V2 MLLP 接收：與平台 API 同一個映像；寫 FHIR（hapi）與資料庫（稽核、執行紀錄），有設 CLAMAV_HOST 就掃毒。
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: hl7-mllp
+  namespace: ai-platform
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app: hl7-mllp}
+  template:
+    metadata:
+      labels: {app: hl7-mllp, platform/backend: "true", platform/db-client: "true"}
+    spec:
+      nodeSelector: {platform/pool: cpu-web}
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext: {runAsNonRoot: true, runAsUser: 10001}
+      containers:
+        - name: mllp
+          image: ai-platform/api
+          command: ["/app/.venv/bin/python", "-m", "app.fhir.mllp"]
+          envFrom:
+            - configMapRef: {name: api-env}
+          env:
+            - name: POSTGRES_APP_PASSWORD
+              valueFrom: {secretKeyRef: {name: platform-secrets, key: POSTGRES_APP_PASSWORD}}
+            - {name: DATABASE_URL, value: "postgresql+psycopg://platform_app:$(POSTGRES_APP_PASSWORD)@postgres:5432/platform"}
+            - {name: HL7_MLLP_PORT, value: "2575"}
+            - {name: HL7_MLLP_ENCODING, value: "utf-8"}
+          ports:
+            - {name: mllp, containerPort: 2575, protocol: TCP}
+          readinessProbe:
+            tcpSocket: {port: mllp}
+            periodSeconds: 10
+            timeoutSeconds: 5
+          livenessProbe:
+            tcpSocket: {port: mllp}
+            periodSeconds: 20
+            timeoutSeconds: 5
+            failureThreshold: 6
+          resources:
+            requests: {cpu: 20m, memory: 192Mi}
+            limits: {cpu: 500m, memory: 512Mi}
+          securityContext: {allowPrivilegeEscalation: false, capabilities: {drop: [ALL]}}

@@ -10,7 +10,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app import scanning
+from app import integration_tokens, scanning
 from app.audit import AuditCategory, record
 from app.deps import ProjectContext, client_ip, get_session, require_admin, require_project_permission
 from app.fhir import etl, gateway, graph, service, traffic
@@ -34,6 +34,10 @@ def admin_access(ctx: ProjectContext = Depends(read_access)) -> ProjectContext:
     if ctx.user.account_type != AccountType.ADMIN:
         raise HTTPException(403, "需要 Admin 權限")
     return ctx
+
+
+# 即時接收與執行資料接入：Admin 登入（或 Admin 的個人權杖），或 Admin 建立、勾選了該端點的整合用權杖
+ingest_access = integration_tokens.ingest_access(Permission.PROJECT, admin_only=True)
 
 
 def get_fhir(request: Request) -> FhirClient:
@@ -245,7 +249,7 @@ class RunIn(BaseModel):
 
 
 @projects.post("/runs", status_code=201)
-def create_run(body: RunIn, request: Request, ctx: ProjectContext = Depends(admin_access),
+def create_run(body: RunIn, request: Request, ctx: ProjectContext = Depends(ingest_access),
                fhir: FhirClient = Depends(get_fhir)) -> Response:
     with _errors():
         source = service.get_source(ctx.session, ctx.project.id, body.source_id)
@@ -287,7 +291,7 @@ async def hl7_body(request: Request) -> bytes:
 
 
 @projects.post("/hl7v2", status_code=201)
-def receive_hl7(request: Request, raw: bytes = Depends(hl7_body), ctx: ProjectContext = Depends(admin_access),
+def receive_hl7(request: Request, raw: bytes = Depends(hl7_body), ctx: ProjectContext = Depends(ingest_access),
                 fhir: FhirClient = Depends(get_fhir)) -> Response:
     scanning.ensure_clean(request, "fhir-hl7v2-message", raw)
     run = etl.ingest_hl7(ctx.session, fhir, project=ctx.project, raw=raw, actor=ctx.user.username,
@@ -296,7 +300,7 @@ def receive_hl7(request: Request, raw: bytes = Depends(hl7_body), ctx: ProjectCo
 
 
 @projects.post("/vitals", status_code=201)
-def receive_vitals(request: Request, body: Any = Body(...), ctx: ProjectContext = Depends(admin_access),
+def receive_vitals(request: Request, body: Any = Body(...), ctx: ProjectContext = Depends(ingest_access),
                    fhir: FhirClient = Depends(get_fhir)) -> Response:
     readings = body.get("readings") if isinstance(body, dict) and "readings" in body else body
     if isinstance(readings, dict):

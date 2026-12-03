@@ -151,6 +151,8 @@ def ingest_hl7(session: Session, client: FhirClient, *, project: Project, raw: s
                        errors=[{"control_id": exc.control_id, "reasons": exc.reasons}],
                        detail={"control_id": exc.control_id})
     run.records_read = 1
+    # 預設規則依訊息類型：ADT → 病人與就診；ORU^R01 → 檢驗結果（每個 OBX 一個 Observation）
+    rules = rules or BUILTIN["hl7v2-oru" if row["message_type"] == "ORU^R01" else "hl7v2-adt"]["mapping"]
     detail = {"control_id": row["message_control_id"], "message_type": row["message_type"]}
     common = dict(action=action, target=target, source_ip=source_ip, now=now, detail=detail)
     mapped, errors = map_records(rules or BUILTIN["hl7v2-adt"]["mapping"], [row])

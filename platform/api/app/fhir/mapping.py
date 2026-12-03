@@ -16,6 +16,8 @@
 - 每個欄位的值只能來自 from（來源欄位）、const（固定值）、template（樣板）其中之一。
 - from 預設必填；來源沒有值時整筆記錄拒絕。required=false 則略過該欄位，或改用 default。
 - map 是代碼對照表，值不在表內就拒絕（不猜測）。
+- foreach（選填）：來源欄位名稱，值是物件清單（例如 HL7 ORU 的每個 OBX）；清單每一項產生一個資源，
+  項目內的欄位與記錄本身的欄位都可以用（同名以項目為準）。
 """
 import re
 from dataclasses import dataclass
@@ -69,6 +71,8 @@ def validate_mapping(mapping) -> list[str]:
         if not isinstance(res, dict):
             problems.append(f"{where} 必須是物件")
             continue
+        if "foreach" in res and (not isinstance(res["foreach"], str) or not res["foreach"]):
+            problems.append(f"{where}.foreach 必須是來源欄位名稱")
         if res.get("resourceType") not in SUPPORTED_TYPES:
             problems.append(f"{where}.resourceType 必須是 {'、'.join(SUPPORTED_TYPES)} 之一")
         key = res.get("key")
@@ -214,20 +218,37 @@ def apply(mapping: dict, record: dict) -> list[Mapped]:
     reasons: list[str] = []
     out: list[Mapped] = []
     for res in mapping["resources"]:
-        key = res["key"]
-        has_key, key_value = _value({k: v for k, v in key.items() if k != "system"}, record, reasons)
-        resource: dict = {"resourceType": res["resourceType"]}
-        if has_key:
-            resource["identifier"] = [{"system": key["system"], "value": str(key_value)}]
-        for rule in res["fields"]:
-            has_value, value = _value(rule, record, reasons)
-            if has_value:
-                set_path(resource, rule["path"], value)
-        if has_key:
-            out.append(Mapped(resource, key["system"], str(key_value)))
+        if res.get("foreach"):
+            items = record.get(res["foreach"])
+            if not isinstance(items, list) or not items:
+                reasons.append(f"來源欄位 {res['foreach']} 沒有資料")
+                continue
+            for n, item in enumerate(items, start=1):
+                if not isinstance(item, dict):
+                    reasons.append(f"{res['foreach']} 第 {n} 項必須是物件")
+                    continue
+                item_reasons: list[str] = []
+                out.extend(_apply_one({k: v for k, v in res.items() if k != "foreach"}, {**record, **item},
+                                      item_reasons))
+                reasons.extend(f"{res['foreach']} 第 {n} 項：{r}" for r in item_reasons)
+            continue
+        out.extend(_apply_one(res, record, reasons))
     if reasons:
         raise RecordRejected(list(dict.fromkeys(reasons)))
     return out
+
+
+def _apply_one(res: dict, record: dict, reasons: list[str]) -> list[Mapped]:
+    key = res["key"]
+    has_key, key_value = _value({k: v for k, v in key.items() if k != "system"}, record, reasons)
+    resource: dict = {"resourceType": res["resourceType"]}
+    if has_key:
+        resource["identifier"] = [{"system": key["system"], "value": str(key_value)}]
+    for rule in res["fields"]:
+        has_value, value = _value(rule, record, reasons)
+        if has_value:
+            set_path(resource, rule["path"], value)
+    return [Mapped(resource, key["system"], str(key_value))] if has_key else []
 
 
 _PATIENT_REF = {"path": "subject.reference", "template": f"Patient?identifier={SYSTEM_MRN}|{{patient_id}}"}
@@ -333,6 +354,31 @@ BUILTIN: dict[str, dict] = {
              {"path": "participant[0].individual.display", "from": "attending_id", "required": False},
          ]},
     ]}},
+    # ORU^R01 檢驗結果：每個 OBX 一個 Observation（病人需已由 ADT 或其他來源建立）。
+    # 識別碼＝檢驗單號（OBR-3，沒有則 OBR-2）＋OBX-1，修正結果（OBX-11＝C）重送時會更新同一筆
+    "hl7v2-oru": {"source_kind": "hl7v2", "mapping": {"resources": [{
+        "resourceType": "Observation",
+        "foreach": "observations",
+        "key": {"system": SYSTEM_LAB, "template": "{order_id}-{set_id}"},
+        "fields": [
+            {"path": "status", "from": "status"},
+            {"path": "category[0].coding[0].system", "const": OBSERVATION_CATEGORY},
+            {"path": "category[0].coding[0].code", "const": "laboratory"},
+            {"path": "code.coding[0].system", "from": "code_system"},
+            {"path": "code.coding[0].code", "from": "code"},
+            {"path": "code.coding[0].display", "from": "code_display", "required": False},
+            _PATIENT_REF,
+            {"path": "effectiveDateTime", "from": "effective", "transform": "datetime"},
+            {"path": "valueQuantity.value", "from": "value_number", "transform": "number", "required": False},
+            {"path": "valueQuantity.unit", "from": "unit", "required": False},
+            {"path": "valueQuantity.system", "from": "unit_system", "required": False},
+            {"path": "valueQuantity.code", "from": "unit", "required": False},
+            {"path": "valueString", "from": "value_text", "required": False},
+            {"path": "referenceRange[0].text", "from": "reference_range", "required": False},
+            {"path": "interpretation[0].coding[0].system", "from": "interpretation_system", "required": False},
+            {"path": "interpretation[0].coding[0].code", "from": "abnormal_flag", "required": False},
+            {"path": "basedOn[0].display", "template": "檢驗單 {order_id}"},
+        ]}]}},
     "monitor-vitals": {"source_kind": "json", "mapping": {"resources": [
         _vital("heart_rate", "8867-4", "Heart rate", "/min", "/min"),
         _vital("spo2", "59408-5", "Oxygen saturation in Arterial blood by Pulse oximetry", "%", "%"),
