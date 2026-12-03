@@ -290,7 +290,7 @@
 
 **合約指標**：「擴充：新增 GPU 或 CPU 節點納管」，**無第二節點時以設定一致為準**；測試案例：新增 1 個節點並加標籤，平台清單自動出現；設定一致。
 
-**前置條件**：無其他人正在用叢集做排程或監控測試（新增節點會觸發節點相關告警與排程變動）。開發環境用 `platform/deploy/kind/add-node.sh`；甲方環境依安裝腳本把新主機 `kubeadm join` 後加標籤〔待安裝腳本〕。
+**前置條件**：無其他人正在用叢集做排程或監控測試（新增節點會觸發節點相關告警與排程變動）。開發環境用 `platform/deploy/kind/add-node.sh`；甲方環境（k3s）依 `docs/delivery/正式環境新增節點.md` 以 `platform/deploy/k8s/add-node-k3s.sh` 把新主機以 k3s agent 加入並加標籤。
 
 **使用資料或帳號**：`admin01`；可執行 docker 與 kubectl 的開發機帳號。
 
