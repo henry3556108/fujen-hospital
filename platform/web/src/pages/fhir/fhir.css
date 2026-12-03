@@ -384,3 +384,52 @@
 .fhir-graph-card {
   padding: var(--space-4);
 }
+
+/* 對應規則：自訂、編輯、刪除（招標十一-3） */
+.fhir-row-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.fhir-btn--danger-outline {
+  border: 1px solid var(--color-action-danger);
+  background: var(--color-bg-surface);
+  color: var(--color-action-danger);
+}
+
+.fhir-btn--danger-outline:hover {
+  background: var(--color-status-error-bg);
+}
+
+.fhir-mapping-editor {
+  margin-top: var(--space-4);
+  padding-top: var(--space-4);
+  border-top: 1px solid var(--color-border);
+}
+
+/* 資料交換通道：處理筆數、耗時、吞吐量 */
+.fhir-throughput {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(9rem, 1fr));
+  gap: var(--space-3);
+  margin: 0 0 var(--space-3);
+}
+
+.fhir-throughput div {
+  padding: var(--space-3);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-bg-subtle);
+}
+
+.fhir-throughput dt {
+  color: var(--color-text-muted);
+  font-size: var(--font-size-small);
+}
+
+.fhir-throughput dd {
+  margin: 0;
+  font-size: var(--font-size-card);
+  font-weight: 600;
+}

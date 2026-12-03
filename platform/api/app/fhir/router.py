@@ -168,7 +168,8 @@ class MappingIn(BaseModel):
     name: str | None = None
     source_kind: str | None = None
     rules: dict | None = None
-    builtin: str | None = None    # 以內建規則建立；與 rules 擇一
+    builtin: str | None = None    # 以內建規則建立（name 省略或同名＝內建規則的唯讀複本；換名稱＝可編輯的自訂規則）；與 rules 擇一
+    copied_from: str | None = Field(default=None, max_length=128)   # 從哪一組規則複製（只記在稽核）
 
 
 class MappingPatch(BaseModel):
@@ -209,7 +210,7 @@ def create_mapping(body: MappingIn, request: Request, ctx: ProjectContext = Depe
             m = service.create_builtin_mapping(ctx.session, builtin=body.builtin, name=body.name, **common)
         else:
             m = service.create_mapping(ctx.session, name=body.name or "", source_kind=body.source_kind or "",
-                                       rules=body.rules, **common)
+                                       rules=body.rules, copied_from=body.copied_from, **common)
     return service.mapping_out(m)
 
 

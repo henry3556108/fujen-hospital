@@ -16,13 +16,35 @@ const API = '*/api';
 const json = (body: unknown, status = 200) => HttpResponse.json(body as JsonBodyType, { status });
 const detail = (status: number, message: unknown) => json({ detail: message }, status);
 
-const BUILTIN: { name: string; source_kind: SourceKind; resource_types: ResourceType[] }[] = [
-  { name: 'sql-patient', source_kind: 'sql', resource_types: ['Patient'] },
-  { name: 'csv-encounter', source_kind: 'csv', resource_types: ['Encounter'] },
-  { name: 'json-lab-observation', source_kind: 'json', resource_types: ['Observation'] },
-  { name: 'hl7v2-adt', source_kind: 'hl7v2', resource_types: ['Patient', 'Encounter'] },
-  { name: 'monitor-vitals', source_kind: 'json', resource_types: ['Observation'] },
+const rule = (resourceType: ResourceType, system: string, from: string) => ({ resourceType, key: { system, from }, fields: [] as unknown[] });
+const BUILTIN: { name: string; source_kind: SourceKind; resource_types: ResourceType[]; rules: { resources: ReturnType<typeof rule>[] } }[] = [
+  { name: 'sql-patient', source_kind: 'sql', resource_types: ['Patient'], rules: { resources: [rule('Patient', 'urn:ai-platform:mrn', 'patient_id')] } },
+  { name: 'csv-encounter', source_kind: 'csv', resource_types: ['Encounter'], rules: { resources: [rule('Encounter', 'urn:ai-platform:encounter', 'encounter_id')] } },
+  { name: 'json-lab-observation', source_kind: 'json', resource_types: ['Observation'], rules: { resources: [rule('Observation', 'urn:ai-platform:lab', 'id')] } },
+  {
+    name: 'hl7v2-adt',
+    source_kind: 'hl7v2',
+    resource_types: ['Patient', 'Encounter'],
+    rules: { resources: [rule('Patient', 'urn:ai-platform:mrn', 'patient_id'), rule('Encounter', 'urn:ai-platform:visit', 'visit_number')] },
+  },
+  { name: 'monitor-vitals', source_kind: 'json', resource_types: ['Observation'], rules: { resources: [rule('Observation', 'urn:ai-platform:vital', 'device_id')] } },
 ];
+
+/** 與後端 mapping.validate_mapping 同類的檢查（只做網頁測試會用到的部分） */
+function ruleProblems(rules: unknown): string[] {
+  const r = rules as { resources?: unknown };
+  if (!r || typeof r !== 'object' || !Array.isArray(r.resources) || r.resources.length === 0) return ['規則組需要 resources 清單，且至少一個資源'];
+  const problems: string[] = [];
+  r.resources.forEach((res: { resourceType?: string; key?: { system?: string }; fields?: unknown }, i: number) => {
+    if (!['Patient', 'Encounter', 'Observation'].includes(String(res?.resourceType))) problems.push(`resources[${i}].resourceType 必須是 Patient、Encounter、Observation 之一`);
+    if (!res?.key?.system) problems.push(`resources[${i}].key 需要 system，以及 from 或 template 其中之一`);
+    if (!Array.isArray(res?.fields)) problems.push(`resources[${i}].fields 必須是清單`);
+  });
+  return problems;
+}
+
+const resourceTypesOf = (rules: unknown) =>
+  ((rules as { resources: { resourceType: ResourceType }[] }).resources ?? []).map((x) => x.resourceType);
 
 interface Tenant {
   resources: FhirResource[];
@@ -173,18 +195,73 @@ export const fhirHandlers = [
   }),
   http.get(`${API}/projects/:pid/fhir/mappings/builtin`, ({ request }) => admin(request) ?? json(BUILTIN)),
   http.get(`${API}/projects/:pid/fhir/mappings`, ({ request, params }) => admin(request) ?? json(tenant(params.pid).mappings)),
+  http.post(`${API}/projects/:pid/fhir/mappings/preview`, async ({ request }) => {
+    const denied = admin(request);
+    if (denied) return denied;
+    const b = await body(request);
+    const problems = ruleProblems(b.rules);
+    if (problems.length) return detail(422, { message: '對應規則格式錯誤', problems });
+    const records = Array.isArray(b.records) ? b.records : [];
+    return json({ results: records.map((_r, index) => ({ index, ok: true, reasons: [], resources: [] })) });
+  }),
   http.post(`${API}/projects/:pid/fhir/mappings`, async ({ request, params }) => {
     const denied = admin(request);
     if (denied) return denied;
     const b = await body(request);
-    const spec = BUILTIN.find((x) => x.name === b.builtin);
-    if (!spec) return detail(422, `沒有內建規則 ${String(b.builtin)}`);
     const t = tenant(params.pid);
-    if (t.mappings.some((m) => m.name === spec.name)) return detail(409, `對應規則名稱 ${spec.name} 已存在`);
-    const m: FhirMapping = { id: state.nextId++, project_id: Number(params.pid), name: spec.name, source_kind: spec.source_kind,
-      rules: {}, resource_types: spec.resource_types, created_by: 'admin01', updated_at: new Date().toISOString() };
+    const now = new Date().toISOString();
+    if (b.builtin !== undefined) {
+      const spec = BUILTIN.find((x) => x.name === b.builtin);
+      if (!spec) return detail(422, `沒有內建規則 ${String(b.builtin)}`);
+      if (t.mappings.some((m) => m.name === spec.name)) return detail(409, `對應規則名稱 ${spec.name} 已存在`);
+      const m: FhirMapping = { id: state.nextId++, project_id: Number(params.pid), name: spec.name, source_kind: spec.source_kind,
+        rules: spec.rules, resource_types: spec.resource_types, builtin: true, created_by: 'admin01', updated_at: now };
+      t.mappings.push(m);
+      return json(m, 201);
+    }
+    const name = String(b.name ?? '').trim();
+    if (!name) return detail(422, '名稱必填，且不可超過 128 個字元');
+    if (BUILTIN.some((x) => x.name === name)) return detail(409, `「${name}」是內建規則的名稱，自訂規則請換一個名稱`);
+    const problems = ruleProblems(b.rules);
+    if (problems.length) return detail(422, { message: '對應規則格式錯誤', problems });
+    if (t.mappings.some((m) => m.name === name)) return detail(409, `對應規則名稱 ${name} 已存在`);
+    const m: FhirMapping = { id: state.nextId++, project_id: Number(params.pid), name, source_kind: b.source_kind as SourceKind,
+      rules: b.rules, resource_types: resourceTypesOf(b.rules), builtin: false, created_by: 'admin01', updated_at: now };
     t.mappings.push(m);
     return json(m, 201);
+  }),
+  http.put(`${API}/projects/:pid/fhir/mappings/:id`, async ({ request, params }) => {
+    const denied = admin(request);
+    if (denied) return denied;
+    const t = tenant(params.pid);
+    const m = t.mappings.find((x) => x.id === Number(params.id));
+    if (!m) return detail(404, `找不到對應規則 ${String(params.id)}`);
+    if (m.builtin) return detail(409, `「${m.name}」是內建規則，不能修改；請按「複製」建立自訂規則後再修改`);
+    const b = await body(request);
+    if (b.name !== undefined) {
+      const name = String(b.name).trim();
+      if (BUILTIN.some((x) => x.name === name)) return detail(409, `「${name}」是內建規則的名稱，自訂規則請換一個名稱`);
+      if (t.mappings.some((x) => x.name === name && x.id !== m.id)) return detail(409, `對應規則名稱 ${name} 已存在`);
+      m.name = name;
+    }
+    if (b.rules !== undefined) {
+      const problems = ruleProblems(b.rules);
+      if (problems.length) return detail(422, { message: '對應規則格式錯誤', problems });
+      m.rules = b.rules;
+      m.resource_types = resourceTypesOf(b.rules);
+    }
+    m.updated_at = new Date().toISOString();
+    return json(m);
+  }),
+  http.delete(`${API}/projects/:pid/fhir/mappings/:id`, ({ request, params }) => {
+    const denied = admin(request);
+    if (denied) return denied;
+    const t = tenant(params.pid);
+    const m = t.mappings.find((x) => x.id === Number(params.id));
+    if (!m) return detail(404, `找不到對應規則 ${String(params.id)}`);
+    if (t.schedules.some((x) => x.mapping_id === m.id)) return detail(409, '仍有排程使用這組對應規則，請先刪除排程');
+    t.mappings = t.mappings.filter((x) => x.id !== m.id);
+    return new HttpResponse(null, { status: 204 });
   }),
   http.post(`${API}/projects/:pid/fhir/runs`, async ({ request, params }) => {
     const denied = admin(request);
@@ -201,6 +278,8 @@ export const fhirHandlers = [
       resources_written: ok ? Object.fromEntries(mapping.resource_types.map((k) => [k, 20])) : {},
       errors: ok ? [] : [{ reasons: [`對應規則適用的來源類型是 ${mapping.source_kind}，與來源的 ${source.kind} 不符`] }],
       planned_at: null, started_at: new Date().toISOString(), finished_at: new Date().toISOString(), deviation_seconds: null,
+      duration_ms: 250, records_per_second: ok ? 80 : 0, resources_total: ok ? 20 * mapping.resource_types.length : 0,
+      resources_per_second: ok ? 80 * mapping.resource_types.length : null, timings: ok ? { read: 10, map: 40, write: 200 } : { read: 10, map: 5 },
     };
     t.runs.unshift(run);
     return ok ? json(run, 201) : detail(422, { message: '資料不合格，整批未寫入', run });

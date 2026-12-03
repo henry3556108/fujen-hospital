@@ -4,6 +4,7 @@ import { useResource } from '../../api/useResource';
 import { useSession } from '../../auth/SessionContext';
 import { FileInput } from '../../components/FileInput';
 import { Alert, ApiErrorAlert, Badge, Card, InfoList, Stepper } from '../../components/ui';
+import { MappingsCard } from './MappingsCard';
 import {
   RUN_STATUS_LABELS,
   SOURCE_KIND_LABELS,
@@ -20,6 +21,32 @@ import {
 
 const RUN_TONE = { succeeded: 'success', rejected: 'error', failed: 'error', running: 'info' } as const;
 
+/** 耗時：1 秒以下用毫秒，其餘用秒 */
+export function durationText(ms: number | null | undefined): string {
+  if (ms === null || ms === undefined) return '—';
+  return ms < 1000 ? `${Math.round(ms)} 毫秒` : `${(ms / 1000).toFixed(2)} 秒`;
+}
+
+export function rateText(perSecond: number | null | undefined, unit = '筆'): string {
+  return perSecond ? `${Math.round(perSecond).toLocaleString()} ${unit}／秒` : '—';
+}
+
+const STAGES = [
+  ['read', '讀取來源'],
+  ['map', '對應與驗證'],
+  ['write', '整批寫入 FHIR'],
+] as const;
+
+/** 最近幾筆成功執行的合計：處理筆數、總耗時、平均與最高吞吐量（高效能資料交換通道的展示） */
+export function throughputSummary(runs: FhirRun[]) {
+  const done = runs.filter((r) => r.status === 'succeeded' && r.duration_ms && r.records_read > 0);
+  const records = done.reduce((a, r) => a + r.records_read, 0);
+  const resources = done.reduce((a, r) => a + (r.resources_total ?? 0), 0);
+  const ms = done.reduce((a, r) => a + (r.duration_ms ?? 0), 0);
+  const peak = Math.max(0, ...done.map((r) => r.records_per_second ?? 0));
+  return { runs: done.length, records, resources, ms, average: ms ? records / (ms / 1000) : null, peak: peak || null };
+}
+
 /** 右欄「轉換結果」：讀取、寫入、不合格筆數與失敗明細 */
 function RunResult({ run }: { run: FhirRun }) {
   const ok = run.status === 'succeeded';
@@ -34,11 +61,37 @@ function RunResult({ run }: { run: FhirRun }) {
           執行 #{run.id}：{RUN_STATUS_LABELS[run.status]}。
         </Alert>
       )}
+      <dl className="fhir-throughput" aria-label="處理筆數與吞吐量">
+        <div>
+          <dt>處理筆數</dt>
+          <dd>{run.records_read.toLocaleString()} 筆</dd>
+        </div>
+        <div>
+          <dt>耗時</dt>
+          <dd>{durationText(run.duration_ms)}</dd>
+        </div>
+        <div>
+          <dt>吞吐量</dt>
+          <dd>{rateText(run.records_per_second)}</dd>
+        </div>
+        <div>
+          <dt>寫入資源</dt>
+          <dd>{rateText(run.resources_per_second, '個')}</dd>
+        </div>
+      </dl>
       <InfoList
         items={[
           { label: '讀取', value: `${run.records_read} 筆` },
           { label: '寫入', value: writtenText(run.resources_written) },
           { label: '不合格', value: `${run.errors.length} 筆` },
+          {
+            label: '各階段耗時',
+            value:
+              STAGES.filter(([k]) => run.timings?.[k] !== undefined)
+                .map(([k, label]) => `${label} ${durationText(run.timings?.[k])}`)
+                .join('、') || '—',
+          },
+          { label: '寫入方式', value: '一個 FHIR Transaction Bundle 整批寫入（全部成功或全部不寫）' },
           { label: '完成時間', value: formatTime(run.finished_at ?? run.started_at) },
         ]}
       />
@@ -161,24 +214,11 @@ export function SourcesPage() {
   const runs = useResource(() => api.get<FhirRun[]>(`${base}/runs?limit=20`), [base]);
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<unknown>(null);
-  const [builtinName, setBuiltinName] = useState('');
   const [kindFilter, setKindFilter] = useState<SourceKind | ''>('');
   const [sourceId, setSourceId] = useState('');
   const [mappingId, setMappingId] = useState('');
   const [lastRun, setLastRun] = useState<FhirRun | null>(null);
   const [busy, setBusy] = useState(false);
-
-  async function addBuiltin() {
-    setError(null);
-    setNotice(null);
-    try {
-      const m = await api.post<FhirMapping>(`${base}/mappings`, { builtin: builtinName });
-      setNotice(`已加入對應規則「${m.name}」`);
-      mappings.reload();
-    } catch (e) {
-      setError(e);
-    }
-  }
 
   async function run(e: FormEvent) {
     e.preventDefault();
@@ -209,6 +249,7 @@ export function SourcesPage() {
   const selected = sources.data?.find((s) => String(s.id) === sourceId);
   const selectedMapping = mappings.data?.find((m) => String(m.id) === mappingId);
   const step = sourceId && mappingId ? 1 : 0;
+  const summary = throughputSummary(runs.data ?? []);
 
   return (
     <div className="stack">
@@ -291,6 +332,12 @@ export function SourcesPage() {
             {lastRun ? <RunResult run={lastRun} /> : <p className="text-muted">選擇來源與規則後按「執行轉換」，結果與失敗原因會顯示在這裡。</p>}
           </Card>
           <Card title="執行紀錄" flush extra={<span className="text-muted">最近 20 筆</span>}>
+            {summary.runs > 0 && (
+              <p className="text-muted fhir-card-note" aria-label="資料交換通道效能">
+                最近 {summary.runs} 次成功執行：共處理 {summary.records.toLocaleString()} 筆、寫入 {summary.resources.toLocaleString()} 個資源，
+                總耗時 {durationText(summary.ms)}，平均 {rateText(summary.average)}、最高 {rateText(summary.peak)}。
+              </p>
+            )}
             <div className="table-wrap">
               <table aria-label="執行紀錄">
                 <thead>
@@ -301,6 +348,8 @@ export function SourcesPage() {
                     <th scope="col">觸發</th>
                     <th scope="col">讀取</th>
                     <th scope="col">寫入</th>
+                    <th scope="col">耗時</th>
+                    <th scope="col">吞吐量</th>
                     <th scope="col">結果</th>
                   </tr>
                 </thead>
@@ -313,6 +362,8 @@ export function SourcesPage() {
                       <td>{TRIGGER_LABELS[r.trigger]}</td>
                       <td>{r.records_read}</td>
                       <td>{writtenText(r.resources_written)}</td>
+                      <td>{durationText(r.duration_ms)}</td>
+                      <td>{rateText(r.records_per_second)}</td>
                       <td>
                         <Badge tone={RUN_TONE[r.status]}>{RUN_STATUS_LABELS[r.status]}</Badge>
                       </td>
@@ -320,7 +371,7 @@ export function SourcesPage() {
                   ))}
                   {runs.data?.length === 0 && (
                     <tr>
-                      <td colSpan={7}>還沒有執行紀錄</td>
+                      <td colSpan={9}>還沒有執行紀錄</td>
                     </tr>
                   )}
                 </tbody>
@@ -367,48 +418,16 @@ export function SourcesPage() {
           />
         </Card>
 
-        <Card title="對應規則">
-          <p className="text-muted fhir-card-note">目前只能加入內建規則；自訂、編輯與刪除規則尚未開放。</p>
-          <div className="table-wrap">
-            <table aria-label="對應規則列表">
-              <thead>
-                <tr>
-                  <th scope="col">名稱</th>
-                  <th scope="col">適用來源</th>
-                  <th scope="col">轉出資源</th>
-                </tr>
-              </thead>
-              <tbody>
-                {mappings.data?.map((m) => (
-                  <tr key={m.id}>
-                    <th scope="row">{m.name}</th>
-                    <td>{SOURCE_KIND_LABELS[m.source_kind]}</td>
-                    <td>{m.resource_types.join('、')}</td>
-                  </tr>
-                ))}
-                {mappings.data?.length === 0 && (
-                  <tr>
-                    <td colSpan={3}>還沒有對應規則</td>
-                  </tr>
-                )}
-              </tbody>
-            </table>
-          </div>
-          <div className="field field--inline fhir-builtin">
-            <label htmlFor="builtin-mapping">內建規則</label>
-            <select id="builtin-mapping" className="select" value={builtinName} onChange={(e) => setBuiltinName(e.target.value)}>
-              <option value="">請選擇</option>
-              {builtin.data?.map((b) => (
-                <option key={b.name} value={b.name}>
-                  {b.name}（{SOURCE_KIND_LABELS[b.source_kind]} → {b.resource_types.join('、')}）
-                </option>
-              ))}
-            </select>
-            <button type="button" className="btn btn--secondary" disabled={!builtinName} onClick={() => void addBuiltin()}>
-              加入
-            </button>
-          </div>
-        </Card>
+        <MappingsCard
+          base={base}
+          mappings={mappings.data}
+          builtin={builtin.data}
+          onChanged={(message) => {
+            setError(null);
+            setNotice(message);
+            mappings.reload();
+          }}
+        />
       </div>
     </div>
   );
