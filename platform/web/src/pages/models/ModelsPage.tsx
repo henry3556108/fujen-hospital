@@ -179,7 +179,7 @@ export function ModelPage({ tab }: { tab: ModelTab }) {
   );
 }
 
-/** 標題右側：執行推論（主要動作）、下載報告（需要 Training，沿用現有的 HTML 報表）。 */
+/** 標題右側：執行推論（主要動作）、下載報表（可列印）（需要 Training，沿用現有的 HTML 報表）。 */
 function HeaderActions({ runId, tab }: { runId: number; tab: ModelTab }) {
   const api = useTrainingApi();
   const canTrain = useHasPermission('training');
@@ -205,7 +205,7 @@ function HeaderActions({ runId, tab }: { runId: number; tab: ModelTab }) {
         {canTrain && api ? (
           <button type="button" className="btn btn--secondary" onClick={() => void report()}>
             <Icon name="download" />
-            下載報告
+            下載報表（可列印）
           </button>
         ) : null}
       </div>
