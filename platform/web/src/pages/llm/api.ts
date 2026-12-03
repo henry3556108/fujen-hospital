@@ -170,6 +170,8 @@ export interface CatalogModel {
   installed: boolean;
   loaded: boolean;
   remote_code_approved: boolean;
+  /** 目前使用者能否刪除這個已安裝的模型（下載的人或管理者）；舊版 API 沒有這個欄位 */
+  can_manage?: boolean;
 }
 
 /** 管理者新增模型前，系統向來源查到的內容 */

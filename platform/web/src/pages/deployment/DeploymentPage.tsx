@@ -71,11 +71,18 @@ function Deployments({ api, modelId }: { api: TrainingApi; modelId?: number }) {
   const [editing, setEditing] = useState<{ id: number; users: string; all: boolean } | null>(null);
   const [removing, setRemoving] = useState<Deployment | null>(null);
   const [viewing, setViewing] = useState<number | null>(null);
+  // 剛部署的結果：部署清單重新載入前，說明文字也要顯示實際部署的顯示名稱（walk B #14）
+  const [lastDeployed, setLastDeployed] = useState<Deployment | null>(null);
 
   if (models.error) return <ApiErrorAlert error={models.error} />;
   if (!models.data) return <p role="status">載入中…</p>;
   const modelOf = (id: number) => models.data!.find((m) => m.id === id);
   const selected = modelOf(Number(form.model)) ?? models.data[0] ?? null;
+  // 這個模型已部署時，說明文字與顯示名稱欄位的提示用實際部署的名稱，不用由模型名稱推得的預設值
+  const deployedSelected = selected
+    ? (deployments.data ?? []).find((d) => d.model_id === selected.id) ?? (lastDeployed?.model_id === selected.id ? lastDeployed : undefined)
+    : undefined;
+  const shownTitle = form.title.trim() || (deployedSelected ? titleOf(deployedSelected) : selected ? suggestTitle(selected.name) : '這個模型');
 
   async function act(call: () => Promise<string>) {
     setError(null);
@@ -98,9 +105,10 @@ function Deployments({ api, modelId }: { api: TrainingApi; modelId?: number }) {
     void act(async () => {
       const d = await api.deploy({ model_id: selected.id, title: form.title.trim() || suggestTitle(selected.name), allowed_users: users,
         ...(form.all ? { open_to_all: true } : {}) });
+      setLastDeployed(d);
       deployments.reload();
       models.reload();
-      setForm({ model: '', title: '', users: '', all: false });
+      setForm({ model: String(d.model_id), title: '', users: '', all: false });
       return sharedMessage(d);
     });
   }
@@ -185,7 +193,7 @@ function Deployments({ api, modelId }: { api: TrainingApi; modelId?: number }) {
           <h2>部署並設定權限</h2>
           {prefilled && !modelId ? <Alert tone="info">已選好剛訓練完成的模型「{selected ? displayName(selected) : ''}」，請填要授權的帳號後按「部署並設定權限」。</Alert> : null}
           <p data-testid="share-explain">
-            部署後，同事（例如 md01）登入平台，點左側「模型部署與推論服務」，在模型清單找到「{form.title.trim() || (selected ? suggestTitle(selected.name) : '這個模型')}」（標示「已授權給你」）打開，
+            部署後，同事（例如 md01）登入平台，點左側「模型部署與推論服務」，在模型清單找到「{shownTitle}」（標示「已授權給你」）打開，
             就能預測一位病人或多位病人。
           </p>
           <p className="field__hint">同一個專案中有 Prediction（模型部署與推論服務）權限的成員都看得到這個專案的模型；部署會把模型標示為「已授權給你」，並允許資訊人員用程式呼叫。</p>
@@ -208,7 +216,7 @@ function Deployments({ api, modelId }: { api: TrainingApi; modelId?: number }) {
             )}
             <div className="field">
               <label htmlFor="dep-title">顯示名稱（同事看到的名稱，可用中文）</label>
-              <input id="dep-title" className="input" value={form.title} maxLength={128} placeholder={selected ? suggestTitle(selected.name) : ''}
+              <input id="dep-title" className="input" value={form.title} maxLength={128} placeholder={deployedSelected ? titleOf(deployedSelected) : selected ? suggestTitle(selected.name) : ''}
                 onChange={(e) => setForm({ ...form, title: e.target.value })} />
             </div>
             <div className="field">

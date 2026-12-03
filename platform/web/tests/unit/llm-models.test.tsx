@@ -8,10 +8,11 @@ import { renderApp } from '../render';
 const P = '*/api/projects/:pid/llm';
 const CONFIG_FIELDS = ['cpu', 'gpu_count', 'gpu_type', 'memory_gb', 'quantization'];
 
-function catalog(installed: boolean, loaded: boolean) {
+function catalog(installed: boolean, loaded: boolean, canManage?: boolean) {
   return http.get(`${P}/models/catalog`, () =>
     HttpResponse.json([{ name: 'gemma-test', source: 'huggingface.co', repo: 'org/gemma-test', revision: 'a'.repeat(40), sha256: 'f'.repeat(64),
-      license: 'gemma', requires_token: false, has_remote_code: false, installed, loaded, remote_code_approved: false }]));
+      license: 'gemma', requires_token: false, has_remote_code: false, installed, loaded, remote_code_approved: false,
+      ...(canManage === undefined ? {} : { can_manage: canManage }) }]));
 }
 
 describe('模型管理', () => {
@@ -157,5 +158,21 @@ describe('模型管理', () => {
     await user.click(within(loadRow).getByRole('button', { name: '刪除模型' }));
     await user.click(within(await screen.findByRole('dialog')).getByRole('button', { name: '刪除模型' }));
     await waitFor(() => expect(deleted).toEqual(['gemma-test']));
+  });
+
+  it('別人下載的模型（can_manage=false）不顯示「刪除模型」（walk B #15）', async () => {
+    server.use(
+      catalog(true, false, false),
+      http.get(`${P}/models/:name/load-config`, () =>
+        HttpResponse.json({ name: 'gemma-test', quantization: '4bit', cpu: 8, memory_gb: 16, gpu_type: 'gpu-exclusive', gpu_count: 1 })),
+    );
+    const { user } = await renderApp('/llm/models', 'ca01');
+    const row = (await screen.findByRole('rowheader', { name: 'gemma-test' })).closest('tr')!;
+    expect(within(row).getByRole('button', { name: '下載紀錄' })).toBeInTheDocument();
+    expect(within(row).queryByRole('button', { name: '刪除模型' })).toBeNull();
+    await user.click(screen.getByRole('tab', { name: '載入設定' }));
+    const loadRow = (await screen.findByRole('rowheader', { name: 'gemma-test' })).closest('tr')!;
+    expect(within(loadRow).getByRole('button', { name: '載入設定' })).toBeInTheDocument();
+    expect(within(loadRow).queryByRole('button', { name: '刪除模型' })).toBeNull();
   });
 });

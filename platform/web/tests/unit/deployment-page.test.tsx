@@ -41,6 +41,9 @@ describe('模型部署與推論服務：模型部署、下載（原 AI 模型部
     await user.click(within(form).getByRole('button', { name: '部署並設定權限' }));
     expect(await screen.findByText('已把「心臟科確診預測」授權給 md01、pi01。他們登入後點左側「模型部署與推論服務」，打開模型「心臟科確診預測」就能預測。')).toBeInTheDocument();
     expect(trainingMock().deployments[0]).toMatchObject({ name: 'model-101', title: '心臟科確診預測' });
+    // 部署後說明文字與顯示名稱提示用實際部署的名稱，不是由模型名稱推得的預設值（walk B #14）
+    await waitFor(() => expect(within(form).getByTestId('share-explain')).toHaveTextContent('在模型清單找到「心臟科確診預測」'));
+    expect(within(form).getByLabelText('顯示名稱（同事看到的名稱，可用中文）')).toHaveAttribute('placeholder', '心臟科確診預測');
 
     const table = await screen.findByRole('table', { name: '已部署的模型' });
     const row = within(table).getByRole('row', { name: /心臟科確診預測/ });

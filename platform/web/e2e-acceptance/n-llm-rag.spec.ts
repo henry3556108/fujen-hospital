@@ -305,6 +305,7 @@ test('B7 把知識問答發布給其他系統呼叫', async ({ browser }) => {
     const on = await call('md01', '恢復啟用後 md01 呼叫');
     await s.soft('恢復啟用後呼叫成功', () => expect(on).toBe('200'));
     await row.getByRole('button', { name: '取消發布' }).click();
+    await ca.getByRole('dialog').getByRole('button', { name: '取消發布' }).click();
     await expect(row).toHaveCount(0);
     await s.step(ca, '步驟 4', '已取消發布', { focus: ca.getByRole('table', { name: '已發布的服務' }) });
     const gone = await call('md01', '取消發布後 md01 呼叫');
