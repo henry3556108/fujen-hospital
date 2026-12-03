@@ -97,6 +97,12 @@ def update_setting(setting_id: int, body: SettingIn, request: Request,
                                                           source_ip=client_ip(request)))
 
 
+@router.post(BASE + "/training/settings/{setting_id}/copy", status_code=201)
+def copy_setting(setting_id: int, request: Request, ctx: ProjectContext = Depends(can_train)) -> dict:
+    with _errors():
+        return service.setting_out(service.copy_setting(ctx, setting_id, source_ip=client_ip(request)))
+
+
 @router.delete(BASE + "/training/settings/{setting_id}", status_code=204)
 def delete_setting(setting_id: int, request: Request, ctx: ProjectContext = Depends(can_train)) -> Response:
     with _errors():

@@ -17,6 +17,7 @@ import { Alert, ApiErrorAlert } from '../../components/Alert';
 import { ConfirmDialog } from '../../components/ConfirmDialog';
 import { Card, InfoList, PageHeader } from '../../components/ui';
 import { AccessDenied } from '../SimplePages';
+import { ProjectAccessInfo } from '../../components/ProjectAccessInfo';
 
 interface ManagedMember {
   user_id: number;
@@ -200,6 +201,7 @@ function ProjectSettings({ projectId }: { projectId: number }) {
                 { label: 'GPU 群組', value: d.project.gpu_group ?? '（未設定）' },
               ]}
             />
+            <ProjectAccessInfo projectId={d.project.id} />
             <form aria-label="編修專案說明" onSubmit={saveDescription} noValidate>
               <div className="field">
                 <label htmlFor="pm-description">專案說明</label>

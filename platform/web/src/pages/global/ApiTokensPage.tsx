@@ -5,6 +5,7 @@ import { useResource } from "../../api/useResource";
 import { useMe, useSession } from "../../auth/SessionContext";
 import { Alert, ApiErrorAlert } from "../../components/Alert";
 import { CaCertDownload } from "../../components/CaCertDownload";
+import { ProjectAccessInfo } from "../../components/ProjectAccessInfo";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
 import { formatTime } from "../../components/format";
 import {
@@ -348,7 +349,7 @@ function CreateForm({
             ))}
           </select>
           <p className="field__hint">
-            權杖只能存取這個專案的資料；也可呼叫已授權給你的模型推論與 LLM
+            專案 ID：{projectId}。權杖只能存取這個專案的資料；也可呼叫已授權給你的模型推論與 LLM
             內部服務。
           </p>
         </div>
@@ -474,8 +475,14 @@ function MyTokensPanel({
     raw: string;
     row: ApiTokenRow;
   } | null>(null);
+  const { project } = useSession();
   return (
     <div className="gp-tokens">
+      {project && (
+        <Card title={`目前專案：${project.name}`}>
+          <ProjectAccessInfo projectId={project.id} />
+        </Card>
+      )}
       <Card title="申請新權杖">
         {created ? (
           <NewTokenNotice

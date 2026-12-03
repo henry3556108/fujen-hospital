@@ -9,12 +9,14 @@ interface Props {
   onConfirm: () => void;
   onCancel: () => void;
   busy?: boolean;
+  /** busy 時確認按鈕改寫的文字，並在視窗內以 role=status 顯示（例：「刪除中…（含 FHIR 資料，可能需要數十秒）」） */
+  busyLabel?: string;
   /** 「取消」與確認按鈕之間的其他按鈕（例如先下載再刪除） */
   extraActions?: ReactNode;
 }
 
 /** 危險操作前的確認視窗：開啟時焦點移到「取消」，Esc 關閉，Tab 不會離開視窗，關閉後焦點回到觸發按鈕。 */
-export function ConfirmDialog({ title, children, confirmLabel, cancelLabel = '取消', onConfirm, onCancel, busy, extraActions }: Props) {
+export function ConfirmDialog({ title, children, confirmLabel, cancelLabel = '取消', onConfirm, onCancel, busy, busyLabel, extraActions }: Props) {
   const titleId = useId();
   const descId = useId();
   const ref = useRef<HTMLDivElement>(null);
@@ -61,13 +63,14 @@ export function ConfirmDialog({ title, children, confirmLabel, cancelLabel = '�
       >
         <h2 id={titleId}>{title}</h2>
         <div id={descId}>{children}</div>
+        {busy && busyLabel ? <p role="status" className="text-muted">{busyLabel}</p> : null}
         <div className="modal__actions">
           <button ref={cancelRef} type="button" className="btn btn--secondary" onClick={onCancel}>
             {cancelLabel}
           </button>
           {extraActions}
           <button type="button" className="btn btn--danger" onClick={onConfirm} disabled={busy}>
-            {confirmLabel}
+            {busy && busyLabel ? busyLabel : confirmLabel}
           </button>
         </div>
       </div>

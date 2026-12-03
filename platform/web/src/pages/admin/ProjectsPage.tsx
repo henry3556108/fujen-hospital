@@ -348,6 +348,8 @@ export function ProjectsPage() {
           title="刪除專案"
           confirmLabel="確認刪除"
           busy={busy}
+          // 刪專案會同步清掉這個專案的 FHIR 租戶資料，資料多時要數十秒（十一-3 走查）
+          busyLabel="刪除中…（含 FHIR 資料，可能需要數十秒）"
           onConfirm={() => void confirmDelete()}
           onCancel={() => setDeleting(null)}
         >

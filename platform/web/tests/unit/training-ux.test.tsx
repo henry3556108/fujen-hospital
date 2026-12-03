@@ -6,7 +6,7 @@ import type { UserEvent } from '@testing-library/user-event';
 import { trainingMock, trainingMockOptions } from '../../src/mocks/training';
 import type { TrainingConfig, TrainingKind, TrainingRun } from '../../src/pages/training/api';
 import { splitFailure, warnings } from '../../src/pages/training/metrics';
-import { suggestKind } from '../../src/pages/training/settingForm';
+import { planApplyDataset, suggestKind } from '../../src/pages/training/settingForm';
 import { stepsOf } from '../../src/pages/training/RunSteps';
 import { createApiClient } from '../../src/api/client';
 import { renderApp } from '../render';
@@ -254,6 +254,54 @@ describe('設定與資料集同步、執行方式、部署捷徑、即時推論'
     await screen.findByText('已把資料集目前的欄位與前處理套用到「舊的」。');
     expect(trainingMock().settings[0].config.tabular!.features).toEqual(['age', 'smoker']);
     await waitFor(() => expect(screen.queryByText('與資料集設定不同')).toBeNull());
+  });
+
+  it('六-8 a regression setting warns before taking a classification Target from the dataset and can keep its own Target', async () => {
+    seed('血壓迴歸', tabularConfig('tabular_regression', { tabular: { target: 'sbp', features: ['age', 'bmi'], steps: [], algorithm: 'random_forest' } }));
+    await saveTargetFeature('diagnosis', ['age', 'bmi', 'sbp', 'dbp']);
+    const { user } = await renderApp('/training/settings', 'pi01');
+    await user.click(await screen.findByRole('button', { name: '套用資料集設定到「血壓迴歸」' }));
+    const dialog = await screen.findByRole('dialog', { name: '任務類型不符' });
+    expect(dialog).toHaveTextContent('資料集的 Target「diagnosis」是數值欄位（2 種不同的值），適合「結構式分類」；這份設定是「結構式迴歸」。');
+    expect(dialog).toHaveTextContent('Target 欄位：「sbp」改成「diagnosis」');
+    expect(dialog).toHaveTextContent('Feature 欄位：加入 sbp、dbp');
+    // 取消：什麼都不改
+    await user.click(within(dialog).getByRole('button', { name: '取消' }));
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(trainingMock().settings[0].config.tabular!.target).toBe('sbp');
+    // 保留 Target：其他照資料集，Target 不會同時出現在 Feature
+    await user.click(screen.getByRole('button', { name: '套用資料集設定到「血壓迴歸」' }));
+    await user.click(within(await screen.findByRole('dialog')).getByRole('button', { name: '保留 Target「sbp」，套用其他設定' }));
+    await screen.findByText('已把資料集的 Feature 與前處理套用到「血壓迴歸」，Target 維持「sbp」。');
+    expect(trainingMock().settings[0].config.tabular!.target).toBe('sbp');
+    expect(trainingMock().settings[0].config.tabular!.features).toEqual(['age', 'bmi', 'dbp']);
+    expect(trainingMock().settings[0].kind).toBe('tabular_regression');
+  });
+
+  it('六-8 a classification setting can still take a many-valued numeric Target after confirming', async () => {
+    seed('分類', tabularConfig('tabular_classification'));
+    await saveTargetFeature('sbp', ['age', 'bmi']);
+    const { user } = await renderApp('/training/settings', 'pi01');
+    await user.click(await screen.findByRole('button', { name: '套用資料集設定到「分類」' }));
+    const dialog = await screen.findByRole('dialog', { name: '任務類型不符' });
+    expect(dialog).toHaveTextContent('適合「結構式迴歸」；這份設定是「結構式分類」');
+    await user.click(within(dialog).getByRole('button', { name: '仍要全部套用（Target 也換）' }));
+    await screen.findByText('已把資料集目前的欄位與前處理套用到「分類」。');
+    expect(trainingMock().settings[0].config.tabular!.target).toBe('sbp');
+  });
+
+  it('六-8 planApplyDataset: same type applies directly; a non-numeric Target never replaces a regression Target', () => {
+    const tab = { target: 'sbp', features: ['age', 'bmi'], steps: [], algorithm: 'random_forest' };
+    const cols = [{ name: 'sbp', kind: 'numeric', unique: 80 }, { name: 'dbp', kind: 'numeric', unique: 50 }, { name: 'diagnosis', kind: 'boolean', unique: 2 }];
+    expect(planApplyDataset('tabular_regression', tab, { target: 'dbp', features: ['age'], steps: [] }, cols).mismatch).toBeNull();
+    expect(planApplyDataset('tabular_regression', tab, { target: 'sbp', features: ['age', 'glucose'], steps: [] }, []).mismatch).toBeNull();
+    const plan = planApplyDataset('tabular_regression', tab, { target: 'diagnosis', features: ['age', 'sbp'], steps: [], missing: 'impute' }, cols);
+    expect(plan.mismatch).toBe('資料集的 Target「diagnosis」是是否欄位，適合「結構式分類」；這份設定是「結構式迴歸」。');
+    expect(plan.fullAllowed).toBe(false);
+    expect(plan.keepTarget).toMatchObject({ target: 'sbp', features: ['age'], missing: 'impute' });
+    expect(plan.keepChanges).toEqual(['Feature 欄位：移除 bmi', '缺值處理：「不使用有缺值的病人」改成「補值」']);
+    // 原 Target 在資料集前處理後不存在：不能只保留 Target
+    expect(planApplyDataset('tabular_regression', tab, { target: 'diagnosis', features: ['age'], steps: [] }, cols.slice(2)).keepTarget).toBeNull();
   });
 
   it('only administrators see the fake-trainer option; settings default to mine', async () => {

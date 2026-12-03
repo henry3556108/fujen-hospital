@@ -166,6 +166,10 @@ describe('建模管理：頁面', () => {
     expect(await screen.findByRole('link', { name: `套用「${name}」` })).toHaveAttribute('href', `/training/new?setting=${trainingMock().settings[0].id}`);
     await user.click(screen.getByRole('button', { name: `複製「${name}」` }));
     expect(await screen.findByText(`已複製為「${name}（複本）」。`)).toBeInTheDocument();
+    // 六-5：已有「（複本）」時再複製，不再 409，自動取「（複本 2）」
+    await user.click(screen.getByRole('button', { name: `複製「${name}」` }));
+    expect(await screen.findByText(`已複製為「${name}（複本 2）」。`)).toBeInTheDocument();
+    expect(trainingMock().settings.map((s) => s.name)).toEqual([name, `${name}（複本）`, `${name}（複本 2）`]);
   }, 20_000);
 });
 

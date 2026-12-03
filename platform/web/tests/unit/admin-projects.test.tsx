@@ -148,6 +148,29 @@ describe('admin projects', () => {
     expect(mockDb().projects.some((p) => p.name === 'P3-llm')).toBe(false);
   });
 
+  it('十一-3 刪除含大量 FHIR 資料的專案：等待時顯示「刪除中…」，完成後關閉視窗並顯示完成訊息', async () => {
+    let release: () => void = () => {};
+    const gate = new Promise<void>((r) => { release = r; });
+    server.use(http.delete('*/api/admin/projects/:id', async () => {
+      await gate;
+      const p = mockDb().projects.find((x) => x.name === 'P3-llm')!;
+      mockDb().projects = mockDb().projects.filter((x) => x !== p);
+      return new HttpResponse(null, { status: 204 });
+    }));
+    const { user } = await renderApp('/admin/projects');
+    const table = await projectTable();
+    await within(table).findByText('P3-llm');
+    await user.click(within(rowFor(table, 'P3-llm')).getByRole('button', { name: /刪除/ }));
+    const dialog = screen.getByRole('dialog', { name: '刪除專案' });
+    await user.click(within(dialog).getByRole('button', { name: '確認刪除' }));
+    const busy = await within(dialog).findByRole('button', { name: '刪除中…（含 FHIR 資料，可能需要數十秒）' });
+    expect(busy).toBeDisabled();
+    expect(within(dialog).getByRole('status')).toHaveTextContent('刪除中…（含 FHIR 資料，可能需要數十秒）');
+    release();
+    expect(await screen.findByText('已刪除專案「P3-llm」')).toBeInTheDocument();
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
   it('confirm dialog closes with Escape and moves focus into the dialog', async () => {
     const { user } = await renderApp('/admin/projects');
     const table = await projectTable();

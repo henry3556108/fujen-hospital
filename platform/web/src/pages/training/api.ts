@@ -383,6 +383,8 @@ export interface TrainingApi {
   createSetting(name: string, config: TrainingConfig): Promise<TrainingSetting>;
   updateSetting(id: number, name: string, config: TrainingConfig): Promise<TrainingSetting>;
   deleteSetting(id: number): Promise<void>;
+  /** 複製設定：伺服器自動取不重複的名稱（「X（複本）」「X（複本 2）」…） */
+  copySetting(id: number): Promise<TrainingSetting>;
   submit(settingId: number, executor: string): Promise<TrainingRun>;
   runs(): Promise<TrainingRun[]>;
   /** 訓練紀錄分頁：由新到舊；mine 只列自己送出的 */
@@ -487,6 +489,7 @@ export function createTrainingApi(
     createSetting: (name, config) => api.post(`${root}/training/settings`, { name, config }),
     updateSetting: (id, name, config) => api.put(`${root}/training/settings/${id}`, { name, config }),
     deleteSetting: (id) => api.delete(`${root}/training/settings/${id}`),
+    copySetting: (id) => api.post(`${root}/training/settings/${id}/copy`, {}),
     submit: (settingId, executor) => api.post(`${root}/training/settings/${settingId}/runs`, { executor }),
     runs: () => api.get(`${root}/training/runs`),
     runPage: ({ limit, offset, mine }) =>

@@ -164,3 +164,39 @@ def test_catalogue_lists_five_kinds_and_six_augmentations(client, pi, project):
         "image_classification": "h5", "image_segmentation": "h5", "image_detection": "h5",
         "tabular_classification": "pkl", "tabular_regression": "pkl"}
     assert [a["name"] for a in out["augmentation"]] == list(AUGMENT)
+
+
+def test_tender_6_5_copy_picks_a_free_name_instead_of_409(client, pi, member, project, synth, table, session):
+    """六-5：已有「X（複本）」時再複製，自動取「X（複本 2）」「X（複本 3）」；只能複製自己專案的設定，需要訓練權限，寫稽核。"""
+    from app.models import AuditLog, Project
+    from app.permissions import Role
+
+    body = body_for("tabular_regression", synth, table) | {"name": "影像分類"}
+    src = ok(client.post(f"{base(project.id)}/settings", headers=pi, json=body), 201)
+    names = [ok(client.post(f"{base(project.id)}/settings/{src['id']}/copy", headers=pi), 201)["name"]
+             for _ in range(3)]
+    assert names == ["影像分類（複本）", "影像分類（複本 2）", "影像分類（複本 3）"]
+    # 刪掉中間的，下一次補回空出來的名稱
+    copies = {s["name"]: s["id"] for s in ok(client.get(f"{base(project.id)}/settings", headers=pi))}
+    assert client.delete(f"{base(project.id)}/settings/{copies['影像分類（複本 2）']}", headers=pi).status_code == 204
+    again = ok(client.post(f"{base(project.id)}/settings/{src['id']}/copy", headers=pi), 201)
+    assert again["name"] == "影像分類（複本 2）" and again["config"] == src["config"]
+    # 很長的名稱：截短原名，加上後綴仍在 128 字內且不重複
+    long = ok(client.post(f"{base(project.id)}/settings", headers=pi, json=body | {"name": "長" * 128}), 201)
+    first = ok(client.post(f"{base(project.id)}/settings/{long['id']}/copy", headers=pi), 201)["name"]
+    second = ok(client.post(f"{base(project.id)}/settings/{long['id']}/copy", headers=pi), 201)["name"]
+    assert len(first) <= 128 and len(second) <= 128 and first.endswith("（複本）") and second.endswith("（複本 2）")
+
+    # 權限與邊界：沒有訓練權限 403、未登入 401、別的專案的設定 404
+    viewer = member("vw01", Role.VIEWER)
+    assert client.post(f"{base(project.id)}/settings/{src['id']}/copy", headers=viewer).status_code == 403
+    assert client.post(f"{base(project.id)}/settings/{src['id']}/copy").status_code == 401
+    other = Project(name="P2-other", gpu_group="gpu-exclusive")
+    session.add(other)
+    session.commit()
+    pi2 = member("pi02", target=other)
+    assert client.post(f"{base(other.id)}/settings/{src['id']}/copy", headers=pi2).status_code == 404
+    assert client.post(f"{base(other.id)}/settings/{src['id']}/copy", headers=pi).status_code == 403
+    audit = [a for a in session.query(AuditLog).filter_by(action="training_setting.create")
+             if (a.detail or {}).get("copied_from") == src["id"]]
+    assert len(audit) == 4

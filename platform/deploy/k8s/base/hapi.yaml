@@ -29,7 +29,12 @@ spec:
         - name: hapi
           image: ai-platform/hapi
           env:
-            - {name: JAVA_TOOL_OPTIONS, value: "-Xmx640m -XX:MaxMetaspaceSize=256m -XX:+UseSerialGC"}
+            # G1（停頓上限 100 ms）取代 SerialGC：HAPI 驗證 dateTime／uri 等基本型別的 regex 有固定 500 ms 上限
+            # （org.hl7.fhir.utilities.regex.RegexTimeout，不能設定）。SerialGC 在 0.75 CPU、640 MB 堆積下，1,200 筆
+            # Transaction 的 Full GC 停頓可達 600 ms，regex 因此逾時、整批被拒（十一-3 走查 3 次失敗 2 次）。
+            # 本機以同映像、同 CPU／記憶體上限重現：SerialGC 停頓最長 615 ms、4 次失敗 2 次；G1 最長 139 ms、6／6 成功。
+            # CPU 上限維持 750m（監控 HighPodCpu 門檻 0.8 核）。平台端另外對這種暫時性錯誤自動重送整批（app/fhir/client.py）。
+            - {name: JAVA_TOOL_OPTIONS, value: "-Xmx640m -XX:MaxMetaspaceSize=256m -XX:+UseG1GC -XX:MaxGCPauseMillis=100"}
             - name: POSTGRES_PASSWORD
               valueFrom: {secretKeyRef: {name: platform-secrets, key: POSTGRES_PASSWORD}}
             - {name: spring.datasource.url, value: "jdbc:postgresql://postgres:5432/hapi"}

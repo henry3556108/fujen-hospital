@@ -14,7 +14,7 @@ import { labelDatasetIdOf, useTrainingApi, type Catalogue, type RunStatus, type 
 import { SettingForm } from './SettingForm';
 import { useHasPermission } from './ModelExport';
 import { stageNames } from './stages';
-import { emptyForm, formFromSetting, settingDifference, type FormState } from './settingForm';
+import { emptyForm, formFromSetting, planApplyDataset, settingDifference, type ApplyPlan, type FormState } from './settingForm';
 import type { TargetFeature } from '../tabular/types';
 import '../../styles/pages.css';
 import './training.css';
@@ -122,6 +122,7 @@ function Settings({ api }: { api: TrainingApi }) {
   const [selected, setSelected] = useState<number | null>(null);
   const [error, setError] = useState<unknown>(null);
   const [deleting, setDeleting] = useState<TrainingSetting | null>(null);
+  const [applying, setApplying] = useState<{ setting: TrainingSetting; plan: ApplyPlan } | null>(null);
 
   if (catalogue.error) return <ApiErrorAlert error={catalogue.error} />;
   if (!catalogue.data) return <p role="status">載入中…</p>;
@@ -168,21 +169,41 @@ function Settings({ api }: { api: TrainingApi }) {
 
   function copy(s: TrainingSetting) {
     void act(async () => {
-      const fresh = await api.setting(s.id);
-      const out = await api.createSetting(`${fresh.name}（複本）`.slice(0, 128), fresh.config);
+      const out = await api.copySetting(s.id); // 伺服器自動取不重複的名稱
       settings.reload();
       return `已複製為「${out.name}」。`;
     });
   }
 
+  /** 套用資料集設定：Target 要換時先確認任務類型（分類／迴歸）是否相符，不符時跳確認視窗列出會變更的內容。 */
   function apply(s: TrainingSetting, tf: TargetFeature) {
     void act(async () => {
-      const config = { ...s.config, tabular: { ...s.config.tabular!, target: tf.config.target, features: [...tf.config.features], steps: tf.config.steps,
-        ...(tf.config.missing ? { missing: tf.config.missing } : {}) } };
-      await api.updateSetting(s.id, s.name, config);
-      settings.reload();
-      return `已把資料集目前的欄位與前處理套用到「${s.name}」。`;
+      const tabular = s.config.tabular!;
+      const columns = tabular.target !== tf.config.target ? await api.processedColumns(tf.dataset_id, tf.config.steps) : [];
+      const plan = planApplyDataset(s.kind, tabular, tf.config, columns);
+      if (plan.mismatch) {
+        setApplying({ setting: s, plan });
+        return '';
+      }
+      return saveApplied(s, plan.full, false);
     });
+  }
+
+  async function saveApplied(s: TrainingSetting, tabular: NonNullable<TrainingSetting['config']['tabular']>, keep: boolean) {
+    await api.updateSetting(s.id, s.name, { ...s.config, tabular });
+    settings.reload();
+    return keep
+      ? `已把資料集的 Feature 與前處理套用到「${s.name}」，Target 維持「${tabular.target}」。`
+      : `已把資料集目前的欄位與前處理套用到「${s.name}」。`;
+  }
+
+  function confirmApply(which: 'keep' | 'full') {
+    const target = applying;
+    setApplying(null);
+    if (!target) return;
+    const tabular = which === 'keep' ? target.plan.keepTarget : target.plan.full;
+    if (!tabular) return;
+    void act(() => saveApplied(target.setting, tabular, which === 'keep'));
   }
 
   function remove() {
@@ -344,12 +365,60 @@ function Settings({ api }: { api: TrainingApi }) {
         />
       ) : null}
 
+      {applying ? <ApplyMismatchDialog setting={applying.setting} plan={applying.plan} onChoose={confirmApply} onCancel={() => setApplying(null)} /> : null}
+
       {deleting ? (
         <ConfirmDialog title="刪除訓練設定" confirmLabel="刪除" onConfirm={remove} onCancel={() => setDeleting(null)}>
           確定要刪除訓練設定「{deleting.name}」嗎？已送出的訓練與模型不受影響。
         </ConfirmDialog>
       ) : null}
     </div>
+  );
+}
+
+/**
+ * 六-8：資料集設定的 Target 與這份設定的任務類型不符（例如迴歸設定要換成分類欄位）時的確認視窗。
+ * 預設做法是保留原本的 Target、只套用 Feature 與前處理：任務類型跟著 Target，換掉 Target 等於改變這份設定要預測的東西。
+ * 非數值的 Target 不能當迴歸的結果，此時不提供「仍要全部套用」。
+ */
+function ApplyMismatchDialog({ setting, plan, onChoose, onCancel }: {
+  setting: TrainingSetting;
+  plan: ApplyPlan;
+  onChoose: (which: 'keep' | 'full') => void;
+  onCancel: () => void;
+}) {
+  const fullButton = plan.fullAllowed ? (
+    <button type="button" className="btn btn--secondary" onClick={() => onChoose('full')}>
+      仍要全部套用（Target 也換）
+    </button>
+  ) : null;
+  return (
+    <ConfirmDialog
+      title="任務類型不符"
+      confirmLabel={plan.keepTarget ? `保留 Target「${plan.keepTarget.target}」，套用其他設定` : '知道了'}
+      cancelLabel={plan.keepTarget ? '取消' : '關閉'}
+      onConfirm={() => (plan.keepTarget ? onChoose('keep') : onCancel())}
+      onCancel={onCancel}
+      extraActions={plan.keepTarget ? fullButton : null}
+    >
+      <span className="stack" data-testid="apply-mismatch">
+        <span>{plan.mismatch}</span>
+        <span>全部套用到「{setting.name}」會變更：</span>
+        <ul>
+          {plan.changes.map((c) => <li key={c}>{c}</li>)}
+        </ul>
+        {plan.keepTarget ? (
+          <span>
+            建議保留 Target「{plan.keepTarget.target}」，只套用其他設定
+            {plan.keepChanges.length ? `（${plan.keepChanges.join('；')}）` : '（其他設定已相同，不會有變更）'}。
+            要改成預測「{plan.full.target}」，請按「建立訓練任務」另建一份設定。
+          </span>
+        ) : (
+          <span>這份設定原本的 Target 在資料集前處理後已不能使用，無法只套用其他設定；請按「修改」調整，或按「建立訓練任務」另建一份設定。</span>
+        )}
+        {!plan.fullAllowed && plan.keepTarget ? <span>非數值欄位不能設為迴歸的結果，所以不能把 Target 換成「{plan.full.target}」。</span> : null}
+      </span>
+    </ConfirmDialog>
   );
 }
 
