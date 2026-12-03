@@ -1083,6 +1083,12 @@ def list_records(session: Session, model: TrainedModel) -> list[InferenceRecord]
                                 .order_by(InferenceRecord.id.desc())))
 
 
+def deployment_records(session: Session, deployment: Deployment) -> list[InferenceRecord]:
+    """經這個部署端點的推論紀錄（程式呼叫與網頁的線上推論測試），新的在前。"""
+    return list(session.scalars(select(InferenceRecord).where(InferenceRecord.deployment_id == deployment.id)
+                                .order_by(InferenceRecord.id.desc())))
+
+
 def get_record(session: Session, project_id: int, record_id: int) -> InferenceRecord:
     row = session.get(InferenceRecord, record_id)
     if row is None or row.project_id != project_id:
@@ -1139,7 +1145,8 @@ def without_platform_access(session: Session, project_id: int, users: list[str])
 
 def deployment_out(row: Deployment, session: Session | None = None) -> dict[str, Any]:
     out = {"id": row.id, "project_id": row.project_id, "model_id": row.model_id, "name": row.name,
-           "allowed_users": row.allowed_users, "endpoint": f"/api/inference/{row.name}/predict",
+           "allowed_users": row.allowed_users, "open_to_all": bool(row.open_to_all),
+           "endpoint": f"/api/inference/{row.name}/predict",
            "created_by": row.created_by, "created_at": _iso(row.created_at)}
     if session is not None:
         model = session.get(TrainedModel, row.model_id)
@@ -1147,7 +1154,8 @@ def deployment_out(row: Deployment, session: Session | None = None) -> dict[str,
         out["model_name"] = model.name if model else None
         out["model_kind"] = model.kind if model else None
         out["title"] = _title(session, row)
-        out["cannot_use_in_platform"] = without_platform_access(session, row.project_id, list(row.allowed_users))
+        out["cannot_use_in_platform"] = ([] if row.open_to_all else
+                                         without_platform_access(session, row.project_id, list(row.allowed_users)))
         from app.training import flow_stages
 
         out["stage_lock"] = flow_stages.lock_out(session, row.id)      # 由匯入的 deploy.json 控制時
@@ -1157,14 +1165,15 @@ def deployment_out(row: Deployment, session: Session | None = None) -> dict[str,
 def model_titles(session: Session, project_id: int, username: str | None = None) -> dict[int, str]:
     """模型編號 → 顯示名稱（分享時取的名稱）。一個模型分享多次時：優先用分享給這位使用者的最新一次，
     否則用最新一次分享。沒有分享過的模型不在結果中（畫面改用模型名稱）。"""
-    rows = session.execute(select(Deployment.model_id, Deployment.allowed_users, DeploymentTitle.title)
+    rows = session.execute(select(Deployment.model_id, Deployment.allowed_users, Deployment.open_to_all,
+                                  DeploymentTitle.title)
                            .join(DeploymentTitle, DeploymentTitle.deployment_id == Deployment.id)
                            .where(Deployment.project_id == project_id).order_by(Deployment.id)).all()
     newest: dict[int, str] = {}
     mine: dict[int, str] = {}
-    for model_id, users, title in rows:
+    for model_id, users, open_to_all, title in rows:
         newest[model_id] = title
-        if username and username in (users or []):
+        if username and (open_to_all or username in (users or [])):
             mine[model_id] = title
     return newest | mine
 
@@ -1173,7 +1182,7 @@ def shared_with(session: Session, project_id: int, username: str) -> dict[int, s
     """分享給這位使用者的模型（模型編號 → 分享者）：部署的授權帳號包含他。"""
     out: dict[int, str] = {}
     for row in list_deployments(session, project_id):
-        if username in (row.allowed_users or []) and row.created_by != username:
+        if allows(row, username) and row.created_by != username:
             out.setdefault(row.model_id, row.created_by)
     return out
 
@@ -1187,6 +1196,17 @@ def _auto_name(session: Session, model: TrainedModel) -> str:
     while f"{base}-{n}" in taken:
         n += 1
     return f"{base}-{n}"
+
+
+def allows(deployment: Deployment, username: str) -> bool:
+    """這個帳號能不能呼叫部署：開放給所有帳號，或在授權帳號清單內。"""
+    return bool(deployment.open_to_all) or username in (deployment.allowed_users or [])
+
+
+def _open_to_all(value: Any) -> bool:
+    if not isinstance(value, bool):
+        raise Invalid("open_to_all 必須是 true 或 false")
+    return value
 
 
 def _users(session: Session, names: Any) -> list[str]:
@@ -1213,9 +1233,10 @@ def list_deployments(session: Session, project_id: int) -> list[Deployment]:
 
 
 def create_deployment(ctx: ProjectContext, state, *, model: TrainedModel, name: Any, allowed_users: Any,
-                      source_ip: str | None, title: Any = None) -> Deployment:
+                      source_ip: str | None, title: Any = None, open_to_all: Any = False) -> Deployment:
     """name 是網址上的技術名稱（小寫英數字與 -）；沒給時自動產生 model-{模型編號}。
-    title 是給人看的顯示名稱（可用中文），沒給時用模型名稱。"""
+    title 是給人看的顯示名稱（可用中文），沒給時用模型名稱。
+    open_to_all：開放給所有帳號（含之後新增的帳號），這時 allowed_users 仍保留（取消開放後照清單授權）。"""
     if name is None or name == "":
         name = _auto_name(ctx.session, model)
     if not isinstance(name, str) or not _NAME.match(name):
@@ -1225,6 +1246,7 @@ def create_deployment(ctx: ProjectContext, state, *, model: TrainedModel, name: 
     ensure_deployable(model)
     title = (title or "").strip() or model.name
     users = _users(ctx.session, allowed_users)
+    everyone = _open_to_all(open_to_all)
     if ctx.session.scalar(select(Deployment).where(Deployment.name == name)):
         raise Conflict(f"部署名稱「{name}」已被使用")
     try:
@@ -1232,30 +1254,35 @@ def create_deployment(ctx: ProjectContext, state, *, model: TrainedModel, name: 
     except InferenceError as exc:
         raise _inference_error(exc) from exc
     row = Deployment(project_id=ctx.project.id, model_id=model.id, name=name, allowed_users=users,
-                     created_by=ctx.user.username)
+                     open_to_all=everyone, created_by=ctx.user.username)
     ctx.session.add(row)
     ctx.session.flush()
     ctx.session.add(DeploymentTitle(deployment_id=row.id, project_id=ctx.project.id, title=title[:128]))
     record(ctx.session, actor=ctx.user.username, category=AuditCategory.INFERENCE, action="deployment.create",
            target=f"deployment:{row.id}", source_ip=source_ip,
-           detail={"project_id": ctx.project.id, "model_id": model.id, "name": name, "allowed_users": users})
+           detail={"project_id": ctx.project.id, "model_id": model.id, "name": name, "allowed_users": users,
+                   "open_to_all": everyone})
     ctx.session.commit()
     return row
 
 
 def set_access(ctx: ProjectContext, deployment: Deployment, *, allowed_users: Any,
-               source_ip: str | None) -> Deployment:
+               source_ip: str | None, open_to_all: Any = None) -> Deployment:
+    """改授權帳號；open_to_all 為 None 時不改「開放給所有帳號」。"""
     from app.training import flow_stages
 
     if flow_stages.deployment_lock(ctx.session, deployment.id) is not None:
         raise Conflict("這個部署由匯入的 deploy.json 控制，可呼叫的帳號不能在這裡修改；"
                        "請到建模管理該訓練設定的「各階段處理程式碼」修改部署階段，或改回用介面設定")
     users = _users(ctx.session, allowed_users)
-    before = list(deployment.allowed_users)
+    everyone = bool(deployment.open_to_all) if open_to_all is None else _open_to_all(open_to_all)
+    before, before_all = list(deployment.allowed_users), bool(deployment.open_to_all)
     deployment.allowed_users = users
+    deployment.open_to_all = everyone
     record(ctx.session, actor=ctx.user.username, category=AuditCategory.INFERENCE, action="deployment.access",
            target=f"deployment:{deployment.id}", source_ip=source_ip,
-           detail={"project_id": deployment.project_id, "name": deployment.name, "before": before, "after": users})
+           detail={"project_id": deployment.project_id, "name": deployment.name, "before": before, "after": users,
+                   "open_to_all_before": before_all, "open_to_all_after": everyone})
     ctx.session.commit()
     return deployment
 
@@ -1289,7 +1316,7 @@ def rows_to_csv(model: TrainedModel, rows: Any) -> bytes:
 
 def authorised_deployment(session: Session, *, name: str, user: User, source_ip: str | None) -> Deployment:
     deployment = session.scalar(select(Deployment).where(Deployment.name == name))
-    if deployment is None or user.username not in deployment.allowed_users:
+    if deployment is None or not allows(deployment, user.username):
         # 不存在與未授權回同樣的 403，不透露部署是否存在；拒絕也留稽核
         record(session, actor=user.username, category=AuditCategory.INFERENCE, action="inference.online",
                target=f"deployment:{name}"[:128], result="denied", source_ip=source_ip,

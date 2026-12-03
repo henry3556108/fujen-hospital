@@ -85,6 +85,8 @@ export const isFinished = (status: InferenceStatus) => status !== 'queued' && st
 export interface InferenceRecord {
   id: number;
   model_id: number;
+  /** 經部署端點（程式呼叫、線上推論測試）的紀錄：部署編號；其他方式為 null */
+  deployment_id?: number | null;
   mode: 'batch' | 'upload' | 'online';
   status: InferenceStatus;
   user: string;

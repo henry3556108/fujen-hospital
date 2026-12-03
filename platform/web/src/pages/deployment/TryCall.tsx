@@ -43,7 +43,7 @@ export function TryCall({ api, deployments, modelOf }: { api: TrainingApi; deplo
   const [busy, setBusy] = useState(false);
   if (!deployment) return null;
   const image = isImage(deployment, model);
-  const allowed = !!me && deployment.allowed_users.includes(me.username);
+  const allowed = !!me && (Boolean(deployment.open_to_all) || deployment.allowed_users.includes(me.username));
 
   function choose(id: number) {
     const next = deployments.find((d) => d.id === id);
@@ -73,7 +73,7 @@ export function TryCall({ api, deployments, modelOf }: { api: TrainingApi; deplo
     <form aria-label="線上推論測試" className="stack" onSubmit={submit} noValidate>
       <h3>線上推論測試</h3>
       <p className="text-muted">
-        以你目前登入的帳號呼叫上面的端點，和資訊人員用程式呼叫完全相同（也會留下稽核紀錄、記在推論服務歷史紀錄）。只有「授權帳號」名單中的帳號會成功。
+        以你目前登入的帳號呼叫上面的端點，和資訊人員用程式呼叫完全相同（也會留下稽核紀錄、記在推論服務歷史紀錄）。只有「授權帳號」名單中的帳號（部署設為「開放給所有帳號」時，任何帳號）會成功；呼叫會列在該部署的「推論紀錄」。
       </p>
       <div className="form-grid">
         <div className="field">

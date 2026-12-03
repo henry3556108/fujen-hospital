@@ -103,6 +103,8 @@ def deploy_config(session: Session, setting: TrainingSetting) -> dict[str, Any]:
         if row is not None:
             title = session.scalar(select(DeploymentTitle.title).where(DeploymentTitle.deployment_id == row.id))
             deployment = {"name": row.name, "title": title or model.name, "allowed_users": list(row.allowed_users)}
+            if row.open_to_all:     # 開放給所有帳號時才寫，舊的 deploy.json 不受影響
+                deployment["open_to_all"] = True
     return {"model": {"run_id": run.id, "format": model.format, "sha256": model.sha256} if model else None,
             "deployment": deployment, "batch": {"subset": "test"}}
 

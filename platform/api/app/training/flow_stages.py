@@ -66,7 +66,8 @@ def readme(setting: TrainingSetting, stage: str) -> str:
     names = "、".join(f"`{n}`" for n in file_names(setting, stage))
     editable = ("影像：`source.studies`（\"all\" 或研究 UID 清單）、`source.cases`；結構式：`schema.json` 的型別、必填、範圍、"
                 "允許值、缺值寫法（平台會用原始檔與新結構建立新資料集）" if stage == "import" else
-                "`deployment` 的 `name`（服務名稱）、`title`（顯示名稱）、`allowed_users`（可呼叫的帳號）、`batch.subset`")
+                "`deployment` 的 `name`（服務名稱）、`title`（顯示名稱）、`allowed_users`（可呼叫的帳號）、"
+                "`open_to_all`（true＝開放給所有帳號，含之後新增的帳號）、`batch.subset`")
     return f"""# {setting.name}：{stages.STAGE_NAMES[stage]}環節
 
 由平台匯出（{cfg.KIND_NAMES[setting.kind]}）。
@@ -305,7 +306,7 @@ def check_deploy(ctx: ProjectContext, setting: TrainingSetting, files: dict[str,
     if not isinstance(dep, dict):
         errors.append("deploy.json：缺少 deployment（服務名稱、顯示名稱、可呼叫的帳號）")
     else:
-        for key in sorted(set(dep) - {"name", "title", "allowed_users"}):
+        for key in sorted(set(dep) - {"name", "title", "allowed_users", "open_to_all"}):
             errors.append(f"deploy.json：不支援的設定「deployment.{key}」")
         name = dep.get("name")
         if not isinstance(name, str) or not _NAME.match(name):
@@ -317,6 +318,10 @@ def check_deploy(ctx: ProjectContext, setting: TrainingSetting, files: dict[str,
         if not isinstance(users, list) or not all(isinstance(u, str) and u for u in users):
             errors.append("deploy.json：可呼叫的帳號（deployment.allowed_users）必須是帳號名稱的清單")
             users = []
+        open_to_all = dep.get("open_to_all", False)
+        if not isinstance(open_to_all, bool):
+            errors.append("deploy.json：開放給所有帳號（deployment.open_to_all）必須是 true 或 false")
+            open_to_all = False
         missing = _members(ctx.session, setting.project_id, sorted(set(users)))
         if missing:
             errors.append(f"deploy.json：以下帳號不是本專案成員：{'、'.join(missing)}")
@@ -325,7 +330,8 @@ def check_deploy(ctx: ProjectContext, setting: TrainingSetting, files: dict[str,
             errors.append(f"deploy.json：部署名稱「{name}」已被使用")
         elif existing is not None and model is not None and existing.model_id != model.id:
             errors.append(f"deploy.json：部署「{name}」用的是另一個模型（#{existing.model_id}），請改用新的服務名稱")
-        plan |= {"deployment": existing, "name": name, "title": title, "allowed_users": sorted(set(users))}
+        plan |= {"deployment": existing, "name": name, "title": title, "allowed_users": sorted(set(users)),
+                 "open_to_all": open_to_all}
     batch = values.get("batch")
     subset = (batch or {}).get("subset", "test") if isinstance(batch, dict) or batch is None else None
     if subset not in SUBSETS:
@@ -358,13 +364,14 @@ def apply_deploy(ctx: ProjectContext, state, setting: TrainingSetting, files: di
     before: dict[str, Any] | None = None
     if row is None:
         before = ({"deployment_id": deployment.id, "created": False, "title": _title(session, deployment),
-                   "allowed_users": list(deployment.allowed_users)} if deployment is not None else
+                   "allowed_users": list(deployment.allowed_users),
+                   "open_to_all": bool(deployment.open_to_all)} if deployment is not None else
                   {"deployment_id": None, "created": True})
     if deployment is None:
         try:
             deployment = service.create_deployment(ctx, state, model=plan["model"], name=plan["name"],
                                                    title=plan["title"], allowed_users=plan["allowed_users"],
-                                                   source_ip=source_ip)
+                                                   open_to_all=plan["open_to_all"], source_ip=source_ip)
         except service.TrainingError as exc:
             stages._fail(ctx, setting, "deploy", raw, [f"deploy.json：{exc}"], source_ip)
             raise stages.StageInvalid([f"deploy.json：{exc}"]) from exc
@@ -373,15 +380,17 @@ def apply_deploy(ctx: ProjectContext, state, setting: TrainingSetting, files: di
         if before is not None:
             before["deployment_id"] = deployment.id
     else:
-        old_users = list(deployment.allowed_users)
+        old_users, old_all = list(deployment.allowed_users), bool(deployment.open_to_all)
         deployment.allowed_users = plan["allowed_users"]
+        deployment.open_to_all = plan["open_to_all"]
         title_row = session.scalar(select(DeploymentTitle).where(DeploymentTitle.deployment_id == deployment.id))
         if plan["title"] is not None and title_row is not None:
             title_row.title = plan["title"].strip()[:128] or title_row.title
         record(session, actor=ctx.user.username, category=AuditCategory.INFERENCE, action="deployment.access",
                target=f"deployment:{deployment.id}", source_ip=source_ip,
                detail={"project_id": deployment.project_id, "name": deployment.name, "before": old_users,
-                       "after": plan["allowed_users"], "via": "flow.stage_import"})
+                       "after": plan["allowed_users"], "open_to_all_before": old_all,
+                       "open_to_all_after": plan["open_to_all"], "via": "flow.stage_import"})
     out = save_override(ctx, state, setting, "deploy", {"deploy.json": files["deploy.json"]}, setting.config,
                         source_ip=source_ip, upload=upload, before=before,
                         extra={"deployment_id": deployment.id, "model_id": plan["model"].id,
@@ -416,6 +425,7 @@ def unlock_deploy(ctx: ProjectContext, state, setting: TrainingSetting, row: Sta
     restored = False
     if deployment is not None and not before.get("created"):
         deployment.allowed_users = list(before.get("allowed_users") or [])
+        deployment.open_to_all = bool(before.get("open_to_all", False))
         title_row = session.scalar(select(DeploymentTitle).where(DeploymentTitle.deployment_id == deployment.id))
         if title_row is not None and before.get("title"):
             title_row.title = before["title"]

@@ -87,6 +87,8 @@ ADDED_COLUMNS = (
     ("training_runs", "test_count", "INTEGER"),
     # 帳號停用：既有帳號一律為啟用
     ("users", "enabled", "BOOLEAN NOT NULL DEFAULT true"),
+    # 部署開放給所有帳號：既有部署一律為否（照原本的授權帳號清單）
+    ("model_deployments", "open_to_all", "BOOLEAN NOT NULL DEFAULT false"),
 )
 
 
