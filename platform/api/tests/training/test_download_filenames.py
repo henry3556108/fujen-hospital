@@ -37,3 +37,17 @@ def test_downloads_keep_the_chinese_setting_and_model_names(client, pi, project,
     assert response.status_code == 200
     assert disposition_name(response.headers["content-disposition"]) == "糖尿病-分類-train.zip"
     assert 'filename="train.zip"' in response.headers["content-disposition"]
+
+
+def test_flow_package_requirements_pin_public_versions(monkeypatch):
+    """招標七：專案包 requirements.txt 的版本取自模型卡；映像的本地建置標記（+nv25.2）不在 PyPI 上，改釘公開版本。"""
+    from types import SimpleNamespace
+
+    from app.training import flow
+
+    card = {"libraries": {"python": "3.12.3", "numpy": "1.26.4+nv25.2", "keras": "3.15.1"}}
+    monkeypatch.setattr(flow, "latest_run", lambda session, setting, succeeded: SimpleNamespace(id=1))
+    session = SimpleNamespace(scalar=lambda query: SimpleNamespace(card=card))
+    lines = flow._requirements(session, SimpleNamespace(kind="image_classification")).decode().splitlines()
+    assert "numpy==1.26.4" in lines and "keras==3.15.1" in lines
+    assert not any("+" in line or line.startswith("python") for line in lines)

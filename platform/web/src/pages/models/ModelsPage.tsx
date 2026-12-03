@@ -438,11 +438,44 @@ const FALLBACK_REQUIREMENTS: Record<Model['format'], string[]> = {
   pkl: ['numpy', 'pandas', 'scikit-learn', 'statsmodels', 'lifelines'],
 };
 
-/** 依賴套件清單：模型卡記錄的實際版本（libraries），否則平台訓練環境的套件清單。 */
+/** 本地建置標記（PEP 440 的「+」後面）的說明。 */
+function localBuildNote(name: string, version: string, local: string): string {
+  const pub = version.slice(0, version.indexOf('+'));
+  const cuda = /^cu(\d+)(\d)$/.exec(local);
+  if (cuda) {
+    return `# ${name}：訓練映像實際安裝 ${version}（CUDA ${cuda[1]}.${cuda[2]} 版），PyPI 上是 ${pub}；` +
+      `要同一個 CUDA 版本時加 --extra-index-url https://download.pytorch.org/whl/${local}`;
+  }
+  const kind = /^nv/.test(local) ? 'NVIDIA 容器內建版' : local === 'cpu' ? 'CPU 版' : '本地建置版';
+  return `# ${name}：訓練映像實際安裝 ${version}（${kind}），PyPI 上沒有這個版本號，對應的公開版本是 ${pub}`;
+}
+
+/**
+ * 依賴套件清單：模型卡記錄的實際版本（libraries，訓練映像內 importlib.metadata 讀到的版本），
+ * 否則平台訓練環境的套件清單。輸出是 pip 能直接安裝的 requirements.txt：
+ * Python 本身不是 pip 套件，寫成註解；版本帶本地建置標記（如 2.17.0+nv25.2、2.8.0+cu128）時，
+ * 釘選 PyPI 上的公開版本並用註解寫出映像實際安裝的版本。
+ */
 export function requirementsOf(model: Pick<Model, 'format' | 'card'>): { text: string; recorded: boolean } {
   const libs = Object.entries(model.card.libraries ?? {}).filter(([, v]) => Boolean(v));
-  if (libs.length) return { text: libs.map(([name, v]) => `${name}==${v}`).join('\n'), recorded: true };
-  return { text: FALLBACK_REQUIREMENTS[model.format].join('\n'), recorded: false };
+  if (!libs.length) return { text: FALLBACK_REQUIREMENTS[model.format].join('\n'), recorded: false };
+  const notes: string[] = [];
+  const lines: string[] = [];
+  for (const [name, version] of libs) {
+    if (name === 'python') {
+      const minor = version.split('.').slice(0, 2).join('.');
+      notes.push(`# Python ${version}（訓練時的版本；pip 不能安裝 Python 本身，請先準備 Python ${minor}）`);
+      continue;
+    }
+    const plus = version.indexOf('+');
+    if (plus > 0) {
+      notes.push(localBuildNote(name, version, version.slice(plus + 1)));
+      lines.push(`${name}==${version.slice(0, plus)}`);
+    } else {
+      lines.push(`${name}==${version}`);
+    }
+  }
+  return { text: [...notes, ...lines].join('\n'), recorded: true };
 }
 
 /** 下載範例與環境說明（文字檔）。 */

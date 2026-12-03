@@ -213,8 +213,9 @@ def _requirements(session: Session, setting: TrainingSetting) -> bytes:
     versions = ((model.card or {}).get("libraries") or {}) if model else {}
     lines = []
     for name in bundle.REQUIREMENTS[image]:
-        lines.append(f"{name}=={versions[name]}" if "=" not in name and "<" not in name and versions.get(name)
-                     else name)
+        # 映像的本地建置標記（如 2.17.0+nv25.2）不在 PyPI 上：釘選公開版本
+        lines.append(f"{name}=={str(versions[name]).split('+')[0]}"
+                     if "=" not in name and "<" not in name and versions.get(name) else name)
     return ("\n".join(lines) + "\n").encode()
 
 
