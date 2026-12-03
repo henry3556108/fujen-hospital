@@ -1,7 +1,10 @@
 """Gateway 流量：每次 FHIR 存取寫一筆稽核，並以稽核筆數計算每分鐘流量；超過門檻建立告警並通知。
 
 通知管道（環境變數，都可不設；都沒設時告警只記錄在平台內、顯示「未寄出」）：
-- Email：ALERT_SMTP_HOST、ALERT_SMTP_PORT、ALERT_EMAIL_FROM、ALERT_EMAIL_TO（多位以逗號分隔）
+- Email：ALERT_SMTP_HOST、ALERT_SMTP_PORT、ALERT_EMAIL_FROM、ALERT_EMAIL_TO（多位以逗號分隔）；
+  院方郵件要登入或加密時再設 ALERT_SMTP_SECURITY（none＝不加密〔預設〕、starttls＝連上後升級 TLS，通常 587、
+  ssl＝一連上就 TLS〔SMTPS〕，通常 465）、ALERT_SMTP_USER、ALERT_SMTP_PASSWORD（放 Secret）。
+  加密時驗證伺服器憑證；院內自建 CA 用 ALERT_SMTP_CA_FILE 指定 CA 檔（PEM）。
 - 通訊軟體 Webhook：ALERT_WEBHOOK_URL、ALERT_WEBHOOK_FORMAT（generic／slack／teams／line）、
   ALERT_WEBHOOK_TOKEN（放 Secret；LINE Messaging API 的 channel access token，其他格式選填，以 Bearer 帶入）、
   ALERT_LINE_TO（LINE 推播對象的 userId／groupId）
@@ -12,6 +15,7 @@
 import logging
 import os
 import smtplib
+import ssl
 from collections.abc import Callable
 from collections.abc import Mapping
 from datetime import datetime, timedelta
@@ -48,14 +52,38 @@ class InMemoryMailer:
 
 
 class SmtpMailer:
-    def __init__(self, host: str, port: int, sender: str, recipients: list[str], timeout: float = 5.0):
+    """security：none（直送，不登入也不加密；舊行為）、starttls、ssl。有 username 才登入，且只在加密後登入。"""
+    SECURITY = ("none", "starttls", "ssl")
+
+    def __init__(self, host: str, port: int, sender: str, recipients: list[str], timeout: float = 5.0, *,
+                 security: str = "none", username: str = "", password: str = "", ca_file: str = "",
+                 smtp_factory: Callable[..., smtplib.SMTP] | None = None,
+                 smtp_ssl_factory: Callable[..., smtplib.SMTP] | None = None):
+        if security not in self.SECURITY:
+            raise ValueError(f"ALERT_SMTP_SECURITY 只能是 {'／'.join(self.SECURITY)}")
+        if username and security == "none":
+            raise ValueError("設了 ALERT_SMTP_USER 就要加密（ALERT_SMTP_SECURITY=starttls 或 ssl），不送明文密碼")
         self.host, self.port, self.sender, self.recipients, self.timeout = host, port, sender, recipients, timeout
+        self.security, self.username, self.password, self.ca_file = security, username, password, ca_file
+        self._smtp = smtp_factory or smtplib.SMTP
+        self._smtp_ssl = smtp_ssl_factory or smtplib.SMTP_SSL
+
+    def _context(self) -> ssl.SSLContext:
+        return ssl.create_default_context(cafile=self.ca_file or None)
 
     def send(self, subject: str, body: str) -> None:
         message = EmailMessage()
         message["Subject"], message["From"], message["To"] = subject, self.sender, ", ".join(self.recipients)
         message.set_content(body)
-        with smtplib.SMTP(self.host, self.port, timeout=self.timeout) as smtp:
+        if self.security == "ssl":
+            smtp = self._smtp_ssl(self.host, self.port, timeout=self.timeout, context=self._context())
+        else:
+            smtp = self._smtp(self.host, self.port, timeout=self.timeout)
+        with smtp:
+            if self.security == "starttls":
+                smtp.starttls(context=self._context())   # 伺服器不支援 STARTTLS 時丟例外：不退回明文
+            if self.username:
+                smtp.login(self.username, self.password)
             smtp.send_message(message)
 
 
@@ -147,8 +175,17 @@ def mailer_from_env(env: Mapping[str, str] = os.environ) -> Mailer | None:
     recipients = [r.strip() for r in env.get("ALERT_EMAIL_TO", "").split(",") if r.strip()]
     if not host or not recipients:
         return None
-    return SmtpMailer(host, int(env.get("ALERT_SMTP_PORT", "25")),
-                      env.get("ALERT_EMAIL_FROM", "ai-platform@localhost"), recipients)
+    security = env.get("ALERT_SMTP_SECURITY", "").strip().lower() or "none"
+    port = env.get("ALERT_SMTP_PORT", "").strip() or {"ssl": "465", "starttls": "587"}.get(security, "25")
+    try:
+        return SmtpMailer(host, int(port),
+                          env.get("ALERT_EMAIL_FROM", "ai-platform@localhost"), recipients, security=security,
+                          username=env.get("ALERT_SMTP_USER", "").strip(),
+                          password=env.get("ALERT_SMTP_PASSWORD", ""),
+                          ca_file=env.get("ALERT_SMTP_CA_FILE", "").strip())
+    except ValueError as exc:   # 設定錯誤不能讓 Gateway 起不來：不啟用 Email，記在日誌（訊息不含密碼）
+        log.error("告警 Email 設定錯誤，不啟用：%s", exc)
+        return None
 
 
 def record_access(session: Session, *, actor: str, project_id: int, method: str, path: str, allowed: bool,

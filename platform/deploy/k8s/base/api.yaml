@@ -66,6 +66,11 @@ spec:
             # 告警 Webhook 的 token（LINE channel access token 等）；沒有這個 Secret 時為空（optional）
             - name: ALERT_WEBHOOK_TOKEN
               valueFrom: {secretKeyRef: {name: alert-webhook, key: token, optional: true}}
+            # 告警 Email 登入院方 SMTP 的帳密（ALERT_SMTP_SECURITY 要是 starttls 或 ssl）；沒有這個 Secret 時不登入
+            - name: ALERT_SMTP_USER
+              valueFrom: {secretKeyRef: {name: alert-smtp, key: username, optional: true}}
+            - name: ALERT_SMTP_PASSWORD
+              valueFrom: {secretKeyRef: {name: alert-smtp, key: password, optional: true}}
           ports:
             - {name: http, containerPort: 8000}
           startupProbe:
