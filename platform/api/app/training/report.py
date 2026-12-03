@@ -9,7 +9,7 @@ from datetime import datetime, timezone
 from html import escape
 from typing import Any
 
-from app.training.config import BACKBONE_NAMES, KIND_NAMES
+from app.training.config import AUGMENTATION, BACKBONE_NAMES, KIND_NAMES
 
 ALGORITHM_NAMES = {
     "logistic_regression": "邏輯斯迴歸（Logistic Regression）",
@@ -476,6 +476,31 @@ def image_model_text(kind: str, hyper: dict) -> str:
     return f"卷積神經網路（Keras）：{name.split('（')[0]} 骨幹（ImageNet 預訓練）＋{IMAGE_HEADS.get(kind, '')}"
 
 
+def resize_text(config: dict) -> str | None:
+    """影像前處理：Resize（高×寬）。結構式訓練回 None。"""
+    resize = (config.get("image") or {}).get("resize")
+    if not resize or len(resize) != 2:
+        return None
+    return f"{resize[0]}×{resize[1]}（高×寬，像素）"
+
+
+def augmentation_text(config: dict) -> str | None:
+    """資料增強各項設定值與每張影像的增強份數。結構式訓練回 None。"""
+    if not config.get("image"):
+        return None
+    aug = config.get("augmentation") or {}
+    copies = (config.get("hyperparameters") or {}).get("augmentation_copies")
+    parts = [f"每張影像的增強份數 {copies if copies is not None else 0}"
+             + ("（0 代表不增強）" if not copies else "")]
+    for key, (title, kind, _low, _high) in AUGMENTATION.items():
+        value = aug.get(key)
+        if kind is bool:
+            parts.append(f"{title} {'是' if value else '否'}")
+        else:
+            parts.append(f"{title} {_fmt(value if value is not None else 0)}")
+    return "、".join(parts)
+
+
 def build(*, run: dict, charts: dict | None, generated_by: str, now: datetime | None = None,
           title: str | None = None, model_name: str | None = None) -> str:
     """run 為 service.run_out() 的結果；title 是模型分享時取的顯示名稱（沒有分享過為 None），
@@ -493,6 +518,8 @@ def build(*, run: dict, charts: dict | None, generated_by: str, now: datetime | 
         ("用來預測的資料（Feature）", "、".join(tabular.get("features") or [])),
         ("前處理步驟", " → ".join(_step_text(s) for s in tabular.get("steps") or []) or "無"),
         ("有缺值的病人", MISSING_TEXT.get(tabular.get("missing"), "不使用（舊設定）")),
+        ("影像前處理（Resize）", resize_text(config)),
+        ("資料增強", augmentation_text(config)),
         ("超參數", "、".join(f"{k} = {v}" for k, v in (config.get("hyperparameters") or {}).items()) or "預設值"),
         ("資料版本", f"#{run['dataset_version_id']}"),
         ("亂數種子", run["seed"]),
@@ -503,6 +530,8 @@ def build(*, run: dict, charts: dict | None, generated_by: str, now: datetime | 
     if not tabular:
         facts = [f for f in facts if f[0] not in ("要預測的結果（Target）", "用來預測的資料（Feature）", "前處理步驟",
                                                   "有缺值的病人")]
+    else:
+        facts = [f for f in facts if f[0] not in ("影像前處理（Resize）", "資料增強")]
     fact_rows = "".join(f"<tr><th scope=\"row\">{_e(k)}</th><td>{_e(v if v is not None else '—')}</td></tr>"
                         for k, v in facts)
     cv = metrics.get("cv")

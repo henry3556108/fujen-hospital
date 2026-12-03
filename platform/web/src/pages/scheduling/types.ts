@@ -36,6 +36,16 @@ export interface GpuGroup {
   gpu_model?: string;
   detected_models?: string[];
   model_label?: string;
+  /** GPU 等級（高階／中階／入門）；空白＝未設定 */
+  gpu_tier?: string;
+}
+
+/** GPU 等級選項（與後端 GPU_TIERS 相同） */
+export const GPU_TIERS = ['高階', '中階', '入門'] as const;
+
+/** 群組的「等級＋型號」顯示文字，例如「高階・NVIDIA RTX PRO 6000」；都沒有回空字串 */
+export function tierModelText(g: Pick<GpuGroup, 'gpu_tier' | 'model_label' | 'gpu_model'>): string {
+  return [g.gpu_tier, g.model_label || g.gpu_model].filter(Boolean).join('・');
 }
 
 export interface ClusterNode {
@@ -162,4 +172,46 @@ export interface AlertRouting {
   default: AlertRoute;
   receivers: { name: string; channels: AlertChannel[] }[];
   inhibit_rules: number;
+}
+
+/** 節點納管設定（平台資料庫；不改節點標籤） */
+export interface NodeSetting {
+  node_name: string;
+  purpose: string;
+  purpose_label: string;
+  pool: string;
+  note: string;
+  updated_by: string;
+  updated_at: string | null;
+}
+
+export const NODE_PURPOSES: Record<string, string> = { gpu: 'GPU 運算', 'cpu-data': 'CPU 資料處理', 'cpu-web': '網頁服務', control: '控制平面' };
+export const NODE_POOLS = ['gpu-exclusive', 'gpu-shared', 'cpu-data', 'cpu-web'] as const;
+
+/** 路由檢查（招標九-4）的一列：工作負載應去的池與實際所在節點 */
+export interface RoutingItem {
+  namespace: string;
+  kind: string;
+  workload: string;
+  pod: string;
+  phase: string;
+  expected_pool: string | null;
+  pod_pool: string | null;
+  node: string | null;
+  node_pool: string | null;
+  ok: boolean | null;
+  note: string;
+}
+
+export interface RoutingCategory {
+  category: string;
+  label: string;
+  items: RoutingItem[];
+  ok: number;
+  total: number;
+}
+
+export interface RoutingReport {
+  categories: RoutingCategory[];
+  nodes: { name: string; pool: string | null }[];
 }

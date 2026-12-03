@@ -22,7 +22,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, replace
 
 from app.scheduling.backend import (LABEL_GPU_PHYSICAL, LABEL_GPU_PRODUCT, LABEL_GPU_SOURCE, LABEL_POOL, Allocation, BackendJob, GpuCard, JobSpec, NodeInfo,
-                                    NotWaiting, PartialReorder, slot_position)
+                                    NotWaiting, PartialReorder, Placement, slot_position)
 from app.scheduling.states import JobStatus
 
 GPU = "nvidia.com/gpu"
@@ -269,6 +269,14 @@ def _pod_gpus(pod, resource: str = GPU) -> int:
     return sum(_qty((c.resources.limits or {}).get(resource)) for c in pod.spec.containers if c.resources)
 
 
+def _own_namespace() -> str | None:
+    try:
+        with open("/var/run/secrets/kubernetes.io/serviceaccount/namespace", encoding="utf-8") as f:
+            return f.read().strip() or None
+    except OSError:
+        return None
+
+
 class KubernetesJobBackend:
     def __init__(self, *, core, batch, custom, namespace: str, image: str, shared_reserved: int = 0,
                  clock: Callable[[], float] = time.monotonic, sleep: Callable[[float], None] = time.sleep,
@@ -285,6 +293,8 @@ class KubernetesJobBackend:
         self._clock, self._sleep = clock, sleep
         self._last_submit: dict[str, float] = {}
         self._lock = threading.RLock()
+        # 平台服務所在的命名空間（路由檢查用）；叢集內以 ServiceAccount 的命名空間為準
+        self.platform_namespace = os.environ.get("PLATFORM_NAMESPACE") or _own_namespace() or "ai-platform"
 
     @classmethod
     def from_env(cls) -> "KubernetesJobBackend":
@@ -375,6 +385,35 @@ class KubernetesJobBackend:
         for k in range(max(0, info.gpu_physical - shared_cards)):
             cards.append(GpuCard(index=shared_cards + k, pool="gpu-exclusive", slots=1))
         return replace(info, gpus=tuple(cards), gpu_reserved=sum(c.reserved for c in cards))
+
+    def placements(self) -> list[Placement]:
+        """路由檢查：平台服務（PLATFORM_NAMESPACE，預設 ai-platform）的 Deployment／StatefulSet 與工作命名空間的 Job，
+        各自宣告的池與 Pod 實際的 nodeSelector、節點。只讀（需要 base/rbac.yaml 的 ai-platform-api-routing Role）。"""
+        rows: list[Placement] = []
+        ns = self.platform_namespace
+        if self.apps is None:
+            from kubernetes import client
+            self.apps = client.AppsV1Api(getattr(self.core, "api_client", None))
+        pods = self.core.list_namespaced_pod(ns).items
+        workloads = [("Deployment", d) for d in self.apps.list_namespaced_deployment(ns).items]
+        workloads += [("StatefulSet", d) for d in self.apps.list_namespaced_stateful_set(ns).items]
+        for kind, w in workloads:
+            match = (w.spec.selector.match_labels or {}) if w.spec.selector else {}
+            declared = (w.spec.template.spec.node_selector or {}).get(LABEL_POOL)
+            for p in pods:
+                labels = p.metadata.labels or {}
+                if not match or any(labels.get(k) != v for k, v in match.items()):
+                    continue
+                rows.append(Placement(namespace=ns, kind=kind, workload=w.metadata.name, declared_pool=declared,
+                                      pod=p.metadata.name, pod_pool=(p.spec.node_selector or {}).get(LABEL_POOL),
+                                      node=p.spec.node_name, phase=(p.status.phase if p.status else "") or ""))
+        for p in self.core.list_namespaced_pod(self.namespace, label_selector="platform/job-id").items:
+            labels = p.metadata.labels or {}
+            rows.append(Placement(namespace=self.namespace, kind="Job", workload=labels.get("job-name", p.metadata.name),
+                                  declared_pool=labels.get(LABEL_POOL), pod=p.metadata.name,
+                                  pod_pool=(p.spec.node_selector or {}).get(LABEL_POOL), node=p.spec.node_name,
+                                  phase=(p.status.phase if p.status else "") or ""))
+        return rows
 
     def allocations(self) -> list[Allocation]:
         nodes = {n.name: n for n in self.nodes()}

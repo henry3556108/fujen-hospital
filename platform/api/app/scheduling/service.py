@@ -1,6 +1,8 @@
 import logging
+import os
 import re
 import secrets
+from datetime import timezone
 
 from sqlalchemy import select, text
 from sqlalchemy.orm import Session, object_session
@@ -11,7 +13,7 @@ from app.permissions import AccountType
 from collections.abc import Callable
 
 from app.scheduling.backend import BackendJob, JobBackend, JobSpec, NotWaiting, PartialReorder, Workload
-from app.scheduling.models import GpuGroup, Job, JobHold, SharedSchedulingSettings
+from app.scheduling.models import GpuGroup, Job, JobHold, NodeSetting, SharedSchedulingSettings
 from app.scheduling.states import TERMINAL, InvalidTransition, JobStatus, check_transition, path_to
 
 # 兩個 GPU 池（架構決策：獨占 2 張、共享 1 張時間片；不用 MIG）
@@ -24,6 +26,28 @@ log = logging.getLogger(__name__)
 # 找不到 Job，不能當成工作消失。PostgreSQL 以 advisory lock 串起兩者（多個 API 副本也有效）；
 # SQLite（單元測試）只有一條連線，不需要
 CLUSTER_CHANGE_LOCK = 7_310_001
+
+# 叢集找不到 Job 時，建立未滿這麼多秒的工作先不判失敗（剛送出、Job 可能還沒出現或 API 快取尚未更新）。
+# JOB_MISSING_GRACE_SECONDS 可調，預設 120 秒。
+DEFAULT_MISSING_GRACE_SECONDS = 120
+MISSING_MESSAGE = "工作在叢集中消失（找不到對應的 Kubernetes Job，可能被手動刪除或叢集重建），已標為失敗"
+
+
+def missing_grace_seconds(env=None) -> float:
+    env = os.environ if env is None else env
+    try:
+        return max(0.0, float(env.get("JOB_MISSING_GRACE_SECONDS", DEFAULT_MISSING_GRACE_SECONDS)))
+    except ValueError:
+        return float(DEFAULT_MISSING_GRACE_SECONDS)
+
+
+def _within_grace(job: Job) -> bool:
+    created = job.created_at
+    if created is None:
+        return False
+    if created.tzinfo is None:   # SQLite 讀回來沒有時區
+        created = created.replace(tzinfo=timezone.utc)
+    return (utcnow() - created).total_seconds() < missing_grace_seconds()
 
 
 def lock_cluster_changes(session: Session) -> None:
@@ -76,7 +100,7 @@ def group_out(g: GpuGroup, detected: dict[str, list[str]] | None = None) -> dict
     found = (detected or {}).get(g.pool, [])
     return {"name": g.name, "pool": g.pool, "gpu_count": g.gpu_count, "mode": g.mode, "queue": g.pool,
             "gpu_model": g.gpu_model or "", "detected_models": found,
-            "model_label": g.gpu_model or "、".join(found)}
+            "model_label": g.gpu_model or "、".join(found), "gpu_tier": g.gpu_tier or ""}
 
 
 def gpu_products(backend: JobBackend | None) -> dict[str, list[str]]:
@@ -102,6 +126,17 @@ def _clean_model(value: str | None) -> str:
     return value
 
 
+# GPU 等級：固定選項，分群一致（自由文字容易同義不同字）
+GPU_TIERS = ("高階", "中階", "入門")
+
+
+def _clean_tier(value: str | None) -> str:
+    value = (value or "").strip()
+    if value and value not in GPU_TIERS:
+        raise Invalid(f"GPU 等級只能是{'、'.join(GPU_TIERS)}或空白（未設定）")
+    return value
+
+
 def _validate(pool: str, mode: str, gpu_count: int) -> None:
     if pool not in POOL_MODES:
         raise Invalid(f"不存在的 GPU 池：{pool}（可用：{', '.join(POOL_MODES)}）")
@@ -119,11 +154,12 @@ def get_group(session: Session, name: str) -> GpuGroup:
 
 
 def create_group(session: Session, *, actor: str, name: str, pool: str, gpu_count: int, mode: str,
-                 source_ip: str | None, gpu_model: str | None = None) -> GpuGroup:
+                 source_ip: str | None, gpu_model: str | None = None, gpu_tier: str | None = None) -> GpuGroup:
     _validate(pool, mode, gpu_count)
     if session.scalar(select(GpuGroup).where(GpuGroup.name == name)):
         raise Conflict(f"GPU 群組「{name}」已存在")
-    group = GpuGroup(name=name, pool=pool, gpu_count=gpu_count, mode=mode, gpu_model=_clean_model(gpu_model))
+    group = GpuGroup(name=name, pool=pool, gpu_count=gpu_count, mode=mode, gpu_model=_clean_model(gpu_model),
+                     gpu_tier=_clean_tier(gpu_tier))
     session.add(group)
     record(session, actor=actor, category=AuditCategory.PROJECT, action="gpu_group.create",
            target=f"gpu_group:{name}", source_ip=source_ip, detail=group_out(group))
@@ -135,6 +171,8 @@ def update_group(session: Session, *, actor: str, name: str, changes: dict, sour
     group = get_group(session, name)
     if "gpu_model" in changes:
         changes = {**changes, "gpu_model": _clean_model(changes["gpu_model"])}
+    if "gpu_tier" in changes:
+        changes = {**changes, "gpu_tier": _clean_tier(changes["gpu_tier"])}
     merged = {"pool": group.pool, "mode": group.mode, "gpu_count": group.gpu_count} | changes
     _validate(merged["pool"], merged["mode"], merged["gpu_count"])
     for key, value in changes.items():
@@ -158,10 +196,115 @@ def delete_group(session: Session, *, actor: str, name: str, source_ip: str | No
 
 # ---------- 叢集 ----------
 
+# 節點用途（平台設定，不改節點標籤）
+NODE_PURPOSES = {"gpu": "GPU 運算", "cpu-data": "CPU 資料處理", "cpu-web": "網頁服務", "control": "控制平面"}
+NODE_POOLS = ("gpu-exclusive", "gpu-shared", "cpu-data", "cpu-web")
+
+
+def node_setting_out(s: NodeSetting | None, name: str) -> dict:
+    if s is None:
+        return {"node_name": name, "purpose": "", "purpose_label": "", "pool": "", "note": "", "updated_by": "",
+                "updated_at": None}
+    return {"node_name": s.node_name, "purpose": s.purpose, "purpose_label": NODE_PURPOSES.get(s.purpose, ""),
+            "pool": s.pool, "note": s.note, "updated_by": s.updated_by,
+            "updated_at": s.updated_at.isoformat() if s.updated_at else None}
+
+
+def list_node_settings(session: Session) -> list[dict]:
+    return [node_setting_out(s, s.node_name)
+            for s in session.scalars(select(NodeSetting).order_by(NodeSetting.node_name))]
+
+
+def save_node_setting(session: Session, backend: JobBackend | None, *, actor: str, name: str, purpose: str, pool: str,
+                      note: str, source_ip: str | None) -> NodeSetting:
+    """儲存節點納管設定。只能設定叢集裡存在的節點（邊界檢查）；叢集暫時讀不到時拒絕，不寫入不明節點。"""
+    purpose, pool, note = (purpose or "").strip(), (pool or "").strip(), (note or "").strip()
+    if purpose and purpose not in NODE_PURPOSES:
+        raise Invalid(f"節點用途只能是：{'、'.join(NODE_PURPOSES.values())}，或空白（未設定）")
+    if pool and pool not in NODE_POOLS:
+        raise Invalid(f"所屬池只能是：{'、'.join(NODE_POOLS)}，或空白（未設定）")
+    if len(note) > 500:
+        raise Invalid("備註最長 500 字")
+    if backend is None:
+        raise Unavailable("排程服務尚未設定，無法確認節點")
+    try:
+        names = {n.name for n in backend.nodes()}
+    except Exception as exc:  # noqa: BLE001
+        raise Unavailable(f"無法讀取叢集節點：{exc}")
+    if name not in names:
+        raise NotFound(f"叢集裡沒有節點 {name}")
+    setting = session.get(NodeSetting, name)
+    before = node_setting_out(setting, name)
+    if setting is None:
+        setting = NodeSetting(node_name=name)
+        session.add(setting)
+    setting.purpose, setting.pool, setting.note, setting.updated_by = purpose, pool, note, actor
+    setting.updated_at = utcnow()
+    changes = {k: v for k, v in {"purpose": purpose, "pool": pool, "note": note}.items() if before[k] != v}
+    record(session, actor=actor, category=AuditCategory.PROJECT, action="cluster.node_setting.update",
+           target=f"node:{name}", source_ip=source_ip,
+           detail={"changes": changes, "before": {k: before[k] for k in changes}})
+    session.commit()
+    return setting
+
+
 def node_out(n) -> dict:
     return {"name": n.name, "pool": n.pool, "ready": n.ready, "gpu_capacity": n.gpu_capacity,
             "gpu_allocatable": n.gpu_allocatable, "gpu_physical": n.gpu_physical, "gpu_reserved": n.gpu_reserved,
             "gpus": [{"index": g.index, "pool": g.pool, "slots": g.slots, "reserved": g.reserved} for g in n.gpus]}
+
+
+ROUTING_CATEGORIES = (("web", "網頁功能"), ("data", "資料清洗"), ("gpu", "GPU 訓練／推論"))
+ROUTING_JOB_LIMIT = 30   # 每類最多列出最近幾件工作
+
+
+def _routing_category(p) -> str | None:
+    if p.kind != "Job":
+        return "web"
+    if (p.declared_pool or "").startswith("cpu-"):
+        return "data"
+    if (p.declared_pool or "").startswith("gpu-"):
+        return "gpu"
+    return None
+
+
+def _job_number(p) -> int:
+    m = re.match(r"job-(\d+)-", p.workload or "")
+    return int(m.group(1)) if m else 0
+
+
+def routing_check(backend: JobBackend) -> dict:
+    """招標九-4 路由檢查（只讀）：各類工作負載宣告的池（多節點時應去的池）、Pod 實際的 nodeSelector 與所在節點。
+    「符合」＝Pod 落在標籤與它的 nodeSelector 相同的節點上；宣告的池與 Pod 的池不同，代表被單節點導向政策
+    （MutatingAdmissionPolicy single-node-platform-pool／platform-pool-redirect）導到主機所在的池。"""
+    nodes = {n.name: n for n in backend.nodes()}
+    placements = backend.placements()
+    out = []
+    for key, label in ROUTING_CATEGORIES:
+        rows = [p for p in placements if _routing_category(p) == key]
+        if key != "web":
+            rows = sorted(rows, key=_job_number, reverse=True)[:ROUTING_JOB_LIMIT]
+        else:
+            rows = sorted(rows, key=lambda p: (p.workload, p.pod))
+        items = []
+        for p in rows:
+            node = nodes.get(p.node) if p.node else None
+            node_pool = node.pool if node else None
+            if p.node is None:
+                ok, note = None, "尚未排到節點"
+            elif node_pool == p.pod_pool:
+                ok = True
+                note = ("依宣告的池排到節點" if p.declared_pool == p.pod_pool else
+                        f"單節點導向：宣告 {p.declared_pool or '—'}，導到 {p.pod_pool or '—'}")
+            else:
+                ok, note = False, f"節點的池（{node_pool or '無標籤'}）與 Pod 要求的池（{p.pod_pool or '—'}）不同"
+            items.append({"namespace": p.namespace, "kind": p.kind, "workload": p.workload, "pod": p.pod,
+                          "phase": p.phase, "expected_pool": p.declared_pool, "pod_pool": p.pod_pool,
+                          "node": p.node, "node_pool": node_pool, "ok": ok, "note": note})
+        out.append({"category": key, "label": label, "items": items,
+                    "ok": sum(1 for i in items if i["ok"]), "total": len(items)})
+    return {"categories": out,
+            "nodes": [{"name": n.name, "pool": n.pool} for n in sorted(nodes.values(), key=lambda n: n.name)]}
 
 
 def _int_label(labels: dict, key: str) -> int | None:
@@ -324,7 +467,10 @@ def sync_job(backend: JobBackend, job: Job) -> None:
         if job.k8s_name != name:
             observed = backend.get(job.k8s_name)
     if observed is None:
-        target, message = JobStatus.FAILED, "工作在叢集中消失（可能被手動刪除）"
+        if _within_grace(job):   # 剛建立的工作：Job 可能還沒出現，下一次同步再判斷
+            return
+        log.warning("工作 %s（%s）在叢集中找不到 Job，標為失敗（原狀態 %s）", job.id, job.k8s_name, current.value)
+        target, message = JobStatus.FAILED, MISSING_MESSAGE
     else:
         target, message = observed.state, observed.message
     try:

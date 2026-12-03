@@ -59,3 +59,30 @@ subjects:
   - kind: ServiceAccount
     name: platform-api
     namespace: ai-platform
+---
+# 路由檢查（招標九-4，GET /api/admin/cluster/routing）：只讀平台命名空間的 Pod 與 Deployment／StatefulSet，
+# 比對各服務宣告的 platform/pool 與 Pod 實際所在節點。不含 Secret、不能修改。
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: ai-platform-api-routing
+rules:
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["get", "list"]
+  - apiGroups: ["apps"]
+    resources: ["deployments", "statefulsets"]
+    verbs: ["get", "list"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: ai-platform-api-routing
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: ai-platform-api-routing
+subjects:
+  - kind: ServiceAccount
+    name: platform-api
+    namespace: ai-platform

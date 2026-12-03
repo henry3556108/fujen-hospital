@@ -1,4 +1,6 @@
 """後台調整佇列順序、暫存與恢復排隊（記憶體版後端，語意與 Kueue StrictFIFO 相同）。"""
+from datetime import timedelta
+
 import pytest
 from sqlalchemy import select
 
@@ -114,6 +116,7 @@ def test_sync_with_name_read_before_reorder_does_not_mark_job_gone(client, backe
 def test_sync_still_marks_a_really_missing_job_failed(client, backend, session, p1, ra):
     _, queued = fill_and_queue(client, p1, ra, waiting=1)
     job = session.get(Job, queued[0]["id"])
+    job.created_at = job.created_at - timedelta(minutes=10)   # 已超過「剛建立」的寬限時間
     backend.cancel(job.k8s_name)                        # 假後端取消即移除：等同叢集中被手動刪除
     assert backend.get(job.k8s_name) is None
     service.sync_job(backend, job)

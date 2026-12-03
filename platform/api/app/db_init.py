@@ -99,6 +99,8 @@ ADDED_COLUMNS = (
     ("fhir_runs", "timings", "JSON"),
     # GPU 群組的 GPU 型號（LLM 載入設定的 GPU 類型列出）：既有群組空白＝依節點標籤偵測
     ("gpu_groups", "gpu_model", "VARCHAR(128) NOT NULL DEFAULT ''"),
+    # GPU 群組的等級（依 GPU 等級分群）：既有群組空白＝未設定
+    ("gpu_groups", "gpu_tier", "VARCHAR(16) NOT NULL DEFAULT ''"),
     # 發布內部服務時帶入的 Prompt Template（內容快照）：既有服務不套用
     ("llm_published_services", "prompt_id", "INTEGER"),
     ("llm_published_services", "prompt_content", "TEXT NOT NULL DEFAULT ''"),

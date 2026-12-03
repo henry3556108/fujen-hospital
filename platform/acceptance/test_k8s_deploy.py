@@ -112,6 +112,9 @@ def test_api_uses_in_cluster_service_account():
     ("create", "pods", "platform-jobs", False),
     ("delete", "nodes", None, False),
     ("patch", "deployments.apps", "ai-platform", False),
+    ("list", "deployments.apps", "ai-platform", True),     # 路由檢查（只讀）
+    ("list", "pods", "ai-platform", True),
+    ("delete", "pods", "ai-platform", False),
 ])
 def test_api_rbac_is_least_privilege(verb, resource, namespace, allowed):
     import subprocess

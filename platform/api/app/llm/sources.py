@@ -11,8 +11,10 @@
 import fnmatch
 import hashlib
 import json
+import logging
 import os
 import shutil
+import time
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
@@ -21,7 +23,14 @@ from urllib.parse import quote
 
 import httpx
 
+log = logging.getLogger(__name__)
+
 CHUNK = 8 * 1024 * 1024
+# 連不上來源（連線逾時、中斷、5xx、429）時自動重試：HF_DOWNLOAD_RETRIES 次（不含第一次，預設 3），
+# 間隔 1、2、4… 秒（指數退避，最長 RETRY_MAX_SECONDS）。Token 錯、找不到、hash 不符不重試。
+DEFAULT_RETRIES = 3
+RETRY_BASE_SECONDS = 1.0
+RETRY_MAX_SECONDS = 15.0
 SMALL_FILE_BYTES = 16 * 1024 * 1024     # 非 LFS 檔案（設定檔等）審核時直接下載計算 hash 的上限
 Progress = Callable[[int, int], None]   # (已下載位元組, 總位元組)
 
@@ -200,9 +209,24 @@ class HuggingFaceSource:
     需要授權的模型（gated）中繼資料不用 Token，下載檔案才要；Token 只放在 Authorization 標頭。"""
 
     def __init__(self, endpoint: str = "https://huggingface.co", *, http: httpx.Client | None = None,
-                 timeout: float = 30.0):
+                 timeout: float = 30.0, retries: int = DEFAULT_RETRIES, backoff: float = RETRY_BASE_SECONDS,
+                 max_backoff: float = RETRY_MAX_SECONDS, sleep: Callable[[float], None] = time.sleep):
         self.endpoint = endpoint.rstrip("/")
         self._http = http or httpx.Client(follow_redirects=True, timeout=httpx.Timeout(timeout, read=120.0))
+        self.retries, self.backoff, self.max_backoff, self._sleep = max(0, retries), backoff, max_backoff, sleep
+
+    def _retry(self, what: str, call: Callable[[], object]):
+        """暫時連不上（SourceUnreachable）時以指數退避重試，次數有上限；其他錯誤直接拋出。"""
+        for attempt in range(self.retries + 1):
+            try:
+                return call()
+            except SourceUnreachable as exc:
+                if attempt >= self.retries:
+                    raise
+                delay = min(self.max_backoff, self.backoff * (2 ** attempt))
+                log.warning("模型來源暫時連不上（%s）：%s；%.0f 秒後重試（第 %d／%d 次）",
+                            what, exc, delay, attempt + 1, self.retries)
+                self._sleep(delay)
 
     @staticmethod
     def _headers(token: str | None) -> dict:
@@ -216,12 +240,15 @@ class HuggingFaceSource:
             raise SourceAuthError("找不到這個模型，或這個模型需要 Token（請確認名稱；受限的模型請先到模型頁面同意授權條款並提供 Token）")
         if response.status_code == 404:
             raise SourceNotFound(f"來源沒有 {what}")
-        if response.status_code >= 500:
+        if response.status_code >= 500 or response.status_code == 429:
             raise SourceUnreachable(f"模型來源暫時無法使用（{response.status_code}）")
         if response.status_code >= 400:
             raise SourceError(f"模型來源回報錯誤（{response.status_code}）")
 
     def _fetch_meta(self, repo: str, revision: str, token: str | None) -> dict:
+        return self._retry(f"{repo}@{revision} 中繼資料", lambda: self._fetch_meta_once(repo, revision, token))
+
+    def _fetch_meta_once(self, repo: str, revision: str, token: str | None) -> dict:
         url = f"{self.endpoint}/api/models/{quote(repo)}/revision/{quote(revision, safe='')}"
         try:
             response = self._http.get(url, params={"blobs": "true"}, headers=self._headers(token))
@@ -244,6 +271,9 @@ class HuggingFaceSource:
         return f"{self.endpoint}/{quote(repo)}/resolve/{commit}/{quote(name)}"
 
     def _small(self, repo: str, commit: str, name: str, token: str | None) -> bytes:
+        return self._retry(f"{repo}/{name}", lambda: self._small_once(repo, commit, name, token))
+
+    def _small_once(self, repo: str, commit: str, name: str, token: str | None) -> bytes:
         try:
             response = self._http.get(self._url(repo, commit, name), headers=self._headers(token))
         except httpx.TransportError:
@@ -288,7 +318,10 @@ class HuggingFaceSource:
                 path.write_bytes(small[name])
                 done += len(small[name])
                 continue
-            done = self._stream(listing, name, path, token, done, progress)
+            start = done   # 重試時這個檔從頭下載，進度回到這個檔開始前
+            done = self._retry(f"{listing.repo}/{name}",
+                               lambda name=name, path=path, start=start:
+                               self._stream(listing, name, path, token, start, progress))
         if progress:
             progress(done, listing.total_bytes)
         return listing
@@ -373,7 +406,12 @@ def sources_from_env(env: Mapping[str, str] = os.environ) -> dict[str, ModelSour
     if "fake" in wanted:
         sources[FAKE_SOURCE_HOST] = fake_source()
     if "huggingface" in wanted:
-        sources[HF_SOURCE_HOST] = HuggingFaceSource(env.get("HF_ENDPOINT") or "https://huggingface.co")
+        try:
+            retries = int(env.get("HF_DOWNLOAD_RETRIES", DEFAULT_RETRIES))
+        except ValueError:
+            retries = DEFAULT_RETRIES
+        sources[HF_SOURCE_HOST] = HuggingFaceSource(env.get("HF_ENDPOINT") or "https://huggingface.co",
+                                                    retries=max(0, min(retries, 10)))
     return sources
 
 

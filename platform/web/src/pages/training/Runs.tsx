@@ -10,6 +10,7 @@ import { StatusBadge, type BadgeTone } from '../../components/StatusBadge';
 import { KIND_NAMES } from '../inference/api';
 import { JOB_STATUS_LABELS } from '../scheduling/types';
 import type { RunStatus, TrainingApi, TrainingKind, TrainingRun, TrainingSetting } from './api';
+import { augmentationText, resizeText } from './settingForm';
 import { splitFailure, verdict } from './metrics';
 import { ModelExport, useHasPermission } from './ModelExport';
 import { ResultView } from './ResultView';
@@ -391,6 +392,14 @@ export function RunDetail({ api, run, settings, onChanged, onSelect, onSettingSa
             {dataVersionText(run)}
             <span className="field__hint" style={{ display: 'block' }}>送出當下凍結的資料，之後修改資料集不影響這次訓練；編號相同＝資料內容完全相同</span>
           </dd>
+          {resizeText(run.config) ? (
+            <>
+              <dt>影像前處理（Resize）</dt>
+              <dd>{resizeText(run.config)}</dd>
+              <dt>資料增強</dt>
+              <dd>{augmentationText(run.config)}</dd>
+            </>
+          ) : null}
           {run.test_count != null ? (
             <>
               <dt>測試筆數</dt>

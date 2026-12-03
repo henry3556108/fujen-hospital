@@ -71,7 +71,7 @@ function FhirLayout() {
         <p className="text-muted fhir-scope">全平台設定：影響所有專案，和各專案的資料交換分開。不需選專案。</p>
       ) : (
         <p className="text-muted fhir-scope">
-          模組代碼：C-03。目前租戶：<strong>{project ? `${project.name}（專案 ${project.id}）` : '未選擇'}</strong>
+          目前租戶：<strong>{project ? `${project.name}（專案 ${project.id}）` : '未選擇'}</strong>
           。外部系統經 Gateway 的 <span className="fhir-code">/fhir/projects/{project?.id ?? '{專案}'}/</span> 存取；切換專案後不保留其他專案的病人資料。
         </p>
       )}

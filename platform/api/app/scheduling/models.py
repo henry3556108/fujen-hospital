@@ -16,6 +16,8 @@ class GpuGroup(Base):
     mode: Mapped[str] = mapped_column(String(16))  # exclusive | shared
     # GPU 型號（招標八-4「GPU 類型須於本系統內能管理的 GPU 種類」）。空白＝依池內節點的 nvidia.com/gpu.product 標籤
     gpu_model: Mapped[str] = mapped_column(String(128), default="")
+    # GPU 等級（招標九-2／九-3「依 GPU 等級分群」）：高階／中階／入門；空白＝未設定（既有群組）
+    gpu_tier: Mapped[str] = mapped_column(String(16), default="")
 
 
 class Job(Base):
@@ -52,3 +54,16 @@ class SharedSchedulingSettings(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     time_slice_replicas: Mapped[int] = mapped_column(Integer, default=4)
     job_timeout_minutes: Mapped[int] = mapped_column(Integer, default=60)
+
+
+class NodeSetting(Base):
+    """節點納管設定（招標九-5／C-01-6）：Admin 在網頁上替叢集節點記的用途、所屬池與備註，存在平台資料庫。
+    不改 Kubernetes 節點標籤：實際排程仍依節點標籤 platform/pool（改標籤要叢集管理權限，見 add-node-k3s.sh）；
+    兩者不同時畫面提示。新表由 db-init 建立，既有資料庫不需加欄位。"""
+    __tablename__ = "node_settings"
+    node_name: Mapped[str] = mapped_column(String(253), primary_key=True)
+    purpose: Mapped[str] = mapped_column(String(32), default="")      # NODE_PURPOSES 的鍵；空白＝未設定
+    pool: Mapped[str] = mapped_column(String(64), default="")         # 所屬池；空白＝未設定
+    note: Mapped[str] = mapped_column(String(500), default="")
+    updated_by: Mapped[str] = mapped_column(String(64), default="")
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)

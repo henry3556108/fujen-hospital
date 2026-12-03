@@ -329,3 +329,34 @@ export function settingDifference(
   }
   return parts.length ? `與資料集目前的設定不同：${parts.join('；')}。` : null;
 }
+
+/** 資料增強各項的名稱（與後端 AUGMENTATION 相同順序），結果頁「這次訓練的資料與設定」用 */
+const AUGMENTATION_TITLES: [string, string][] = [
+  ['rotation_range', '旋轉角度範圍（度）'],
+  ['width_shift_range', '寬度位移比例'],
+  ['height_shift_range', '長度位移比例'],
+  ['shear_range', 'Shear 角度範圍（度）'],
+  ['zoom_range', 'Zoom 比例範圍'],
+  ['horizontal_flip', '水平翻轉'],
+  ['vertical_flip', '垂直翻轉'],
+];
+
+/** 招標六-4：影像前處理 Resize（高×寬）；結構式回 null */
+export function resizeText(config: TrainingConfig): string | null {
+  const r = config.image?.resize;
+  return r && r.length === 2 ? `${r[0]}×${r[1]}（高×寬，像素）` : null;
+}
+
+/** 招標六-5：資料增強各項設定值與每張影像的增強份數；結構式回 null */
+export function augmentationText(config: TrainingConfig): string | null {
+  if (!config.image) return null;
+  const aug = config.augmentation ?? {};
+  const copies = Number(config.hyperparameters?.augmentation_copies ?? 0) || 0;
+  const parts = [`每張影像的增強份數 ${copies}${copies ? '' : '（0 代表不增強）'}`];
+  for (const [key, title] of AUGMENTATION_TITLES) {
+    const v = aug[key];
+    const flag = key.endsWith('_flip');
+    parts.push(flag ? `${title} ${v ? '是' : '否'}` : `${title} ${v ?? 0}`);
+  }
+  return parts.join('、');
+}

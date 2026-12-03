@@ -152,6 +152,7 @@ class GroupIn(BaseModel):
     gpu_count: int
     mode: str
     gpu_model: str = Field(default="", max_length=128)
+    gpu_tier: str = Field(default="", max_length=16)
 
 
 class GroupPatch(BaseModel):
@@ -159,6 +160,7 @@ class GroupPatch(BaseModel):
     gpu_count: int = Field(default=None)
     mode: str = Field(default=None)
     gpu_model: str = Field(default=None, max_length=128)
+    gpu_tier: str = Field(default=None, max_length=16)
 
 
 def optional_backend(request: Request) -> JobBackend | None:
@@ -215,6 +217,37 @@ def list_nodes(admin: User = Depends(require_admin), backend: JobBackend = Depen
     except Exception as exc:
         raise HTTPException(503, f"無法讀取叢集節點：{exc}")
     return [service.node_out(n) for n in sorted(nodes, key=lambda n: n.name)]
+
+
+class NodeSettingIn(BaseModel):
+    purpose: str = Field(default="", max_length=32)
+    pool: str = Field(default="", max_length=64)
+    note: str = Field(default="", max_length=500)
+
+
+@router.get("/api/admin/cluster/node-settings")
+def list_node_settings(admin: User = Depends(require_admin), session: Session = Depends(sched_session)) -> list[dict]:
+    """節點納管設定（平台資料庫）；節點本身的清單仍由 /api/admin/cluster/nodes 直接讀叢集。"""
+    return service.list_node_settings(session)
+
+
+@router.put("/api/admin/cluster/node-settings/{name}")
+def save_node_setting(name: str, body: NodeSettingIn, request: Request, admin: User = Depends(require_admin),
+                      session: Session = Depends(sched_session),
+                      backend: JobBackend | None = Depends(optional_backend)) -> dict:
+    with _errors():
+        s = service.save_node_setting(session, backend, actor=admin.username, name=name, source_ip=client_ip(request),
+                                      **body.model_dump())
+    return service.node_setting_out(s, name)
+
+
+@router.get("/api/admin/cluster/routing")
+def routing_check(admin: User = Depends(require_admin), backend: JobBackend = Depends(get_backend)) -> dict:
+    """招標九-4 路由檢查（只讀）：網頁功能、資料清洗、GPU 工作各自應去的池與實際所在節點。"""
+    try:
+        return service.routing_check(backend)
+    except Exception as exc:
+        raise HTTPException(503, f"無法讀取工作負載的節點配置：{exc}")
 
 
 @router.get("/api/admin/cluster/gpu-dashboard")

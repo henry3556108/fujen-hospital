@@ -12,7 +12,8 @@ from app.llm.resources import runtime_pool_from_env
 from app.llm.runtime import ModelRuntime, RecordingModelRuntime, runtime_from_env
 from app.llm.sources import ModelSource, OfflinePreloadSource, offline_from_env, sources_from_env
 
-DEFAULT_DOWNLOAD_WAIT_SECONDS = 20.0
+# 2 秒：小檔通常已完成；大檔先回「下載中」，畫面每 3 秒更新進度（失敗原因寫在下載紀錄）
+DEFAULT_DOWNLOAD_WAIT_SECONDS = 2.0
 
 
 @dataclass
