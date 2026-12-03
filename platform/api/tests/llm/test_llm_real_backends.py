@@ -18,14 +18,24 @@ WEIGHTS = {"model-Q4_K_M.gguf": b"q4" * 1000, "model-Q8_0.gguf": b"q8" * 2000}
 SMALL = {"README.md": b"# model card", "config.json": b'{"model_type": "llama"}'}
 
 
-def hub(*, gated=False, tamper=False, down=False, calls=None):
-    """模擬 Hugging Face Hub：中繼資料 + resolve 下載（LFS 檔附內容 sha256）。"""
+def hub(*, gated=False, tamper=False, down=False, calls=None, flaky=None, sleeps=None, retries=3):
+    """模擬 Hugging Face Hub：中繼資料 + resolve 下載（LFS 檔附內容 sha256）。
+    flaky：{路徑片段: [失敗方式…]}，該路徑前幾次依序回 ConnectError（"conn"）、讀取中斷（"read"）或狀態碼。"""
     calls = calls if calls is not None else []
+    sleeps = sleeps if sleeps is not None else []
 
     def handler(request: httpx.Request) -> httpx.Response:
         calls.append((request.method, request.url.path, request.headers.get("authorization")))
         if down:
             raise httpx.ConnectError("no route", request=request)
+        for part, failures in (flaky or {}).items():
+            if part in request.url.path and failures:
+                how = failures.pop(0)
+                if how == "conn":
+                    raise httpx.ConnectError("temporary failure", request=request)
+                if how == "read":
+                    raise httpx.ReadError("connection reset", request=request)
+                return httpx.Response(how, json={"error": "busy"})
         path = request.url.path
         if path == f"/api/models/{REPO}/revision/{COMMIT}":
             siblings = [{"rfilename": n, "size": len(d)} for n, d in SMALL.items()]
@@ -45,7 +55,8 @@ def hub(*, gated=False, tamper=False, down=False, calls=None):
             data = {**SMALL, **WEIGHTS}[name]
             return httpx.Response(200, content=data + (b"x" if tamper and name in WEIGHTS else b""))
         return httpx.Response(401, json={"error": "Repository Not Found"})
-    return HuggingFaceSource("https://hub.test", http=httpx.Client(transport=httpx.MockTransport(handler))), calls
+    return HuggingFaceSource("https://hub.test", http=httpx.Client(transport=httpx.MockTransport(handler)),
+                             retries=retries, sleep=sleeps.append), calls
 
 
 def test_hf_latest_commit_resolves_main_but_inspect_still_needs_a_fixed_commit():
@@ -100,6 +111,43 @@ def test_hf_errors_map_to_clear_types(tmp_path):
     with pytest.raises(SourceIntegrityError):
         hub(tamper=True)[0].download(REPO, COMMIT, None, tmp_path, ["*Q4_K_M.gguf"])
     assert not list(tmp_path.rglob("*.gguf*")), "hash 不符的檔案不留下"
+
+
+def test_hf_retries_transient_failures_with_backoff(tmp_path):
+    """偶爾連不上（連線失敗、5xx、429、下載中斷）會自動重試，間隔 1、2、4 秒，成功就照常完成。"""
+    sleeps = []
+    flaky = {"/revision/": ["conn", 503], "model-Q4_K_M.gguf": ["read", 429]}
+    source, calls = hub(flaky=flaky, sleeps=sleeps)
+    progress = []
+    listing = source.download(REPO, COMMIT, None, tmp_path, ["*Q4_K_M.gguf"],
+                              progress=lambda done, total: progress.append(done))
+    assert listing.sha256 == expected_hash(["model-Q4_K_M.gguf"])
+    assert sleeps == [1.0, 2.0, 1.0, 2.0]
+    assert (tmp_path / "model-Q4_K_M.gguf").read_bytes() == WEIGHTS["model-Q4_K_M.gguf"]
+    assert not list(tmp_path.rglob("*.part"))
+    assert progress[-1] == len(WEIGHTS["model-Q4_K_M.gguf"])
+
+
+def test_hf_retry_has_a_limit_and_does_not_retry_auth_or_not_found(tmp_path):
+    sleeps = []
+    source, calls = hub(down=True, sleeps=sleeps, retries=3)
+    with pytest.raises(SourceUnreachable):
+        source.inspect(REPO, COMMIT, None)
+    assert len(calls) == 4 and sleeps == [1.0, 2.0, 4.0]
+    sleeps.clear()
+    source, calls = hub(gated=True, sleeps=sleeps)
+    with pytest.raises(SourceAuthError):
+        source.download(REPO, COMMIT, "hf_bad", tmp_path, ["*.gguf"])
+    with pytest.raises(SourceNotFound):
+        source.inspect(REPO, "f" * 40, None)
+    assert sleeps == []
+
+
+def test_hf_retry_count_from_env():
+    from app.llm.sources import HF_SOURCE_HOST, sources_from_env
+    assert sources_from_env({"LLM_MODEL_SOURCE": "huggingface"})[HF_SOURCE_HOST].retries == 3
+    assert sources_from_env({"LLM_MODEL_SOURCE": "huggingface", "HF_DOWNLOAD_RETRIES": "0"})[HF_SOURCE_HOST].retries == 0
+    assert sources_from_env({"LLM_MODEL_SOURCE": "huggingface", "HF_DOWNLOAD_RETRIES": "x"})[HF_SOURCE_HOST].retries == 3
 
 
 # ---------------------------------------------------------------- 白名單只取部分檔案、背景下載

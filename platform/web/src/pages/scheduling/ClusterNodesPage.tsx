@@ -1,8 +1,12 @@
+import { useState, type FormEvent } from 'react';
 import { useResource } from '../../api/useResource';
 import { useSession } from '../../auth/SessionContext';
-import { ApiErrorAlert, Card, Icon, StatusDot, type IconName } from '../../components/ui';
+import { formatTime } from '../../components/format';
+import { Alert, ApiErrorAlert, Card, Icon, SidePanel, StatusDot, type IconName } from '../../components/ui';
 import { SchedulingPage } from './SchedulingRoutes';
-import type { ClusterNode } from './types';
+import { NODE_POOLS, NODE_PURPOSES, type ClusterNode, type NodeSetting, type RoutingReport } from './types';
+
+const SETTINGS = '/api/admin/cluster/node-settings';
 
 /** 節點上的池：有每張卡的配置時（共享卡固定）列出實際的池，否則用節點標籤 */
 const pools = (n: ClusterNode): string[] =>
@@ -30,6 +34,151 @@ function Tile({ label, value, icon }: { label: string; value: number; icon: Icon
   );
 }
 
+/** 節點納管設定的編輯表單（招標九-5／C-01-6）：存在平台資料庫，不改節點標籤。 */
+function NodeSettingForm({ node, initial, onSave, onCancel }: {
+  node: ClusterNode;
+  initial: NodeSetting | undefined;
+  onSave: (v: { purpose: string; pool: string; note: string }) => Promise<void>;
+  onCancel: () => void;
+}) {
+  const [values, setValues] = useState({ purpose: initial?.purpose ?? '', pool: initial?.pool ?? '', note: initial?.note ?? '' });
+  const [error, setError] = useState<unknown>(null);
+  const [busy, setBusy] = useState(false);
+  const labelPools = pools(node);
+  const differs = values.pool !== '' && !labelPools.includes(values.pool);
+
+  async function submit(e: FormEvent) {
+    e.preventDefault();
+    setBusy(true);
+    setError(null);
+    try {
+      await onSave(values);
+    } catch (err) {
+      setError(err);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <form aria-label={`節點納管設定「${node.name}」`} className="sch-form" onSubmit={submit} noValidate>
+      <ApiErrorAlert error={error} />
+      <div className="stack">
+        <div className="field">
+          <label htmlFor="ns-purpose">用途</label>
+          <select id="ns-purpose" className="select" value={values.purpose} onChange={(e) => setValues((v) => ({ ...v, purpose: e.target.value }))}>
+            <option value="">未設定</option>
+            {Object.entries(NODE_PURPOSES).map(([k, label]) => (
+              <option key={k} value={k}>
+                {label}
+              </option>
+            ))}
+          </select>
+        </div>
+        <div className="field">
+          <label htmlFor="ns-pool">所屬池</label>
+          <select id="ns-pool" className="select" value={values.pool} aria-describedby="ns-pool-hint"
+            onChange={(e) => setValues((v) => ({ ...v, pool: e.target.value }))}>
+            <option value="">未設定</option>
+            {NODE_POOLS.map((p) => (
+              <option key={p} value={p}>
+                {p}（{POOL_USE[p]}）
+              </option>
+            ))}
+          </select>
+          <span id="ns-pool-hint" className="field__hint">
+            節點標籤目前的池：{labelPools.join('、') || '無'}。實際排程依節點標籤；這裡是平台的納管紀錄。
+          </span>
+          {differs && <span className="field__hint">與節點標籤不同：要真的改排程，請由系統管理者調整節點標籤（add-node-k3s.sh）。</span>}
+        </div>
+        <div className="field">
+          <label htmlFor="ns-note">備註</label>
+          <textarea id="ns-note" className="input" rows={3} maxLength={500} value={values.note}
+            onChange={(e) => setValues((v) => ({ ...v, note: e.target.value }))} />
+        </div>
+      </div>
+      <div className="sch-form__actions">
+        <button type="submit" className="btn btn--primary btn--block" disabled={busy}>
+          儲存
+        </button>
+        <button type="button" className="btn btn--secondary btn--block" onClick={onCancel}>
+          取消
+        </button>
+      </div>
+    </form>
+  );
+}
+
+const RESULT: Record<string, string> = { true: '符合', false: '不符合', null: '尚未排到節點' };
+
+/** 招標九-4 路由檢查（只讀）：網頁功能、資料清洗、GPU 工作各自應去的池與實際所在節點。 */
+function RoutingCheck() {
+  const { api } = useSession();
+  const report = useResource(() => api.get<RoutingReport>('/api/admin/cluster/routing'));
+  const [checks, setChecks] = useState(1);
+  return (
+    <Card
+      title="工作負載路由檢查"
+      flush
+      extra={
+        <button type="button" className="btn btn--secondary btn--small" disabled={report.loading}
+          onClick={() => { setChecks((n) => n + 1); report.reload(); }}>
+          重新檢查
+        </button>
+      }
+    >
+      <p className="text-muted">
+        列出各類工作負載應去的池（定義上的 platform/pool）與實際所在節點；只讀，不改任何設定。單節點時，非本機池的工作負載會由導向政策改到主機的池，結果顯示「單節點導向」。
+        第 {checks} 次檢查{report.data ? `：${report.data.categories.map((c) => `${c.label} ${c.ok}／${c.total} 符合`).join('，')}` : ''}。
+      </p>
+      <ApiErrorAlert error={report.error} />
+      {report.data && (
+        <div className="table-wrap">
+          <table aria-label="工作負載路由檢查">
+            <thead>
+              <tr>
+                <th scope="col">類別</th>
+                <th scope="col">工作負載</th>
+                <th scope="col">應去的池</th>
+                <th scope="col">Pod 要求的池</th>
+                <th scope="col">所在節點</th>
+                <th scope="col">節點的池</th>
+                <th scope="col">結果</th>
+                <th scope="col">說明</th>
+              </tr>
+            </thead>
+            <tbody>
+              {report.data.categories.flatMap((c) =>
+                c.items.length
+                  ? c.items.map((i) => (
+                      <tr key={`${c.category}-${i.pod}`}>
+                        <td>{c.label}</td>
+                        <th scope="row" className="mono">{i.workload}</th>
+                        <td>{i.expected_pool ?? '—'}</td>
+                        <td>{i.pod_pool ?? '—'}</td>
+                        <td className="mono">{i.node ?? '—'}</td>
+                        <td>{i.node_pool ?? '—'}</td>
+                        <td>
+                          <StatusDot tone={i.ok ? 'success' : i.ok === false ? 'error' : 'neutral'}>{RESULT[String(i.ok)]}</StatusDot>
+                        </td>
+                        <td>{i.note}</td>
+                      </tr>
+                    ))
+                  : [
+                      <tr key={`${c.category}-empty`}>
+                        <td>{c.label}</td>
+                        <td colSpan={7}>目前沒有這類工作負載（可在「測試工作」送出一件）</td>
+                      </tr>,
+                    ],
+              )}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </Card>
+  );
+}
+
 /** TC-C01-01 節點清單（設計稿 B21 叢集節點）：直接讀 Kubernetes，新增節點後自動出現（TC-C01-07）。 */
 export function ClusterNodesPage() {
   const { api } = useSession();
@@ -38,17 +187,37 @@ export function ClusterNodesPage() {
   const ready = list.filter((n) => n.ready).length;
   const physical = list.reduce((a, n) => a + n.gpu_physical, 0);
   const capacity = list.reduce((a, n) => a + n.gpu_capacity, 0);
+  const settings = useResource(() => api.get<NodeSetting[]>(SETTINGS));
+  const byName = new Map((settings.data ?? []).map((x) => [x.node_name, x]));
+  const [editing, setEditing] = useState<ClusterNode | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+
+  async function save(node: ClusterNode, v: { purpose: string; pool: string; note: string }) {
+    await api.put<NodeSetting>(`${SETTINGS}/${encodeURIComponent(node.name)}`, v);
+    setNotice(`已儲存節點「${node.name}」的納管設定`);
+    setEditing(null);
+    settings.reload();
+  }
 
   return (
     <SchedulingPage
       title="GPU／CPU 伺服器管理"
       subtitle="管理 GPU 資源、群組與叢集節點"
       actions={
-        <button type="button" className="btn btn--secondary" onClick={nodes.reload} disabled={nodes.loading}>
+        <button type="button" className="btn btn--secondary" onClick={() => { nodes.reload(); settings.reload(); }} disabled={nodes.loading}>
           重新整理
         </button>
       }
+      side={
+        editing ? (
+          <SidePanel title="編輯節點納管設定" onClose={() => setEditing(null)}>
+            <NodeSettingForm key={editing.name} node={editing} initial={byName.get(editing.name)}
+              onSave={(v) => save(editing, v)} onCancel={() => setEditing(null)} />
+          </SidePanel>
+        ) : undefined
+      }
     >
+      {notice && <Alert tone="success">{notice}</Alert>}
       <ApiErrorAlert error={nodes.error} />
       {nodes.data && (
         <ul className="sch-tiles" aria-label="叢集摘要">
@@ -108,6 +277,45 @@ export function ClusterNodesPage() {
           </table>
         </div>
       </Card>
+      <Card title="節點納管設定" flush extra={<span className="text-muted">存在平台資料庫，不改節點標籤</span>}>
+        <ApiErrorAlert error={settings.error} />
+        <div className="table-wrap">
+          <table aria-label="節點納管設定列表">
+            <thead>
+              <tr>
+                <th scope="col">節點</th>
+                <th scope="col">用途</th>
+                <th scope="col">所屬池</th>
+                <th scope="col">備註</th>
+                <th scope="col">最後修改</th>
+                <th scope="col">操作</th>
+              </tr>
+            </thead>
+            <tbody>
+              {list.map((n) => {
+                const x = byName.get(n.name);
+                return (
+                  <tr key={n.name}>
+                    <th scope="row" className="mono">{n.name}</th>
+                    <td>{x?.purpose_label || '未設定'}</td>
+                    <td>{x?.pool || '未設定'}</td>
+                    <td>{x?.note || '—'}</td>
+                    <td>{x?.updated_at ? `${formatTime(x.updated_at)}（${x.updated_by}）` : '—'}</td>
+                    <td>
+                      <button type="button" className="btn btn--secondary btn--small" aria-label={`編輯節點 ${n.name} 的納管設定`}
+                        onClick={() => { setNotice(null); setEditing(n); }}>
+                        編輯
+                      </button>
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      </Card>
+      {/* 叢集讀不到時上方已有錯誤訊息，路由檢查不重複顯示 */}
+      {nodes.data && <RoutingCheck />}
     </SchedulingPage>
   );
 }

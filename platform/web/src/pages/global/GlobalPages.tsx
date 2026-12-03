@@ -358,7 +358,6 @@ function CatalogRows({ entries }: { entries: Entry[] }) {
           <td className="gp-cat__place">{e.location}</td>
           <td className="gp-cat__desc">
             {e.description}
-            <span className="gp-cat__code">模組 {e.moduleCode}</span>
           </td>
           <td className="gp-cat__open">
             <Link to={e.path} aria-label={`開啟${e.label}`}>

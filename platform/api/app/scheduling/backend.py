@@ -115,6 +115,22 @@ class Allocation:
     labels: dict[str, str]
 
 
+@dataclass(frozen=True)
+class Placement:
+    """路由檢查（招標九-4）：一個 Pod 宣告要去哪個池、實際被放到哪個節點。
+    declared_pool：工作負載定義（Deployment／StatefulSet 範本、Job 標籤）寫的 platform/pool；
+    pod_pool：Pod 實際的 nodeSelector（單節點導向政策可能把它改到主機所在的池）。"""
+    namespace: str
+    kind: str                 # Deployment | StatefulSet | Job
+    workload: str
+    declared_pool: str | None
+    pod: str
+    pod_pool: str | None
+    node: str | None
+    phase: str
+    job_kind: str | None = None   # 平台工作的 platform/pool 以外，資料清洗／訓練由佇列區分
+
+
 class JobBackend(Protocol):
     def submit(self, spec: JobSpec) -> None: ...
     def get(self, name: str) -> BackendJob | None: ...
@@ -242,6 +258,18 @@ class FakeJobBackend:
                 gpu_index, time_slice = slot_position(slot, node.physical, node.capacity)
                 rows.append(Allocation(node=node.name, gpu_index=gpu_index, slot=time_slice,
                                        job_name=job.spec.name, labels=dict(job.spec.labels)))
+        return rows
+
+    def placements(self) -> list[Placement]:
+        """假後端：平台常駐服務放在 cpu-web-1；工作依池放到該池的節點。"""
+        rows = [Placement(namespace="ai-platform", kind="Deployment", workload=w, declared_pool="cpu-web",
+                          pod=f"{w}-0", pod_pool="cpu-web", node="cpu-web-1", phase="Running")
+                for w in ("api", "web", "apisix")]
+        for job in self._jobs.values():
+            rows.append(Placement(namespace="platform-jobs", kind="Job", workload=job.spec.name,
+                                  declared_pool=job.spec.pool, pod=f"{job.spec.name}-pod", pod_pool=job.spec.pool,
+                                  node=job.node, phase={JobStatus.RUNNING: "Running", JobStatus.SUCCEEDED: "Succeeded",
+                                                        JobStatus.FAILED: "Failed"}.get(job.state, "Pending")))
         return rows
 
     def configure_shared(self, replicas: int) -> None:

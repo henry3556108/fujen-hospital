@@ -13,7 +13,7 @@ import type {
   SharedSchedulingSettings,
 } from '../pages/scheduling/types';
 import type { User } from '../api/types';
-import { POOL_MODES } from '../pages/scheduling/types';
+import { NODE_POOLS, NODE_PURPOSES, POOL_MODES, type NodeSetting, type RoutingItem } from '../pages/scheduling/types';
 import { mockDb } from './handlers';
 import { API, detail, json, jsonBody, moduleState, noContent, requireAdmin, requireProject, validation } from './support';
 
@@ -40,7 +40,10 @@ interface SimNode {
   cpuSlots: number;
 }
 
+type NodeSettingRow = NodeSetting;
+
 interface State {
+  nodeSettings: NodeSettingRow[];
   groups: GpuGroup[];
   settings: SharedSchedulingSettings;
   jobs: SimJob[];
@@ -53,8 +56,9 @@ interface State {
 
 function seed(): State {
   return {
+    nodeSettings: [],
     groups: [
-      { name: 'gpu-exclusive', pool: 'gpu-exclusive', gpu_count: 2, mode: 'exclusive', queue: 'gpu-exclusive', gpu_model: '', detected_models: [], model_label: '' },
+      { name: 'gpu-exclusive', pool: 'gpu-exclusive', gpu_count: 2, mode: 'exclusive', queue: 'gpu-exclusive', gpu_model: '', detected_models: [], model_label: '', gpu_tier: '' },
       { name: 'gpu-shared', pool: 'gpu-shared', gpu_count: 1, mode: 'shared', queue: 'gpu-shared', gpu_model: '',
         detected_models: ['NVIDIA-RTX-PRO-6000-Blackwell-Workstation-Edition'], model_label: 'NVIDIA-RTX-PRO-6000-Blackwell-Workstation-Edition' },
     ],
@@ -434,7 +438,7 @@ export const schedulingHandlers = [
     if (s.groups.some((g) => g.name === b.name)) return detail(409, `GPU 群組「${b.name}」已存在`);
     const model = typeof b.gpu_model === 'string' ? b.gpu_model : '';
     const g: GpuGroup = { name: b.name, pool: b.pool as string, gpu_count: b.gpu_count as number, mode: b.mode as string, queue: b.pool as string,
-      gpu_model: model, detected_models: [], model_label: model };
+      gpu_model: model, detected_models: [], model_label: model, gpu_tier: typeof b.gpu_tier === 'string' ? b.gpu_tier : '' };
     s.groups.push(g);
     return json(g, 201);
   }),
@@ -450,6 +454,7 @@ export const schedulingHandlers = [
     if (bad) return bad;
     Object.assign(g, next, { queue: next.pool });
     if (typeof b.gpu_model === 'string') Object.assign(g, { gpu_model: b.gpu_model, model_label: b.gpu_model || (g.detected_models ?? []).join('、') });
+    if (typeof b.gpu_tier === 'string') Object.assign(g, { gpu_tier: b.gpu_tier });
     return json(g);
   }),
   http.delete(`${API}/admin/gpu-groups/:name`, ({ request, params }) => {
@@ -470,6 +475,53 @@ export const schedulingHandlers = [
     const s = state();
     if (!s.available) return unavailable();
     return json([...s.nodes].sort((x, y) => x.name.localeCompare(y.name)).map(nodeOut));
+  }),
+  http.get(`${API}/admin/cluster/node-settings`, ({ request }) => {
+    const a = requireAdmin(request);
+    if (a instanceof Response) return a;
+    return json([...state().nodeSettings].sort((x, y) => x.node_name.localeCompare(y.node_name)));
+  }),
+  http.put(`${API}/admin/cluster/node-settings/:name`, async ({ request, params }) => {
+    const a = requireAdmin(request);
+    if (a instanceof Response) return a;
+    const s = state();
+    const name = String(params.name);
+    const b = await jsonBody(request);
+    const purpose = String(b.purpose ?? '').trim();
+    const pool = String(b.pool ?? '').trim();
+    const note = String(b.note ?? '').trim();
+    if (purpose && !NODE_PURPOSES[purpose]) return detail(422, '節點用途不正確');
+    if (pool && !(NODE_POOLS as readonly string[]).includes(pool)) return detail(422, '所屬池不正確');
+    if (!s.nodes.some((n) => n.name === name)) return detail(404, `叢集裡沒有節點 ${name}`);
+    const row: NodeSettingRow = { node_name: name, purpose, purpose_label: NODE_PURPOSES[purpose] ?? '', pool, note,
+      updated_by: 'admin01', updated_at: new Date().toISOString() };
+    s.nodeSettings = [...s.nodeSettings.filter((r) => r.node_name !== name), row];
+    return json(row);
+  }),
+  http.get(`${API}/admin/cluster/routing`, ({ request }) => {
+    const a = requireAdmin(request);
+    if (a instanceof Response) return a;
+    const s = state();
+    if (!s.available) return unavailable();
+    sync(s);
+    const poolOf = (node: string | null) => s.nodes.find((n) => n.name === node)?.pool ?? null;
+    const web: RoutingItem[] = ['api', 'web', 'apisix'].map((w) => ({ namespace: 'ai-platform', kind: 'Deployment', workload: w, pod: `${w}-0`,
+      phase: 'Running', expected_pool: 'cpu-web', pod_pool: 'cpu-web', node: 'ai-platform-worker', node_pool: 'cpu-web', ok: true,
+      note: '依宣告的池排到節點' }));
+    const jobRow = (j: SimJob): RoutingItem => ({ namespace: 'platform-jobs', kind: 'Job', workload: j.k8s_name ?? `job-${j.id}`, pod: `${j.k8s_name}-pod`,
+      phase: String(j.status), expected_pool: j.pool, pod_pool: j.pool, node: j.node, node_pool: poolOf(j.node),
+      ok: j.node ? poolOf(j.node) === j.pool : null, note: j.node ? '依宣告的池排到節點' : '尚未排到節點' });
+    const cat = (category: string, label: string, items: RoutingItem[]) =>
+      ({ category, label, items, ok: items.filter((i) => i.ok).length, total: items.length });
+    const jobs = [...s.jobs].sort((x, y) => y.id - x.id);
+    return json({
+      categories: [
+        cat('web', '網頁功能', web),
+        cat('data', '資料清洗', jobs.filter((j) => j.pool.startsWith('cpu-')).map(jobRow)),
+        cat('gpu', 'GPU 訓練／推論', jobs.filter((j) => j.pool.startsWith('gpu-')).map(jobRow)),
+      ],
+      nodes: s.nodes.map((n) => ({ name: n.name, pool: n.pool })),
+    });
   }),
   http.get(`${API}/admin/cluster/gpu-dashboard`, ({ request }) => {
     const a = requireAdmin(request);

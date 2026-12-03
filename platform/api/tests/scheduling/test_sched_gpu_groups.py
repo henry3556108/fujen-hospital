@@ -13,7 +13,7 @@ def test_default_groups_match_seed_baseline(client, backend, admin):
     groups = {g["name"]: g for g in client.get(BASE, headers=admin).json()}
     assert groups["gpu-exclusive"] == {"name": "gpu-exclusive", "pool": "gpu-exclusive", "gpu_count": 2,
                                        "mode": "exclusive", "queue": "gpu-exclusive", "gpu_model": "",
-                                       "detected_models": [], "model_label": ""}
+                                       "detected_models": [], "model_label": "", "gpu_tier": ""}
     assert groups["gpu-shared"]["mode"] == "shared" and groups["gpu-shared"]["gpu_count"] == 1
 
 
@@ -97,3 +97,21 @@ def test_gpu_model_from_group_setting_or_node_label(client, backend, admin, sess
     assert client.patch(f"{BASE}/a100", headers=admin, json={"gpu_model": "x" * 129}).status_code == 422
     log = session.scalars(select(AuditLog).where(AuditLog.action == "gpu_group.update")).all()
     assert log[-1].detail == {"gpu_model": "NVIDIA H100 80GB"}
+
+
+def test_gpu_tier_set_listed_and_reloaded(client, backend, admin, session):
+    """招標九-2／九-3：GPU 群組依等級分群（高階／中階／入門），儲存後重新載入一致；舊群組空白＝未設定。"""
+    groups = {g["name"]: g for g in client.get(BASE, headers=admin).json()}
+    assert groups["gpu-exclusive"]["gpu_tier"] == ""
+    made = client.post(BASE, headers=admin, json={"name": "rtx-pro-6000-high", "pool": "gpu-exclusive", "gpu_count": 1,
+                                                  "mode": "exclusive", "gpu_model": "NVIDIA RTX PRO 6000",
+                                                  "gpu_tier": "高階"})
+    assert made.status_code == 201 and made.json()["gpu_tier"] == "高階"
+    assert client.patch(f"{BASE}/gpu-shared", headers=admin, json={"gpu_tier": " 入門 "}).json()["gpu_tier"] == "入門"
+    again = {g["name"]: g for g in client.get(BASE, headers=admin).json()}
+    assert again["rtx-pro-6000-high"]["gpu_tier"] == "高階" and again["gpu-shared"]["gpu_tier"] == "入門"
+    bad = client.patch(f"{BASE}/gpu-shared", headers=admin, json={"gpu_tier": "超級"})
+    assert bad.status_code in (400, 422) and "等級" in bad.text
+    assert client.patch(f"{BASE}/gpu-shared", headers=admin, json={"gpu_tier": ""}).json()["gpu_tier"] == ""
+    log = session.scalars(select(AuditLog).where(AuditLog.action == "gpu_group.update")).all()
+    assert {"gpu_tier": "入門"} in [entry.detail for entry in log]

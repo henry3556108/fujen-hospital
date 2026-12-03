@@ -96,7 +96,7 @@ async function startFrom(api: TrainingApi, cat: Catalogue, params: URLSearchPara
   const tabular = Number(params.get('tabular') ?? params.get('dataset')) || null;
   if (settingId) {
     const s = await api.setting(settingId);
-    return { step: 3, form: formFromSetting(cat, s), editing: s, notice: `已套用訓練設定「${s.name}」。送出時會一併儲存修改。` };
+    return { step: 3, form: formFromSetting(cat, s), editing: s, notice: `已套用訓練設定「${s.name}」。送出時會一併儲存修改；若改了設定名稱，會另存成新的訓練設定，原設定不變。` };
   }
   if (fromRun) {
     const run = await api.run(fromRun);

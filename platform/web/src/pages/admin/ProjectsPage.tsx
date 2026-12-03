@@ -10,7 +10,7 @@ import { FileInput } from '../../components/FileInput';
 import { PageHeader, SplitLayout } from '../../components/ui';
 import { invalidAccessions, parseAccessionFile, parseAccessions } from '../imaging/AllowlistEditor';
 import './admin.css';
-import type { GpuGroup } from '../scheduling/types';
+import { tierModelText, type GpuGroup } from '../scheduling/types';
 
 export interface FormValues {
   name: string;
@@ -78,10 +78,10 @@ function AccessionField({ value, onChange }: { value: string; onChange: (v: stri
 }
 const MODE_SHORT: Record<string, string> = { exclusive: '獨占', shared: '共享' };
 
-/** GPU 群組選單的選項：不綁定＋已定義的群組；目前綁定的群組若已不存在也列出（標示），避免編輯時被默默改掉。 */
+/** GPU 群組選單的選項：不綁定＋已定義的群組（設了等級的群組顯示「等級・型號」）；目前綁定的群組若已不存在也列出（標示），避免編輯時被默默改掉。 */
 function groupOptions(groups: GpuGroup[] | null, current: string): { value: string; label: string }[] {
   const options = [{ value: '', label: '不綁定' }];
-  for (const g of groups ?? []) options.push({ value: g.name, label: `${g.name}（${MODE_SHORT[g.mode] ?? g.mode}，${g.gpu_count} 張）` });
+  for (const g of groups ?? []) options.push({ value: g.name, label: `${g.name}（${[g.gpu_tier ? tierModelText(g) : '', MODE_SHORT[g.mode] ?? g.mode].filter(Boolean).join('，')}，${g.gpu_count} 張）` });
   if (current && !(groups ?? []).some((g) => g.name === current)) {
     options.push({ value: current, label: groups ? `${current}（已不存在）` : current });
   }

@@ -119,6 +119,8 @@ function useSettingForm({ api, catalogue, initial, editing, onSaved, locks = [],
     setForm((f) => (f.validationMethod === method ? f : { ...f, validationMethod: method, folds: method === 'kfold' ? '5' : f.folds }));
   }, [chosen, image, rows]);
   const suggested = !chosen && !image && rows !== null && suggestedValidation(rows) === 'kfold' && form.validationMethod === 'kfold';
+  /** 精靈：套用的設定改了名稱時另存新設定 */
+  const saveAsNew = Boolean(wizard && editing && form.name.trim() && form.name.trim() !== editing.name);
 
   /** only：精靈的「儲存設定」（只存設定、不送出）。 */
   async function save(e?: FormEvent, only = false) {
@@ -137,7 +139,10 @@ function useSettingForm({ api, catalogue, initial, editing, onSaved, locks = [],
     try {
       const formConfig = configFromForm(catalogue, form);
       const config = editing ? keepLocked(formConfig, editing.config, lockedIds) : formConfig;
-      const saved = editing ? await api.updateSetting(editing.id, form.name.trim(), config) : await api.createSetting(form.name.trim(), config);
+      // 精靈裡套用既有設定後改了名稱：另存成新設定，原設定不變（一般「修改訓練設定」表單改名仍是改名）
+      const saved = editing && !saveAsNew
+        ? await api.updateSetting(editing.id, form.name.trim(), config)
+        : await api.createSetting(form.name.trim(), config);
       if (only) wizard?.onSavedOnly?.(saved);
       else onSaved(saved);
     } catch (err) {
@@ -148,7 +153,7 @@ function useSettingForm({ api, catalogue, initial, editing, onSaved, locks = [],
   }
 
   return {
-    form, setForm, set, error, busy, image, kindEntry, kfold, processed, rows, setRows, setChosen, suggested, save,
+    form, setForm, set, error, busy, image, kindEntry, kfold, processed, rows, setRows, setChosen, suggested, save, saveAsNew,
     labelsLocked, preprocessLocked, trainLocked, sourceLocked, locks,
   };
 }
@@ -313,13 +318,22 @@ function TrainingParams({ ctx, catalogue, extra }: { ctx: FormCtx; catalogue: Ca
 function WizardSettingForm(props: Props & { wizard: WizardOptions }) {
   const { api, catalogue, onCancel, wizard } = props;
   const ctx = useSettingForm(props);
-  const { form, setForm, set, error, busy, image, kfold, processed, setRows, save, locks, labelsLocked, preprocessLocked, trainLocked, sourceLocked } = ctx;
+  const { form, setForm, set, error, busy, image, kfold, processed, setRows, save, saveAsNew, locks, labelsLocked, preprocessLocked, trainLocked, sourceLocked } = ctx;
+  const { editing } = props;
   const total = Number(form.train) + Number(form.validation) + Number(form.test);
   const actions = (
     <div className="trn-side-actions">
       <div className="field">
         <label htmlFor="ts-name">設定名稱</label>
-        <input id="ts-name" className="input" value={form.name} maxLength={128} onChange={(e) => set('name', e.target.value)} />
+        <input id="ts-name" className="input" value={form.name} maxLength={128} onChange={(e) => set('name', e.target.value)}
+          aria-describedby={editing ? 'ts-name-save-hint' : undefined} />
+        {editing ? (
+          <p id="ts-name-save-hint" className="field__hint" role="status">
+            {saveAsNew
+              ? `名稱和「${editing.name}」不同：會另存成新的訓練設定「${form.name.trim()}」，原設定不變。`
+              : `會一併更新訓練設定「${editing.name}」；想保留原設定，請改成新的名稱（會另存新設定）。`}
+          </p>
+        ) : null}
       </div>
       <ApiErrorAlert error={error} />
       {/* 名稱保留「確認並送出訓練」（e2e 與既有測試），畫面上照設計稿寫「開始訓練」 */}

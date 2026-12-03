@@ -5,7 +5,7 @@ import { useResource } from '../../api/useResource';
 import { useSession } from '../../auth/SessionContext';
 import { Alert, ApiErrorAlert, Card, ConfirmDialog, SidePanel } from '../../components/ui';
 import { SchedulingPage } from './SchedulingRoutes';
-import { MODE_LABELS, POOL_LABELS, POOL_MODES, type GpuGroup, type GpuMode, type GpuPool } from './types';
+import { GPU_TIERS, MODE_LABELS, POOL_LABELS, POOL_MODES, type GpuGroup, type GpuMode, type GpuPool } from './types';
 
 const PATH = '/api/admin/gpu-groups';
 const POOLS = Object.keys(POOL_MODES) as GpuPool[];
@@ -15,9 +15,10 @@ interface FormValues {
   pool: GpuPool;
   gpu_count: string;
   gpu_model: string;
+  gpu_tier: string;
 }
 
-const EMPTY: FormValues = { name: '', pool: 'gpu-exclusive', gpu_count: '1', gpu_model: '' };
+const EMPTY: FormValues = { name: '', pool: 'gpu-exclusive', gpu_count: '1', gpu_model: '', gpu_tier: '' };
 
 function GroupForm({
   title,
@@ -117,6 +118,26 @@ function GroupForm({
             不填時使用節點標籤 nvidia.com/gpu.product 偵測到的型號。LLM 模型「載入設定」的 GPU 類型會列出群組與型號。
           </span>
         </div>
+        <div className="field">
+          <label htmlFor={`${idp}-tier`}>GPU 等級</label>
+          <select
+            id={`${idp}-tier`}
+            className="select"
+            value={values.gpu_tier}
+            onChange={(e) => setValues((v) => ({ ...v, gpu_tier: e.target.value }))}
+            aria-describedby={`${idp}-tier-hint`}
+          >
+            <option value="">未設定</option>
+            {GPU_TIERS.map((t) => (
+              <option key={t} value={t}>
+                {t}
+              </option>
+            ))}
+          </select>
+          <span id={`${idp}-tier-hint`} className="field__hint">
+            依 GPU 等級分群：專案選 GPU 群組與 GPU Dashboard 會顯示「等級・型號」。
+          </span>
+        </div>
       </div>
       <Alert tone="info">群組建立後，可在「專案」指派給專案使用，並在「佇列排程」調整工作先後。</Alert>
       <div className="sch-form__actions">
@@ -143,7 +164,7 @@ export function GpuGroupsPage() {
   const [deleteError, setDeleteError] = useState<unknown>(null);
   const [busy, setBusy] = useState(false);
 
-  const body = (v: FormValues) => ({ pool: v.pool, mode: POOL_MODES[v.pool], gpu_count: Number(v.gpu_count), gpu_model: v.gpu_model.trim() });
+  const body = (v: FormValues) => ({ pool: v.pool, mode: POOL_MODES[v.pool], gpu_count: Number(v.gpu_count), gpu_model: v.gpu_model.trim(), gpu_tier: v.gpu_tier });
 
   async function create(v: FormValues) {
     const g = await api.post<GpuGroup>(PATH, { name: v.name, ...body(v) });
@@ -182,7 +203,7 @@ export function GpuGroupsPage() {
         title="編輯 GPU 群組"
         submitLabel="儲存"
         editing
-        initial={{ name: editing.name, pool: editing.pool as GpuPool, gpu_count: String(editing.gpu_count), gpu_model: editing.gpu_model ?? '' }}
+        initial={{ name: editing.name, pool: editing.pool as GpuPool, gpu_count: String(editing.gpu_count), gpu_model: editing.gpu_model ?? '', gpu_tier: editing.gpu_tier ?? '' }}
         onSubmit={update}
         onCancel={() => setEditing(null)}
       />
@@ -211,6 +232,7 @@ export function GpuGroupsPage() {
                 GPU 數量
               </th>
               <th scope="col">佇列</th>
+              <th scope="col">GPU 等級</th>
               <th scope="col">GPU 型號</th>
               <th scope="col">操作</th>
             </tr>
@@ -218,7 +240,7 @@ export function GpuGroupsPage() {
           <tbody>
             {groups.loading && !groups.data && (
               <tr>
-                <td colSpan={7} role="status">
+                <td colSpan={8} role="status">
                   載入中…
                 </td>
               </tr>
@@ -230,6 +252,7 @@ export function GpuGroupsPage() {
                 <td>{MODE_LABELS[g.mode as GpuMode] ?? g.mode}</td>
                 <td className="num">{g.gpu_count}</td>
                 <td>{g.queue}</td>
+                <td>{g.gpu_tier || '未設定'}</td>
                 <td>
                   {g.model_label || '未設定'}
                   {!g.gpu_model && g.model_label && <span className="field__hint">（節點標籤偵測）</span>}
@@ -265,7 +288,7 @@ export function GpuGroupsPage() {
             ))}
             {groups.data?.length === 0 && (
               <tr>
-                <td colSpan={7}>目前沒有 GPU 群組</td>
+                <td colSpan={8}>目前沒有 GPU 群組</td>
               </tr>
             )}
           </tbody>

@@ -3,13 +3,22 @@ import { useResource } from '../../api/useResource';
 import { useMe, useSession } from '../../auth/SessionContext';
 import { ApiErrorAlert, Card, StatusDot } from '../../components/ui';
 import { SchedulingPage } from './SchedulingRoutes';
-import type { ClusterNode, GpuAllocation, GpuCard } from './types';
+import { tierModelText, type ClusterNode, type GpuAllocation, type GpuCard, type GpuGroup } from './types';
 
 const REFRESH_MS = 5000;
 
 interface Board {
   nodes: ClusterNode[];
   rows: GpuAllocation[];
+  groups: GpuGroup[];
+}
+
+/** 這個池的 GPU 群組與「等級・型號」，例如「rtx-high（高階・NVIDIA RTX PRO 6000）」 */
+export function poolGroupsText(groups: GpuGroup[], pool: string): string {
+  return groups
+    .filter((g) => g.pool === pool)
+    .map((g) => `${g.name}（${tierModelText(g) || '等級未設定'}）`)
+    .join('、');
 }
 
 /** 已分配份數的細橫條（數字另外顯示在下方，條本身不帶文字） */
@@ -27,11 +36,13 @@ export function GpuDashboardPage() {
   const { api } = useSession();
   const me = useMe();
   const board = useResource<Board>(async () => {
-    const [nodes, rows] = await Promise.all([
+    const [nodes, rows, groups] = await Promise.all([
       api.get<ClusterNode[]>('/api/admin/cluster/nodes'),
       api.get<GpuAllocation[]>('/api/admin/cluster/gpu-dashboard'),
+      // GPU 群組（等級・型號）只是補充說明：讀不到不影響 Dashboard
+      api.get<GpuGroup[]>('/api/admin/gpu-groups').catch(() => [] as GpuGroup[]),
     ]);
-    return { nodes, rows };
+    return { nodes, rows, groups };
   });
   const { reload } = board;
 
@@ -81,6 +92,9 @@ export function GpuDashboardPage() {
                       <StatusDot tone={used > 0 ? 'success' : 'neutral'}>{used > 0 ? '使用中' : '閒置'}</StatusDot>
                     </div>
                     <div className="text-muted mono sch-gpu__node">{n.name}</div>
+                    {poolGroupsText(board.data?.groups ?? [], pool) && (
+                      <div className="text-muted sch-gpu__groups">GPU 群組：{poolGroupsText(board.data?.groups ?? [], pool)}</div>
+                    )}
                     <SlotBar used={used} total={replicas} label={`${n.name} GPU ${gpu} 已分配時間片`} />
                     <div className="sch-gpu__count">
                       使用中 {used}／{replicas} 份{reserved > 0 && `（含常駐服務 ${reserved} 份）`}

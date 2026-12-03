@@ -187,6 +187,10 @@ def test_legacy_internal_message_is_not_shown(client, backend, p1, ra, session):
 def test_job_vanished_from_cluster_is_failed(client, backend, p1, ra, monkeypatch):
     job = submit(client, p1, ra)
     monkeypatch.setattr(backend, "get", lambda name: None)
+    # 剛建立的工作在寬限時間內：叢集還查不到 Job 也不判失敗
+    got = client.get(jobs_url(p1, job["id"]), headers=ra).json()
+    assert got["status"] == "queued"
+    monkeypatch.setenv("JOB_MISSING_GRACE_SECONDS", "0")
     got = client.get(jobs_url(p1, job["id"]), headers=ra).json()
     assert got["status"] == "failed" and "叢集" in got["message"]
 
