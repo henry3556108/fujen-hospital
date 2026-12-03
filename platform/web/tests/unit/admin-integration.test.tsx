@@ -73,7 +73,10 @@ describe('admin integration page', () => {
     await user.type(within(form).getByLabelText('傳送端應用程式（MSH-3）'), 'HIS');
     await user.selectOptions(within(form).getByLabelText('專案'), 'P1-lung-ct');
     await user.click(within(form).getByRole('button', { name: '新增對應' }));
-    expect(await screen.findByText(/不接受主機名稱/)).toBeInTheDocument();
+    // 錯誤訊息顯示後端的文字，不是 [object Object]（walk C M2）
+    const alert = await within(form).findByRole('alert');
+    expect(alert).toHaveTextContent('資料驗證失敗：來源需為 IP 位址（例如 10.1.2.3）或網段（例如 10.1.2.0/24），不接受主機名稱');
+    expect(alert).not.toHaveTextContent('[object Object]');
   });
 });
 
