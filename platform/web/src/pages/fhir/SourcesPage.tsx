@@ -120,11 +120,21 @@ function RunResult({ run }: { run: FhirRun }) {
   );
 }
 
+/** SQL 來源可連的資料庫種類（後端 app/fhir/sources.py 的 DB_TYPES；連線字串只寫種類時自動用平台內建驅動） */
+type DbType = 'postgresql' | 'mysql' | 'mssql' | 'oracle';
+const DB_TYPES: { value: DbType; label: string; example: string }[] = [
+  { value: 'postgresql', label: 'PostgreSQL', example: 'postgresql://帳號:密碼@主機:5432/his' },
+  { value: 'mysql', label: 'MySQL／MariaDB', example: 'mysql://帳號:密碼@主機:3306/his（MariaDB 可寫 mariadb://）' },
+  { value: 'mssql', label: 'SQL Server', example: 'mssql://帳號:密碼@主機:1433/HISDB' },
+  { value: 'oracle', label: 'Oracle', example: 'oracle://帳號:密碼@主機:1521/?service_name=ORCLPDB1' },
+];
+
 function SourceForm({ onCreated }: { onCreated: (s: FhirSource) => void }) {
   const { api, project } = useSession();
   const [name, setName] = useState('');
   const [kind, setKind] = useState<SourceKind>('csv');
   const [content, setContent] = useState('');
+  const [dbType, setDbType] = useState<DbType>('postgresql');
   const [dsn, setDsn] = useState('');
   const [query, setQuery] = useState('SELECT * FROM patients');
   const [error, setError] = useState<unknown>(null);
@@ -135,7 +145,7 @@ function SourceForm({ onCreated }: { onCreated: (s: FhirSource) => void }) {
     setBusy(true);
     setError(null);
     try {
-      const body = kind === 'sql' ? { name, kind, config: { dsn, query } } : { name, kind, content };
+      const body = kind === 'sql' ? { name, kind, config: { db_type: dbType, dsn, query } } : { name, kind, content };
       const s = await api.post<FhirSource>(`/api/projects/${project!.id}/fhir/sources`, body);
       setName('');
       setContent('');
@@ -174,10 +184,20 @@ function SourceForm({ onCreated }: { onCreated: (s: FhirSource) => void }) {
       {kind === 'sql' ? (
         <div className="form-grid">
           <div className="field">
+            <label htmlFor="src-db-type">資料庫種類</label>
+            <select id="src-db-type" className="select" value={dbType} onChange={(e) => setDbType(e.target.value as DbType)}>
+              {DB_TYPES.map((t) => (
+                <option key={t.value} value={t.value}>
+                  {t.label}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div className="field">
             <label htmlFor="src-dsn">連線字串</label>
             <input id="src-dsn" className="input" value={dsn} onChange={(e) => setDsn(e.target.value)} aria-describedby="src-dsn-hint" />
             <span id="src-dsn-hint" className="field__hint">
-              例如 postgresql+psycopg://帳號:密碼@主機:5432/his。密碼存入後不會再顯示。
+              例如 {DB_TYPES.find((t) => t.value === dbType)?.example}。帳號請用只有 SELECT 權限的唯讀帳號；密碼存入後不會再顯示，含特殊字元請以 URL 編碼（例如 @ 寫成 %40）。
             </span>
           </div>
           <div className="field">

@@ -99,6 +99,9 @@ configMapGenerator:
       - ALERT_SMTP_PORT=1025
       - ALERT_EMAIL_FROM=ai-platform@ai-platform.local
       - ALERT_EMAIL_TO=ops@ai-platform.local
+      # 院方郵件要登入或加密時：ALERT_SMTP_SECURITY=starttls（587）或 ssl（465），帳號密碼放 Secret alert-smtp
+      # 的 username／password（api.yaml 以選用方式掛入）；院內自建 CA 另設 ALERT_SMTP_CA_FILE。空＝不登入不加密（Mailpit）。
+      - ALERT_SMTP_SECURITY=
       # 通訊軟體 Webhook（預設不啟用＝空）。格式 generic／slack／teams／line；LINE 與需要驗證的 Webhook 的 token
       # 放 Secret alert-webhook 的 token（api.yaml 以選用方式掛入 ALERT_WEBHOOK_TOKEN），推播對象填 ALERT_LINE_TO。
       # 示範：ALERT_WEBHOOK_URL=http://alert-webhook.monitoring.svc:8080/platform（叢集內的 Webhook 記錄器）

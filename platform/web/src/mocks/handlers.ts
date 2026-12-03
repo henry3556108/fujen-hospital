@@ -4,6 +4,7 @@ import { DEFAULT_ROLE_PERMISSIONS, PERMISSIONS, ROLES, type Permission, type Rol
 import { USERNAME_PATTERN, USERNAME_RULE } from '../api/username';
 import { meFor, seedDb, type MockDb } from './data';
 import { createDicomReceiveHandlers, resetDicomReceiveMock } from './dicomReceive';
+import { createIntegrationHandlers, resetIntegrationMock } from './integration';
 import { fhirHandlers, resetFhirMock } from './fhir';
 import { createLabelingHandlers } from './labeling';
 import { createInferenceHandlers } from './inference';
@@ -21,6 +22,7 @@ export function resetMockDb(): void {
   resetFhirMock();
   resetLlmMock();
   resetDicomReceiveMock();
+  resetIntegrationMock();
 }
 export function mockDb(): MockDb {
   return db;
@@ -576,6 +578,8 @@ export const handlers = [
   ...fhirHandlers,
   // 招標四-4 DICOM 接收（管理後台）
   ...createDicomReceiveHandlers((id) => db.projects.find((p) => p.id === id)?.name),
+  // 院方介接：整合用權杖、HL7 MLLP 接收對應（管理後台）
+  ...createIntegrationHandlers((id) => db.projects.find((p) => p.id === id)?.name),
   // M2 建模管理與 AI 模型部署：定義在 mocks/training.ts（標註頁「建立訓練任務」也走這裡）
   ...trainingStageHandlers,
   ...trainingHandlers,

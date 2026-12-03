@@ -4,7 +4,7 @@ from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 from sqlalchemy.exc import IntegrityError, ProgrammingError
 
-from app import admin_service, api_tokens, db_init, labeling_groups, metrics, scanning
+from app import admin_service, api_tokens, db_init, integration_tokens, labeling_groups, metrics, scanning
 from app.db import make_engine, make_sessionmaker
 from app.fhir import router as fhir_router
 from app.imaging.receive_router import router as dicom_receive_router
@@ -15,6 +15,7 @@ from app.models import Base
 from app.routers import admin, authz_check, me, overview, project_manage, tools, user_lookup
 from app.routers import api_tokens as api_tokens_router
 from app.routers import audit as audit_router
+from app.routers import integration as integration_router
 from app.routers import labeling_groups as labeling_groups_router
 from app.tabular_api.router import router as tabular_router
 from app.scheduling import router as scheduling
@@ -63,6 +64,7 @@ def create_app(*, database_url: str = "sqlite://", verifier=None, idp=None, stor
 
     app.include_router(me.router)
     app.include_router(api_tokens_router.router)
+    app.include_router(integration_router.router)
     app.include_router(admin.router)
     app.include_router(labeling_groups_router.router)
     app.include_router(audit_router.router)
@@ -85,7 +87,8 @@ def create_app(*, database_url: str = "sqlite://", verifier=None, idp=None, stor
         # 用 API 權杖呼叫的請求：稽核紀錄標上權杖代號（驗證在 deps.current_identity，無效權杖到不了寫稽核的地方）
         auth = request.headers.get("authorization", "")
         raw = auth[7:].strip() if auth.lower().startswith("bearer ") else ""
-        reset = api_tokens.current_token_prefix.set(raw[:12] if api_tokens.looks_like_token(raw) else None)
+        marked = api_tokens.looks_like_token(raw) or integration_tokens.looks_like_token(raw)   # 個人或整合用權杖
+        reset = api_tokens.current_token_prefix.set(raw[:12] if marked else None)
         try:
             return await call_next(request)
         finally:

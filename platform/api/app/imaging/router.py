@@ -6,7 +6,7 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
-from app import scanning
+from app import integration_tokens, scanning
 from app.deps import ProjectContext, client_ip, require_project_permission
 from app.imaging import dicomweb, scopes, service, viewer
 from app.imaging.orthanc import OrthancClient
@@ -16,6 +16,8 @@ router = APIRouter(prefix="/api/projects/{project_id}/imaging", tags=["imaging"]
 
 can_read = require_project_permission(Permission.PROJECT)
 can_import = require_project_permission(Permission.LABELING)
+# STOW-RS 另接受 Admin 建立、勾選「DICOMweb 存入影像」的整合用權杖（影像設備閘道器長期使用）
+can_import_or_integration = integration_tokens.ingest_access(Permission.LABELING)
 
 
 def get_orthanc(request: Request) -> OrthancClient:
@@ -245,7 +247,7 @@ def _stow(request: Request, ctx: ProjectContext, orthanc: OrthancClient, content
 
 
 @router.post("/dicomweb/studies")
-async def stow_studies(request: Request, ctx: ProjectContext = Depends(can_import),
+async def stow_studies(request: Request, ctx: ProjectContext = Depends(can_import_or_integration),
                        orthanc: OrthancClient = Depends(get_orthanc)) -> Response:
     """STOW-RS：存入影像並登記到本專案（需要上傳影像的權限，與網頁「匯入資料」相同）。"""
     max_body = service.upload_limits(request.app.state)[1]   # 整批上限沿用解壓後上限（IMAGING_MAX_DECOMPRESSED_MB）

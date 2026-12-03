@@ -69,6 +69,11 @@ spec:
             # 外部模型（OpenAI 相容 API）API Key 的加密金鑰（招標八-1）；沒有這個 Secret 時只能登錄不需要 API Key 的外部服務
             - name: LLM_SECRET_KEY
               valueFrom: {secretKeyRef: {name: llm-secret, key: secret-key, optional: true}}
+            # 告警 Email 登入院方 SMTP 的帳密（ALERT_SMTP_SECURITY 要是 starttls 或 ssl）；沒有這個 Secret 時不登入
+            - name: ALERT_SMTP_USER
+              valueFrom: {secretKeyRef: {name: alert-smtp, key: username, optional: true}}
+            - name: ALERT_SMTP_PASSWORD
+              valueFrom: {secretKeyRef: {name: alert-smtp, key: password, optional: true}}
           ports:
             - {name: http, containerPort: 8000}
           startupProbe:

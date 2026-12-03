@@ -402,3 +402,36 @@ def test_grpc_inference_component_only_lets_traefik_reach_the_grpc_port(tmp_path
                                          "podSelector": {"matchLabels": {"app.kubernetes.io/name": "traefik"}}}]
             else:
                 assert ports == {8000}, policy["metadata"]["name"]
+
+
+def test_hl7_mllp_component_only_opens_mllp_to_hospital_networks(tmp_path):
+    """院方介接：HL7 V2 MLLP 接收（預設不啟用）。NodePort 保留來源 IP、只放行院內私有網段、與其他平台 Pod 同樣的限制。"""
+    if shutil.which("kubectl") is None:
+        pytest.skip("需要 kubectl")
+    import os
+    rel = lambda p: os.path.relpath(p, tmp_path)   # noqa: E731
+    (tmp_path / "kustomization.yaml").write_text(
+        "apiVersion: kustomize.config.k8s.io/v1beta1\nkind: Kustomization\n"
+        f"resources: [{rel(K8S / 'overlays/production')}]\n"
+        f"components: [{rel(K8S / 'components/hl7-mllp')}]\n", encoding="utf-8")
+    out = subprocess.run(["kubectl", "kustomize", str(tmp_path)], check=True, capture_output=True, text=True).stdout
+    docs = [d for d in yaml.safe_load_all(out) if d]
+    find = lambda kind, name: next(d for d in docs if d["kind"] == kind and d["metadata"]["name"] == name)  # noqa: E731
+    deployment = find("Deployment", "hl7-mllp")
+    spec = pod_spec(deployment)
+    [c] = spec["containers"]
+    assert deployment["metadata"]["namespace"] == "ai-platform"
+    # 與平台 API 同一個映像（元件放進 overlay 的 components 時，images 元件會換成同一個版本）
+    assert c["command"][-2:] == ["-m", "app.fhir.mllp"] and c["image"].split(":")[0].endswith("ai-platform/api")
+    assert spec["nodeSelector"] == {"platform/pool": "cpu-web"} and spec["automountServiceAccountToken"] is False
+    assert spec["enableServiceLinks"] is False and "cpu" in c["resources"]["limits"]
+    assert "readinessProbe" in c and c["livenessProbe"]["failureThreshold"] >= 6
+    assert "platform_app" in next(e["value"] for e in c["env"] if e["name"] == "DATABASE_URL")
+    svc = find("Service", "hl7-mllp")
+    assert svc["spec"]["type"] == "NodePort" and svc["spec"]["externalTrafficPolicy"] == "Local"
+    assert [(p["port"], p["nodePort"]) for p in svc["spec"]["ports"]] == [(2575, 30575)]
+    policy = find("NetworkPolicy", "hl7-mllp-from-hospital")
+    [rule] = policy["spec"]["ingress"]
+    assert [p["port"] for p in rule["ports"]] == [2575]
+    assert {b["ipBlock"]["cidr"] for b in rule["from"]} == {"10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"}
+    assert all(set(b) == {"ipBlock"} for b in rule["from"])

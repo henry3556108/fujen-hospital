@@ -41,7 +41,7 @@ def test_tc_c03_13_bad_sex_code_rejected_with_reason(invalid_hl7):
 
 
 @pytest.mark.parametrize("mutate, expected", [
-    (lambda m: m.replace("ADT^A01^ADT_A01", "ORU^R01"), "不支援的訊息類型"),
+    (lambda m: m.replace("ADT^A01^ADT_A01", "ORM^O01"), "不支援的訊息類型"),
     (lambda m: m.replace("|MSG42-0001|", "||"), "MSH-10"),
     (lambda m: m.replace("|19650320|", "|19651340|"), "PID-7"),
     (lambda m: "\r".join(s for s in m.split("\r") if not s.startswith("PV1")), "缺少 PV1"),

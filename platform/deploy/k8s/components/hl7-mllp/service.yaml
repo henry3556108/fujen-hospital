@@ -1,0 +1,13 @@
+# MLLP 埠對院內開放：主機 IP 的 30575 → hl7-mllp:2575
+apiVersion: v1
+kind: Service
+metadata:
+  name: hl7-mllp
+  namespace: ai-platform
+spec:
+  type: NodePort
+  # Local：保留介面引擎的來源 IP（對應表與 NetworkPolicy 都靠它；單節點不影響可用性）
+  externalTrafficPolicy: Local
+  selector: {app: hl7-mllp}
+  ports:
+    - {name: mllp, port: 2575, targetPort: 2575, nodePort: 30575, protocol: TCP}

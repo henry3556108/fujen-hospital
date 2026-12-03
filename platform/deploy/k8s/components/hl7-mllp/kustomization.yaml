@@ -1,0 +1,20 @@
+# 院方介接：HL7 V2 MLLP 接收（預設不啟用；院方介面引擎只能用 MLLP 送時才加）。
+# 介面引擎連「主機 IP:30575」（TCP，MLLP 框），平台每則回 HL7 ACK（AA 已寫入／AE 內容不合格或暫時無法寫入／AR 拒收）。
+# 訊息依「來源 IP＋MSH-3（應用程式）／MSH-4（機構）」對應到專案：管理後台「院方介接」→「HL7 MLLP 接收」分頁設定；
+# 對不上一律回 AR 並寫稽核。內容走與 HTTPS 送入相同的 HL7 V2 → FHIR 轉換（ADT^A01／A04／A08、ORU^R01）。
+# 程式：platform/api/app/fhir/mllp.py（與平台 API 同一個映像，python -m app.fhir.mllp）。
+# 用法：overlay 的 components 加上 ../../components/hl7-mllp，**要放在 ../../components/images 之前**
+# （images 元件只換它之前已存在的映像名稱；放在後面 hl7-mllp 會用到沒有版本的 ai-platform/api）。
+# 檢查：kubectl kustomize <overlay> | grep -A40 'name: hl7-mllp$' | grep image: 要與 api 的映像相同。
+# 改埠號：在 overlay 加 patch（nodePort 需在 k3s 的 NodePort 範圍 30000–32767），例如
+#   - target: {kind: Service, name: hl7-mllp}
+#     patch: '[{"op": "replace", "path": "/spec/ports/0/nodePort", "value": 32575}]'
+# 院方訊息編碼不是 UTF-8（例如 Big5）：patch Deployment hl7-mllp 的 HL7_MLLP_ENCODING。
+# 限制來源網段：預設允許院內私有網段（10/8、172.16/12、192.168/16，排除 k3s 的 Pod／Service 網段）；
+# 要收窄就在 overlay patch NetworkPolicy hl7-mllp-from-hospital 的 ipBlock。真正決定收不收的是平台內的對應表。
+apiVersion: kustomize.config.k8s.io/v1alpha1
+kind: Component
+resources:
+  - deployment.yaml
+  - service.yaml
+  - networkpolicy.yaml

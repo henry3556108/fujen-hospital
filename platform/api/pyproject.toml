@@ -22,6 +22,10 @@ dependencies = [
     "prometheus-client>=0.21",
     "grpcio>=1.66",
     "protobuf>=7.35",   # app/grpc_inference/inference_pb2.py 由 grpcio-tools 產生，runtime 不能比產生時舊
+    # FHIR 資料接入的 SQL 來源：院方資料庫驅動（PostgreSQL 用上面的 psycopg）
+    "pymysql>=1.2.4",    # MySQL／MariaDB（純 Python）
+    "pymssql>=2.4.6",    # SQL Server（wheel 內含 FreeTDS，不需另裝系統套件）
+    "oracledb>=26.2.0",  # Oracle（thin mode，不需 Oracle Client）
 ]
 
 [dependency-groups]
