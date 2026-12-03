@@ -18,7 +18,7 @@ from sqlalchemy.orm import Session
 from app.audit import AuditCategory, record
 from app.llm import prompts
 from app.llm.calls import call_llm
-from app.llm.chat import GROUNDING, choose_model
+from app.llm.chat import GROUNDING, VERBATIM, choose_model
 from app.llm.client import LlmError
 from app.llm.errors import Conflict, Invalid, LlmServiceError, NotFound, Unavailable
 from app.llm.models import WikiPageLink
@@ -461,7 +461,7 @@ def ask(session: Session, services: LlmServices, *, project_id: int, actor: str,
     context = "Context:\n" + "\n\n".join(f"[{i}]（Wiki：{p.title}）{p.content[:budget]}"
                                          for i, p in enumerate(pages, start=1))
     params = prompts.get_generation_params(session, project_id=project_id, username=actor)
-    system = "\n\n".join(s for s in (params.system_prompt.strip(), GROUNDING, context) if s)
+    system = "\n\n".join(s for s in (params.system_prompt.strip(), GROUNDING, context, VERBATIM) if s)
     refs = [page_ref(p) for p in pages]
     try:
         call, result = call_llm(session, services, project_id=project_id, username=actor, origin="wiki",
