@@ -381,6 +381,14 @@ export class Scenario {
     fs.mkdirSync(this.imgDir, { recursive: true });
     const ids = ['__kit_cursor', '__kit_caption', '__kit_role', '__kit_term'];
     await this.page.evaluate((list) => list.forEach((id) => document.getElementById(id)?.style.setProperty('visibility', 'hidden')), ids).catch(() => undefined);
+    if (process.env.RAW_SHOTS) {
+      // 佐證素材要原圖（不畫紅框）：另存一張 PNG 到 手冊/raw/<manual>/，檔名同手冊圖
+      const rawDir = path.join(ROOT, '手冊/raw', this.opts.manual);
+      fs.mkdirSync(rawDir, { recursive: true });
+      await this.page.evaluate(() => document.querySelectorAll<HTMLElement>('.__kit_hl').forEach((e) => e.style.setProperty('visibility', 'hidden'))).catch(() => undefined);
+      await this.page.screenshot({ path: path.join(rawDir, name.replace(/\.jpg$/, '.png')), type: 'png' });
+      await this.page.evaluate(() => document.querySelectorAll<HTMLElement>('.__kit_hl').forEach((e) => e.style.removeProperty('visibility'))).catch(() => undefined);
+    }
     await this.page.screenshot({ path: path.join(this.imgDir, name), type: 'jpeg', quality: 80 });
     await this.page.evaluate((list) => list.forEach((id) => document.getElementById(id)?.style.removeProperty('visibility')), ids).catch(() => undefined);
     return `../../img/${this.opts.manual}/${name}`;

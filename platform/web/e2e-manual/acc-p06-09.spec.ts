@@ -1,0 +1,44 @@
+import { expect, test } from '@playwright/test';
+import { SIDE, sideNav } from '../e2e-acceptance/helpers';
+import { C_PROJECT, MANUAL, RUN_CLS, evidPath, flat } from './acc-common-C';
+import { startScenario } from './kit';
+
+// 六-9（ca01）：「各階段處理程式碼」頁（五個階段、各自的 Python 與設定檔），下載整個流程（專案包）zip。
+test('P06-09 各階段程式碼與專案包', async ({ browser }) => {
+  const s = await startScenario(browser, { id: 'P06-09', title: '各階段處理程式碼與專案包', role: 'ca01', manual: MANUAL, project: C_PROJECT });
+  const p = s.page;
+  await s.step('按左側選單的「建模管理」', sideNav(p).getByRole('link', { name: SIDE.training, exact: true }), 'click');
+  const tabs = p.getByRole('navigation', { name: '建模管理分頁' });
+  await s.step('點「訓練設定」分頁', tabs.getByRole('link', { name: '訓練設定' }), 'click');
+  const mine = p.getByRole('checkbox', { name: '只看我建立的' });
+  await mine.waitFor();
+  if (await mine.isChecked()) await s.step('取消勾選「只看我建立的」', mine, 'click');
+  await s.step(`按「${RUN_CLS}」的「各階段處理程式碼」`, p.getByRole('link', { name: `各階段處理程式碼「${RUN_CLS}」`, exact: true }).first(), 'click');
+  const panel = p.getByRole('region', { name: `各階段處理程式碼「${RUN_CLS}」` });
+  const stages = panel.getByRole('table', { name: '流程階段' });
+  await expect(stages).toBeVisible();
+  console.log(`[P06-09] 階段：${flat(await stages.innerText())}`);
+  await s.step('列出五個階段與目前由誰控制', stages, undefined, {
+    zoom: false,
+    detail: '資料匯入、標註、資料清理與前處理、訓練、部署五個階段都是在網頁上點選設定完成（顯示「用介面」），不需要寫程式；平台把每個階段存成設定檔與 Python 程式。',
+  });
+  await s.step('在「訓練」按「檢視程式碼」', panel.getByRole('button', { name: '檢視程式碼「訓練」', exact: true }), 'click');
+  const code = panel.getByLabel('train.py', { exact: true });
+  await expect(code).toBeVisible();
+  await s.step('顯示訓練階段的 train.py', code, undefined);
+  const dlStage = p.waitForEvent('download', { timeout: 60_000 });
+  await s.step('按「下載 Python 與設定檔」', panel.getByRole('button', { name: /下載 Python 與設定檔/ }).first(), 'click');
+  const st = await dlStage;
+  await st.saveAs(evidPath('06', `p06-09_F2-${st.suggestedFilename()}`));
+  console.log(`[P06-09] 階段檔：${st.suggestedFilename()}`);
+  const dl = p.waitForEvent('download', { timeout: 120_000 });
+  await s.step('按「下載整個流程（專案包）」', panel.getByRole('button', { name: '下載整個流程（專案包）', exact: true }), 'click', {
+    detail: '專案包是一個 zip，內含五個階段的設定與 Python 程式、README.md 與 run_all.py。',
+  });
+  const d = await dl;
+  const file = evidPath('06', `p06-09_F1-${d.suggestedFilename()}`);
+  await d.saveAs(file);
+  console.log(`[P06-09] 專案包：${file}`);
+  await s.note('專案包下載到電腦');
+  await s.finish();
+});

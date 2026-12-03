@@ -20,6 +20,8 @@ export default defineConfig({
     baseURL: process.env.WEB_URL || 'http://localhost:38982',
     headless: process.env.HEADED !== '1',
     ignoreHTTPSErrors: true,
+    // 2026-12-03：主機 IP 暫時不是 .97 時，經本機 proxy（manual/tools/ipmap_proxy.py）連線；網址列仍是 .97
+    ...(process.env.PW_PROXY ? { proxy: { server: process.env.PW_PROXY } } : {}),
     viewport: SIZE,
     deviceScaleFactor: 1,
     locale: 'zh-TW',
