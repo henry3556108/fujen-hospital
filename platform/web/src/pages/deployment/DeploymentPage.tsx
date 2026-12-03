@@ -217,7 +217,7 @@ function Deployments({ api, modelId }: { api: TrainingApi; modelId?: number }) {
                 onChange={(users) => setForm({ ...form, users })} />
             </div>
           </div>
-          <OpenToAll id="dep-all" checked={form.all} onChange={(all) => setForm({ ...form, all })} />
+          <OpenToAll id="dep-all" fresh checked={form.all} onChange={(all) => setForm({ ...form, all })} />
           <div className="row-actions">
             <button type="submit" className="btn btn--primary">
               部署並設定權限
@@ -315,7 +315,7 @@ function Deployments({ api, modelId }: { api: TrainingApi; modelId?: number }) {
               <summary>給資訊人員：程式呼叫方式</summary>
               <div className="stack">
                 <p className="text-muted">
-                  每個部署都有一個程式呼叫端點，經 Gateway 呼叫；呼叫者以「授權帳號」名單中的帳號（部署設為「開放給所有帳號」時，任何帳號）登入取得 Token，其他帳號會收到 403（拒絕）並留下稽核紀錄。
+                  每個部署都有一個程式呼叫端點，可用 RESTful（經 Gateway）或 gRPC（主機的 50051 埠，方法 {GRPC_METHOD}）呼叫，兩者的 Token、授權與結果相同；呼叫者以「授權帳號」名單中的帳號（部署設為「開放給所有帳號」時，任何帳號）登入取得 Token，其他帳號會收到 403（gRPC 為 PERMISSION_DENIED）並留下稽核紀錄。
                 </p>
                 <div className="table-wrap">
                   <table className="table" aria-label="程式呼叫端點">
@@ -341,7 +341,7 @@ function Deployments({ api, modelId }: { api: TrainingApi; modelId?: number }) {
                     </tbody>
                   </table>
                 </div>
-                <CallExample deployment={deployments.data[0]} model={modelOf(deployments.data[0].model_id)} />
+                <CallExample api={api} deployment={deployments.data[0]} model={modelOf(deployments.data[0].model_id)} />
               </div>
             </details>
           ) : null}
@@ -367,16 +367,18 @@ export function audience(d: Pick<Deployment, 'allowed_users' | 'open_to_all'>): 
   return d.open_to_all ? '所有帳號（含之後新增的帳號）' : d.allowed_users.join('、') || '（無）';
 }
 
-/** 「開放給所有帳號」勾選框：之後新增的帳號也自動可以呼叫。 */
-function OpenToAll({ id, checked, onChange }: { id: string; checked: boolean; onChange: (checked: boolean) => void }) {
+/** 「開放給所有帳號」勾選框：之後新增的帳號也自動可以呼叫。
+ * fresh：「部署並設定權限」表單用，是「這次要新增的部署」的設定，每次部署完會清空；已部署的設定看「授權給」欄或「修改授權帳號」表單。 */
+function OpenToAll({ id, checked, onChange, fresh = false }: { id: string; checked: boolean; onChange: (checked: boolean) => void; fresh?: boolean }) {
   return (
     <div className="field">
       <label htmlFor={id} className="checkbox">
         <input id={id} type="checkbox" checked={checked} onChange={(e) => onChange(e.target.checked)} /> 開放給所有帳號
       </label>
       <p className="field__hint">
-        勾選後，平台上所有帳號（包含之後才新增的帳號）都可以用自己的 Token 呼叫這個部署，不必逐一填寫授權帳號；取消勾選後改回只有上面的授權帳號可以呼叫。
-        在平台內打開模型預測，仍需要是本專案有推論權限的成員。
+        勾選後，平台上所有帳號（包含之後才新增的帳號，不必是本專案成員）都可以用自己的 Token 程式呼叫這個部署，不必逐一填寫授權帳號；取消勾選後改回只有上面的授權帳號可以呼叫。
+        另外，要在平台網頁內打開模型預測（左側「模型部署與推論服務」），帳號須是本專案有推論權限的成員。
+        {fresh ? '這裡只設定這次要新增的部署；已部署的模型目前開放給誰，看下方「已部署的模型」的「授權給」欄，或按「修改授權帳號」。' : null}
       </p>
     </div>
   );
@@ -467,6 +469,54 @@ export function curlExample(deployment: Pick<Deployment, 'endpoint'>, model?: Mo
     : `curl -X POST "$GATEWAY${deployment.endpoint}" \\\n  -H "Authorization: Bearer $TOKEN" \\\n  -H "Content-Type: application/json" \\\n  -d '${JSON.stringify({ rows: [Object.fromEntries(features.map((f) => [f, '…']))] })}'`;
 }
 
+/** gRPC 方法全名（platform/api/app/grpc_inference/inference.proto） */
+export const GRPC_METHOD = 'aiplatform.inference.v1.Inference/Predict';
+
+/** 招標七-8：gRPC 呼叫範例（grpcurl）。與 REST 相同的 Token、授權與結果；部署名稱放在 deployment 欄位。 */
+export function grpcurlExample(deployment: Pick<Deployment, 'name'>, model?: Model): string {
+  const image = model ? isImageModel(model.kind) : false;
+  const head = [
+    '# GRPC_ADDR：平台的 gRPC 位址（主機:50051）；TOKEN：與 curl 相同的 Token；inference.proto 按「下載 inference.proto」取得',
+    '# ca.crt：平台憑證的 CA（院內 CA）；只是測試可把 -cacert ca.crt 換成 -insecure',
+  ];
+  if (image) {
+    return [
+      ...head,
+      '# 影像檔以 base64 放在 files[].data',
+      `grpcurl -proto inference.proto -cacert ca.crt \\`,
+      '  -H "authorization: Bearer $TOKEN" \\',
+      `  -d @ "$GRPC_ADDR" ${GRPC_METHOD} <<EOF`,
+      `{"deployment": "${deployment.name}", "files": [{"name": "IM0001.dcm", "data": "$(base64 -w0 IM0001.dcm)"}]}`,
+      'EOF',
+    ].join('\n');
+  }
+  const features = model?.card.features ?? ['欄位名稱'];
+  const body = JSON.stringify({ deployment: deployment.name, rows: [Object.fromEntries(features.map((f) => [f, '…']))] });
+  return [
+    ...head,
+    `grpcurl -proto inference.proto -cacert ca.crt \\`,
+    '  -H "authorization: Bearer $TOKEN" \\',
+    `  -d '${body}' \\`,
+    `  "$GRPC_ADDR" ${GRPC_METHOD}`,
+  ].join('\n');
+}
+
+/** 下載 inference.proto（gRPC 介面定義，需登入） */
+function ProtoDownload({ api }: { api: TrainingApi }) {
+  const [error, setError] = useState<unknown>(null);
+  return (
+    <div className="stack">
+      <div className="row-actions">
+        <button type="button" className="btn btn--small btn--secondary"
+          onClick={() => { setError(null); downloadAndSave(() => api.grpcProto()).catch(setError); }}>
+          下載 inference.proto
+        </button>
+      </div>
+      {error ? <ApiErrorAlert error={error} /> : null}
+    </div>
+  );
+}
+
 /** Python 呼叫範例（requests）：與 curl 相同的端點與欄位。 */
 export function pythonCallExample(deployment: Pick<Deployment, 'endpoint'>, model?: Model): string {
   const image = model ? isImageModel(model.kind) : false;
@@ -486,12 +536,22 @@ export function pythonCallExample(deployment: Pick<Deployment, 'endpoint'>, mode
   return [...head, ...body, 'r.raise_for_status()', 'print(r.json())'].join('\n');
 }
 
-function CallExample({ deployment, model }: { deployment: Deployment; model?: Model }) {
+function CallExample({ api, deployment, model }: { api: TrainingApi; deployment: Deployment; model?: Model }) {
   const example = curlExample(deployment, model);
   return (
     <div className="stack">
       <h3>呼叫範例（{deployment.name}）</h3>
-      <pre className="training-log" aria-label={`「${deployment.name}」的呼叫範例`}>{example}</pre>
+      <div className="trn-chart-grid">
+        <div className="stack">
+          <h4>RESTful（curl）</h4>
+          <pre className="training-log" aria-label={`「${deployment.name}」的呼叫範例`}>{example}</pre>
+        </div>
+        <div className="stack">
+          <h4>gRPC（grpcurl）</h4>
+          <pre className="training-log" aria-label={`「${deployment.name}」的 gRPC 呼叫範例`}>{grpcurlExample(deployment, model)}</pre>
+          <ProtoDownload api={api} />
+        </div>
+      </div>
     </div>
   );
 }
@@ -523,7 +583,7 @@ export function CallGuide({ modelId }: { modelId: number }) {
       <Card title="呼叫說明">
         <ol className="stack">
           <li>以「授權帳號」名單中的帳號（部署設為「開放給所有帳號」時，任何帳號）登入平台取得 Token；其他帳號呼叫會收到 403（拒絕）並留下稽核紀錄。</li>
-          <li>經 Gateway 以 POST 呼叫下表的端點，結構式模型送 JSON（rows），影像模型以 multipart 上傳 files。</li>
+          <li>經 Gateway 以 POST 呼叫下表的端點，結構式模型送 JSON（rows），影像模型以 multipart 上傳 files；或用 gRPC 呼叫 {GRPC_METHOD}（主機的 50051 埠，deployment 填技術名稱，介面定義按「下載 inference.proto」取得）。</li>
           <li>回應是 JSON，格式與「線上推論測試」看到的相同；可先在「模型部署」頁下方線上推論測試確認。</li>
         </ol>
       </Card>
@@ -559,6 +619,10 @@ export function CallGuide({ modelId }: { modelId: number }) {
         <Card title={`curl 範例（${titleOf(first)}）`}>
           <CodeBlock code={platformTokenSteps()} title="取得 Token" />
           <CodeBlock code={curlExample(first, model)} title="curl" language="bash" lineNumbers={false} />
+        </Card>
+        <Card title={`gRPC 範例（${titleOf(first)}）`}>
+          <CodeBlock code={grpcurlExample(first, model)} title="grpcurl" language="bash" lineNumbers={false} />
+          {api ? <ProtoDownload api={api} /> : null}
         </Card>
         <Card title={`Python 範例（${titleOf(first)}）`}>
           <CodeBlock code={pythonCallExample(first, model)} title="call.py" language="python" />

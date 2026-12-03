@@ -478,9 +478,14 @@ def _scan(request: Request, model, uploads: list[tuple[str, bytes]]) -> tuple[li
         for name, data in uploads:
             scanning.ensure_clean(request, name, data)
         return uploads, []
+    return scan_images(request.app.state.scanner, uploads)
+
+
+def scan_images(scanner, uploads: list[tuple[str, bytes]]) -> tuple[list[tuple[str, bytes]], list[dict]]:
+    """一批影像的掃毒（REST 與 gRPC 線上推論共用）：被攔下的檔案列在 blocked，其餘照常；全部被攔下時 422。"""
     clean, blocked = [], []
     for name, data in uploads:
-        reason = scanning.blocked_reason(request, name, data)
+        reason = scanning.blocked_reason_with(scanner, name, data)
         if reason:
             blocked.append({"name": name, "reason": reason})
         else:
@@ -600,6 +605,14 @@ def delete_deployment(deployment_id: int, request: Request, ctx: ProjectContext 
         deployment = service.get_deployment(ctx.session, ctx.project.id, deployment_id)
         service.delete_deployment(ctx, request.app.state, deployment, source_ip=client_ip(request))
     return Response(status_code=204)
+
+
+@router.get("/api/inference/grpc/proto")
+def grpc_proto(user: User = Depends(current_user)) -> Response:
+    """gRPC 推論介面的定義檔（inference.proto），給 grpcurl 或產生用戶端程式用。需登入；內容只有介面定義。"""
+    from app.grpc_inference import PROTO_PATH
+
+    return _download(PROTO_PATH.read_bytes(), "inference.proto", "text/plain; charset=utf-8")
 
 
 @router.post("/api/inference/{name}/predict")

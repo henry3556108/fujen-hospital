@@ -130,16 +130,39 @@ describe('招標七-8、七-9：開放給所有帳號、部署的推論紀錄', 
     const table = await screen.findByRole('table', { name: '已部署的模型' });
     const row = within(table).getByRole('row', { name: /diagnosis-rf/ });
     expect(row).toHaveTextContent('所有帳號（含之後新增的帳號）');
+    // 上方「部署並設定權限」是下一個新部署的設定：部署完清空（未勾選），並說明已部署的設定看哪裡，避免誤會成已部署的狀態
+    expect(within(form).getByLabelText('開放給所有帳號')).not.toBeChecked();
+    expect(within(form).getByText(/這裡只設定這次要新增的部署/)).toBeInTheDocument();
+    expect(within(form).getByText(/不必是本專案成員/)).toBeInTheDocument();
 
     await user.click(within(row).getByRole('button', { name: '修改授權帳號「diagnosis-rf」' }));
     const access = screen.getByRole('form', { name: '修改授權帳號' });
     const all = within(access).getByLabelText('開放給所有帳號');
-    expect(all).toBeChecked();
+    expect(all).toBeChecked();   // 修改表單帶入目前的設定
+    expect(within(access).queryByText(/這裡只設定這次要新增的部署/)).toBeNull();
     await user.click(all);
     await user.type(within(access).getByLabelText(/授權帳號/), 'md01');
     await user.click(within(access).getByRole('button', { name: '儲存授權帳號' }));
     expect(await screen.findByText(/^已更新「diagnosis-rf」的授權帳號：md01。/)).toBeInTheDocument();
     expect(trainingMock().deployments[0]).toMatchObject({ open_to_all: false, allowed_users: ['md01'] });
+  });
+
+  it('呼叫範例同時列 curl（RESTful）與 grpcurl（gRPC），可下載 inference.proto', async () => {
+    const { user } = await renderApp('/models/101/share', 'pi01');
+    const form = await screen.findByRole('form', { name: '部署並設定權限' });
+    await user.type(within(form).getByLabelText('授權帳號（以逗號分隔）'), 'md01');
+    await user.click(within(form).getByRole('button', { name: '部署並設定權限' }));
+    await screen.findByRole('table', { name: '已部署的模型' });
+    const details = screen.getByTestId('it-details');
+    expect(details).toHaveTextContent('aiplatform.inference.v1.Inference/Predict');
+    expect(within(details).getByLabelText('「model-101」的呼叫範例')).toHaveTextContent('curl -X POST');
+    const grpc = within(details).getByLabelText('「model-101」的 gRPC 呼叫範例');
+    expect(grpc).toHaveTextContent('grpcurl -proto inference.proto');
+    expect(grpc).toHaveTextContent('authorization: Bearer $TOKEN');
+    expect(grpc).toHaveTextContent('"deployment":"model-101"');
+    expect(grpc).toHaveTextContent('"rows"');
+    await user.click(within(details).getByRole('button', { name: '下載 inference.proto' }));
+    await waitFor(() => expect(saved).toEqual(['inference.proto']));
   });
 
   it('部署列的「推論紀錄」列出經這個部署端點的呼叫', async () => {

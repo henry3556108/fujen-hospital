@@ -87,7 +87,7 @@ export interface InferenceRecord {
   model_id: number;
   /** 經部署端點（程式呼叫、線上推論測試）的紀錄：部署編號；其他方式為 null */
   deployment_id?: number | null;
-  mode: 'batch' | 'upload' | 'online';
+  mode: 'batch' | 'upload' | 'online' | 'grpc';
   status: InferenceStatus;
   user: string;
   /** 批次推論在完成前是輸入筆數，完成後是結果筆數 */

@@ -17,42 +17,62 @@ def get_session(request: Request) -> Iterator[Session]:
         yield session
 
 
-def client_ip(request: Request) -> str | None:
-    # Gateway 會把它看到的來源附加在最右邊；左邊的值是用戶端自己帶的，不可信。
-    forwarded = request.headers.get("x-forwarded-for")
+def forwarded_client_ip(forwarded: str | None, peer: str | None) -> str | None:
+    """來源 IP 規則（REST 與 gRPC 共用）：Gateway／Traefik 會把它看到的來源附加在 X-Forwarded-For 最右邊；
+    左邊的值是用戶端自己帶的，不可信。沒有這個標頭時用直接連進來的位址。"""
     if forwarded:
         return forwarded.split(",")[-1].strip()
-    return request.client.host if request.client else None
+    return peer
 
 
-def current_identity(request: Request) -> Identity:
-    auth = request.headers.get("authorization", "")
-    if not auth.lower().startswith("bearer "):
+def client_ip(request: Request) -> str | None:
+    return forwarded_client_ip(request.headers.get("x-forwarded-for"), request.client.host if request.client else None)
+
+
+def authenticate_bearer(state, authorization: str, *, path: str, method: str, source_ip: str | None,
+                        forwarded_uri: str | None = None, forwarded_method: str | None = None
+                        ) -> tuple[Identity, api_tokens.TokenUse | None]:
+    """驗證 Authorization: Bearer 的身分（API 權杖或 Keycloak 登入 Token）。REST 與 gRPC 共用同一份檢查；
+    API 權杖另依 path／method 檢查能不能用在這個請求。失敗丟 HTTPException（401 身分不成立、403 不允許）。"""
+    if not authorization.lower().startswith("bearer "):
         raise HTTPException(401, "未登入")
-    raw = auth[7:].strip()
+    raw = authorization[7:].strip()
     if api_tokens.looks_like_token(raw):
         try:
             subject, use = api_tokens.authenticate(
-                request.app.state.sessionmaker, raw, path=request.url.path, method=request.method,
-                forwarded_uri=request.headers.get("x-forwarded-uri"),
-                forwarded_method=request.headers.get("x-forwarded-method"), source_ip=client_ip(request))
+                state.sessionmaker, raw, path=path, method=method, forwarded_uri=forwarded_uri,
+                forwarded_method=forwarded_method, source_ip=source_ip)
         except api_tokens.TokenRejected as exc:
             raise HTTPException(exc.status, {"code": "api_token_rejected", "message": str(exc)})
-        request.state.api_token = use
-        return Identity(subject=subject, username=subject)
+        return Identity(subject=subject, username=subject), use
     try:
-        return request.app.state.verifier.verify(raw)
+        return state.verifier.verify(raw), None
     except TokenError:
         raise HTTPException(401, "登入已失效，請重新登入")
 
 
-def current_user(identity: Identity = Depends(current_identity), session: Session = Depends(get_session)) -> User:
+def current_identity(request: Request) -> Identity:
+    identity, use = authenticate_bearer(
+        request.app.state, request.headers.get("authorization", ""), path=request.url.path, method=request.method,
+        source_ip=client_ip(request), forwarded_uri=request.headers.get("x-forwarded-uri"),
+        forwarded_method=request.headers.get("x-forwarded-method"))
+    if use is not None:
+        request.state.api_token = use
+    return identity
+
+
+def active_user(session: Session, identity: Identity) -> User:
+    """身分對應的平台帳號；不存在或已停用丟 401。REST 與 gRPC 共用。"""
     user = session.scalar(select(User).where(User.idp_subject == identity.subject))
     if user is None:
         raise HTTPException(401, "帳號不存在或已停用")
     if not user.enabled:   # Keycloak 已停用，不能再登入；還沒過期的 token 也在這裡擋下
         raise HTTPException(401, "帳號已停用，請洽系統管理者")
     return user
+
+
+def current_user(identity: Identity = Depends(current_identity), session: Session = Depends(get_session)) -> User:
+    return active_user(session, identity)
 
 
 def require_admin(user: User = Depends(current_user)) -> User:

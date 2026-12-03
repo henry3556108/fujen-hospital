@@ -2,8 +2,9 @@
 # 取代 ~/fujen-prod/cluster/traefik-config.yaml（2026-11-14 版），新增 mailpit（8025）與 alertwebhook（8026）兩個入口：
 #   443  websecure  平台    8443 viewer  OHIF    9443 keycloak  Keycloak    3443 grafana  Grafana（監控）
 #   8025 mailpit    告警收件匣（Mailpit）        8026 alertwebhook  告警 Webhook 記錄器
+#   50051 grpc      部署模型的 gRPC 推論介面（招標七-8；平台 API 的 h2c 埠，k8s/components/grpc-inference）
 #   80   web        一律轉到 https（契約：全站 HTTPS 並將 HTTP 轉向 HTTPS）
-# 容器內的 port 要避開 websecure 已用的 8443，所以內部用 18443／19443／13443／18025／18026。
+# 容器內的 port 要避開 websecure 已用的 8443，所以內部用 18443／19443／13443／18025／18026／15051。
 # 套用：kubectl apply -f traefik-config.yaml（k3s 的 helm-controller 會重新部署 Traefik，入口短暫中斷數秒）
 apiVersion: helm.cattle.io/v1
 kind: HelmChartConfig
@@ -48,6 +49,12 @@ spec:
       alertwebhook:
         port: 18026
         exposedPort: 8026
+        expose: {default: true}
+        protocol: TCP
+        http: {tls: {enabled: true}}
+      grpc:
+        port: 15051
+        exposedPort: 50051
         expose: {default: true}
         protocol: TCP
         http: {tls: {enabled: true}}

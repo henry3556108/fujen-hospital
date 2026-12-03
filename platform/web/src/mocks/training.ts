@@ -979,6 +979,12 @@ export const trainingHandlers = [
   }),
 
   // 線上推論（照 router.online_predict）：只有授權帳號可以呼叫；部署不存在與未授權都回 403
+  http.get(`${API}/inference/grpc/proto`, ({ request }) => {
+    const user = authUser(request);
+    if (user instanceof Response) return user;
+    return file('syntax = "proto3";\npackage aiplatform.inference.v1;\nservice Inference {\n  rpc Predict(PredictRequest) returns (PredictResponse);\n}\n',
+      'inference.proto', 'text/plain; charset=utf-8');
+  }),
   http.post(`${API}/inference/:name/predict`, async ({ request, params }) => {
     const user = authUser(request);
     if (user instanceof Response) return user;

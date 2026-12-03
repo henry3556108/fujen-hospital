@@ -129,8 +129,13 @@ def ensure_clean(request: Request, name: str, data: bytes) -> None:
 
 def blocked_reason(request: Request, name: str, data: bytes) -> str | None:
     """批次上傳用：回傳這個檔案被擋下的原因，乾淨則回 None。單檔被擋不影響同批其他檔。"""
+    return blocked_reason_with(request.app.state.scanner, name, data)
+
+
+def blocked_reason_with(scanner: Scanner, name: str, data: bytes) -> str | None:
+    """同 blocked_reason，直接給掃描器（gRPC 推論沒有 HTTP request）。"""
     try:
-        check(request.app.state.scanner, name, data)
+        check(scanner, name, data)
     except MalwareDetected as exc:
         log.warning("掃毒攔截 %s：%s", name, exc.signature)
         return f"掃毒攔截：{exc.signature}"

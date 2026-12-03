@@ -20,10 +20,13 @@ dependencies = [
     "langgraph>=0.2",
     "pypdf>=5",
     "prometheus-client>=0.21",
+    "grpcio>=1.66",
+    "protobuf>=7.35",   # app/grpc_inference/inference_pb2.py 由 grpcio-tools 產生，runtime 不能比產生時舊
 ]
 
 [dependency-groups]
 dev = [
+    "grpcio-tools>=1.66",
     "h5py>=3.11",
     "httpx2>=2.13.1",
     "pytest>=8",
