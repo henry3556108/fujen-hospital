@@ -42,7 +42,7 @@ CURVE_METHOD = {"kfold": "K 折交叉驗證", "holdout": "驗證集", "cv3": "�
 METRICS = {
     "accuracy": ("準確率", "預測正確的比例（0～1）。越接近 1 越好；請和「全部都猜最常見的那一類」的比例比較，高出越多越有用。"),
     "f1_macro": ("F1 分數（各類平均）", "同時考慮「抓得到」與「抓得準」，各類別平均（0～1）。越接近 1 越好；類別人數不平均時比準確率可靠。"),
-    "auc": ("AUC（ROC 曲線下面積）", "隨機挑一位陽性與一位陰性，模型把陽性排在前面的機率。0.5 等於亂猜，0.7 以上尚可，0.8 以上良好，0.9 以上優秀。"),
+    "auc": ("AUC（ROC 曲線下面積）", "隨機挑一位陽性與一位陰性，模型把陽性排在前面的機率。0.5 等於亂猜，0.7 以上尚可，0.8 以上良好，0.9 以上優秀；明顯低於 0.5 代表預測方向與標註相反，請檢查標註或正類設定。"),
     "sensitivity": ("敏感度", "實際為陽性的人當中，模型抓到的比例（0～1）。越高代表越少漏掉病人。"),
     "specificity": ("特異度", "實際為陰性的人當中，模型正確判為陰性的比例（0～1）。越高代表越少誤報。"),
     "baseline_accuracy": ("比較基準：全部猜訓練資料最常見的類別", "什麼都不學、每個人都猜訓練資料中最常見的那一類時的準確率。模型的準確率要明顯高於它才有用。"),
@@ -414,6 +414,11 @@ def _sources(metrics: dict) -> list[tuple[str, dict[str, float]]]:
     return out
 
 
+# AUC 明顯低於 0.5（≤ 0.45）不是亂猜，是排序方向反了；R² 為負比猜平均值還差（與網頁 metrics.ts 相同）
+AUC_REVERSED = "比亂猜還差（預測方向與標註相反，請檢查標註或正類設定）"
+R2_NEGATIVE = "比每次都猜平均值還差"
+
+
 def _step(value: float, levels: list[tuple[float, str]], last: str) -> str:
     return next((name for at, name in levels if value >= at), last)
 
@@ -421,15 +426,15 @@ def _step(value: float, levels: list[tuple[float, str]], last: str) -> str:
 def grade(name: str, value: float, baseline: float | None = None) -> str | None:
     """等級門檻與網頁 platform/web/src/pages/training/metrics.ts 的 grade() 相同。"""
     if name == "auc":
-        return _step(value, [(0.9, "優秀"), (0.8, "良好"), (0.7, "尚可"), (0.55, "偏弱")], "接近亂猜")
+        return _step(value, [(0.9, "優秀"), (0.8, "良好"), (0.7, "尚可"), (0.55, "偏弱"), (0.45, "接近亂猜")], AUC_REVERSED)
     if name == "r2":
-        return _step(value, [(0.9, "優秀"), (0.7, "良好"), (0.5, "尚可"), (0.2, "偏弱")], "幾乎沒有預測能力")
+        return _step(value, [(0.9, "優秀"), (0.7, "良好"), (0.5, "尚可"), (0.2, "偏弱"), (0, "幾乎沒有預測能力")], R2_NEGATIVE)
     if name == "accuracy" and baseline is not None:
         return _step(value - baseline + 1e-9, [(0.2, "良好"), (0.1, "尚可"), (0.05, "偏弱")], "沒有比全部猜最常見的類別好")
     if name == "dice":
-        return _step(value, [(0.8, "良好"), (0.7, "尚可")], "偏弱")
+        return _step(value, [(0.8, "良好"), (0.7, "尚可"), (0.3, "偏弱")], "幾乎沒有重疊")
     if name == "mean_iou":
-        return _step(value, [(0.7, "良好"), (0.5, "尚可")], "偏弱")
+        return _step(value, [(0.7, "良好"), (0.5, "尚可"), (0.3, "偏弱")], "幾乎沒有重疊")
     return None
 
 
