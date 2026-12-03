@@ -5,6 +5,7 @@ import { Alert, ApiErrorAlert } from '../../components/Alert';
 import { FileInput } from '../../components/FileInput';
 import { Icon, type IconName } from '../../components/Icon';
 import { useProjectAccess } from '../data/access';
+import { ImporterDownload } from './ImporterDownload';
 import { ImportResult } from './ImportResult';
 import { PacsPage } from './PacsPage';
 import type { ImportJob } from './types';
@@ -224,7 +225,7 @@ export function AddDataPanel({ source, onSource }: { source: Source; onSource: (
         ))}
       </ul>
       <p className="text-muted">
-        單一檔案失敗不影響其他檔案。同一專案內以 SOP Instance UID 判斷重複，重複的影像不會再存一份。大量匯入請使用批次匯入程式。
+        單一檔案失敗不影響其他檔案。同一專案內以 SOP Instance UID 判斷重複，重複的影像不會再存一份。大量匯入請使用下方的批次匯入程式。
       </p>
       {source === 'upload' && (
         <UploadForm
@@ -254,6 +255,7 @@ export function AddDataPanel({ source, onSource }: { source: Source; onSource: (
           <PacsPage embedded />
         </section>
       )}
+      <ImporterDownload />
     </>
   );
 }

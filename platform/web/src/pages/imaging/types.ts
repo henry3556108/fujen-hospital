@@ -22,6 +22,8 @@ export interface Study {
 export type FileStatus = 'imported' | 'duplicate' | 'failed';
 export type ImportStatus = 'succeeded' | 'partial' | 'failed';
 export type ImportKind = 'dicom' | 'files' | 'pacs';
+/** 送出匯入的程式：網頁或批次匯入程式（platform/tools/importer，請求帶 X-Import-Client） */
+export type ImportSource = 'web' | 'importer';
 
 export interface ImportFileResult {
   filename: string;
@@ -32,6 +34,8 @@ export interface ImportFileResult {
 export interface ImportJob {
   id: number;
   kind: ImportKind;
+  /** 舊版 API 沒有這個欄位，視為 web */
+  source?: ImportSource;
   status: ImportStatus;
   created_by: string;
   created_at: string;
@@ -98,6 +102,13 @@ export const EMPTY_FILTERS: StudyFilters = {
 export const FILE_STATUS_LABELS: Record<FileStatus, string> = { imported: '新增', duplicate: '重複', failed: '失敗' };
 export const IMPORT_STATUS_LABELS: Record<ImportStatus, string> = { succeeded: '全部成功', partial: '部分失敗', failed: '全部失敗' };
 export const IMPORT_KIND_LABELS: Record<ImportKind, string> = { dicom: '從電腦上傳（DICOM）', files: '影像與標註檔（NIfTI／ITK／makesense）', pacs: '影像儲傳系統（PACS）' };
+const IMPORTER_KIND_LABELS: Partial<Record<ImportKind, string>> = { dicom: '批次匯入程式（DICOM）', files: '批次匯入程式（NIfTI／ITK／makesense）' };
+
+/** 匯入紀錄的「來源」：批次匯入程式送來的工作和網頁上傳分開顯示 */
+export function importSourceLabel(job: Pick<ImportJob, 'kind' | 'source'>): string {
+  if (job.source === 'importer') return IMPORTER_KIND_LABELS[job.kind] ?? '批次匯入程式';
+  return IMPORT_KIND_LABELS[job.kind] ?? job.kind;
+}
 export const FORMAT_LABELS: Record<ImagingFile['format'], string> = { nifti: 'NIfTI', itk: 'ITK（.mha）', makesense: 'makesense' };
 export const PAIRING_LABELS: Record<ImagingFile['pairing'], string> = { 'n/a': '影像（不需配對）', paired: '已配對', unpaired: '未配對' };
 export const SEX_LABELS: Record<string, string> = { F: '女（F）', M: '男（M）', O: '其他（O）' };

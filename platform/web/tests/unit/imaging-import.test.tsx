@@ -273,3 +273,44 @@ describe('匯入資料（改版）', () => {
     await waitFor(() => expect(screen.getByRole('region', { name: 'DICOM 匯入結果' })).toHaveTextContent('匯入工作 2：新增 0、重複 0、失敗 1'));
   });
 });
+
+describe('批次匯入程式（四-1）', () => {
+  it('匯入資料面板有「下載批次匯入程式」、版本與使用說明', async () => {
+    const { user } = await renderApp('/data/imaging/import', 'ra01');
+    const section = await screen.findByRole('region', { name: '批次匯入程式' });
+    expect(await within(section).findByText('0.1.0')).toBeInTheDocument();
+    expect(section).toHaveTextContent('ai-platform-importer-0.1.0.zip');
+    const button = within(section).getByRole('button', { name: '下載批次匯入程式' });
+    await user.click(button);
+    await waitFor(() => expect(button).toBeEnabled());
+    expect(within(section).queryByRole('alert')).toBeNull();
+    await user.click(within(section).getByText('使用說明'));
+    expect(section).toHaveTextContent('importer login --api-token');
+    expect(section).toHaveTextContent('開發用模擬說明');
+  });
+
+  it('批次匯入程式送來的工作，匯入紀錄的來源顯示「批次匯入程式」，網頁上傳照舊', async () => {
+    const { user } = await renderApp('/data/imaging/import', 'ra01');
+    await uploadDicom(user, [fixtureFile(STUDY1[0])]);
+    const form = new FormData();
+    form.append('files', fixtureFile(STUDY1[1]), 'batch/IM0002.dcm');
+    const res = await fetch(new URL('/api/projects/1/imaging/dicom', window.location.origin), {
+      method: 'POST',
+      headers: { Authorization: 'Bearer test-token:ra01', 'X-Import-Client': 'importer/0.1.0' },
+      body: form,
+    });
+    expect(res.status).toBe(201);
+    const job = (await res.json()) as { id: number; source: string };
+    expect(job.source).toBe('importer');
+    await user.click(within(screen.getByRole('navigation', { name: '影像分頁' })).getByRole('link', { name: '匯入紀錄' }));
+    const table = await screen.findByRole('table', { name: '匯入紀錄' });
+    const web = await within(table).findByRole('row', { name: /^1 / });
+    expect(web).toHaveTextContent('從電腦上傳（DICOM）');
+    const batch = within(table).getByRole('row', { name: new RegExp(`^${job.id} `) });
+    expect(batch).toHaveTextContent('批次匯入程式（DICOM）');
+    expect(batch).not.toHaveTextContent('從電腦上傳');
+    await user.click(within(batch).getByRole('link', { name: `檢視匯入工作 ${job.id} 的逐檔結果` }));
+    const detail = await screen.findByRole('region', { name: `匯入工作 ${job.id}` });
+    expect(detail).toHaveTextContent('資料來源批次匯入程式（DICOM）');
+  });
+});

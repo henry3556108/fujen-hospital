@@ -5,7 +5,7 @@ import { formatTime } from '../../components/format';
 import { Icon } from '../../components/Icon';
 import { StatusBadge, type BadgeTone } from '../../components/StatusBadge';
 import { Badge } from '../../components/ui';
-import { FILE_STATUS_LABELS, IMPORT_KIND_LABELS, IMPORT_STATUS_LABELS, type FileStatus, type ImportJob, type ImportKind, type ImportStatus } from './types';
+import { FILE_STATUS_LABELS, IMPORT_STATUS_LABELS, importSourceLabel, type FileStatus, type ImportJob, type ImportKind, type ImportStatus } from './types';
 
 export const FILE_TONE: Record<FileStatus, BadgeTone> = { imported: 'success', duplicate: 'info', failed: 'error' };
 export const IMPORT_TONE: Record<ImportStatus, BadgeTone> = { succeeded: 'success', partial: 'warning', failed: 'error' };
@@ -79,7 +79,7 @@ export function ImportResult({
           </div>
           <div>
             <dt>資料來源</dt>
-            <dd>{IMPORT_KIND_LABELS[job.kind] ?? job.kind}</dd>
+            <dd>{importSourceLabel(job)}</dd>
           </div>
           <div>
             <dt>匯入時間</dt>

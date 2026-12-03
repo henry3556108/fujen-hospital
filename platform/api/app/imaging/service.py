@@ -67,6 +67,20 @@ def allowlist(session: Session, project_id: int) -> set[str]:
                                .where(AccessionAllowlist.project_id == project_id)))
 
 
+# 批次匯入程式每個請求都帶 X-Import-Client: importer/<版本>（platform/tools/importer）。只用來標示來源，不影響權限。
+IMPORT_CLIENT_HEADER = "X-Import-Client"
+_IMPORTER_CLIENT = re.compile(r"^importer/[0-9A-Za-z.+\-]{1,32}$")
+
+
+def source_of(client: str | None) -> str:
+    """匯入工作的來源：批次匯入程式（importer）或網頁（web）。"""
+    return "importer" if client and _IMPORTER_CLIENT.match(client.strip()) else "web"
+
+
+def _client_extra(client: str | None) -> dict | None:
+    return {"client": client.strip()} if source_of(client) == "importer" else None
+
+
 def _finish_job(session: Session, job: ImportJob, results: list[ImportFileResult], *, actor: str,
                 source_ip: str | None, extra: dict | None = None) -> ImportJob:
     counts = {"imported": 0, "duplicate": 0, "failed": 0}
@@ -89,7 +103,8 @@ def _finish_job(session: Session, job: ImportJob, results: list[ImportFileResult
 
 
 def job_to_dict(job: ImportJob, *, with_files: bool = True) -> dict:
-    out = {"id": job.id, "kind": job.kind, "status": job.status, "created_by": job.created_by,
+    out = {"id": job.id, "kind": job.kind, "source": job.source or "web", "status": job.status,
+           "created_by": job.created_by,
            "created_at": job.created_at.isoformat(), "counts": job.counts}
     if with_files:
         out["files"] = [{"filename": f.filename, "status": f.status, "reason": f.reason} for f in job.files]
@@ -176,12 +191,13 @@ def _import_one_dicom(session: Session, orthanc: OrthancClient, project_id: int,
 
 
 def import_dicom(session: Session, orthanc: OrthancClient, *, project_id: int, actor: str,
-                 files: Sequence[FileItem], source_ip: str | None = None) -> ImportJob:
-    job = ImportJob(project_id=project_id, kind="dicom", status="running", created_by=actor)
+                 files: Sequence[FileItem], source_ip: str | None = None, client: str | None = None) -> ImportJob:
+    job = ImportJob(project_id=project_id, kind="dicom", status="running", created_by=actor,
+                    source=source_of(client))
     session.add(job)
     results = [_import_one_dicom(session, orthanc, project_id, clean_name(n), d) for n, d in files]
     resolve_pairings(session, project_id)
-    return _finish_job(session, job, results, actor=actor, source_ip=source_ip)
+    return _finish_job(session, job, results, actor=actor, source_ip=source_ip, extra=_client_extra(client))
 
 
 # ---------- Accession 清單 ----------
@@ -410,12 +426,13 @@ def _import_one_file(session: Session, store: ObjectStore, project_id: int, name
 
 def import_files(session: Session, store: ObjectStore, *, project_id: int, actor: str,
                  files: Sequence[FileItem], source_ip: str | None = None,
-                 max_decompressed: int | None = None) -> ImportJob:
-    job = ImportJob(project_id=project_id, kind="files", status="running", created_by=actor)
+                 max_decompressed: int | None = None, client: str | None = None) -> ImportJob:
+    job = ImportJob(project_id=project_id, kind="files", status="running", created_by=actor,
+                    source=source_of(client))
     session.add(job)
     results = [_import_one_file(session, store, project_id, clean_name(n), d, max_decompressed) for n, d in files]
     resolve_pairings(session, project_id)
-    return _finish_job(session, job, results, actor=actor, source_ip=source_ip)
+    return _finish_job(session, job, results, actor=actor, source_ip=source_ip, extra=_client_extra(client))
 
 
 def _match_sop(sources: list[tuple[str, str]], file_name: str) -> list[str]:

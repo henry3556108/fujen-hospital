@@ -1,7 +1,7 @@
 // 模擬 platform/api 的影像 API（app/imaging）。上傳的 DICOM 會真的解析標頭（Explicit VR Little Endian）。
 import { http, HttpResponse } from 'msw';
 import type { ImagingFile, ImportFileResult, ImportJob, ImportKind, PacsAnswer, PairedStudy, Scope, ScopeFilters, Study } from '../pages/imaging/types';
-import { API, detail, isoNow, json, jsonBody, moduleState, requireProject, validation } from './support';
+import { API, authUser, detail, isoNow, json, jsonBody, moduleState, requireProject, validation } from './support';
 
 interface DicomInfo {
   sop: string;
@@ -281,11 +281,16 @@ function resolvePairings(s: State, pid: number): void {
   }
 }
 
-function finishJob(s: State, pid: number, kind: ImportKind, user: string, results: ImportFileResult[]): ImportJob {
+/** 與 API 相同：批次匯入程式的請求帶 X-Import-Client: importer/<版本> */
+function sourceOf(request: Request): 'web' | 'importer' {
+  return /^importer\/[0-9A-Za-z.+-]{1,32}$/.test((request.headers.get('x-import-client') ?? '').trim()) ? 'importer' : 'web';
+}
+
+function finishJob(s: State, pid: number, kind: ImportKind, user: string, results: ImportFileResult[], source: 'web' | 'importer' = 'web'): ImportJob {
   const counts = { imported: 0, duplicate: 0, failed: 0 };
   for (const r of results) counts[r.status]++;
   const status = counts.failed === 0 ? 'succeeded' : counts.imported + counts.duplicate === 0 ? 'failed' : 'partial';
-  const job = { id: s.nextJobId++, kind, status, created_by: user, created_at: isoNow(), counts, files: results, projectId: pid } as State['jobs'][number];
+  const job = { id: s.nextJobId++, kind, source, status, created_by: user, created_at: isoNow(), counts, files: results, projectId: pid } as State['jobs'][number];
   s.jobs.push(job);
   resolvePairings(s, pid);
   return jobOut(job, true);
@@ -359,6 +364,9 @@ function pacsFind(s: State, query: Record<string, string>): PacsAnswer[] {
 }
 
 const BASE = `${API}/projects/:pid/imaging`;
+
+const MOCK_IMPORTER = { version: '0.1.0', filename: 'ai-platform-importer-0.1.0.zip', sha256: '0'.repeat(64) };
+const MOCK_IMPORTER_ZIP = new Uint8Array([0x50, 0x4b, 0x05, 0x06, ...new Array<number>(18).fill(0)]);
 const DATE = /^(\d{8})$|^(\d{8})?-(\d{8})?$/;
 const like = (value: string | null, needle: string) => (value ?? '').toUpperCase().includes(needle.trim().toUpperCase());
 
@@ -413,6 +421,20 @@ const THUMBNAIL_SVG =
   '<circle cx="64" cy="70" r="8" fill="white"/></svg>';
 
 export const imagingHandlers = [
+  // 下載批次匯入程式（API 映像建置時打包；見 platform/api/app/routers/tools.py）
+  http.get(`${API}/tools/importer`, ({ request }) => {
+    const u = authUser(request);
+    if (u instanceof Response) return u;
+    return json({ available: true, ...MOCK_IMPORTER, size: MOCK_IMPORTER_ZIP.length, readme: '# 批次匯入程式（importer）\n\n開發用模擬說明。' });
+  }),
+  http.get(`${API}/tools/importer/download`, ({ request }) => {
+    const u = authUser(request);
+    if (u instanceof Response) return u;
+    return new HttpResponse(MOCK_IMPORTER_ZIP, {
+      headers: { 'Content-Type': 'application/zip', 'Content-Disposition': `attachment; filename="${MOCK_IMPORTER.filename}"` },
+    });
+  }),
+
   http.post(`${BASE}/dicom`, async ({ request, params }) => {
     const ctx = requireProject(request, params.pid, 'labeling');
     if (ctx instanceof Response) return ctx;
@@ -430,7 +452,7 @@ export const imagingHandlers = [
         return { filename: name, status: 'failed', reason: e instanceof Error ? e.message : String(e) };
       }
     });
-    return json(finishJob(s, ctx.project.id, 'dicom', ctx.user.username, results), 201);
+    return json(finishJob(s, ctx.project.id, 'dicom', ctx.user.username, results, sourceOf(request)), 201);
   }),
 
   http.post(`${BASE}/files`, async ({ request, params }) => {
@@ -465,7 +487,7 @@ export const imagingHandlers = [
         results.push({ filename: name, status: 'failed', reason: e instanceof Error ? e.message : String(e) });
       }
     }
-    return json(finishJob(s, ctx.project.id, 'files', ctx.user.username, results), 201);
+    return json(finishJob(s, ctx.project.id, 'files', ctx.user.username, results, sourceOf(request)), 201);
   }),
 
   http.get(`${BASE}/files`, ({ request, params }) => {

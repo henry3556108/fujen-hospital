@@ -31,7 +31,7 @@ class Recorder:
                 return httpx.Response(200, json={"access_token": "AT2", "refresh_token": "RT2", "expires_in": 300,
                                                  "refresh_expires_in": 1800})
             return httpx.Response(401, json={"error": "invalid_grant"})
-        if request.headers.get("authorization", "") not in ("Bearer AT", "Bearer AT2"):
+        if request.headers.get("authorization", "") not in ("Bearer AT", "Bearer AT2", "Bearer fjp_good"):
             return httpx.Response(401, json={"detail": "未登入"})
         if path == "/api/me":
             return httpx.Response(200, json={"username": "ra01", "projects": [{"id": 1, "name": "P1-lung-ct"}]})
@@ -179,3 +179,57 @@ def test_expired_access_token_is_refreshed(env, tmp_path):
 def test_logout_removes_token(env):
     _login(Recorder())
     assert run(["logout"], Recorder())[0] == 0 and not env.exists()
+
+
+def test_every_request_identifies_the_importer(env, tmp_path):
+    """平台用 X-Import-Client 把匯入紀錄的來源標成「批次匯入程式」。"""
+    from importer import __version__
+    rec = Recorder()
+    _login(rec)
+    run(["upload", "--project", "1", str(_folder(tmp_path, ["IM1.dcm", "c_image.nii.gz"]))], rec)
+    assert rec.requests and all(r.headers["x-import-client"] == f"importer/{__version__}" for r in rec.requests)
+
+
+def test_version_flag(capsys):
+    from importer import __version__
+    with pytest.raises(SystemExit) as exc:
+        main(["--version"])
+    assert exc.value.code == 0 and capsys.readouterr().out.strip() == f"importer {__version__}"
+
+
+def test_login_with_api_token_then_upload(env, tmp_path):
+    rec = Recorder()
+    code, out, _ = run(["login", "--api-token", "--password-stdin"], rec, stdin="fjp_good\n")
+    assert code == 0 and "ra01" in out
+    assert json.loads(env.read_text()) == {"api_token": "fjp_good"}
+    assert oct(env.stat().st_mode & 0o777) == "0o600"
+    assert not any("openid-connect" in r.url.path for r in rec.requests)   # 不經 Keycloak
+    code, out, _ = run(["upload", "--project", "1", str(_folder(tmp_path, ["IM1.dcm"]))], rec)
+    assert code == 0 and rec.uploads == [("dicom", ["IM1.dcm"])]
+    assert rec.requests[-1].headers["authorization"] == "Bearer fjp_good"
+
+
+def test_login_with_rejected_api_token(env):
+    code, _, err = run(["login", "--api-token", "--password-stdin"], Recorder(), stdin="fjp_bad\n")
+    assert code == 2 and "不接受" in err and not env.exists()
+
+
+def test_login_with_api_token_wrong_format_sends_nothing(env):
+    rec = Recorder()
+    code, _, err = run(["login", "--api-token", "--password-stdin"], rec, stdin="AT\n")
+    assert code == 2 and "fjp_" in err and rec.requests == []
+
+
+def test_api_token_from_environment(env, tmp_path, monkeypatch):
+    monkeypatch.setenv("IMPORTER_API_TOKEN", "fjp_good")
+    rec = Recorder()
+    code, _, _ = run(["upload", "--project", "1", str(_folder(tmp_path, ["IM1.dcm"]))], rec)
+    assert code == 0 and not env.exists()
+    assert all(r.headers["authorization"] == "Bearer fjp_good" for r in rec.requests)
+
+
+def test_expired_api_token_asks_to_login_again(env, tmp_path):
+    env.write_text(json.dumps({"api_token": "fjp_expired"}))
+    rec = Recorder()
+    code, _, err = run(["upload", "--project", "1", str(_folder(tmp_path, ["IM1.dcm"]))], rec)
+    assert code == 2 and "登入" in err and rec.uploads == []

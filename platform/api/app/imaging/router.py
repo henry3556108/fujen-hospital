@@ -40,7 +40,8 @@ def upload_dicom(request: Request, files: list[UploadFile] = File(...),
                  orthanc: OrthancClient = Depends(get_orthanc)) -> dict:
     items = _read_all(files, service.upload_limits(request.app.state)[0], request)
     job = service.import_dicom(ctx.session, orthanc, project_id=ctx.project.id, actor=ctx.user.username,
-                               files=items, source_ip=client_ip(request))
+                               files=items, source_ip=client_ip(request),
+                               client=request.headers.get(service.IMPORT_CLIENT_HEADER))
     return service.job_to_dict(job)
 
 
@@ -52,7 +53,8 @@ def upload_files(request: Request, files: list[UploadFile] = File(...),
     items = _read_all(files, max_file, request)
     job = service.import_files(ctx.session, request.app.state.store, project_id=ctx.project.id,
                                actor=ctx.user.username, files=items, source_ip=client_ip(request),
-                               max_decompressed=max_decompressed)
+                               max_decompressed=max_decompressed,
+                               client=request.headers.get(service.IMPORT_CLIENT_HEADER))
     return service.job_to_dict(job)
 
 

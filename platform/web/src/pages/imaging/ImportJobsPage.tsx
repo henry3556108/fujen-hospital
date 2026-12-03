@@ -8,7 +8,7 @@ import { StatusBadge } from '../../components/StatusBadge';
 import { useProjectAccess } from '../data/access';
 import { ImagingNav } from './ImagingNav';
 import { countsText, IMPORT_TONE, ImportResult, RETRY_SOURCE } from './ImportResult';
-import { IMPORT_KIND_LABELS, IMPORT_STATUS_LABELS, type ImportJob } from './types';
+import { IMPORT_STATUS_LABELS, importSourceLabel, type ImportJob } from './types';
 
 /** 匯入結果（B05）：一次匯入的摘要與逐檔原因；檔案已不在瀏覽器裡，「重新上傳」開匯入資料重新選檔。 */
 function JobDetail({ jobId }: { jobId: string }) {
@@ -100,7 +100,7 @@ export function ImportJobsPage() {
                 <th scope="row" className="num">
                   {j.id}
                 </th>
-                <td>{IMPORT_KIND_LABELS[j.kind] ?? j.kind}</td>
+                <td>{importSourceLabel(j)}</td>
                 <td>
                   <StatusBadge tone={IMPORT_TONE[j.status] ?? 'neutral'}>{IMPORT_STATUS_LABELS[j.status] ?? j.status}</StatusBadge>
                 </td>
