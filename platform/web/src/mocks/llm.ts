@@ -18,6 +18,7 @@ interface LlmMock {
   pages: { id: number; path: string; title: string; content: string; description: string; versions: string[] }[];
   sessions: number;
   next: number;
+  proposals: Record<string, unknown>[];
 }
 
 const DEFAULT_PARAMS = {
@@ -39,6 +40,7 @@ function seed(): LlmMock {
     pages: [],
     sessions: 0,
     next: 100,
+    proposals: [],
   };
 }
 
@@ -182,6 +184,30 @@ export const llmHandlers = [
   ),
   http.get(`${P}/models/downloads`, () => json([])),
   http.get('*/api/admin/llm/downloads', () => json([])),
+  // 使用者申請新增模型（招標八-1）：Token 不存、不回傳
+  http.get(`${P}/models/proposals`, () => json(db.proposals as JsonBodyType)),
+  http.post(`${P}/models/proposals`, async ({ request, params }) => {
+    const b = await body(request);
+    const repo = String(b.repo ?? '').trim();
+    if (!/^[A-Za-z0-9][\w.-]*\/[A-Za-z0-9][\w.-]*$/.test(repo))
+      return json({ detail: { code: 'invalid', message: 'Hugging Face 模型名稱格式是「組織/模型」，例如 ggml-org/gemma-3-4b-it-GGUF' } }, 422);
+    const name = repo.split('/').pop()!;
+    const p = {
+      id: ++db.next, project_id: Number(params.pid), name, source: 'huggingface.co', repo, revision: 'e'.repeat(40), sha256: 'f'.repeat(64),
+      gated: !!b.token, has_remote_code: false, files: (b.files as string[]) ?? [], total_bytes: 2_500_000_000, note: String(b.note ?? ''),
+      status: 'pending', user: 'ca01', requested_at: new Date().toISOString(), reviewer: null, reviewed_at: null, message: '', download_id: null,
+    };
+    db.proposals.unshift(p);
+    return json(p, 201);
+  }),
+  http.get('*/api/admin/llm/proposals', () => json(db.proposals as JsonBodyType)),
+  http.post('*/api/admin/llm/proposals/:id/:action', ({ params }) => {
+    const p = db.proposals.find((x) => x.id === Number(params.id));
+    if (!p) return json({ detail: '找不到新增模型申請' }, 404);
+    if (p.status !== 'pending') return json({ detail: `新增模型申請 ${p.id} 目前是 ${p.status}，不能再審核` }, 409);
+    Object.assign(p, { status: params.action === 'approve' ? 'approved' : 'rejected', reviewer: 'admin01', reviewed_at: new Date().toISOString() });
+    return json(p as JsonBodyType);
+  }),
 
   // ---- 發布 API
   http.get(`${P}/services`, () => json(db.services)),

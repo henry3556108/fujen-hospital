@@ -46,6 +46,15 @@ class ExecuteIn(BaseModel):
     token: str | None = Field(default=None, max_length=512)
 
 
+class ProposalIn(BaseModel):
+    """Token 不設長度等驗證：驗證失敗的 422 會把輸入值原樣帶回，Token 不能回顯；長度由 registry 檢查。"""
+    model_config = ConfigDict(extra="forbid")
+    repo: str = Field(min_length=1, max_length=256)
+    token: str | None = None
+    files: list[str] = Field(default_factory=list, max_length=50)
+    note: str = Field(default="", max_length=512)
+
+
 class ReviewIn(BaseModel):
     reason: str = Field(default="", max_length=512)
 
@@ -113,6 +122,29 @@ def reject(download_id: int, request: Request, body: ReviewIn | None = None, adm
     return registry.download_out(d)
 
 
+@router.get("/api/admin/llm/proposals")
+def admin_proposals(admin: User = Depends(require_admin), session: Session = Depends(get_session)) -> list[dict]:
+    return [registry.proposal_out(p) for p in registry.list_proposals(session)]
+
+
+@router.post("/api/admin/llm/proposals/{proposal_id}/approve")
+def approve_proposal(proposal_id: int, request: Request, body: ReviewIn | None = None,
+                     admin: User = Depends(require_admin), session: Session = Depends(get_session)) -> dict:
+    with errors():
+        p = registry.review_proposal(session, actor=admin.username, source_ip=client_ip(request),
+                                     proposal_id=proposal_id, approve=True, reason=body.reason if body else "")
+    return registry.proposal_out(p)
+
+
+@router.post("/api/admin/llm/proposals/{proposal_id}/reject")
+def reject_proposal(proposal_id: int, request: Request, body: ReviewIn | None = None,
+                    admin: User = Depends(require_admin), session: Session = Depends(get_session)) -> dict:
+    with errors():
+        p = registry.review_proposal(session, actor=admin.username, source_ip=client_ip(request),
+                                     proposal_id=proposal_id, approve=False, reason=body.reason if body else "")
+    return registry.proposal_out(p)
+
+
 @router.post("/api/admin/llm/models/{name}/remote-code-approval", status_code=201)
 def approve_remote_code(name: str, request: Request, admin: User = Depends(require_admin),
                         session: Session = Depends(get_session)) -> dict:
@@ -145,6 +177,21 @@ def request_download(body: DownloadIn, request: Request, ctx: ProjectContext = D
         d = registry.request_download(ctx.session, actor=ctx.user.username, source_ip=client_ip(request),
                                       project_id=ctx.project.id, **body.model_dump())
     return registry.download_out(d)
+
+
+@router.post(P + "/proposals", status_code=201)
+def propose(body: ProposalIn, request: Request, ctx: ProjectContext = Depends(coding),
+            services: LlmServices = Depends(get_services)) -> dict:
+    """一般使用者自行輸入 Hugging Face 模型名稱與 Token，申請新增模型（管理者核准後加入白名單）。"""
+    with errors():
+        p = registry.propose_model(ctx.session, services.sources, actor=ctx.user.username,
+                                   source_ip=client_ip(request), project_id=ctx.project.id, **body.model_dump())
+    return registry.proposal_out(p)
+
+
+@router.get(P + "/proposals")
+def proposals(ctx: ProjectContext = Depends(coding)) -> list[dict]:
+    return [registry.proposal_out(p) for p in registry.list_proposals(ctx.session, project_id=ctx.project.id)]
 
 
 @router.get(P + "/downloads")

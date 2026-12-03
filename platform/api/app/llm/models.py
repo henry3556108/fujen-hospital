@@ -1,7 +1,7 @@
 """WP7 資料表。全部以 llm_ 開頭，專案範圍的資料都帶 project_id。"""
 from datetime import datetime
 
-from sqlalchemy import JSON, Boolean, DateTime, Float, ForeignKey, Integer, String, Text, UniqueConstraint
+from sqlalchemy import JSON, BigInteger, Boolean, DateTime, Float, ForeignKey, Integer, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.models import Base, utcnow
@@ -47,6 +47,32 @@ class ModelDownload(Base):
     downloaded_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
     message: Mapped[str] = mapped_column(String(512), default="")
     progress: Mapped[dict | None] = mapped_column(JSON, default=None)   # done、total（位元組）、updated_at
+
+
+class ModelProposal(Base):
+    """使用者自行輸入 Hugging Face 模型名稱（與 Token）申請新增模型（招標八-1）。
+    送出時平台用使用者的 Token 查出版本與內容 hash；Token 本身不存、不記稽核。管理者核准後加入白名單，
+    並替申請人建立一筆已核准的下載申請，申請人回「可用模型」按「下載」（下載時再填一次 Token）。"""
+    __tablename__ = "llm_model_proposals"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    project_id: Mapped[int | None] = mapped_column(ForeignKey("projects.id", ondelete="SET NULL"), default=None)
+    name: Mapped[str] = mapped_column(String(128), index=True)     # 加入白名單時的模型名稱
+    source: Mapped[str] = mapped_column(String(128))
+    repo: Mapped[str] = mapped_column(String(256))
+    revision: Mapped[str] = mapped_column(String(64))
+    sha256: Mapped[str] = mapped_column(String(64))
+    gated: Mapped[bool] = mapped_column(Boolean, default=False)          # 下載需要 Token
+    has_remote_code: Mapped[bool] = mapped_column(Boolean, default=False)
+    files: Mapped[list] = mapped_column(JSON, default=list)
+    total_bytes: Mapped[int] = mapped_column(BigInteger, default=0)
+    note: Mapped[str] = mapped_column(String(512), default="")
+    status: Mapped[str] = mapped_column(String(16), index=True)          # pending/approved/rejected
+    requested_by: Mapped[str] = mapped_column(String(64))
+    requested_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    reviewer: Mapped[str | None] = mapped_column(String(64), default=None)
+    reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
+    message: Mapped[str] = mapped_column(String(512), default="")
+    download_id: Mapped[int | None] = mapped_column(Integer, default=None)   # 核准後建立的下載申請
 
 
 class InstalledModel(Base):

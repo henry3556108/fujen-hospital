@@ -2,7 +2,7 @@ import { useEffect, useState, type ChangeEvent } from 'react';
 import { useResource } from '../../api/useResource';
 import { useMe } from '../../auth/SessionContext';
 import { Alert, ApiErrorAlert, Badge, Card, ConfirmDialog, EmptyState, SegmentedTabs, SidePanel, SplitLayout, tabPanelId, type BadgeTone } from '../../components/ui';
-import type { CatalogModel, Download, LoadConfig, ModelInspection } from './api';
+import type { CatalogModel, Download, LoadConfig, ModelInspection, ModelProposal } from './api';
 import { LlmHeader } from './LlmLayout';
 import { fmtDateTime } from './parts';
 import { useLlm } from './useLlm';
@@ -286,11 +286,78 @@ function AddModelPanel({ onClose, onAdded }: { onClose: () => void; onAdded: (na
   );
 }
 
+const PROPOSAL_STATUS: Record<ModelProposal['status'], { label: string; tone: BadgeTone }> = {
+  pending: { label: '待審核', tone: 'warning' },
+  approved: { label: '已核准，已加入可用模型', tone: 'success' },
+  rejected: { label: '已駁回', tone: 'neutral' },
+};
+
+/**
+ * 右側「新增模型」（一般使用者，招標八-1）：自行輸入 Hugging Face 模型名稱與 Token 送出申請。
+ * 平台用 Token 查出版本與內容後交管理者審核；核准後模型出現在「可用模型」，申請人按「下載」。Token 不會被儲存或顯示。
+ */
+function ProposeModelPanel({ onClose, onSent }: { onClose: () => void; onSent: (p: ModelProposal) => void }) {
+  const { llm } = useLlm();
+  const [repo, setRepo] = useState('');
+  const [token, setToken] = useState('');
+  const [patterns, setPatterns] = useState('');
+  const [note, setNote] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<unknown>(null);
+  const files = patterns.split(/[,，\s]+/).filter(Boolean);
+  return (
+    <SidePanel title="新增模型" onClose={onClose}>
+      <form
+        aria-label="申請新增模型"
+        className="stack"
+        onSubmit={(e) => {
+          e.preventDefault();
+          setBusy(true);
+          setError(null);
+          llm!
+            .proposeModel(repo.trim(), token, files, note.trim())
+            .then((p) => {
+              setToken('');
+              onSent(p);
+            })
+            .catch(setError)
+            .finally(() => setBusy(false));
+        }}
+      >
+        <p className="text-muted">輸入 Hugging Face 上的模型名稱送出申請；系統會先查出版本與檔案，由管理者核准後加入「可用模型」，你再按「下載」。</p>
+        <div className="field">
+          <label htmlFor="propose-model-repo">Hugging Face 模型名稱</label>
+          <input id="propose-model-repo" className="input" required pattern="[^\s/]+/[^\s/]+" title="格式：組織/模型" placeholder="例如 ggml-org/gemma-3-4b-it-GGUF" value={repo} onChange={(e) => setRepo(e.target.value)} />
+        </div>
+        <div className="field">
+          <label htmlFor="propose-model-token">Token（選填）</label>
+          <input id="propose-model-token" className="input" type="password" autoComplete="off" placeholder="需要授權的模型才要填，不會被儲存" value={token} onChange={(e) => setToken(e.target.value)} />
+          <p className="field__hint">只用來向 Hugging Face 確認你有權限下載；核准後按「下載」時要再填一次。</p>
+        </div>
+        <div className="field">
+          <label htmlFor="propose-model-files">只下載這些檔案（選填）</label>
+          <input id="propose-model-files" className="input" placeholder="例如 *Q4_K_M.gguf" value={patterns} onChange={(e) => setPatterns(e.target.value)} />
+          <p className="field__hint">不填就下載整個模型。多個條件用空白或逗號分開。</p>
+        </div>
+        <div className="field">
+          <label htmlFor="propose-model-note">用途說明（選填）</label>
+          <input id="propose-model-note" className="input" maxLength={512} placeholder="例如 門診衛教問答" value={note} onChange={(e) => setNote(e.target.value)} />
+        </div>
+        <button type="submit" className="btn btn--primary llm-block-btn" disabled={busy}>
+          送出申請
+        </button>
+      </form>
+      <ApiErrorAlert error={error} />
+    </SidePanel>
+  );
+}
+
 export function ModelsPage() {
   const me = useMe();
   const { llm } = useLlm();
   const catalog = useResource(() => llm!.catalog(), [llm]);
   const downloads = useResource(() => llm!.downloads(), [llm]);
+  const proposals = useResource(() => llm!.proposals(), [llm]);
   const [tab, setTab] = useState<Tab>('catalog');
   const [q, setQ] = useState('');
   const [recordsOf, setRecordsOf] = useState('');
@@ -299,11 +366,13 @@ export function ModelsPage() {
   const [removing, setRemoving] = useState<string | null>(null);
   const [adding, setAdding] = useState(false);
   const [added, setAdded] = useState('');
+  const [proposed, setProposed] = useState('');
   const [token, setToken] = useState('');
   const [error, setError] = useState<unknown>(null);
   const reload = () => {
     catalog.reload();
     downloads.reload();
+    proposals.reload();
   };
   async function act(work: () => Promise<unknown>) {
     setError(null);
@@ -342,16 +411,25 @@ export function ModelsPage() {
       <LlmHeader
         title="LLM 模型管理"
         subtitle="管理可用的大型語言模型，申請下載並設定載入參數。下載前需管理者核准。"
-        actions={me.account_type === 'admin' && (
+        actions={
           <button type="button" className="btn btn--primary" onClick={() => setAdding(true)}>
             新增模型
           </button>
-        )}
+        }
       />
       <div className="llm-stretch">
         <SplitLayout
           side={
-            adding ? (
+            adding && me.account_type !== 'admin' ? (
+              <ProposeModelPanel
+                onClose={() => setAdding(false)}
+                onSent={(p) => {
+                  setAdding(false);
+                  setProposed(p.name);
+                  reload();
+                }}
+              />
+            ) : adding ? (
               <AddModelPanel
                 onClose={() => setAdding(false)}
                 onAdded={(name) => {
@@ -379,10 +457,13 @@ export function ModelsPage() {
           />
           <ApiErrorAlert error={catalog.error ?? downloads.error ?? error} />
           {added && <Alert tone="success">已將 {added} 加入白名單，可以在清單上按「申請下載」。</Alert>}
+          {proposed && (
+            <Alert tone="success">已送出「{proposed}」的新增申請。管理者核准後會出現在「可用模型」，再按「下載」；申請狀態在「下載申請」分頁。</Alert>
+          )}
           <div role="tabpanel" id={tabPanelId('llm-models', tab)} aria-labelledby={`llm-models-${tab}-tab`} className="stack llm-fill">
             {tab === 'catalog' && (
               <>
-                <p className="text-muted">只有白名單內的模型可以下載，要用清單外的模型請由管理者按「新增模型」；下載前需管理者在「管理後台 › 稽核與審核」核准，夾帶程式碼的模型需另外核准才能載入。</p>
+                <p className="text-muted">只有白名單內的模型可以下載。要用清單外的模型，請按「新增模型」輸入 Hugging Face 模型名稱與 Token 送出申請，管理者核准後就會出現在清單上；下載前需管理者在「管理後台 › 稽核與審核」核准，夾帶程式碼的模型需另外核准才能載入。</p>
                 <div className="llm-model-filters">
                   <div className="field">
                     <label htmlFor="model-q">搜尋模型</label>
@@ -486,6 +567,41 @@ export function ModelsPage() {
                   </p>
                 )}
                 <p className="text-muted">申請由管理者在「管理後台 › 稽核與審核」核准或駁回；核准後回到「可用模型」按「下載」。</p>
+                {(proposals.data ?? []).length > 0 && (
+                  <Card title="新增模型申請" flush>
+                    <div className="table-wrap">
+                      <table aria-label="新增模型申請">
+                        <thead>
+                          <tr>
+                            <th>模型</th>
+                            <th>Hugging Face 模型名稱</th>
+                            <th>狀態</th>
+                            <th>申請人</th>
+                            <th>審核人</th>
+                            <th>時間</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {(proposals.data ?? []).map((p) => (
+                            <tr key={p.id}>
+                              <th scope="row">{p.name}</th>
+                              <td>
+                                {p.repo}@{p.revision.slice(0, 8)}
+                              </td>
+                              <td>
+                                <Badge tone={PROPOSAL_STATUS[p.status]?.tone ?? 'neutral'}>{PROPOSAL_STATUS[p.status]?.label ?? p.status}</Badge>
+                                {p.message && <span className="llm-cell-note">{p.message}</span>}
+                              </td>
+                              <td>{p.user}</td>
+                              <td>{p.reviewer ?? '—'}</td>
+                              <td>{p.requested_at ? fmtDateTime(p.requested_at) : '—'}</td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  </Card>
+                )}
                 <Card flush>
                   <div className="table-wrap">
                     <table aria-label="下載紀錄">
