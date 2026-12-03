@@ -5,6 +5,7 @@ from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request, Response, UploadFile
 from pydantic import BaseModel, Field, StrictInt
+from sqlalchemy import select
 
 from app import scanning
 from app.deps import ProjectContext, client_ip, require_project_permission
@@ -15,7 +16,9 @@ from app.labeling import service
 from app.labeling.autolabel import AutolabelClient, autolabel_from_env
 from app.labeling.csv_labels import CsvError
 from app.labeling.payloads import InvalidPayload
-from app.permissions import Permission
+from app.authz import effective_permissions
+from app.models import Membership
+from app.permissions import AccountType, Permission, Role
 
 router = APIRouter(prefix="/api/projects/{project_id}/labels", tags=["labeling"])
 
@@ -167,10 +170,27 @@ class DatasetIn(BaseModel):
     classes: list[str] | None = None
 
 
+def _can_manage_datasets(ctx: ProjectContext) -> bool:
+    """可刪除別人建立的標註資料集：Admin、這個專案的計畫主持人（另須有標註權限才進得了刪除 API）。"""
+    if ctx.user.account_type == AccountType.ADMIN:
+        return True
+    role = ctx.session.scalar(select(Membership.role).where(Membership.user_id == ctx.user.id,
+                                                            Membership.project_id == ctx.project.id))
+    return role == Role.PRINCIPAL_INVESTIGATOR.value
+
+
+def _with_delete_info(ctx: ProjectContext, ds, out: dict) -> dict:
+    """畫面依這兩欄顯示「刪除」：can_delete＝有標註權限且是建立者或可管理；used_by_runs＝用過的訓練編號（有就不能刪）。"""
+    labeling = Permission.LABELING in effective_permissions(ctx.session, ctx.user, ctx.project.id)
+    return out | {"can_delete": labeling and label_datasets.can_delete(ds, actor=ctx.user.username,
+                                                                      can_manage=_can_manage_datasets(ctx)),
+                  "used_by_runs": [r for r, _ in label_datasets.training_runs_using(ctx.session, ds)]}
+
+
 @router.get("/datasets")
 def list_datasets(ctx: ProjectContext = Depends(can_read)) -> list[dict]:
     label_datasets.ensure_defaults(ctx.session, ctx.project.id, ctx.user.username)
-    return [label_datasets.dataset_out(ctx.session, ds)
+    return [_with_delete_info(ctx, ds, label_datasets.dataset_out(ctx.session, ds))
             for ds in label_datasets.list_datasets(ctx.session, ctx.project.id)]
 
 
@@ -204,8 +224,12 @@ def update_dataset(dataset_id: int, body: dict[str, Any], request: Request,
 
 @router.delete("/datasets/{dataset_id}", status_code=204)
 def delete_dataset(dataset_id: int, request: Request, ctx: ProjectContext = Depends(can_label)) -> Response:
-    label_datasets.delete_dataset(ctx.session, project_id=ctx.project.id, dataset_id=dataset_id,
-                                  actor=ctx.user.username, source_ip=client_ip(request))
+    try:
+        label_datasets.delete_dataset(ctx.session, project_id=ctx.project.id, dataset_id=dataset_id,
+                                      actor=ctx.user.username, source_ip=client_ip(request),
+                                      can_manage=_can_manage_datasets(ctx))
+    except label_datasets.DeleteForbidden as exc:
+        raise HTTPException(403, {"code": "forbidden", "message": str(exc)})
     return Response(status_code=204)
 
 

@@ -144,6 +144,10 @@ export interface LabelDataset {
   created_at: string;
   current: LabelDatasetCounts;
   latest_version: LabelDatasetVersion | null;
+  /** 清單 API 才有：目前使用者能否刪除（建立者、計畫主持人、管理者，且有標註權限） */
+  can_delete?: boolean;
+  /** 清單 API 才有：用過這份資料集的訓練編號；有就不能刪除 */
+  used_by_runs?: number[];
 }
 
 export interface NewLabelDataset {
