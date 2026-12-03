@@ -94,6 +94,11 @@ function seed(): State {
 
 const state = () => moduleState('imaging', seed);
 
+/** 管理後台新增專案時一併設定的 Accession Number 清單（POST /api/admin/projects 的 accession_numbers） */
+export function setMockAllowlist(projectId: number, accessions: string[]): void {
+  state().allowlists[projectId] = [...new Set(accessions)].sort();
+}
+
 // ---------- 檔案解析 ----------
 
 const LONG_VR = new Set(['OB', 'OD', 'OF', 'OL', 'OV', 'OW', 'SQ', 'UC', 'UN', 'UR', 'UT']);

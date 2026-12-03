@@ -6,7 +6,9 @@ import { useResource } from '../../api/useResource';
 import { useSession } from '../../auth/SessionContext';
 import { Alert, ApiErrorAlert } from '../../components/Alert';
 import { ConfirmDialog } from '../../components/ConfirmDialog';
+import { FileInput } from '../../components/FileInput';
 import { PageHeader, SplitLayout } from '../../components/ui';
+import { invalidAccessions, parseAccessionFile, parseAccessions } from '../imaging/AllowlistEditor';
 import './admin.css';
 import type { GpuGroup } from '../scheduling/types';
 
@@ -14,9 +16,66 @@ export interface FormValues {
   name: string;
   description: string;
   gpu_group: string;
+  /** 新增專案時的 Accession Number 清單（文字框內容，一行一筆）；編輯時不用 */
+  accessions?: string;
 }
 
-const EMPTY: FormValues = { name: '', description: '', gpu_group: '' };
+const EMPTY: FormValues = { name: '', description: '', gpu_group: '', accessions: '' };
+
+/** 招標四-6：新增專案時一併設定 Accession Number 清單（貼上或上傳 .csv／.txt）；留空＝不限制 */
+function AccessionField({ value, onChange }: { value: string; onChange: (v: string) => void }) {
+  const [note, setNote] = useState<string | null>(null);
+  const [fileError, setFileError] = useState<string | null>(null);
+  const list = parseAccessions(value);
+  const bad = invalidAccessions(list);
+
+  async function readFile(file: File | undefined) {
+    setNote(null);
+    setFileError(null);
+    if (!file) return;
+    if (!/\.(csv|txt)$/i.test(file.name)) {
+      setFileError(`「${file.name}」不是 .csv 或 .txt 檔。`);
+      return;
+    }
+    const parsed = parseAccessionFile(file.name, await file.text());
+    onChange(parsed.join('\n'));
+    setNote(`已讀入「${file.name}」，共 ${parsed.length} 筆（重複的已去掉）。`);
+  }
+
+  return (
+    <fieldset className="field adm-new-accessions">
+      <legend>Accession Number 清單（選填）</legend>
+      <label htmlFor="new-accessions">限制專案能存取的影像（一行一筆，也可以直接貼上）</label>
+      <textarea
+        id="new-accessions"
+        className="textarea"
+        rows={4}
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        aria-describedby="new-accessions-hint"
+        aria-invalid={bad.length > 0 || undefined}
+        spellCheck={false}
+      />
+      <label htmlFor="new-accessions-file" className="field__hint">
+        或上傳清單檔（.csv、.txt）
+      </label>
+      <FileInput id="new-accessions-file" accept=".csv,.txt,text/csv,text/plain" onFiles={(files) => void readFile(files[0])} />
+      {note && <p className="field__hint">{note}</p>}
+      {fileError && <Alert tone="error">{fileError}</Alert>}
+      <span id="new-accessions-hint" className="field__hint">
+        {list.length === 0
+          ? '留空代表不限制：專案內的影像都看得到。建立後可在專案的「Accession Number 清單」分頁修改。'
+          : `目前輸入 ${list.length} 筆；建立後專案成員只看得到清單內的影像。`}
+      </span>
+      {bad.length > 0 && (
+        <Alert tone="warning">
+          格式不符 {bad.length} 筆：{bad.slice(0, 5).join('、')}
+          {bad.length > 5 ? '…' : ''}。最多 16 個字元，只能用英數字、句點、底線、連字號。
+        </Alert>
+      )}
+    </fieldset>
+  );
+}
 const MODE_SHORT: Record<string, string> = { exclusive: '獨占', shared: '共享' };
 
 /** GPU 群組選單的選項：不綁定＋已定義的群組；目前綁定的群組若已不存在也列出（標示），避免編輯時被默默改掉。 */
@@ -115,6 +174,7 @@ export function ProjectForm({
             群組在「GPU／CPU 伺服器管理 › GPU 群組」定義
           </span>
         </div>
+        {idp === 'new' && <AccessionField value={values.accessions ?? ''} onChange={(accessions) => setValues((v) => ({ ...v, accessions }))} />}
       </div>
       <div className="row-actions">
         <button type="submit" className="btn btn--primary" disabled={busy}>
@@ -141,12 +201,17 @@ export function ProjectsPage() {
   const [busy, setBusy] = useState(false);
 
   async function create(v: FormValues) {
-    const p = await api.post<Project>('/api/admin/projects', {
+    const p = await api.post<Project & { accession_count?: number }>('/api/admin/projects', {
       name: v.name,
       description: v.description,
       gpu_group: v.gpu_group || null,
+      accession_numbers: parseAccessions(v.accessions ?? ''),
     });
-    setNotice(`已新增專案「${p.name}」`);
+    setNotice(
+      p.accession_count
+        ? `已新增專案「${p.name}」，Accession Number 清單共 ${p.accession_count} 筆`
+        : `已新增專案「${p.name}」`,
+    );
     projects.reload();
   }
 

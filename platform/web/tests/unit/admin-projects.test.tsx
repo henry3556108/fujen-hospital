@@ -33,6 +33,44 @@ describe('admin projects', () => {
     expect(mockDb().projects.map((p) => p.name)).toContain('P4-new');
   });
 
+  it('四-6：新增專案時貼上 Accession Number 清單，建立後清單立即生效', async () => {
+    const { user } = await renderApp('/admin/projects');
+    await projectTable();
+    const form = screen.getByRole('form', { name: '新增專案' });
+    await user.type(within(form).getByLabelText(/^專案名稱/), 'P5-acc');
+    await user.type(within(form).getByLabelText(/^限制專案能存取的影像/), 'ACC0001{enter}ACC0002{enter}ACC0001');
+    expect(within(form).getByText(/目前輸入 2 筆/)).toBeInTheDocument();
+    await user.click(within(form).getByRole('button', { name: '新增專案' }));
+    expect(await screen.findByText('已新增專案「P5-acc」，Accession Number 清單共 2 筆')).toBeInTheDocument();
+    const p = mockDb().projects.find((x) => x.name === 'P5-acc')!;
+    const res = await fetch(`http://localhost/api/projects/${p.id}/imaging/accession-allowlist`, { headers: { Authorization: 'Bearer test-token:admin01' } });
+    expect(await res.json()).toEqual({ accession_numbers: ['ACC0001', 'ACC0002'] });
+    expect(within(form).getByLabelText(/^限制專案能存取的影像/)).toHaveValue('');
+  });
+
+  it('四-6：上傳 .csv 清單檔帶入文字框；格式不符時提示並由後端拒絕（不建立專案）', async () => {
+    const { user } = await renderApp('/admin/projects');
+    await projectTable();
+    const form = screen.getByRole('form', { name: '新增專案' });
+    await user.type(within(form).getByLabelText(/^專案名稱/), 'P6-csv');
+    const file = new File(['accession_number,note\nZZB0301,a\nZZB0302,b\nBAD*1,c\n'], 'list.csv', { type: 'text/csv' });
+    await user.upload(within(form).getByLabelText('或上傳清單檔（.csv、.txt）'), file);
+    expect(await within(form).findByText('已讀入「list.csv」，共 3 筆（重複的已去掉）。')).toBeInTheDocument();
+    expect(within(form).getByLabelText(/^限制專案能存取的影像/)).toHaveValue('ZZB0301\nZZB0302\nBAD*1');
+    expect(within(form).getByText(/格式不符 1 筆：BAD\*1/)).toBeInTheDocument();
+    await user.click(within(form).getByRole('button', { name: '新增專案' }));
+    expect(await within(form).findByRole('alert')).toHaveTextContent('Accession 格式錯誤：BAD*1');
+    expect(mockDb().projects.some((x) => x.name === 'P6-csv')).toBe(false);
+  });
+
+  it('四-6：編輯專案表單沒有 Accession 欄位（改清單在專案的分頁）', async () => {
+    const { user } = await renderApp('/admin/projects');
+    const table = await projectTable();
+    await within(table).findByText('P2-tabular');
+    await user.click(within(rowFor(table, 'P2-tabular')).getByRole('button', { name: /編輯/ }));
+    expect(within(screen.getByRole('form', { name: '編輯專案' })).queryByLabelText(/限制專案能存取的影像/)).toBeNull();
+  });
+
   it('409 duplicate name shows an inline message with icon and text', async () => {
     const { user } = await renderApp('/admin/projects');
     await projectTable();

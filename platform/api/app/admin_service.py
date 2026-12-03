@@ -38,16 +38,36 @@ def _get(session: Session, model, obj_id: int):
     return obj
 
 
+def clean_accessions(values) -> list[str]:
+    """去掉前後空白、空字串與重複，排序（與 imaging.service.set_allowlist 存的形式相同）。"""
+    return sorted({str(v).strip() for v in values or [] if str(v).strip()})
+
+
+def invalid_accessions(values: list[str]) -> list[str]:
+    from app.imaging.service import ACCESSION
+    return [a for a in values if not ACCESSION.match(a)]
+
+
 def create_project(session: Session, *, actor: str, name: str, description: str = "",
-                   gpu_group: str | None = None, source_ip: str | None = None) -> Project:
+                   gpu_group: str | None = None, source_ip: str | None = None,
+                   accession_numbers: list[str] | None = None) -> Project:
+    """建立專案；accession_numbers（已驗證格式）同時設成專案的 Accession Number 清單，與建立專案同一個交易。"""
+    from app.imaging.models import AccessionAllowlist
+
     if session.scalar(select(Project).where(Project.name == name)):
         raise Conflict(f"專案名稱「{name}」已存在")
+    accessions = clean_accessions(accession_numbers)
     project = Project(name=name, description=description, gpu_group=gpu_group)
     session.add(project)
     session.flush()
     record(session, actor=actor, category=AuditCategory.PROJECT, action="create",
            target=f"project:{project.id}", source_ip=source_ip,
-           detail={"name": name, "gpu_group": gpu_group})
+           detail={"name": name, "gpu_group": gpu_group, "accession_count": len(accessions)})
+    if accessions:
+        session.add_all(AccessionAllowlist(project_id=project.id, accession_number=a) for a in accessions)
+        record(session, actor=actor, category=AuditCategory.DATASET, action="imaging.set_allowlist",
+               target=f"project:{project.id}", source_ip=source_ip,
+               detail={"count": len(accessions), "via": "project.create"})
     session.commit()
     return project
 
