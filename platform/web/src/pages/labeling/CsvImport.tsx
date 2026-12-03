@@ -202,7 +202,7 @@ export function CsvImport({
           <legend>匯入到哪一份標註資料集</legend>
           <label className="checkbox-row">
             <input type="radio" name="csv-target" checked={target === 'new'} onChange={() => setTarget('new')} />
-            建立新資料集
+            建立新資料集（只含這次匯入的標註）
           </label>
           {target === 'new' ? (
             <div className="field">

@@ -127,6 +127,7 @@ def _read_static(path: str | None = None) -> list[dict]:
     except (OSError, yaml.YAMLError):
         return []
     out = []
+    seen: set[str] = set()
     for route in routes:
         if not isinstance(route, dict):
             continue
@@ -136,9 +137,13 @@ def _read_static(path: str | None = None) -> list[dict]:
         if upstream.get("service_name"):
             targets.append(str(upstream["service_name"]))
         uri = route.get("uri") or ", ".join(route.get("uris") or [])
-        out.append({"_config_id": str(route.get("id", "")), "id": uri, "managed": False, "description": "",
+        methods = route.get("methods") or list(ALL_METHODS)
+        # 同一路徑有兩條路由（例如 DICOMweb 研究列表另由平台 API 處理）：後面那條的識別加上方法，避免重複
+        shown = uri if uri not in seen else f"{uri}（{', '.join(methods)}）"
+        seen.add(uri)
+        out.append({"_config_id": str(route.get("id", "")), "id": shown, "managed": False, "description": "",
                     "uri": uri, "upstream": targets,
-                    "enabled": True, "methods": route.get("methods") or list(ALL_METHODS),
+                    "enabled": True, "methods": methods,
                     "alert_threshold_per_minute": None, "plugins": sorted(route.get("plugins") or {}),
                     "updated_by": None, "updated_at": None})
     return out

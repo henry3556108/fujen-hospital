@@ -16,7 +16,7 @@ from app.imaging.service import _studies_query
 
 # 與研究列表查詢參數同名
 FILTER_KEYS = ("modality", "patient_sex", "study_description", "study_date", "study_date_from", "study_date_to",
-               "series_description")
+               "series_description", "accession_number")
 # 別名：前端若送 sex 也接受，存檔時改成 patient_sex
 ALIASES = {"sex": "patient_sex"}
 

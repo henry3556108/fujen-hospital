@@ -20,7 +20,7 @@ from app.labeling.payloads import MAX_LABEL, InvalidPayload, labels_of
 from app.models import Project
 
 TASKS = ("classification", "detection", "segmentation")
-SOURCES = ("manual", "csv", "autolabel")
+SOURCES = ("manual", "csv", "fhir", "autolabel")
 DEFAULT_SUFFIX = {"classification": "分類標註", "detection": "偵測標註", "segmentation": "分割標註"}
 
 
@@ -72,8 +72,10 @@ def _matches(ds: LabelDataset, a: Annotation) -> bool:
 def members(session: Session, ds: LabelDataset) -> tuple[list[Annotation], dict[str, str]]:
     """符合資料集條件的標註（含待確認），依 id 排序；以及研究的 accession 對照。"""
     studies = _studies(session, ds)
-    rows = session.scalars(select(Annotation).where(Annotation.project_id == ds.project_id,
-                                                    Annotation.kind == ds.task).order_by(Annotation.id))
+    q = select(Annotation).where(Annotation.project_id == ds.project_id, Annotation.kind == ds.task)
+    if ds.pinned_annotation_ids is not None:        # 固定成員：只看清單內的標註
+        q = q.where(Annotation.id.in_(ds.pinned_annotation_ids or [-1]))
+    rows = session.scalars(q.order_by(Annotation.id))
     return [a for a in rows if a.study_instance_uid in studies and _matches(ds, a)], studies
 
 
@@ -108,7 +110,8 @@ def version_out(v: LabelDatasetVersion) -> dict[str, Any]:
 def dataset_out(session: Session, ds: LabelDataset) -> dict[str, Any]:
     latest = latest_version(session, ds)
     return {"id": ds.id, "name": ds.name, "task": ds.task, "scope_id": ds.scope_id, "classes": list(ds.classes or []),
-            "auto": ds.auto, "created_by": ds.created_by, "created_at": _iso(ds.created_at),
+            "auto": ds.auto, "pinned": ds.pinned_annotation_ids is not None,
+            "created_by": ds.created_by, "created_at": _iso(ds.created_at),
             "current": current(session, ds), "latest_version": version_out(latest) if latest else None}
 
 
@@ -282,11 +285,13 @@ def ensure_defaults(session: Session, project_id: int, actor: str) -> None:
 
 
 def attach_csv(session: Session, *, project_id: int, actor: str, dataset_id: int | None, dataset_name: str | None,
-               labels: list[str], source_ip: str | None) -> LabelDataset | None:
-    """診斷表匯入後：
-    - dataset_id：加入既有資料集（資料集有限定類別時補上這次的診斷類別）；
-    - dataset_name：建立新的分類資料集（類別＝這次的診斷類別）；
+               labels: list[str], source_ip: str | None,
+               annotation_ids: list[int] | None = None) -> LabelDataset | None:
+    """診斷結果匯入（CSV 或 FHIR）後：
+    - dataset_id：加入既有資料集（資料集有限定類別時補上這次的診斷類別；固定成員的資料集併入這次的標註）；
+    - dataset_name：建立新的分類資料集，只含這次匯入的標註（固定成員），類別＝這次的診斷類別；
     - 都沒給：回預設的分類資料集（沒有就是 None）。不 commit。"""
+    ids = sorted(set(annotation_ids or []))
     if dataset_id is not None:
         ds = get_dataset(session, project_id, dataset_id)
         if ds.classes and labels:
@@ -294,10 +299,19 @@ def attach_csv(session: Session, *, project_id: int, actor: str, dataset_id: int
             if merged != ds.classes:
                 ds.classes = merged
                 _audit(session, ds, "label_dataset.update", actor=actor, source_ip=source_ip, classes=merged)
+        if ds.pinned_annotation_ids is not None:
+            pinned = sorted(set(ds.pinned_annotation_ids) | set(ids))
+            if pinned != sorted(ds.pinned_annotation_ids):
+                ds.pinned_annotation_ids = pinned
+                _audit(session, ds, "label_dataset.update", actor=actor, source_ip=source_ip,
+                       pinned_annotations=len(pinned))
         return ds
     if dataset_name is not None and dataset_name.strip():
-        return create_dataset(session, project_id=project_id, actor=actor, source_ip=source_ip, name=dataset_name,
-                              task="classification", classes=labels, commit=False)
+        ds = create_dataset(session, project_id=project_id, actor=actor, source_ip=source_ip, name=dataset_name,
+                            task="classification", classes=labels, commit=False)
+        ds.pinned_annotation_ids = ids
+        session.flush()
+        return ds
     return session.scalar(select(LabelDataset).where(LabelDataset.project_id == project_id,
                                                      LabelDataset.task == "classification",
                                                      LabelDataset.auto.is_(True)).order_by(LabelDataset.id).limit(1))

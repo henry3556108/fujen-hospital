@@ -7,7 +7,7 @@ import { createTrainingJob, trainingSetting } from '../../src/pages/labeling/api
 import { nextPendingStudy } from '../../src/pages/labeling/pending';
 import { hotkeyId } from '../../src/pages/labeling/useHotkeys';
 import type { Annotation } from '../../src/pages/labeling/types';
-import { MOCK_STUDIES, MOCK_STUDY_COUNT, labelingMock } from '../../src/mocks/labeling';
+import { MOCK_STUDIES, MOCK_STUDY_COUNT, labelingMock, mockFhirDiagnoses } from '../../src/mocks/labeling';
 import { renderApp } from '../render';
 import { renderArea } from './area-render';
 
@@ -579,5 +579,45 @@ describe('workbench: pending flow', () => {
     await waitFor(() => expect(screen.getByTestId('annotation-state')).toHaveTextContent('自動標註・已確認'));
     expect(labelingMock().annotations[0]).toMatchObject({ status: 'confirmed', confirmed_by: 'ra01' });
     await waitFor(() => expect(screen.queryByRole('button', { name: '確認標註 #1' })).toBeNull());
+  });
+});
+
+describe('diagnosis import datasets (招標五-6)', () => {
+  it('a new dataset from CSV contains only the annotations of that import', async () => {
+    studyLabel('normal', MOCK_STUDIES[2]);
+    const { user } = await renderArea('/labeling/datasets', 'md01');
+    await screen.findByRole('heading', { name: '匯入診斷結果' });
+    const rows = MOCK_STUDIES.slice(0, 2).map((s) => `${s.patient_id},abnormal`);
+    await user.upload(screen.getByLabelText(/^CSV 檔/), new File([['病歷號,診斷結果', ...rows].join('\n')], 'two.csv', { type: 'text/csv' }));
+    await screen.findByTestId('csv-preview');
+    await user.click(screen.getByRole('radio', { name: '建立新資料集（只含這次匯入的標註）' }));
+    await user.click(screen.getByRole('button', { name: '匯入' }));
+    await screen.findByTestId('csv-result');
+    const named = labelingMock().datasets.find((d) => d.name === 'two')!;
+    expect(named.pinned_ids).toHaveLength(2);
+    await waitFor(() => expect(screen.getByRole('row', { name: /^two 影像分類 2 / })).toBeInTheDocument());
+  });
+
+  it('gets diagnoses from the FHIR Server into a new dataset and lists the patients not labeled', async () => {
+    const [a, b, c] = MOCK_STUDIES;
+    mockFhirDiagnoses.byPatient = { [a.patient_id]: ['肺結節'], [b.patient_id]: ['肺炎', '正常'], [c.patient_id]: [] };
+    try {
+      const { user } = await renderArea('/labeling/datasets', 'md01');
+      await screen.findByRole('heading', { name: '從 FHIR Server 取得診斷結果' });
+      const form = screen.getByRole('form', { name: '從 FHIR Server 取得診斷結果' });
+      await user.clear(within(form).getByLabelText('資料集名稱'));
+      await user.type(within(form).getByLabelText('資料集名稱'), 'FHIR 門診');
+      await user.click(within(form).getByRole('button', { name: '查詢並匯入' }));
+      const result = await screen.findByTestId('fhir-result');
+      expect(result).toHaveTextContent('已標註 1 個研究');
+      const problems = within(result).getByRole('table', { name: '未標註的病人' });
+      expect(within(problems).getAllByRole('row', { name: new RegExp(`${b.patient_id}.*診斷衝突`) })).toHaveLength(2);
+      expect(within(problems).getByRole('row', { name: new RegExp(`${c.patient_id}.*沒有診斷紀錄`) })).toBeInTheDocument();
+      const saved = labelingMock().annotations.filter((x) => x.source === 'fhir');
+      expect(saved.map((x) => x.study_instance_uid)).toEqual([a.study_instance_uid]);
+      expect(labelingMock().datasets.find((d) => d.name === 'FHIR 門診')!.pinned_ids).toEqual([saved[0].id]);
+    } finally {
+      mockFhirDiagnoses.byPatient = {};
+    }
   });
 });

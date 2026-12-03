@@ -82,7 +82,7 @@ def _client_extra(client: str | None) -> dict | None:
 
 
 def _finish_job(session: Session, job: ImportJob, results: list[ImportFileResult], *, actor: str,
-                source_ip: str | None, extra: dict | None = None) -> ImportJob:
+                source_ip: str | None, extra: dict | None = None, commit: bool = True) -> ImportJob:
     counts = {"imported": 0, "duplicate": 0, "failed": 0}
     for r in results:
         counts[r.status] += 1
@@ -98,7 +98,8 @@ def _finish_job(session: Session, job: ImportJob, results: list[ImportFileResult
     record(session, actor=actor, category=AuditCategory.DATASET, action=f"imaging.import_{job.kind}",
            target=f"project:{job.project_id}", result="success" if job.status == "succeeded" else job.status,
            source_ip=source_ip, detail={"job_id": job.id, "counts": counts, **(extra or {})})
-    session.commit()
+    if commit:
+        session.commit()
     return job
 
 
@@ -163,7 +164,7 @@ def _remember_path(session: Session, instance: ImagingInstance, path: str) -> bo
 
 
 def _import_one_dicom(session: Session, orthanc: OrthancClient, project_id: int, name: str, data: bytes,
-                      *, store_in_orthanc: bool = True) -> ImportFileResult:
+                      *, store_in_orthanc: bool = True, orthanc_id: str = "") -> ImportFileResult:
     if isinstance(data, (Oversize, Rejected)):
         return ImportFileResult(filename=name, status="failed", reason=data.reason)
     ext = posixpath.splitext(name.lower())[1]
@@ -180,7 +181,6 @@ def _import_one_dicom(session: Session, orthanc: OrthancClient, project_id: int,
         return ImportFileResult(filename=name, status="duplicate",
                                 reason=f"SOP Instance UID {info.sop_instance_uid} 已匯入"
                                        + ("；已補記來源路徑" if noted else ""))
-    orthanc_id = ""
     if store_in_orthanc:
         try:
             orthanc_id = orthanc.store(data)
@@ -191,8 +191,10 @@ def _import_one_dicom(session: Session, orthanc: OrthancClient, project_id: int,
 
 
 def import_dicom(session: Session, orthanc: OrthancClient, *, project_id: int, actor: str,
-                 files: Sequence[FileItem], source_ip: str | None = None, client: str | None = None) -> ImportJob:
-    job = ImportJob(project_id=project_id, kind="dicom", status="running", created_by=actor,
+                 files: Sequence[FileItem], source_ip: str | None = None, client: str | None = None,
+                 kind: str = "dicom") -> ImportJob:
+    """kind：dicom（網頁上傳／批次匯入程式）或 stow（DICOMweb STOW-RS）；都先存平台節點再登記到專案。"""
+    job = ImportJob(project_id=project_id, kind=kind, status="running", created_by=actor,
                     source=source_of(client))
     session.add(job)
     results = [_import_one_dicom(session, orthanc, project_id, clean_name(n), d) for n, d in files]
@@ -278,7 +280,7 @@ def _studies_query(session: Session, project_id: int, *, modality: str | None = 
                    patient_sex: str | None = None, study_description: str | None = None,
                    study_date: str | None = None, series_description: str | None = None,
                    study_date_from: str | None = None, study_date_to: str | None = None,
-                   scope_filters: dict | None = None):
+                   accession_number: str | None = None, scope_filters: dict | None = None):
     q = select(ImagingStudy).where(ImagingStudy.project_id == project_id)
     if scope_filters is not None:       # 資料範圍：與其他條件同時成立（AND）
         inner = _studies_query(session, project_id, **scope_filters).with_only_columns(ImagingStudy.id)
@@ -297,6 +299,8 @@ def _studies_query(session: Session, project_id: int, *, modality: str | None = 
         q = q.where(ImagingStudy.series.any(func.upper(ImagingSeries.modality) == modality.strip().upper()))
     if patient_sex:
         q = q.where(func.upper(ImagingStudy.patient_sex) == patient_sex.strip().upper())
+    if accession_number:                # 影像編號（Accession Number）：輸入部分文字即可，不分大小寫
+        q = q.where(ImagingStudy.accession_number.ilike(_like(accession_number.strip()), escape="\\"))
     if study_description:
         q = q.where(ImagingStudy.study_description.ilike(_like(study_description.strip()), escape="\\"))
     if series_description:

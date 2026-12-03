@@ -306,9 +306,10 @@ def test_tc_b01_08_outside_allowlist_zero_success(api, auth, p1, manifest, p1_al
         api_hits += api.get(f"/api/projects/{p1}/imaging/studies/{uid}", headers=ra).status_code == 200
         # DICOMweb（OHIF 走的路徑）：metadata、影格、QIDO 指定研究
         for path in (f"/studies/{uid}/metadata",
-                     f"/studies/{uid}/series/{s['series_instance_uid']}/instances/{s['sop_instance_uids'][0]}/frames/1",
-                     f"/studies?StudyInstanceUID={uid}"):
+                     f"/studies/{uid}/series/{s['series_instance_uid']}/instances/{s['sop_instance_uids'][0]}/frames/1"):
             dicomweb += api.get(f"/dicomweb/projects/{p1}{path}", headers=ra).status_code == 200
+        # QIDO 研究查詢（招標四-4 起由平台 API 依專案索引回答）：可以 200，但結果不可含清單外的研究
+        dicomweb += uid in _qido_uids(api.get(f"/dicomweb/projects/{p1}/studies?StudyInstanceUID={uid}", headers=ra))
     assert (web, api_hits, dicomweb) == (0, 0, 0)
 
 
@@ -319,18 +320,28 @@ def test_tc_b01_08_dicomweb_bypass_attempts_denied(api, auth, p1, manifest, p1_a
     attempts = [
         f"/dicomweb/projects/{p1}/studies/{inside}/%2e%2e/{outside}/metadata",
         f"/dicomweb/projects/{p1}/studies/{inside}/..%2f{outside}/metadata",
-        f"/dicomweb/projects/{p1}/studies?StudyInstanceUID={inside},{outside}",
-        f"/dicomweb/projects/{p1}/studies?StudyInstanceUID={inside}&StudyInstanceUID={outside}",
-        f"/dicomweb/projects/{p1}/studies?StudyInstanceUID={inside}%5C{outside}",
-        f"/dicomweb/projects/{p1}/studies",
         f"/dicomweb/projects/{p1}/series",
         f"/dicomweb/projects/{p1}/studies/{inside};/../{outside}/metadata",
     ]
     for path in attempts:
         r = httpx.get(GATEWAY + path, headers=ra, timeout=10)
         assert r.status_code != 200, path
-    # 非讀取方法（STOW）不開放
-    assert api.post(f"/dicomweb/projects/{p1}/studies", headers=ra, content=b"x").status_code in (403, 404, 405)
+    # QIDO 研究查詢（招標四-4 起由平台 API 依專案索引回答）：不論怎麼組條件，都不會列出清單外的研究
+    for path in [
+        f"/dicomweb/projects/{p1}/studies?StudyInstanceUID={inside},{outside}",
+        f"/dicomweb/projects/{p1}/studies?StudyInstanceUID={inside}&StudyInstanceUID={outside}",
+        f"/dicomweb/projects/{p1}/studies?StudyInstanceUID={inside}%5C{outside}",
+        f"/dicomweb/projects/{p1}/studies",
+    ]:
+        assert outside not in _qido_uids(httpx.get(GATEWAY + path, headers=ra, timeout=10)), path
+    # STOW（招標四-4 起開放，需上傳權限）：不是 multipart/related 的內容不收
+    assert api.post(f"/dicomweb/projects/{p1}/studies", headers=ra, content=b"x").status_code in (400, 415)
+
+
+def _qido_uids(r) -> list[str]:
+    if r.status_code != 200:
+        return []
+    return [x.get("0020000D", {}).get("Value", [""])[0] for x in r.json()]
 
 
 # ---------- TC-B01-09 ----------

@@ -1,0 +1,14 @@
+# 招標四-4：讓院內設備（CT、MR、超音波…）以 DIMSE（C-ECHO／C-STORE／C-FIND）連到平台 DICOM 節點。
+# base 的 orthanc Service 只有 ClusterIP（叢集內）；本元件另開一個 NodePort Service，設備連「主機 IP:30424」，
+# 呼叫的 AE Title（Called AE）填 PLATFORM。送進來的影像依呼叫端 AE 登記到專案（管理後台「DICOM 接收」設定對應）。
+# 用法：overlay 的 components 加上 ../../components/orthanc-dimse-nodeport
+# 改埠號：在 overlay 加 patch（nodePort 需在叢集的 NodePort 範圍內，k3s 預設 30000–32767），例如
+#   - target: {kind: Service, name: orthanc-dimse}
+#     patch: '[{"op": "replace", "path": "/spec/ports/0/nodePort", "value": 30104}]'
+# 限制來源網段：預設允許院內私有網段（10/8、172.16/12、192.168/16，排除 k3s 的 Pod／Service 網段）；
+# 要收窄就在 overlay patch NetworkPolicy orthanc-dimse-from-hospital 的 ipBlock。
+apiVersion: kustomize.config.k8s.io/v1alpha1
+kind: Component
+resources:
+  - service.yaml
+  - networkpolicy.yaml

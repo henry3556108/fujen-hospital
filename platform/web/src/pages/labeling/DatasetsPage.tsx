@@ -20,6 +20,7 @@ import {
 import { useProjectAccess } from '../data/access';
 import { useLabelingApi, type LabelingApi } from './api';
 import { CsvImport } from './CsvImport';
+import { FhirImport } from './FhirImport';
 import { LabelingNav } from './LabelingNav';
 import { useScopes, workbenchPath } from './pending';
 import {
@@ -135,6 +136,7 @@ function Datasets({ labeling }: { labeling: LabelingApi }) {
       </Card>
       <CreateDataset labeling={labeling} existing={list} onCreated={reload} />
       <CsvImport labeling={labeling} studies={summary.data?.studies ?? []} datasets={list} onDone={reload} />
+      <FhirImport labeling={labeling} datasets={list} onDone={reload} />
     </>
   );
 }
@@ -469,6 +471,7 @@ function Dataset({ labeling, id }: { labeling: LabelingApi; id: number }) {
           onDone={reload}
           bare
         />
+        <FhirImport labeling={labeling} datasets={datasets.data ?? [d]} defaultDatasetId={d.id} onDone={reload} bare />
       </SlideOver>
     </>
   );

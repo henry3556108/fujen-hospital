@@ -17,7 +17,7 @@ from app.labeling.models import Annotation, AutolabelRun
 from app.labeling.payloads import KINDS, MAX_LABEL, InvalidPayload, labels_of, normalize
 from app.models import utcnow
 
-SOURCES = ("manual", "csv", "autolabel")
+SOURCES = ("manual", "csv", "fhir", "autolabel")
 
 
 def _iso(value: datetime) -> str:
@@ -235,11 +235,20 @@ def classify_from_csv(session: Session, *, project_id: int, actor: str, source_i
     """每個對到的研究一筆 source=csv 的研究層級分類標註；同一研究重傳時更新，不重複建立。
     逐列回報 matched／unmatched／conflict／invalid；只有 matched 會寫入。"""
     rows = csv_labels.parse(data, key=key, key_column=key_column, label_column=label_column)
+    return _classify_rows(session, project_id=project_id, actor=actor, source_ip=source_ip, rows=rows, key=key,
+                          source="csv", dataset_id=dataset_id, dataset_name=dataset_name,
+                          action="annotation.csv_classification", audit_extra={"filename": filename})
+
+
+def _check_target_dataset(session: Session, project_id: int, dataset_id: int | None) -> None:
     if dataset_id is not None:               # 加入既有資料集：先確認存在、是分類資料集
         target = label_datasets.get_dataset(session, project_id, dataset_id)
         if target.task != "classification":
-            raise InvalidPayload("診斷表只能加入分類標註資料集")
-    first = _first_of_kind(session, project_id, "classification")
+            raise InvalidPayload("診斷結果只能加入分類標註資料集")
+
+
+def _studies_by_key(session: Session, project_id: int, key: str) -> dict[str, list[str]]:
+    """鍵值（病歷號或影像編號）→ 專案內可存取（Accession 清單內）的研究 UID。"""
     column = ImagingStudy.patient_id if key == "patient_id" else ImagingStudy.accession_number
     allowed = allowlist(session, project_id)
     by_key: dict[str, list[str]] = {}
@@ -250,6 +259,18 @@ def classify_from_csv(session: Session, *, project_id: int, actor: str, source_i
         value = getattr(study, column.key)
         if value:
             by_key.setdefault(value, []).append(study.study_instance_uid)
+    return by_key
+
+
+def _classify_rows(session: Session, *, project_id: int, actor: str, source_ip: str | None,
+                   rows: list[csv_labels.CsvRow], key: str, source: str, dataset_id: int | None,
+                   dataset_name: str | None, action: str, audit_extra: dict,
+                   reasons: dict[str, str] | None = None) -> dict:
+    """診斷結果（CSV 或 FHIR）逐列對到研究並寫入研究層級分類標註（source＝csv／fhir）。
+    reasons：鍵 → 對不到時的說明（FHIR 查無病人等），沒有就用預設說明。"""
+    _check_target_dataset(session, project_id, dataset_id)
+    first = _first_of_kind(session, project_id, "classification")
+    by_key = _studies_by_key(session, project_id, key)
 
     labels_per_key: dict[str, set[str]] = {}
     for r in rows:
@@ -257,7 +278,7 @@ def classify_from_csv(session: Session, *, project_id: int, actor: str, source_i
             labels_per_key.setdefault(r.key, set()).add(r.label)
 
     existing = {a.study_instance_uid: a for a in session.scalars(select(Annotation).where(
-        Annotation.project_id == project_id, Annotation.source == "csv", Annotation.kind == "classification",
+        Annotation.project_id == project_id, Annotation.source == source, Annotation.kind == "classification",
         Annotation.sop_instance_uid.is_(None)))}
     counts = {"created": 0, "updated": 0, "unchanged": 0}
     written: dict[str, list[int]] = {}     # 鍵 → 標註 id（同一鍵重複出現時只寫一次）
@@ -266,7 +287,8 @@ def classify_from_csv(session: Session, *, project_id: int, actor: str, source_i
         item = {"row": r.row, "key": r.key, "label": r.label, "status": "matched", "reason": "",
                 "study_instance_uids": [], "annotation_ids": []}
         if not r.key or not r.label:
-            item |= {"status": "invalid", "reason": "缺少鍵值" if not r.key else "缺少診斷結果"}
+            item |= {"status": "invalid" if source == "csv" or not r.key else "unmatched",
+                     "reason": "缺少鍵值" if not r.key else (reasons or {}).get(r.key, "缺少診斷結果")}
         elif len(r.label) > MAX_LABEL:
             item |= {"status": "invalid", "reason": f"診斷結果超過 {MAX_LABEL} 個字"}
         elif len(labels_per_key[r.key]) > 1:
@@ -281,8 +303,9 @@ def classify_from_csv(session: Session, *, project_id: int, actor: str, source_i
                     a = existing.get(study_uid)
                     if a is None:
                         a = Annotation(project_id=project_id, study_instance_uid=study_uid, kind="classification",
-                                       payload={"label": r.label}, source="csv", created_by=actor, updated_by=actor)
-                        _confirm(a, actor)          # 診斷表就是醫師既有的判讀
+                                       payload={"label": r.label}, source=source, created_by=actor,
+                                       updated_by=actor)
+                        _confirm(a, actor)          # 診斷結果就是醫師既有的判讀
                         session.add(a)
                         session.flush()
                         existing[study_uid] = a
@@ -305,14 +328,107 @@ def classify_from_csv(session: Session, *, project_id: int, actor: str, source_i
     if first and annotation_ids:
         label_datasets.ensure_default(session, project_id, "classification", actor)
     dataset = label_datasets.attach_csv(session, project_id=project_id, actor=actor, dataset_id=dataset_id,
-                                        dataset_name=dataset_name, labels=used_labels, source_ip=source_ip)
-    audit.record(session, actor=actor, category=AuditCategory.DATASET, action="annotation.csv_classification",
+                                        dataset_name=dataset_name, labels=used_labels, source_ip=source_ip,
+                                        annotation_ids=annotation_ids)
+    audit.record(session, actor=actor, category=AuditCategory.DATASET, action=action,
                  target=f"project:{project_id}", source_ip=source_ip,
-                 detail={"filename": filename, "key": key, "rows": len(rows), **tally, **counts,
+                 detail={**audit_extra, "key": key, "rows": len(rows), **tally, **counts,
                          "annotation_ids": annotation_ids, "dataset_id": dataset.id if dataset else None})
     session.commit()
     return {"key": key, "rows": len(rows), **tally, **counts, "annotated_studies": len(annotation_ids),
             "results": results, "dataset_id": dataset.id if dataset else None}
+
+
+# ---------- 從 FHIR Server 取得診斷結果 ----------
+
+FHIR_DIAGNOSIS_TYPES = ("Condition", "DiagnosticReport")
+_SKIP_STATUS = {"entered-in-error", "refuted", "cancelled"}
+
+
+def _concept_text(concept: dict | None) -> str:
+    concept = concept or {}
+    if (concept.get("text") or "").strip():
+        return concept["text"].strip()
+    for coding in concept.get("coding") or []:
+        text = (coding.get("display") or coding.get("code") or "").strip()
+        if text:
+            return text
+    return ""
+
+
+def fhir_diagnoses(resource: dict) -> list[str]:
+    """Condition：code（text → coding.display → coding.code）；DiagnosticReport：conclusion，沒有就用 conclusionCode。
+    輸入錯誤、已否定或取消的紀錄不算。"""
+    kind = resource.get("resourceType")
+    statuses = {resource.get("status") or "",
+                *((c.get("code") or "") for c in (resource.get("verificationStatus") or {}).get("coding") or [])}
+    if statuses & _SKIP_STATUS:
+        return []
+    if kind == "Condition":
+        text = _concept_text(resource.get("code"))
+        return [text] if text else []
+    if kind == "DiagnosticReport":
+        if (resource.get("conclusion") or "").strip():
+            return [resource["conclusion"].strip()]
+        return [t for t in (_concept_text(c) for c in resource.get("conclusionCode") or []) if t]
+    return []
+
+
+def _fetch_fhir_rows(fhir, project_id: int, patient_ids: list[str],
+                     resource_types: tuple[str, ...]) -> tuple[list[csv_labels.CsvRow], dict[str, str]]:
+    """每個病歷號查 FHIR：Patient（identifier＝urn:ai-platform:mrn|病歷號）→ 該病人的診斷資源。
+    一個病歷號有幾個不同的診斷就產生幾列（同鍵不同診斷＝衝突）；查不到時診斷留空並記原因。"""
+    from app.fhir.client import FhirError, FhirUnavailable
+    from app.fhir.mapping import SYSTEM_MRN
+
+    rows: list[csv_labels.CsvRow] = []
+    reasons: dict[str, str] = {}
+    line = 0
+    for pid in patient_ids:
+        try:
+            _, patients = fhir.search(project_id, "Patient", {"identifier": f"{SYSTEM_MRN}|{pid}"}, count=10)
+        except FhirUnavailable:
+            raise
+        except FhirError as exc:
+            if exc.status in (400, 404):    # 本專案在 FHIR Server 還沒有資料（租戶未建立）
+                patients = []
+            else:
+                raise
+        labels: list[str] = []
+        for patient in patients:
+            for kind in resource_types:
+                _, found = fhir.search(project_id, kind, {"subject": f"Patient/{patient['id']}"}, count=200)
+                for resource in found:
+                    labels += [t for t in fhir_diagnoses(resource) if t not in labels]
+        if not patients:
+            reasons[pid] = "FHIR Server 查無此病歷號的病人"
+        elif not labels:
+            reasons[pid] = "FHIR Server 這位病人沒有診斷紀錄（" + "、".join(resource_types) + "）"
+        for label in labels or [""]:
+            line += 1
+            rows.append(csv_labels.CsvRow(row=line, key=pid, label=label))
+    return rows, reasons
+
+
+def classify_from_fhir(session: Session, fhir, *, project_id: int, actor: str, source_ip: str | None,
+                       resource_types: list[str] | None = None, dataset_id: int | None = None,
+                       dataset_name: str | None = None) -> dict:
+    """查詢平台整合的 FHIR Server（租戶＝專案），依專案內研究的病歷號取得診斷，寫成 source=fhir 的研究層級分類標註。
+    FHIR 連不上時丟 FhirUnavailable（呼叫端回 503），不寫任何東西。"""
+    types = tuple(resource_types or FHIR_DIAGNOSIS_TYPES)
+    bad = [t for t in types if t not in FHIR_DIAGNOSIS_TYPES]
+    if bad or not types:
+        raise InvalidPayload(f"診斷資源只能是：{'、'.join(FHIR_DIAGNOSIS_TYPES)}")
+    _check_target_dataset(session, project_id, dataset_id)
+    patient_ids = sorted(_studies_by_key(session, project_id, "patient_id"))
+    if not patient_ids:
+        raise InvalidPayload("專案內還沒有帶病歷號的影像研究，無法查詢 FHIR Server")
+    rows, reasons = _fetch_fhir_rows(fhir, project_id, patient_ids, types)
+    return _classify_rows(session, project_id=project_id, actor=actor, source_ip=source_ip, rows=rows,
+                          key="patient_id", source="fhir", dataset_id=dataset_id, dataset_name=dataset_name,
+                          action="annotation.fhir_classification",
+                          audit_extra={"resource_types": list(types), "patients": len(patient_ids)},
+                          reasons=reasons)
 
 
 # ---------- 自動標註 ----------

@@ -8,6 +8,8 @@ from pydantic import BaseModel, Field, StrictInt
 
 from app import scanning
 from app.deps import ProjectContext, client_ip, require_project_permission
+from app.fhir.client import FhirClient, FhirError, FhirUnavailable
+from app.fhir.router import get_fhir
 from app.labeling import datasets as label_datasets
 from app.labeling import service
 from app.labeling.autolabel import AutolabelClient, autolabel_from_env
@@ -21,7 +23,7 @@ can_read = require_project_permission(Permission.PROJECT)
 can_label = require_project_permission(Permission.LABELING)
 
 Kind = Literal["classification", "segmentation", "detection"]
-Source = Literal["manual", "csv", "autolabel"]
+Source = Literal["manual", "csv", "fhir", "autolabel"]
 _UID = r"^[0-9]+(\.[0-9]+)*$"
 
 
@@ -118,6 +120,31 @@ def classification_csv(request: Request, file: UploadFile = File(...), key: str 
             filename=file.filename or "", data=data, key=key,
             key_column=key_column or None, label_column=label_column or None,
             dataset_id=dataset_id, dataset_name=dataset_name or None)
+
+
+class FhirClassifyIn(BaseModel):
+    resource_types: list[Literal["Condition", "DiagnosticReport"]] | None = None
+    dataset_id: int | None = None
+    dataset_name: str | None = Field(default=None, max_length=128)
+
+
+@router.post("/classification-fhir", status_code=201)
+def classification_fhir(body: FhirClassifyIn, request: Request, ctx: ProjectContext = Depends(can_label),
+                        fhir: FhirClient = Depends(get_fhir)) -> dict:
+    """從平台整合的 FHIR Server（租戶＝專案）依病歷號取得診斷（Condition／DiagnosticReport），
+    做研究層級的分類標註（source=fhir）。dataset_id／dataset_name 同 classification-csv。"""
+    with _errors():
+        try:
+            return service.classify_from_fhir(
+                ctx.session, fhir, project_id=ctx.project.id, actor=ctx.user.username,
+                source_ip=client_ip(request), resource_types=body.resource_types, dataset_id=body.dataset_id,
+                dataset_name=(body.dataset_name or "").strip() or None)
+        except FhirUnavailable as exc:
+            ctx.session.rollback()
+            raise HTTPException(503, f"FHIR Server 目前無法連線：{exc.message}")
+        except FhirError as exc:
+            ctx.session.rollback()
+            raise HTTPException(502, f"FHIR Server 回報錯誤：{exc.message}")
 
 
 @router.post("/annotations/{annotation_id}/confirm")

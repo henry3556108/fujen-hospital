@@ -49,6 +49,8 @@ describe('研究列表', () => {
     ['性別', async (u) => u.selectOptions(screen.getByLabelText("Patient's Sex"), 'F'), 'patient_sex=F', (r) => r[6] === '女', 3],
     ['Study Description', async (u) => u.type(screen.getByLabelText(/^Study Description/), 'chest'), 'study_description=chest', (r) => /CHEST/.test(r[3]), 3],
     ['Series Description', async (u) => u.type(screen.getByLabelText(/^Series Description/), 'lung'), 'series_description=lung', (r) => /LUNG/.test(r[4]), 2],
+    // 招標四-6：Accession Number（影像編號）搜尋，部分文字即可
+    ['Accession Number', async (u) => u.type(screen.getByLabelText(/^Accession Number/), 'acc0012'), 'accession_number=acc0012', (r) => /ACC0012/.test(r[0]), 1],
     [
       'Study Date',
       async (u) => {

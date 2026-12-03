@@ -115,7 +115,7 @@ def test_first_annotation_creates_default_dataset(client, lab, session):
     assert ds["name"] == "P1 分類標註" and ds["task"] == "classification" and ds["auto"] is True
     assert ds["current"]["annotations"] == 2 and ds["current"]["studies"] == 2
     assert ds["current"]["by_class"] == {"nodule": 1, "normal": 1}
-    assert ds["current"]["by_source"] == {"manual": 2, "csv": 0, "autolabel": 0}
+    assert ds["current"]["by_source"] == {"manual": 2, "csv": 0, "fhir": 0, "autolabel": 0}
     assert ds["latest_version"] is None
 
 

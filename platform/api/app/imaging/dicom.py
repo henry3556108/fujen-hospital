@@ -22,6 +22,7 @@ class DicomInfo:
     study_description: str
     series_description: str
     modality: str
+    sop_class_uid: str = ""
 
 
 _REQUIRED = ("SOPInstanceUID", "StudyInstanceUID", "SeriesInstanceUID")
@@ -76,4 +77,5 @@ def parse_dicom(data: bytes) -> DicomInfo:
         study_description=_text(ds, "StudyDescription"),
         series_description=_text(ds, "SeriesDescription"),
         modality=_text(ds, "Modality"),
+        sop_class_uid=_text(ds, "SOPClassUID"),
     )

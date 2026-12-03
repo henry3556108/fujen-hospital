@@ -373,7 +373,7 @@ const MOCK_IMPORTER_ZIP = new Uint8Array([0x50, 0x4b, 0x05, 0x06, ...new Array<n
 const DATE = /^(\d{8})$|^(\d{8})?-(\d{8})?$/;
 const like = (value: string | null, needle: string) => (value ?? '').toUpperCase().includes(needle.trim().toUpperCase());
 
-const FILTER_KEYS = ['modality', 'patient_sex', 'study_description', 'study_date', 'series_description'] as const;
+const FILTER_KEYS = ['modality', 'patient_sex', 'study_description', 'study_date', 'series_description', 'accession_number'] as const;
 
 /** 研究列表的五個篩選條件（資料範圍存的也是同樣的 key） */
 function filterStudies(input: Study[], f: ScopeFilters): Study[] | Response {
@@ -383,6 +383,8 @@ function filterStudies(input: Study[], f: ScopeFilters): Study[] | Response {
   const studyDescription = f.study_description;
   const seriesDescription = f.series_description;
   const date = f.study_date;
+  const accession = f.accession_number;
+  if (accession) list = list.filter((st) => like(st.accession_number, accession));
   if (modality) list = list.filter((st) => st.series.some((x) => (x.modality ?? '').toUpperCase() === modality.trim().toUpperCase()));
   if (sex) list = list.filter((st) => (st.patient_sex ?? '').toUpperCase() === sex.trim().toUpperCase());
   if (studyDescription) list = list.filter((st) => like(st.study_description, studyDescription));

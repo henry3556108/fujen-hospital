@@ -21,7 +21,7 @@ export interface Study {
 
 export type FileStatus = 'imported' | 'duplicate' | 'failed';
 export type ImportStatus = 'succeeded' | 'partial' | 'failed';
-export type ImportKind = 'dicom' | 'files' | 'pacs';
+export type ImportKind = 'dicom' | 'files' | 'pacs' | 'dimse' | 'stow';
 /** 送出匯入的程式：網頁或批次匯入程式（platform/tools/importer，請求帶 X-Import-Client） */
 export type ImportSource = 'web' | 'importer';
 
@@ -139,6 +139,8 @@ export interface StudyFilters {
   study_description: string;
   study_date: string;
   series_description: string;
+  /** 影像編號（Accession Number），部分文字即可 */
+  accession_number: string;
 }
 
 export const EMPTY_FILTERS: StudyFilters = {
@@ -147,11 +149,12 @@ export const EMPTY_FILTERS: StudyFilters = {
   study_description: '',
   study_date: '',
   series_description: '',
+  accession_number: '',
 };
 
 export const FILE_STATUS_LABELS: Record<FileStatus, string> = { imported: '新增', duplicate: '重複', failed: '失敗' };
 export const IMPORT_STATUS_LABELS: Record<ImportStatus, string> = { succeeded: '全部成功', partial: '部分失敗', failed: '全部失敗' };
-export const IMPORT_KIND_LABELS: Record<ImportKind, string> = { dicom: '從電腦上傳（DICOM）', files: '影像與標註檔（NIfTI／ITK／makesense）', pacs: '影像儲傳系統（PACS）' };
+export const IMPORT_KIND_LABELS: Record<ImportKind, string> = { dicom: '從電腦上傳（DICOM）', files: '影像與標註檔（NIfTI／ITK／makesense）', pacs: '影像儲傳系統（PACS）', dimse: 'DICOM 接收（設備送入）', stow: 'DICOMweb 存入（STOW-RS）' };
 const IMPORTER_KIND_LABELS: Partial<Record<ImportKind, string>> = { dicom: '批次匯入程式（DICOM）', files: '批次匯入程式（NIfTI／ITK／makesense）' };
 
 /** 匯入紀錄的「來源」：批次匯入程式送來的工作和網頁上傳分開顯示 */

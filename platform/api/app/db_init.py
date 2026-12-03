@@ -91,6 +91,8 @@ ADDED_COLUMNS = (
     ("imaging_import_jobs", "source", "VARCHAR(16) NOT NULL DEFAULT 'web'"),
     # 部署開放給所有帳號：既有部署一律為否（照原本的授權帳號清單）
     ("model_deployments", "open_to_all", "BOOLEAN NOT NULL DEFAULT false"),
+    # 標註資料集固定成員（診斷結果匯入建立的資料集只含那次匯入的標註）；NULL＝依條件篩選
+    ("label_datasets", "pinned_annotation_ids", "JSON"),
 )
 
 

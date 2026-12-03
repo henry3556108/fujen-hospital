@@ -1,7 +1,7 @@
 // 與 platform/api/app/labeling 的回應形狀一致。
 
 export type AnnotationKind = 'classification' | 'segmentation' | 'detection';
-export type AnnotationSource = 'manual' | 'csv' | 'autolabel';
+export type AnnotationSource = 'manual' | 'csv' | 'fhir' | 'autolabel';
 /** 標註狀態：自動標註先是草稿（待確認），人工與診斷表匯入直接是已確認 */
 export type AnnotationStatus = 'draft' | 'confirmed';
 
@@ -138,6 +138,8 @@ export interface LabelDataset {
   task: AnnotationKind;
   scope_id: number | null;
   classes: string[];
+  /** 固定成員：只含建立時（與之後加入時）匯入的診斷結果標註，不隨新標註增加 */
+  pinned?: boolean;
   created_by: string;
   created_at: string;
   current: LabelDatasetCounts;
@@ -207,6 +209,7 @@ export const KIND_LABELS: Record<AnnotationKind, string> = {
 export const SOURCE_LABELS: Record<AnnotationSource, string> = {
   manual: '手動',
   csv: 'CSV 匯入',
+  fhir: 'FHIR 匯入',
   autolabel: '自動標註',
 };
 

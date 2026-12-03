@@ -47,6 +47,8 @@ class LabelDataset(Base):
     scope_id: Mapped[int | None] = mapped_column(default=None)  # imaging_scopes.id；不選＝全部可存取的研究
     classes: Mapped[list] = mapped_column(JSON, default=list)   # 空清單＝所有類別
     auto: Mapped[bool] = mapped_column(default=False)           # 系統自動建立的預設資料集
+    # 固定成員（診斷結果匯入時「建立新資料集」）：只含這些標註 id；NULL＝依上面的條件篩選（原本的做法）
+    pinned_annotation_ids: Mapped[list | None] = mapped_column(JSON, default=None)
     created_by: Mapped[str] = mapped_column(String(64))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
