@@ -228,6 +228,7 @@ export function GraphPage() {
           {graph.truncated && <p className="text-muted">資源太多，只顯示每種型別的前 200 筆。</p>}
           <div className="table-wrap">
             <table aria-label="關聯清單">
+              <caption className="fhir-caption">關聯清單（{graph.nodes.filter((n) => n.type === 'Patient' || !hidden.has(n.type)).length} 筆）</caption>
               <thead>
                 <tr>
                   <th scope="col">資源</th>

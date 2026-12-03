@@ -148,8 +148,11 @@ def test_tc_c03_03_route_can_be_viewed_and_changed_and_takes_effect(client, admi
     assert (reloaded["methods"], reloaded["alert_threshold_per_minute"]) == (["GET", "HEAD"], 30)
     changes = [a.detail for a in session.scalars(select(AuditLog).where(
         AuditLog.action == "fhir.gateway.route.update").order_by(AuditLog.id))]
-    assert changes == [{"enabled": False},
-                       {"enabled": True, "methods": ["GET", "HEAD"], "alert_threshold_per_minute": 30}]
+    assert changes == [
+        {"before": {"enabled": True}, "after": {"enabled": False}},
+        {"before": {"enabled": False, "methods": ["GET", "HEAD", "POST", "PUT", "DELETE"],
+                    "alert_threshold_per_minute": 120},
+         "after": {"enabled": True, "methods": ["GET", "HEAD"], "alert_threshold_per_minute": 30}}]
 
 
 def test_route_management_is_admin_only_and_validated(client, admin, p1, member):
@@ -267,3 +270,38 @@ def test_partition_failure_does_not_block_authorization(client, p1, member, fhir
     pi = member(p1, "pi01", Role.PRINCIPAL_INVESTIGATOR)
     fhir.offline = True
     assert check(client, pi, f"/fhir/projects/{p1.id}/Patient").status_code == 200
+
+
+def test_metadata_uses_the_public_project_address(client, session, p1, p2, member, add_user, fhir, mailer):
+    """十一-2：經 Gateway 取得的 CapabilityStatement 不露出內部網址 http://hapi:8080/fhir。"""
+    pi = member(p1, "pi01", Role.PRINCIPAL_INVESTIGATOR)
+    url = f"/api/projects/{p1.id}/fhir/gateway-metadata"
+    forwarded = {"X-Forwarded-Proto": "https", "Host": "platform.example:30443", "X-Forwarded-For": "203.0.113.7"}
+    response = client.get(url, headers={**pi, **forwarded})
+    assert response.status_code == 200 and response.headers["content-type"].startswith("application/fhir+json")
+    body = response.json()
+    base = f"https://platform.example:30443/fhir/projects/{p1.id}"
+    assert body["resourceType"] == "CapabilityStatement" and body["implementation"]["url"] == base
+    assert "hapi:8080" not in response.text
+    assert body["rest"][0]["operation"][0]["definition"] == f"{base}/OperationDefinition/Patient-i-everything"
+    assert client.head(url, headers={**pi, **forwarded}).status_code == 200
+    rows = accesses(session)
+    assert [(r.actor, r.result, r.target, r.source_ip) for r in rows][:1] == [
+        ("pi01", "success", f"project:{p1.id}/metadata", "203.0.113.7")]
+
+
+def test_metadata_checks_identity_permission_and_route_policy(client, admin, session, p1, p2, member, add_user,
+                                                              fhir, mailer):
+    url = f"/api/projects/{p1.id}/fhir/gateway-metadata"
+    assert client.get(url).status_code == 401                               # 身分
+    other = member(p2, "pi02", Role.PRINCIPAL_INVESTIGATOR)
+    assert client.get(url, headers=other).status_code == 403                # 權限：別的專案成員
+    assert client.get("/api/projects/999/fhir/gateway-metadata", headers=other).status_code == 403   # 不存在
+    assert [r.result for r in accesses(session)] == ["denied"]
+    client.patch("/api/admin/gateway/routes/fhir-rest", headers=admin, json={"enabled": False})
+    pi = member(p1, "pi01", Role.PRINCIPAL_INVESTIGATOR)
+    denied = client.get(url, headers=pi)
+    assert denied.status_code == 403 and "停用" in denied.json()["detail"]   # 路由政策
+    fhir.offline = True
+    client.patch("/api/admin/gateway/routes/fhir-rest", headers=admin, json={"enabled": True})
+    assert client.get(url, headers=pi).status_code == 503

@@ -68,6 +68,12 @@ def test_fhir_is_only_reachable_through_the_project_route():
     assert set(other["uris"]) == {"/fhir", "/fhir/*"} and "upstream" not in other
     assert routes["web"]["priority"] < other["priority"] < routes["fhir-rest"].get("priority", 0)
     assert "exit(404" in other["plugins"]["serverless-pre-function"]["functions"][0]
+    # 招標十一-2：metadata 交給平台 API（由 API 驗身分與權限），API 把 CapabilityStatement 的網址改成對外位址
+    meta = routes["fhir-metadata"]
+    assert meta["priority"] > routes["fhir-rest"].get("priority", 0) and meta["methods"] == ["GET", "HEAD"]
+    assert meta["vars"] == [["uri", "~~", "^/fhir/projects/[0-9]+/metadata$"]]
+    assert meta["plugins"]["proxy-rewrite"]["regex_uri"][1] == "/api/projects/$1/fhir/gateway-metadata"
+    assert list(meta["upstream"]["nodes"]) == ["api.ai-platform.svc.cluster.local:8000"]
 
 
 JOBS_POLICY = ("NetworkPolicy", "jobs-egress-api-only")

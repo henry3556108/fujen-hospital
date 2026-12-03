@@ -139,7 +139,23 @@ routes:
       type: roundrobin
       discovery_type: dns
       service_name: "hapi:8080"
-  # 招標十一-1／十一-2（C-03-2）：/fhir/ 底下只開放上面那條專案路由。其他 /fhir 路徑（例如 HAPI 自己的 /fhir/{分割區}/…、
+  # 招標十一-2：CapabilityStatement（/fhir/projects/{pid}/metadata）由平台 API 處理。HAPI 的 metadata 不分租戶、
+  # 會快取第一個呼叫端的網址（常是平台內部的 http://hapi:8080/fhir），所以由 API 取回後把網址改成這個專案的
+  # 對外位址 https://<平台>/fhir/projects/{pid}。API 自己驗使用者的 Bearer token，檢查與稽核和上面 forward-auth 相同
+  # （專案權限、路由政策、流量計數）。其他 FHIR 路徑仍走 fhir-rest。
+  - id: fhir-metadata
+    uri: /fhir/projects/*
+    vars: [["uri", "~~", "^/fhir/projects/[0-9]+/metadata$"]]   # 專案編號只能是數字
+    priority: 10                                                  # 比 fhir-rest 先比對
+    methods: ["GET", "HEAD"]
+    plugins:
+      proxy-rewrite:
+        regex_uri: ["^/fhir/projects/([0-9]+)/metadata$", "/api/projects/$1/fhir/gateway-metadata"]
+    upstream:
+      type: roundrobin
+      nodes:
+        "api:8000": 1
+  # 招標十一-1／十一-2（C-03-2）：/fhir/ 底下只開放上面兩條專案路由。其他 /fhir 路徑（例如 HAPI 自己的 /fhir/{分割區}/…、
   # /fhir/metadata）一律在 Gateway 直接回 404，不交給 HAPI，也不會被 9082 埠的網頁路由接走、回首頁（看起來像 200）。
   # 只有外掛、沒有上游：請求在 rewrite 階段就結束。
   - id: fhir-other
