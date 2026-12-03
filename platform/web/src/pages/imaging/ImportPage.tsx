@@ -16,7 +16,7 @@ function sourcePath(file: File): string {
 }
 
 /** NIfTI／ITK／makesense 走 /files，其餘（.dcm、沒有副檔名…）走 /dicom，由後端判斷是否為 DICOM */
-const OTHER_FORMAT = /\.(nii|nii\.gz|gz|mha|json)$/i;
+const OTHER_FORMAT = /\.(nii|nii\.gz|gz|mha|nrrd|json)$/i;
 export function endpointOf(file: File): 'dicom' | 'files' {
   return OTHER_FORMAT.test(file.name) ? 'files' : 'dicom';
 }
@@ -231,8 +231,8 @@ export function AddDataPanel({ source, onSource }: { source: Source; onSource: (
           key="upload"
           id="upload"
           title="從電腦上傳"
-          hint="DICOM（.dcm、.dicom、.ima 或沒有副檔名）、NIfTI（.nii、.nii.gz）、ITK MetaImage（.mha）、makesense 匯出（.json）"
-          accept=".dcm,.dicom,.ima,.nii,.gz,.mha,.json"
+          hint="DICOM（.dcm、.dicom、.ima 或沒有副檔名）、NIfTI（.nii、.nii.gz）、ITK（.mha、.nrrd）、makesense 匯出（.json）"
+          accept=".dcm,.dicom,.ima,.nii,.gz,.mha,.nrrd,.json"
           allowFolder
           route={endpointOf}
         />
@@ -243,7 +243,7 @@ export function AddDataPanel({ source, onSource }: { source: Source; onSource: (
           id="bundle"
           title="匯入影像與標註檔"
           hint="檔名以 _image、_label 結尾會自動配對；makesense 標註會依檔名配到已匯入的 DICOM。配對結果可到「檔案與配對」查看。"
-          accept=".nii,.gz,.mha,.json"
+          accept=".nii,.gz,.mha,.nrrd,.json"
           allowFolder={false}
           route={() => 'files'}
         />

@@ -12,6 +12,7 @@ dependencies = [
     "psycopg[binary]>=3.2",
     "tabular",
     "pydicom>=3.0.2",
+    "numpy>=1.26",   # 匯入的 NIfTI／ITK 切面預覽（tabular 本來就帶進來，映像大小不變）
     "minio>=7.2.20",
     "python-multipart>=0.0.32",
     "kubernetes>=31",

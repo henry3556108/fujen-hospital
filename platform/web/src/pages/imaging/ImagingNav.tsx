@@ -8,6 +8,7 @@ export function ImagingNav() {
       items={[
         { to: '/data/imaging', label: '影像清單', end: true },
         { to: '/data/imaging/jobs', label: '匯入紀錄' },
+        { to: '/data/imaging/files', label: '檔案與配對' },
         { to: '/data/imaging/allowlist', label: 'Accession Number 清單' },
       ]}
     />

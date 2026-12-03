@@ -21,7 +21,7 @@ from typing import TextIO
 import httpx
 
 DICOM_EXT = ("", ".dcm", ".dicom", ".ima")
-FILE_EXT = (".nii", ".nii.gz", ".mha", ".json")
+FILE_EXT = (".nii", ".nii.gz", ".mha", ".nrrd", ".json")
 LOGIN_HINT = "尚未登入或登入已失效，請先執行：python -m importer login"
 
 

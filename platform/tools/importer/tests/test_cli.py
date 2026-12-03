@@ -179,3 +179,10 @@ def test_expired_access_token_is_refreshed(env, tmp_path):
 def test_logout_removes_token(env):
     _login(Recorder())
     assert run(["logout"], Recorder())[0] == 0 and not env.exists()
+
+
+def test_itk_nrrd_goes_to_files_endpoint():
+    from importer.cli import _kind
+    assert _kind("itk/c_label.nrrd") == "files"
+    assert _kind("itk/c_image.mha") == "files"
+    assert _kind("itk/c_image.nhdr") is None

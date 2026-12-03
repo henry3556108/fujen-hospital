@@ -832,3 +832,29 @@
 .rd-study-table td:last-child .rd-actions {
   vertical-align: middle;
 }
+
+/* 招標四-2／四-3：檔案與配對 → 檢視（匯入的影像與標註疊圖） */
+.file-viewer__facts {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 0.25rem 1rem;
+  margin: 0 0 0.75rem;
+}
+.file-viewer__facts dt {
+  color: var(--color-text-secondary);
+}
+.file-viewer__facts dd {
+  margin: 0;
+}
+.file-viewer__controls,
+.file-viewer__nav {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 1rem;
+  margin: 0.5rem 0;
+}
+.file-viewer__nav input[type='range'] {
+  flex: 1 1 12rem;
+  max-width: 24rem;
+}
