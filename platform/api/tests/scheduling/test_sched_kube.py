@@ -311,7 +311,8 @@ def test_workload_manifest_keeps_kueue_queue_labels_gpu_and_deadline():
     m = build_job_manifest(workload_spec(timeout_seconds=90), namespace="platform-jobs", image="busybox:1.36")
     pod = m["spec"]["template"]["spec"]
     assert m["metadata"]["labels"]["kueue.x-k8s.io/queue-name"] == "gpu-exclusive" and m["spec"]["suspend"] is True
-    assert m["spec"]["template"]["metadata"]["labels"] == LABELS
+    # Pod 也帶 platform/pool：路由檢查（招標九-4）以 Pod 標籤判斷宣告的池
+    assert m["spec"]["template"]["metadata"]["labels"] == LABELS | {"platform/pool": "gpu-exclusive"}
     assert pod["nodeSelector"] == {"platform/pool": "gpu-exclusive"}
     assert pod["containers"][0]["resources"]["limits"] == {"memory": "1024Mi", "nvidia.com/gpu": "1"}
     assert {"key": "nvidia.com/gpu", "operator": "Exists", "effect": "NoSchedule"} in pod["tolerations"]
