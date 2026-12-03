@@ -90,6 +90,18 @@ data:
           - { source_labels: [__meta_kubernetes_node_name], target_label: node }
           - { source_labels: [__meta_kubernetes_node_name], target_label: instance }
           - { source_labels: [__meta_kubernetes_node_label_platform_pool], target_label: pool }
+      # GPU 使用率、顯存、溫度、功耗（NVIDIA DCGM exporter，每台 GPU 節點一份 DaemonSet，
+      # platform/deploy/production-monitoring/dcgm-exporter.yaml）。kind 沒有 DCGM，這個工作沒有目標。
+      # 不覆寫 DCGM 自帶的 namespace／pod 標籤（那是使用 GPU 的工作，不是 exporter 自己）
+      - job_name: dcgm-exporter
+        honor_labels: true
+        kubernetes_sd_configs: [{ role: pod, namespaces: { names: [monitoring] } }]
+        relabel_configs:
+          - { source_labels: [__meta_kubernetes_pod_label_app], regex: dcgm-exporter, action: keep }
+          - { source_labels: [__meta_kubernetes_pod_container_port_name], regex: metrics, action: keep }
+          - { source_labels: [__meta_kubernetes_pod_phase], regex: Running, action: keep }
+          - { source_labels: [__meta_kubernetes_pod_node_name], target_label: node }
+          - { source_labels: [__meta_kubernetes_pod_node_name], target_label: instance }
   rules.yml: |
     groups:
       - name: platform
@@ -134,7 +146,7 @@ spec:
       labels: { app: prometheus }
       annotations:
         # 設定變更時手動 rollout restart；這裡只記錄版本
-        platform/config-version: "4"
+        platform/config-version: "5"
     spec:
       serviceAccountName: prometheus
       nodeSelector: { platform/pool: cpu-web }

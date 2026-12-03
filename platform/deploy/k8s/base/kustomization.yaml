@@ -93,6 +93,18 @@ configMapGenerator:
       - JOB_BACKEND=kubernetes
       - JOB_NAMESPACE=platform-jobs
       - JOB_IO_BASE_URL=http://api.ai-platform.svc.cluster.local:8000
+      # FHIR 流量告警通知（app/fhir/traffic.py）。預設寄到叢集內的 Mailpit（monitoring 命名空間，網頁可檢視收件匣）；
+      # 院方 SMTP 確定後在 overlay 以 behavior: merge 改 ALERT_SMTP_HOST／PORT／FROM／TO（收件人多位以逗號分隔）。
+      - ALERT_SMTP_HOST=mailpit.monitoring.svc
+      - ALERT_SMTP_PORT=1025
+      - ALERT_EMAIL_FROM=ai-platform@ai-platform.local
+      - ALERT_EMAIL_TO=ops@ai-platform.local
+      # 通訊軟體 Webhook（預設不啟用＝空）。格式 generic／slack／teams／line；LINE 與需要驗證的 Webhook 的 token
+      # 放 Secret alert-webhook 的 token（api.yaml 以選用方式掛入 ALERT_WEBHOOK_TOKEN），推播對象填 ALERT_LINE_TO。
+      # 示範：ALERT_WEBHOOK_URL=http://alert-webhook.monitoring.svc:8080/platform（叢集內的 Webhook 記錄器）
+      - ALERT_WEBHOOK_URL=
+      - ALERT_WEBHOOK_FORMAT=generic
+      - ALERT_LINE_TO=
   # 醫院 PACS（平台 Orthanc 的 DicomModalities.pacs）；overlay 覆寫
   - name: pacs
     literals:

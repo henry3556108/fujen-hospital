@@ -1,4 +1,5 @@
-# Grafana：Prometheus 資料來源與一個預設儀表板（叢集與假 GPU 配置）。
+# Grafana：Prometheus 資料來源與一個預設儀表板「平台叢集總覽」：CPU、記憶體（節點與各服務）、GPU 份數，
+# 以及 GPU 使用率／顯存／溫度／功耗（NVIDIA DCGM exporter；沒有 DCGM 的環境這幾格沒有資料）。
 # 帳密只用於本機開發（與 compose 堆疊的開發用密碼同性質），甲方環境改由 Keycloak OIDC 登入。
 apiVersion: v1
 kind: Secret
@@ -43,30 +44,284 @@ data:
       "uid": "platform-cluster",
       "title": "平台叢集總覽",
       "refresh": "30s",
-      "time": { "from": "now-30m", "to": "now" },
+      "time": {
+        "from": "now-30m",
+        "to": "now"
+      },
       "schemaVersion": 39,
       "panels": [
         {
-          "id": 1, "type": "timeseries", "title": "各節點池 CPU 使用（核）",
-          "gridPos": { "x": 0, "y": 0, "w": 12, "h": 8 },
-          "datasource": { "type": "prometheus", "uid": "prometheus" },
-          "targets": [{ "refId": "A", "expr": "sum by (pool) (rate(container_cpu_usage_seconds_total{id=\"/\"}[1m]))", "legendFormat": "{{pool}}" }]
-        },
-        {
-          "id": 2, "type": "stat", "title": "假 GPU 已配置／可用份數",
-          "gridPos": { "x": 12, "y": 0, "w": 12, "h": 8 },
-          "datasource": { "type": "prometheus", "uid": "prometheus" },
+          "id": 1,
+          "type": "timeseries",
+          "title": "各節點池 CPU 使用（核）",
+          "gridPos": {
+            "x": 0,
+            "y": 0,
+            "w": 12,
+            "h": 8
+          },
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
           "targets": [
-            { "refId": "A", "expr": "sum(kube_pod_container_resource_requests{resource=\"nvidia_com_gpu\"} * on (namespace, pod) group_left() (kube_pod_status_phase{phase=\"Running\"} == 1))", "legendFormat": "已配置" },
-            { "refId": "B", "expr": "sum(kube_node_status_allocatable{resource=\"nvidia_com_gpu\"})", "legendFormat": "可用" }
+            {
+              "refId": "A",
+              "expr": "sum by (pool) (rate(container_cpu_usage_seconds_total{id=\"/\"}[1m]))",
+              "legendFormat": "{{pool}}"
+            }
           ]
         },
         {
-          "id": 3, "type": "table", "title": "執行中的 GPU 工作（依 Job 標籤）",
-          "gridPos": { "x": 0, "y": 8, "w": 24, "h": 8 },
-          "datasource": { "type": "prometheus", "uid": "prometheus" },
-          "targets": [{ "refId": "A", "format": "table", "instant": true,
-            "expr": "kube_pod_labels{namespace=\"platform-jobs\"} * on (namespace, pod) group_left(node) kube_pod_info * on (namespace, pod) group_left() (kube_pod_status_phase{phase=\"Running\"} == 1)" }]
+          "id": 2,
+          "type": "stat",
+          "title": "GPU 已配置／可用份數",
+          "description": "Kubernetes 宣告的 nvidia.com/gpu 份數（NVIDIA device plugin，含時間片）；已配置＝執行中 Pod 的請求數。",
+          "gridPos": {
+            "x": 12,
+            "y": 0,
+            "w": 12,
+            "h": 8
+          },
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "expr": "sum(kube_pod_container_resource_requests{resource=\"nvidia_com_gpu\"} * on (namespace, pod) group_left() (kube_pod_status_phase{phase=\"Running\"} == 1))",
+              "legendFormat": "已配置"
+            },
+            {
+              "refId": "B",
+              "expr": "sum(kube_node_status_allocatable{resource=\"nvidia_com_gpu\"})",
+              "legendFormat": "可用"
+            }
+          ]
+        },
+        {
+          "id": 4,
+          "type": "timeseries",
+          "title": "各節點記憶體使用",
+          "description": "節點整機的工作集記憶體（cAdvisor 根 cgroup）與實體記憶體總量。",
+          "gridPos": {
+            "x": 0,
+            "y": 8,
+            "w": 12,
+            "h": 8
+          },
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "fieldConfig": {
+            "defaults": {
+              "unit": "bytes",
+              "min": 0
+            },
+            "overrides": []
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "expr": "sum by (node) (container_memory_working_set_bytes{id=\"/\"})",
+              "legendFormat": "{{node}} 已使用"
+            },
+            {
+              "refId": "B",
+              "expr": "sum by (node) (machine_memory_bytes)",
+              "legendFormat": "{{node}} 總量"
+            }
+          ]
+        },
+        {
+          "id": 5,
+          "type": "timeseries",
+          "title": "各服務記憶體使用",
+          "description": "各命名空間內每個服務（容器名稱）的工作集記憶體合計；多份時加總。",
+          "gridPos": {
+            "x": 12,
+            "y": 8,
+            "w": 12,
+            "h": 8
+          },
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "fieldConfig": {
+            "defaults": {
+              "unit": "bytes",
+              "min": 0
+            },
+            "overrides": []
+          },
+          "options": {
+            "legend": {
+              "displayMode": "table",
+              "placement": "right",
+              "calcs": [
+                "lastNotNull",
+                "max"
+              ],
+              "sortBy": "Last *",
+              "sortDesc": true
+            }
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "expr": "sum by (namespace, container) (container_memory_working_set_bytes{container!=\"\",container!=\"POD\",namespace=~\"ai-platform|platform-jobs|monitoring|kueue-system\"})",
+              "legendFormat": "{{namespace}}/{{container}}"
+            }
+          ]
+        },
+        {
+          "id": 6,
+          "type": "timeseries",
+          "title": "GPU 使用率（%）",
+          "description": "NVIDIA DCGM exporter 指標 DCGM_FI_DEV_GPU_UTIL（每張實體卡；時間片共用同一張卡）。沒有資料表示 GPU 節點尚未部署 DCGM exporter。",
+          "gridPos": {
+            "x": 0,
+            "y": 16,
+            "w": 12,
+            "h": 8
+          },
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "fieldConfig": {
+            "defaults": {
+              "unit": "percent",
+              "min": 0,
+              "max": 100
+            },
+            "overrides": []
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "expr": "max by (Hostname, gpu, modelName) (DCGM_FI_DEV_GPU_UTIL or (DCGM_FI_DEV_GPU_UTIL_RATIO * 100))",
+              "legendFormat": "{{Hostname}} GPU {{gpu}}"
+            }
+          ]
+        },
+        {
+          "id": 7,
+          "type": "timeseries",
+          "title": "GPU 顯示記憶體使用",
+          "description": "DCGM_FI_DEV_FB_USED／FB_FREE（MiB 換算為位元組）。",
+          "gridPos": {
+            "x": 12,
+            "y": 16,
+            "w": 12,
+            "h": 8
+          },
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "fieldConfig": {
+            "defaults": {
+              "unit": "bytes",
+              "min": 0
+            },
+            "overrides": []
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "expr": "max by (Hostname, gpu) (DCGM_FI_DEV_FB_USED * 1048576 or DCGM_FI_DEV_FB_USED_BYTES)",
+              "legendFormat": "{{Hostname}} GPU {{gpu}} 已使用"
+            },
+            {
+              "refId": "B",
+              "expr": "max by (Hostname, gpu) ((DCGM_FI_DEV_FB_USED + DCGM_FI_DEV_FB_FREE) * 1048576 or (DCGM_FI_DEV_FB_USED_BYTES + DCGM_FI_DEV_FB_FREE_BYTES))",
+              "legendFormat": "{{Hostname}} GPU {{gpu}} 總量"
+            }
+          ]
+        },
+        {
+          "id": 8,
+          "type": "timeseries",
+          "title": "GPU 溫度（°C）",
+          "gridPos": {
+            "x": 0,
+            "y": 24,
+            "w": 12,
+            "h": 8
+          },
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "fieldConfig": {
+            "defaults": {
+              "unit": "celsius"
+            },
+            "overrides": []
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "expr": "max by (Hostname, gpu) (DCGM_FI_DEV_GPU_TEMP or DCGM_FI_DEV_GPU_TEMP_CELSIUS)",
+              "legendFormat": "{{Hostname}} GPU {{gpu}}"
+            }
+          ]
+        },
+        {
+          "id": 9,
+          "type": "timeseries",
+          "title": "GPU 功耗（W）",
+          "gridPos": {
+            "x": 12,
+            "y": 24,
+            "w": 12,
+            "h": 8
+          },
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "fieldConfig": {
+            "defaults": {
+              "unit": "watt",
+              "min": 0
+            },
+            "overrides": []
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "expr": "max by (Hostname, gpu) (DCGM_FI_DEV_POWER_USAGE or DCGM_FI_DEV_BOARD_POWER_WATTS)",
+              "legendFormat": "{{Hostname}} GPU {{gpu}}"
+            }
+          ]
+        },
+        {
+          "id": 3,
+          "type": "table",
+          "title": "執行中的 GPU 工作（依 Job 標籤）",
+          "gridPos": {
+            "x": 0,
+            "y": 32,
+            "w": 24,
+            "h": 8
+          },
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "format": "table",
+              "instant": true,
+              "expr": "kube_pod_labels{namespace=\"platform-jobs\"} * on (namespace, pod) group_left(node) kube_pod_info * on (namespace, pod) group_left() (kube_pod_status_phase{phase=\"Running\"} == 1)"
+            }
+          ]
         }
       ]
     }

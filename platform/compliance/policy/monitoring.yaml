@@ -8,8 +8,9 @@ excluded_namespaces: [kube-system, local-path-storage, kube-public, kube-node-le
 #   2. 只以容器指標覆蓋：沒有可用的 /metrics 端點，以 cAdvisor 的容器 CPU、記憶體、網路、重啟指標監控（下列清單）。
 #      新增服務若沒有抓取目標又不在這裡，檢查會失敗；platform/compliance/tests/test_monitoring_config.py 也會擋下。
 container_metrics_only:
-  # 開發與驗收用（kind）
-  - monitoring/mailpit                # 告警收件匣，沒有 /metrics
+  # 監控堆疊自己的輔助服務
+  - monitoring/mailpit                # 告警收件匣（kind 與正式機），沒有 /metrics
+  - monitoring/alert-webhook          # 告警 Webhook 記錄器（通訊軟體通知的示範接收端），沒有 /metrics
   - platform-web/web-echo             # 測試用網頁服務
   # 平台（ai-platform）
   - ai-platform/postgres              # 需另裝 postgres_exporter；以容器指標加平台 API 的請求延遲觀察

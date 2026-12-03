@@ -12,6 +12,7 @@ manifest 全部以 Kustomize（kubectl 內建）管理；部署時包成一個 H
 | `base/` | 共同的 manifest；`base/config/` 由 `render-config.py` 從 compose 的設定原始檔產生 |
 | `overlays/kind/` | 本機 kind：開發密碼、fake-llm、fake-autolabel、Mailpit、模擬 PACS、NodePort、種子工作 |
 | `overlays/production/` | 甲方範本：沒有假服務與模擬 PACS，多了 LLM 模型服務 Ollama（GPU）；網域、TLS、外部服務是佔位（`CHANGE-ME`、`*.example.invalid`） |
+| `components/autoscaling/` | **選用**：無狀態服務（api、web、apisix、hapi、fhir-worker、ohif）的 HorizontalPodAutoscaler，1～3 份、CPU 70%；手動擴充指令與各服務能否多份的判斷見該目錄 README |
 | `components/images/` | **唯一的映像清單**。manifest 只寫 `ai-platform/<服務>`，版本與 digest 只改這裡 |
 | `render-config.py` | 產生設定檔；`--check` 檢查是否與 compose 原始檔同步（manifest 測試會跑） |
 | `create-secrets.sh` | 建立 Secret `platform-secrets`（`--dev` 開發值；預設隨機產生） |
@@ -113,6 +114,10 @@ kubectl -n ai-platform create job seed-$(date +%s) --from=cronjob/seed      # ki
   複製這個工作；服務增減不必改 Prometheus 設定。
 - **網路政策**：`base/networkpolicy.yaml` 的 `metrics-*` 讓 `monitoring` 命名空間只連到各服務的指標埠。甲方 Prometheus 在別的命名空間時改那裡的名稱。
 - **驗證**：`cd platform/compliance && uv run python -m compliance monitoring`（TC-C02-01），最後一行 `PASS … 未覆蓋 0`。
+- **正式機的監控堆疊**：`platform/deploy/production-monitoring`（Prometheus、Alertmanager、Grafana、Mailpit 收件匣、
+  告警 Webhook 記錄器、NVIDIA DCGM exporter；README 有套用步驟）。
+- **告警通知**：平台 API 的 FHIR 流量告警寄信預設寄到叢集內 Mailpit（base 的 `ALERT_SMTP_*`）；通訊軟體 Webhook
+  （`ALERT_WEBHOOK_URL`、`ALERT_WEBHOOK_FORMAT`＝generic／slack／teams／line、Secret `alert-webhook` 的 token、`ALERT_LINE_TO`）預設不啟用。
 
 ## 正式環境（甲方）
 

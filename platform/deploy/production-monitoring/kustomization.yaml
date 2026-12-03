@@ -1,0 +1,71 @@
+# 正式機 MAIES 的監控（招標「十、系統監控工具」、契約 C-02）。2026-11-14 建立，2026-12-03 更新（招標十-2、十-4、十一-9）。
+# 對應正式機 ~/fujen-prod/monitoring（整個目錄以本目錄取代；README.md「套用到正式機」）。
+# base/ 是 platform/deploy/kind/monitoring 的複本（不改；compliance 測試 test_production_monitoring 檢查兩邊一致）。正式機調整：
+#  - Grafana 管理者密碼改為隨機值（Secret grafana-admin 由部署者以 openssl 產生，不寫進檔案）
+#  - Prometheus／Alertmanager／Grafana／Mailpit 不以 NodePort 對院內網路開放；網頁只經 Traefik：
+#    Grafana https://<主機>:3443、Mailpit 收件匣 :8025、告警 Webhook 記錄器 :8026（後兩者以 basicAuth 保護，notify-ingress.yaml）
+#  - Prometheus 保留 15 天、資料放 PVC 20Gi（原本 6 小時、emptyDir）
+#  - 告警信：Alertmanager 與平台 API 都寄到叢集內的 Mailpit（mailpit.monitoring.svc:1025）。院方 SMTP 確定後改
+#    base/alertmanager.yaml 的 smtp_smarthost／to（或在這裡加 patch），平台 API 改 overlay 的 ALERT_SMTP_*。
+#  - 通訊軟體通知：Alertmanager 同時送到叢集內 Webhook 記錄器（alert-webhook）；Teams／Slack 範例在 base/alertmanager.yaml
+#  - GPU 指標：每台 GPU 節點一份 NVIDIA DCGM exporter（dcgm-exporter.yaml）
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - base/00-namespace.yaml
+  - base/alertmanager.yaml
+  - base/grafana.yaml
+  - base/kube-state-metrics.yaml
+  - base/prometheus.yaml
+  - base/mailpit.yaml
+  - base/alert-webhook.yaml
+  - prometheus-pvc.yaml
+  - grafana-ingress.yaml
+  - notify-ingress.yaml
+  - dcgm-exporter.yaml
+patches:
+  - target: {kind: Secret, name: grafana-admin}
+    patch: |-
+      $patch: delete
+      apiVersion: v1
+      kind: Secret
+      metadata: {name: grafana-admin, namespace: monitoring}
+  - target: {kind: Service, name: "prometheus|alertmanager|grafana"}
+    patch: |-
+      - op: replace
+        path: /spec/type
+        value: ClusterIP
+      - op: remove
+        path: /spec/ports/0/nodePort
+  # Mailpit：SMTP（1025）只在叢集內，網頁（8025）只經 Traefik（notify-ingress.yaml）
+  - target: {kind: Service, name: mailpit}
+    patch: |-
+      - op: replace
+        path: /spec/type
+        value: ClusterIP
+      - op: remove
+        path: /spec/ports/1/nodePort
+  # Mailpit 正式機：信件存在容器暫存目錄，最多保留 1000 封（重啟清空；院方 SMTP 啟用後 Mailpit 只作備援檢視）
+  - target: {kind: Deployment, name: mailpit}
+    patch: |-
+      - op: add
+        path: /spec/template/spec/containers/0/env
+        value:
+          - {name: MP_MAX_MESSAGES, value: "1000"}
+          - {name: MP_DISABLE_VERSION_CHECK, value: "true"}
+  - target: {kind: Deployment, name: prometheus}
+    patch: |-
+      - op: replace
+        path: /spec/template/spec/containers/0/args/2
+        value: --storage.tsdb.retention.time=15d
+      - op: replace
+        path: /spec/template/spec/volumes/1
+        value: {name: data, persistentVolumeClaim: {claimName: prometheus-data}}
+      - op: replace
+        path: /spec/template/spec/containers/0/resources/limits/memory
+        value: 2Gi
+  - target: {kind: Deployment, name: grafana}
+    patch: |-
+      - op: add
+        path: /spec/template/spec/containers/0/env/-
+        value: {name: GF_SERVER_ROOT_URL, value: "https://192.168.1.97:3443/"}

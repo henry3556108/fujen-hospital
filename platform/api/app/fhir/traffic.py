@@ -1,15 +1,24 @@
-"""Gateway 流量：每次 FHIR 存取寫一筆稽核，並以稽核筆數計算每分鐘流量；超過門檻建立告警並寄信。
+"""Gateway 流量：每次 FHIR 存取寫一筆稽核，並以稽核筆數計算每分鐘流量；超過門檻建立告警並通知。
+
+通知管道（環境變數，都可不設；都沒設時告警只記錄在平台內、顯示「未寄出」）：
+- Email：ALERT_SMTP_HOST、ALERT_SMTP_PORT、ALERT_EMAIL_FROM、ALERT_EMAIL_TO（多位以逗號分隔）
+- 通訊軟體 Webhook：ALERT_WEBHOOK_URL、ALERT_WEBHOOK_FORMAT（generic／slack／teams／line）、
+  ALERT_WEBHOOK_TOKEN（放 Secret；LINE Messaging API 的 channel access token，其他格式選填，以 Bearer 帶入）、
+  ALERT_LINE_TO（LINE 推播對象的 userId／groupId）
+兩種都設定時都送，任一管道送達就算「已寄出」。
 
 以資料庫計數（不是程序內的計數器），所以平台 API 水平擴充成多份時結果一致。
 """
 import logging
 import os
 import smtplib
+from collections.abc import Callable
 from collections.abc import Mapping
 from datetime import datetime, timedelta
 from email.message import EmailMessage
 from typing import Protocol
 
+import httpx
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -48,6 +57,89 @@ class SmtpMailer:
         message.set_content(body)
         with smtplib.SMTP(self.host, self.port, timeout=self.timeout) as smtp:
             smtp.send_message(message)
+
+
+class WebhookNotifier:
+    """通訊軟體通知：POST JSON 到 Webhook。格式：
+    generic  {"text", "title", "body", "source"}；text 欄位讓 Slack、Mattermost、Rocket.Chat 等直接顯示
+    slack    Slack Incoming Webhook（{"text"}）
+    teams    Microsoft Teams「工作流程（Workflows）」的 Webhook：一張 Adaptive Card
+    line     LINE Messaging API 推播（https://api.line.me/v2/bot/message/push），需 token 與推播對象
+    """
+    FORMATS = ("generic", "slack", "teams", "line")
+    LINE_PUSH_URL = "https://api.line.me/v2/bot/message/push"
+    LINE_MAX_TEXT = 5000
+
+    def __init__(self, url: str, fmt: str = "generic", *, token: str = "", line_to: str = "", timeout: float = 5.0,
+                 post: Callable[..., httpx.Response] | None = None):
+        if fmt not in self.FORMATS:
+            raise ValueError(f"ALERT_WEBHOOK_FORMAT 只能是 {'／'.join(self.FORMATS)}")
+        if fmt == "line" and not (token and line_to):
+            raise ValueError("LINE 通知需要 ALERT_WEBHOOK_TOKEN 與 ALERT_LINE_TO")
+        self.url, self.fmt, self.token, self.line_to, self.timeout = url, fmt, token, line_to, timeout
+        self._post = post or httpx.post
+
+    def payload(self, subject: str, body: str) -> dict:
+        text = f"{subject}\n\n{body}".strip()
+        if self.fmt == "slack":
+            return {"text": text}
+        if self.fmt == "teams":
+            return {"type": "message", "attachments": [{
+                "contentType": "application/vnd.microsoft.card.adaptive",
+                "content": {"$schema": "http://adaptivecards.io/schemas/adaptive-card.json", "type": "AdaptiveCard",
+                            "version": "1.4", "body": [
+                                {"type": "TextBlock", "text": subject, "weight": "Bolder", "size": "Medium",
+                                 "wrap": True},
+                                {"type": "TextBlock", "text": body, "wrap": True}]}}]}
+        if self.fmt == "line":
+            return {"to": self.line_to, "messages": [{"type": "text", "text": text[:self.LINE_MAX_TEXT]}]}
+        return {"text": text, "title": subject, "body": body, "source": "ai-platform"}
+
+    def send(self, subject: str, body: str) -> None:
+        headers = {"Authorization": f"Bearer {self.token}"} if self.token else {}
+        response = self._post(self.url, json=self.payload(subject, body), headers=headers, timeout=self.timeout)
+        response.raise_for_status()
+
+
+class MultiNotifier:
+    """同時送多個管道；任一管道成功就算送出，全部失敗才拋錯（個別失敗記在日誌）。"""
+
+    def __init__(self, channels: list[Mailer]):
+        self.channels = channels
+
+    def send(self, subject: str, body: str) -> None:
+        errors = []
+        for channel in self.channels:
+            try:
+                channel.send(subject, body)
+            except Exception as exc:
+                log.warning("告警通知管道 %s 送出失敗：%s", type(channel).__name__, exc)
+                errors.append(exc)
+        if len(errors) == len(self.channels):
+            raise errors[0] if errors else OSError("沒有通知管道")
+
+
+def webhook_from_env(env: Mapping[str, str] = os.environ) -> WebhookNotifier | None:
+    fmt = env.get("ALERT_WEBHOOK_FORMAT", "").strip().lower() or "generic"
+    url = env.get("ALERT_WEBHOOK_URL", "").strip()
+    if fmt == "line" and not url:
+        url = WebhookNotifier.LINE_PUSH_URL
+    if not url:
+        return None
+    try:
+        return WebhookNotifier(url, fmt, token=env.get("ALERT_WEBHOOK_TOKEN", "").strip(),
+                               line_to=env.get("ALERT_LINE_TO", "").strip())
+    except ValueError as exc:   # 設定錯誤不能讓 Gateway 起不來：不啟用 Webhook，記在日誌
+        log.error("告警 Webhook 設定錯誤，不啟用：%s", exc)
+        return None
+
+
+def notifier_from_env(env: Mapping[str, str] = os.environ) -> Mailer | None:
+    """Email 與 Webhook 依設定組合；都沒設定回 None（告警顯示「未寄出」）。"""
+    channels = [c for c in (mailer_from_env(env), webhook_from_env(env)) if c is not None]
+    if not channels:
+        return None
+    return channels[0] if len(channels) == 1 else MultiNotifier(channels)
 
 
 def mailer_from_env(env: Mapping[str, str] = os.environ) -> Mailer | None:

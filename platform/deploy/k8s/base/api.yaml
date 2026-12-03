@@ -63,6 +63,9 @@ spec:
               valueFrom: {secretKeyRef: {name: platform-secrets, key: INFERENCE_ADMIN_TOKEN}}
             - name: WIKI_ADMIN_PASSWORD
               valueFrom: {secretKeyRef: {name: platform-secrets, key: WIKI_ADMIN_PASSWORD}}
+            # 告警 Webhook 的 token（LINE channel access token 等）；沒有這個 Secret 時為空（optional）
+            - name: ALERT_WEBHOOK_TOKEN
+              valueFrom: {secretKeyRef: {name: alert-webhook, key: token, optional: true}}
           ports:
             - {name: http, containerPort: 8000}
           startupProbe:

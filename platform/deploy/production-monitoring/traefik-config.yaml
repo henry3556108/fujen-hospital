@@ -1,0 +1,49 @@
+# 正式機 MAIES：k3s 內建 Traefik 的額外入口（同一個 IP 以連接埠區分，見 overlays/production/ingress.yaml）。
+# 取代 ~/fujen-prod/cluster/traefik-config.yaml（2026-11-14 版），新增 mailpit（8025）與 alertwebhook（8026）兩個入口：
+#   443  websecure  平台    8443 viewer  OHIF    9443 keycloak  Keycloak    3443 grafana  Grafana（監控）
+#   8025 mailpit    告警收件匣（Mailpit）        8026 alertwebhook  告警 Webhook 記錄器
+#   80   web        一律轉到 https（契約：全站 HTTPS 並將 HTTP 轉向 HTTPS）
+# 容器內的 port 要避開 websecure 已用的 8443，所以內部用 18443／19443／13443／18025／18026。
+# 套用：kubectl apply -f traefik-config.yaml（k3s 的 helm-controller 會重新部署 Traefik，入口短暫中斷數秒）
+apiVersion: helm.cattle.io/v1
+kind: HelmChartConfig
+metadata:
+  name: traefik
+  namespace: kube-system
+spec:
+  valuesContent: |-
+    ports:
+      web:
+        http:
+          redirections:
+            entryPoint: {to: websecure, scheme: https, permanent: true}
+      viewer:
+        port: 18443
+        exposedPort: 8443
+        expose: {default: true}
+        protocol: TCP
+        http: {tls: {enabled: true}}
+      keycloak:
+        port: 19443
+        exposedPort: 9443
+        expose: {default: true}
+        protocol: TCP
+        http: {tls: {enabled: true}}
+      grafana:
+        port: 13443
+        exposedPort: 3443
+        expose: {default: true}
+        protocol: TCP
+        http: {tls: {enabled: true}}
+      mailpit:
+        port: 18025
+        exposedPort: 8025
+        expose: {default: true}
+        protocol: TCP
+        http: {tls: {enabled: true}}
+      alertwebhook:
+        port: 18026
+        exposedPort: 8026
+        expose: {default: true}
+        protocol: TCP
+        http: {tls: {enabled: true}}

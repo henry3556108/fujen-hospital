@@ -307,16 +307,20 @@ describe('監控儀表板', () => {
       VITE_PROMETHEUS_URL: 'http://127.0.0.1:39090',
       VITE_ALERTMANAGER_URL: ' ',
       VITE_MAILPIT_URL: 'http://127.0.0.1:38025',
+      VITE_ALERT_WEBHOOK_URL: 'https://192.168.1.97:8026',
     });
     expect(links.map((l) => [l.key, l.url])).toEqual([
       ['grafana', 'https://grafana.example'],
       ['prometheus', 'http://127.0.0.1:39090'],
       ['alertmanager', null],
       ['mailpit', 'http://127.0.0.1:38025'],
+      ['alert-webhook', 'https://192.168.1.97:8026'],
     ]);
+    expect(links[3].description).toContain('告警信收件匣');
+    expect(links[4].name).toBe('告警 Webhook 記錄器');
   });
 
-  it('nothing configured: Grafana keeps the kind default, Mailpit is omitted', () => {
+  it('nothing configured: Grafana keeps the kind default, Mailpit and the webhook receiver are omitted', () => {
     const links = monitoringLinks({});
     expect(links.map((l) => l.key)).toEqual(['grafana', 'prometheus', 'alertmanager']);
     expect(links[0].url).toBe('http://127.0.0.1:33000');

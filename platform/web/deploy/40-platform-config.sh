@@ -6,7 +6,8 @@ out=/usr/share/nginx/html/config.js
 pairs=""
 for spec in API_BASE:VITE_API_BASE OIDC_AUTHORITY:VITE_OIDC_AUTHORITY OIDC_CLIENT_ID:VITE_OIDC_CLIENT_ID \
             OHIF_BASE:VITE_OHIF_BASE GRAFANA_URL:VITE_GRAFANA_URL PROMETHEUS_URL:VITE_PROMETHEUS_URL \
-            ALERTMANAGER_URL:VITE_ALERTMANAGER_URL MAILPIT_URL:VITE_MAILPIT_URL; do
+            ALERTMANAGER_URL:VITE_ALERTMANAGER_URL MAILPIT_URL:VITE_MAILPIT_URL \
+            ALERT_WEBHOOK_URL:VITE_ALERT_WEBHOOK_URL; do
   name="WEB_${spec%%:*}"; key="${spec#*:}"
   eval "set=\${$name+x}"; [ -n "$set" ] || continue
   eval "value=\${$name}"

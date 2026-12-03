@@ -23,7 +23,7 @@ approved:
   - pattern: docker.io/kindest/node
     reason: kind 官方節點映像（僅開發機）
   - pattern: docker.io/axllent/mailpit
-    reason: Mailpit 作者發布（僅開發機收告警信）
+    reason: Mailpit 作者發布（叢集內告警收件匣：開發機與正式機在院方 SMTP 之前檢視告警信）
   - pattern: docker.io/clamav/clamav
     reason: ClamAV 官方映像（Cisco Talos），上傳掃毒與定期掃描
   - pattern: docker.io/hapiproject/hapi
@@ -44,6 +44,8 @@ approved:
     reason: PyTorch 官方（PyTorch Foundation）映像，MONAI Label 映像的基底（platform/autolabel/Dockerfile.monailabel）。2.8.0 cu128 含 Blackwell（sm_120）；MONAI Label 官方映像的 PyTorch 不支援 sm_120
   - pattern: nvcr.io/nvidia/k8s-device-plugin
     reason: NVIDIA 官方 Kubernetes device plugin（Apache-2.0），WSL2 開發機 kind 共享池接真 GPU 與時間片（platform/deploy/kind/gpu/）；甲方以 GPU Operator 提供同一元件
+  - pattern: nvcr.io/nvidia/k8s/dcgm-exporter
+    reason: NVIDIA 官方 DCGM exporter（Apache-2.0），正式環境 GPU 使用率、顯存、溫度、功耗指標（platform/deploy/production-monitoring/dcgm-exporter.yaml）
   - pattern: docker.io/nginxinc/nginx-unprivileged
     reason: NGINX 官方（NGINX Inc.／F5）維護的非 root 版 nginx，網頁前端映像的基底（platform/web/Dockerfile）
 

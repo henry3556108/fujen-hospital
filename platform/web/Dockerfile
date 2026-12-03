@@ -5,7 +5,7 @@
 #   WEB_OIDC_AUTHORITY    Keycloak realm，例：https://keycloak.example/realms/ai-platform
 #   WEB_OIDC_CLIENT_ID    預設 ai-platform-web
 #   WEB_OHIF_BASE         OHIF 檢視器（Gateway 9081）
-#   WEB_GRAFANA_URL、WEB_PROMETHEUS_URL、WEB_ALERTMANAGER_URL、WEB_MAILPIT_URL   監控頁的連結
+#   WEB_GRAFANA_URL、WEB_PROMETHEUS_URL、WEB_ALERTMANAGER_URL、WEB_MAILPIT_URL、WEB_ALERT_WEBHOOK_URL   監控頁的連結
 FROM node:22.23.3-alpine AS build
 WORKDIR /src
 COPY package.json package-lock.json ./

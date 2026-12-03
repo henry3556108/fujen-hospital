@@ -1,0 +1,157 @@
+# 告警 Webhook 記錄器（招標十-4、十一-9 示範用）：叢集內「通訊軟體」通知的接收端，代替 Teams／Slack／LINE。
+# 收到任何 POST（JSON）就記下來，網頁 / 列出最近 200 則（新的在上），/api/messages 給程式查，同時印到容器日誌。
+# 傳送端：Alertmanager 的 webhook_configs（alertmanager.yaml）、平台 API 的 ALERT_WEBHOOK_URL（FHIR 流量告警）。
+# 只存在記憶體（重啟就清空），不轉送到院外。程式只用 Python 標準函式庫，不另建映像。
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: alert-webhook
+  namespace: monitoring
+data:
+  receiver.py: |
+    import html
+    import json
+    import os
+    import sys
+    import threading
+    from collections import deque
+    from datetime import datetime, timedelta, timezone
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+    KEEP = int(os.environ.get("KEEP", "200"))
+    MAX_BODY = 256 * 1024
+    TZ = timezone(timedelta(hours=8))
+    messages = deque(maxlen=KEEP)
+    lock = threading.Lock()
+
+
+    def summary(body):
+        """把常見格式整理成一段文字：Alertmanager、平台 generic／Slack、Teams Adaptive Card、LINE。"""
+        if not isinstance(body, dict):
+            return str(body)
+        if isinstance(body.get("alerts"), list):
+            lines = [f"Alertmanager（{body.get('status', '')}）共 {len(body['alerts'])} 則"]
+            for a in body["alerts"]:
+                labels, notes = a.get("labels", {}), a.get("annotations", {})
+                lines.append(f"- [{a.get('status', '')}] {labels.get('alertname', '')}："
+                             f"{notes.get('summary', '')}（{labels.get('category', '')}）")
+            return "\n".join(lines)
+        if isinstance(body.get("text"), str):
+            return body["text"]
+        if isinstance(body.get("attachments"), list):
+            blocks = [b.get("text", "") for att in body["attachments"]
+                      for b in (att.get("content") or {}).get("body", []) if isinstance(b, dict)]
+            return "\n".join(blocks)
+        if isinstance(body.get("messages"), list):
+            return "\n".join(m.get("text", "") for m in body["messages"] if isinstance(m, dict))
+        return json.dumps(body, ensure_ascii=False)
+
+
+    def source(path, body):
+        if isinstance(body, dict) and "alerts" in body:
+            return "Alertmanager"
+        if isinstance(body, dict) and body.get("source") == "ai-platform" or path.startswith("/platform"):
+            return "平台 API"
+        return "其他"
+
+
+    class Handler(BaseHTTPRequestHandler):
+        def _send(self, status, ctype, data):
+            raw = data.encode("utf-8")
+            self.send_response(status)
+            self.send_header("Content-Type", ctype)
+            self.send_header("Content-Length", str(len(raw)))
+            self.end_headers()
+            self.wfile.write(raw)
+
+        def do_POST(self):
+            length = int(self.headers.get("Content-Length") or 0)
+            if length > MAX_BODY:
+                return self._send(413, "application/json", '{"error": "too large"}')
+            raw = self.rfile.read(length).decode("utf-8", "replace")
+            try:
+                body = json.loads(raw)
+            except ValueError:
+                body = raw
+            entry = {"received_at": datetime.now(TZ).isoformat(timespec="seconds"), "path": self.path,
+                     "source": source(self.path, body), "summary": summary(body), "body": body}
+            with lock:
+                messages.appendleft(entry)
+            print(json.dumps({k: entry[k] for k in ("received_at", "path", "source", "summary")},
+                             ensure_ascii=False), flush=True)
+            self._send(200, "application/json", '{"ok": true}')
+
+        def do_GET(self):
+            with lock:
+                items = list(messages)
+            if self.path == "/healthz":
+                return self._send(200, "text/plain", "ok")
+            if self.path.startswith("/api/messages"):
+                return self._send(200, "application/json; charset=utf-8", json.dumps(items, ensure_ascii=False))
+            rows = "".join(
+                f"<tr><td>{html.escape(m['received_at'])}</td><td>{html.escape(m['source'])}</td>"
+                f"<td>{html.escape(m['path'])}</td><td><pre>{html.escape(m['summary'])}</pre>"
+                f"<details><summary>原始內容</summary><pre>"
+                f"{html.escape(json.dumps(m['body'], ensure_ascii=False, indent=2))}</pre></details></td></tr>"
+                for m in items) or '<tr><td colspan="4">尚未收到任何通知</td></tr>'
+            page = ("<!doctype html><html lang='zh-Hant'><head><meta charset='utf-8'>"
+                    "<meta http-equiv='refresh' content='10'><title>告警 Webhook 記錄器</title>"
+                    "<style>body{font-family:sans-serif;margin:24px}table{border-collapse:collapse;width:100%}"
+                    "td,th{border:1px solid #ccc;padding:6px;vertical-align:top;text-align:left}"
+                    "pre{white-space:pre-wrap;margin:0}</style></head><body>"
+                    f"<h1>告警 Webhook 記錄器</h1><p>最近 {KEEP} 則通知（新的在上，每 10 秒自動更新）。"
+                    "這是示範用的通訊軟體接收端；正式環境改送 Teams／Slack／LINE。</p>"
+                    "<table aria-label='收到的通知'><thead><tr><th>收到時間</th><th>來源</th><th>路徑</th>"
+                    f"<th>內容</th></tr></thead><tbody>{rows}</tbody></table></body></html>")
+            self._send(200, "text/html; charset=utf-8", page)
+
+        def log_message(self, *args):
+            pass
+
+
+    if __name__ == "__main__":
+        port = int(sys.argv[1]) if len(sys.argv) > 1 else 8080
+        ThreadingHTTPServer(("0.0.0.0", port), Handler).serve_forever()
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: alert-webhook
+  namespace: monitoring
+spec:
+  replicas: 1
+  selector:
+    matchLabels: { app: alert-webhook }
+  template:
+    metadata:
+      labels: { app: alert-webhook }
+    spec:
+      nodeSelector: { platform/pool: cpu-web }
+      securityContext: { runAsNonRoot: true, runAsUser: 65534, runAsGroup: 65534 }
+      containers:
+        - name: alert-webhook
+          image: python:3.12-slim
+          command: [python, -B, -u, /app/receiver.py, "8080"]
+          ports: [{ name: http, containerPort: 8080 }]
+          readinessProbe:
+            httpGet: { path: /healthz, port: 8080 }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: [ALL] }
+          volumeMounts:
+            - { name: app, mountPath: /app, readOnly: true }
+          resources:
+            requests: { cpu: 10m, memory: 24Mi }
+            limits: { memory: 96Mi }
+      volumes:
+        - { name: app, configMap: { name: alert-webhook } }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: alert-webhook
+  namespace: monitoring
+spec:
+  selector: { app: alert-webhook }
+  ports: [{ name: http, port: 8080, targetPort: 8080 }]

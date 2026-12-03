@@ -1,0 +1,47 @@
+# 告警收件匣（Mailpit）與 Webhook 記錄器的網頁入口，比照 Grafana :3443（Traefik entrypoint，traefik-config.yaml）：
+#   https://<主機>:8025  Mailpit 收件匣（Alertmanager 告警信、平台 FHIR 流量告警信）
+#   https://<主機>:8026  告警 Webhook 記錄器（通訊軟體通知的示範接收端）
+# 兩者本身沒有登入，經 Traefik basicAuth 保護。帳密放 Secret monitoring-ui-auth（htpasswd 格式，部署者產生，不進版控）：
+#   htpasswd -nbB ops '<密碼>' > /tmp/users && kubectl -n monitoring create secret generic monitoring-ui-auth --from-file=users=/tmp/users && rm /tmp/users
+#   （沒有 htpasswd 時：printf 'ops:%s\n' "$(openssl passwd -apr1 '<密碼>')" > /tmp/users）
+apiVersion: traefik.io/v1alpha1
+kind: Middleware
+metadata:
+  name: monitoring-ui-auth
+  namespace: monitoring
+spec:
+  basicAuth:
+    secret: monitoring-ui-auth
+    realm: AI 平台監控
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: mailpit
+  namespace: monitoring
+  annotations:
+    traefik.ingress.kubernetes.io/router.entrypoints: mailpit
+    traefik.ingress.kubernetes.io/router.tls: "true"
+    traefik.ingress.kubernetes.io/router.middlewares: monitoring-monitoring-ui-auth@kubernetescrd
+spec:
+  ingressClassName: traefik
+  rules:
+    - http:
+        paths:
+          - {path: /, pathType: Prefix, backend: {service: {name: mailpit, port: {number: 8025}}}}
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: alert-webhook
+  namespace: monitoring
+  annotations:
+    traefik.ingress.kubernetes.io/router.entrypoints: alertwebhook
+    traefik.ingress.kubernetes.io/router.tls: "true"
+    traefik.ingress.kubernetes.io/router.middlewares: monitoring-monitoring-ui-auth@kubernetescrd
+spec:
+  ingressClassName: traefik
+  rules:
+    - http:
+        paths:
+          - {path: /, pathType: Prefix, backend: {service: {name: alert-webhook, port: {number: 8080}}}}

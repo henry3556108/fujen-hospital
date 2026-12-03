@@ -244,5 +244,5 @@ def _deny_reason(session: Session, user: User, target: FhirTarget, method: str, 
 def _mailer(request: Request):
     state = request.app.state
     if not hasattr(state, "mailer"):
-        state.mailer = traffic.mailer_from_env()
+        state.mailer = traffic.notifier_from_env()
     return state.mailer

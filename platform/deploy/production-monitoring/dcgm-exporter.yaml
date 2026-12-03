@@ -1,0 +1,60 @@
+# NVIDIA DCGM exporter（招標十-2 GPU 使用率、顯存、溫度、功耗）：每台 GPU 節點一份。
+# 節點選擇與 NVIDIA device plugin 相同（標籤 platform/gpu-source＝device-plugin（共享池）或 device-plugin-exclusive（獨占池），
+# docs/delivery/正式環境新增節點.md），新增 GPU 伺服器貼上標籤就會自動多一份。
+# k3s 的預設 runtime 是 nvidia（/etc/rancher/k3s/config.yaml default-runtime: nvidia），以 NVIDIA_VISIBLE_DEVICES=all 看到整台的卡，
+# 不向 device plugin 申請 nvidia.com/gpu（不佔 GPU 份數）。
+# /var/lib/kubelet/pod-resources：讓指標帶上使用該卡的 Pod（namespace／pod／container 標籤）。
+# 指標由 Prometheus 的 dcgm-exporter 工作抓取（base/prometheus.yaml），Grafana「平台叢集總覽」的 GPU 面板使用。
+# 映像 4.5.2-4.8.1：DCGM 4.5 支援 Blackwell（RTX PRO 6000），指標名稱為 DCGM_FI_DEV_GPU_UTIL、DCGM_FI_DEV_FB_USED 等。
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: dcgm-exporter
+  namespace: monitoring
+spec:
+  selector:
+    matchLabels: { app: dcgm-exporter }
+  updateStrategy: { type: RollingUpdate }
+  template:
+    metadata:
+      labels: { app: dcgm-exporter }
+    spec:
+      affinity:
+        nodeAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            nodeSelectorTerms:
+              - matchExpressions:
+                  - { key: platform/gpu-source, operator: In, values: [device-plugin, device-plugin-exclusive] }
+      tolerations: [{ operator: Exists }]
+      automountServiceAccountToken: false
+      containers:
+        - name: dcgm-exporter
+          image: nvcr.io/nvidia/k8s/dcgm-exporter:4.5.2-4.8.1-ubuntu22.04
+          env:
+            - { name: NVIDIA_VISIBLE_DEVICES, value: all }
+            - { name: NVIDIA_DRIVER_CAPABILITIES, value: "compute,utility" }
+            - { name: DCGM_EXPORTER_LISTEN, value: ":9400" }
+            - { name: DCGM_EXPORTER_KUBERNETES, value: "true" }
+            - { name: DCGM_EXPORTER_INTERVAL, value: "10000" }   # 毫秒，與 Prometheus 抓取間隔一致
+          ports: [{ name: metrics, containerPort: 9400 }]
+          securityContext:
+            runAsUser: 0
+            runAsNonRoot: false
+            # DCGM 的效能剖析類指標（DCGM_FI_PROF_*）需要 SYS_ADMIN；基本指標不需要
+            capabilities: { add: [SYS_ADMIN], drop: [NET_RAW] }
+          readinessProbe:
+            httpGet: { path: /health, port: 9400 }
+            initialDelaySeconds: 20
+            periodSeconds: 15
+          livenessProbe:
+            httpGet: { path: /health, port: 9400 }
+            initialDelaySeconds: 60
+            periodSeconds: 30
+          volumeMounts:
+            - { name: pod-resources, mountPath: /var/lib/kubelet/pod-resources, readOnly: true }
+          resources:
+            requests: { cpu: 50m, memory: 128Mi }
+            limits: { memory: 512Mi }
+      volumes:
+        - name: pod-resources
+          hostPath: { path: /var/lib/kubelet/pod-resources, type: Directory }

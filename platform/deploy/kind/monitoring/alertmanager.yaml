@@ -1,4 +1,7 @@
-# Alertmanager：告警寄到 Mailpit（甲方換成甲方告警信箱）。
+# Alertmanager：告警寄到 Mailpit（monitoring 命名空間的收件匣；院方 SMTP 確定後改 global 的 smtp_* 與 to），
+# 同時送到叢集內的 Webhook 記錄器 alert-webhook（通訊軟體通知的示範接收端，alert-webhook.yaml）。
+# 通訊軟體（招標十-4「Email 或通訊軟體」）：receivers 的 ops-mail 下方有 Teams／Slack 的範例（預設註解＝不啟用）；
+# 取得院方 Webhook 網址後取消註解即可。LINE 沒有 Alertmanager 內建的通知方式，見 platform/deploy/production-monitoring/README.md。
 # 3 類事件、3 條發送規則（合約 C-02「告警事件分類 3 類、告警發送規則 3 條」）：告警規則以 category 標籤分類，
 # route.routes 一類一條，各自的分組（group_by）與重寄間隔，都寄到維運信箱：
 #   job-failure  平台工作失敗（PlatformJobFailed）：依工作分組，每個失敗的 Job 一封
@@ -52,6 +55,19 @@ data:
         email_configs:
           - to: ops@ai-platform.local
             send_resolved: false
+        # 叢集內 Webhook 記錄器（Alertmanager 的標準 JSON）；網頁看收到的訊息
+        webhook_configs:
+          - url: http://alert-webhook.monitoring.svc:8080/alertmanager
+            send_resolved: false
+        # Microsoft Teams（工作流程 Workflows 的 Webhook 網址）：
+        # msteamsv2_configs:
+        #   - webhook_url: https://CHANGE-ME.webhook.office.com/...
+        #     send_resolved: false
+        # Slack（Incoming Webhook 網址）：
+        # slack_configs:
+        #   - api_url: https://hooks.slack.com/services/CHANGE-ME
+        #     channel: "#ai-platform-alerts"
+        #     send_resolved: false
     inhibit_rules:
       - source_matchers: [alertname = NodeNotReady]
         target_matchers: [severity = warning]

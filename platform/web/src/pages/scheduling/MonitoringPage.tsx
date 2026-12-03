@@ -19,7 +19,8 @@ export const INTERNAL_ONLY_NOTE = '僅限資訊室於叢集內存取';
 /**
  * 監控工具位址，由環境變數（執行期 config.js，見 runtimeConfig.ts）指定。
  * Grafana 沒設定時沿用 kind 叢集對外的連接埠；Prometheus、Alertmanager 沒設定時不給連結（標示僅限叢集內存取）；
- * Mailpit 只有開發環境有，沒設定就不列出。kind 的網址寫在 platform/deploy/k8s/overlays/kind。
+ * Mailpit（告警信收件匣）與告警 Webhook 記錄器沒設定就不列出。kind 的網址寫在 platform/deploy/k8s/overlays/kind，
+ * 正式機寫在 overlays/production（platform/deploy/production-monitoring/README.md）。
  */
 export function monitoringLinks(env: Record<string, string | undefined> = platformEnv()): MonitoringLink[] {
   const url = (key: string) => env[key]?.trim() || null;
@@ -45,7 +46,16 @@ export function monitoringLinks(env: Record<string, string | undefined> = platfo
   ];
   const mailpit = url('VITE_MAILPIT_URL');
   if (mailpit) {
-    links.push({ key: 'mailpit', name: 'Mailpit', url: mailpit, description: '開發環境的告警信收件匣' });
+    links.push({ key: 'mailpit', name: 'Mailpit', url: mailpit, description: '告警信收件匣：Alertmanager 與 FHIR 流量告警寄出的信' });
+  }
+  const webhook = url('VITE_ALERT_WEBHOOK_URL');
+  if (webhook) {
+    links.push({
+      key: 'alert-webhook',
+      name: '告警 Webhook 記錄器',
+      url: webhook,
+      description: '通訊軟體通知（Webhook）的示範接收端：列出收到的告警訊息',
+    });
   }
   return links;
 }

@@ -62,7 +62,7 @@ export function AlertsPage() {
       />
       <p className="text-muted fhir-card-note">同一使用者同一分鐘只通知一次。</p>
       {!selected.notified && (
-        <p className="text-muted fhir-card-note">「未寄出」表示平台尚未設定寄信伺服器（SMTP）或寄送失敗；告警仍記錄在這裡，寄信設定請洽資訊室。</p>
+        <p className="text-muted fhir-card-note">「未寄出」表示平台尚未設定通知管道（寄信伺服器 SMTP 或通訊軟體 Webhook）或寄送失敗；告警仍記錄在這裡，通知設定請洽資訊室。</p>
       )}
     </SidePanel>
   ) : undefined;
@@ -99,7 +99,7 @@ export function AlertsPage() {
         </div>
       </form>
       <p className="text-muted">
-        同一使用者在這個租戶 60 秒內的 FHIR 請求超過門檻時建立告警並寄信。門檻是全平台 Gateway 設定，調整後影響所有專案。
+        同一使用者在這個租戶 60 秒內的 FHIR 請求超過門檻時建立告警並通知（Email 或通訊軟體 Webhook）。門檻是全平台 Gateway 設定，調整後影響所有專案。
       </p>
       <ApiErrorAlert error={alerts.error} />
       <SplitLayout side={side}>
