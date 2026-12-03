@@ -1,5 +1,6 @@
-import { useState, type FormEvent } from 'react';
-import { ApiError } from '../../api/client';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { ApiError, isInterrupted } from '../../api/client';
+import { recheck, type RecheckOptions } from '../../api/recheck';
 import { useResource } from '../../api/useResource';
 import { useSession } from '../../auth/SessionContext';
 import { FileInput } from '../../components/FileInput';
@@ -36,6 +37,24 @@ const STAGES = [
   ['map', '對應與驗證'],
   ['write', '整批寫入 FHIR'],
 ] as const;
+
+export const INTERRUPTED_RUN_TEXT = '連線中斷，轉換可能仍在伺服器執行，請看下方執行紀錄再決定是否重跑。';
+
+/**
+ * 十一-3：執行轉換的請求中斷（瀏覽器沒收到回應）時，伺服器可能已完成或仍在執行。
+ * 依間隔重新讀取這個來源的執行紀錄，找到「這次送出之後、同一來源與規則、自己手動執行」的新紀錄就回傳；
+ * 超過次數或被取消回傳 null。執行紀錄在轉換完成時才寫入，所以找到的一定是最後結果。
+ */
+export function recoverRun(
+  read: () => Promise<FhirRun[]>,
+  want: { afterId: number; sourceId: number; mappingId: number; actor: string | undefined },
+  options?: RecheckOptions,
+): Promise<FhirRun | null> {
+  return recheck(read, (runs) => runs
+    .filter((r) => r.id > want.afterId && r.source_id === want.sourceId && r.mapping_id === want.mappingId
+      && r.trigger === 'manual' && (!want.actor || r.actor === want.actor))
+    .sort((a, b) => a.id - b.id)[0], options);
+}
 
 /** 最近幾筆成功執行的合計：處理筆數、總耗時、平均與最高吞吐量（高效能資料交換通道的展示） */
 export function throughputSummary(runs: FhirRun[]) {
@@ -275,7 +294,7 @@ function SourceForm({ onCreated }: { onCreated: (s: FhirSource) => void }) {
 
 /** 資料接入與對應（設計稿 B25）：左側選來源與規則並執行，右側轉換結果與執行紀錄；來源、規則清單在下方。 */
 export function SourcesPage() {
-  const { api, project } = useSession();
+  const { api, project, me } = useSession();
   const base = `/api/projects/${project!.id}/fhir`;
   const sources = useResource(() => api.get<FhirSource[]>(`${base}/sources`), [base]);
   const mappings = useResource(() => api.get<FhirMapping[]>(`${base}/mappings`), [base]);
@@ -288,6 +307,15 @@ export function SourcesPage() {
   const [mappingId, setMappingId] = useState('');
   const [lastRun, setLastRun] = useState<FhirRun | null>(null);
   const [busy, setBusy] = useState(false);
+  /** 連線中斷後的狀態：checking 重新讀取中、found 已找到伺服器上的結果、missing 讀了約 2 分鐘還沒有紀錄 */
+  const [interrupted, setInterrupted] = useState<{ state: 'checking' | 'found' | 'missing'; runId?: number } | null>(null);
+  const alive = useRef(true);
+  useEffect(() => {
+    alive.current = true;
+    return () => {
+      alive.current = false;
+    };
+  }, []);
 
   async function run(e: FormEvent) {
     e.preventDefault();
@@ -295,11 +323,36 @@ export function SourcesPage() {
     setError(null);
     setNotice(null);
     setLastRun(null);
+    setInterrupted(null);
+    const source = Number(sourceId);
+    const mapping = Number(mappingId);
+    // 送出前最新的執行紀錄編號：中斷後只認比它新的紀錄
+    const known = runs.data ?? (await api.get<FhirRun[]>(`${base}/runs?limit=1`).catch(() => [] as FhirRun[]));
+    const afterId = known.reduce((m, r) => Math.max(m, r.id), 0);
     try {
-      setLastRun(await api.post<FhirRun>(`${base}/runs`, { source_id: Number(sourceId), mapping_id: Number(mappingId) }));
+      setLastRun(await api.post<FhirRun>(`${base}/runs`, { source_id: source, mapping_id: mapping }));
     } catch (err) {
+      if (isInterrupted(err)) {
+        // 瀏覽器沒收到回應（例如連線被重設）：伺服器可能已完成或仍在執行，不能直接說失敗
+        setInterrupted({ state: 'checking' });
+        const found = await recoverRun(
+          async () => {
+            const list = await api.get<FhirRun[]>(`${base}/runs?limit=20&source_id=${source}`);
+            if (alive.current) runs.reload();
+            return list;
+          },
+          { afterId, sourceId: source, mappingId: mapping, actor: me?.username },
+          { cancelled: () => !alive.current },
+        );
+        if (!alive.current) return;
+        if (found) {
+          setLastRun(found);
+          setInterrupted({ state: 'found', runId: found.id });
+        } else {
+          setInterrupted({ state: 'missing' });
+        }
       // 資料不合格 422、FHIR 拒絕 502、連不上 503：整批未寫入，但仍有一筆執行紀錄，顯示它的原因
-      if (err instanceof ApiError && [422, 502, 503].includes(err.status) && err.fieldErrors.length === 0) {
+      } else if (err instanceof ApiError && [422, 502, 503].includes(err.status) && err.fieldErrors.length === 0) {
         const [latest] = await api.get<FhirRun[]>(`${base}/runs?limit=1`).catch(() => [] as FhirRun[]);
         if (latest && latest.status !== 'succeeded') setLastRun(latest);
         else setError(err);
@@ -307,8 +360,10 @@ export function SourcesPage() {
         setError(err);
       }
     } finally {
-      setBusy(false);
-      runs.reload();
+      if (alive.current) {
+        setBusy(false);
+        runs.reload();
+      }
     }
   }
 
@@ -398,7 +453,17 @@ export function SourcesPage() {
 
         <div className="stack">
           <Card title="轉換結果" extra={lastRun ? <span className="text-muted">{formatTime(lastRun.started_at)}</span> : undefined}>
-            {lastRun ? <RunResult run={lastRun} /> : <p className="text-muted">選擇來源與規則後按「執行轉換」，結果與失敗原因會顯示在這裡。</p>}
+            {interrupted?.state === 'found' ? (
+              <Alert tone="info" title="連線中斷">
+                瀏覽器沒有收到回應，但伺服器已完成這次轉換（執行紀錄 #{interrupted.runId}），結果如下，不需要重跑。
+              </Alert>
+            ) : interrupted ? (
+              <Alert tone="warning" title="連線中斷">
+                {INTERRUPTED_RUN_TEXT}
+                {interrupted.state === 'checking' ? '（正在重新讀取這個來源的執行紀錄…）' : '（已重新讀取約 2 分鐘，還沒有出現這次的紀錄；可稍後重新整理頁面，再看下方執行紀錄。）'}
+              </Alert>
+            ) : null}
+            {lastRun ? <RunResult run={lastRun} /> : interrupted ? null : <p className="text-muted">選擇來源與規則後按「執行轉換」，結果與失敗原因會顯示在這裡。</p>}
           </Card>
           <Card title="執行紀錄" flush extra={<span className="text-muted">最近 20 筆</span>}>
             {summary.runs > 0 && (

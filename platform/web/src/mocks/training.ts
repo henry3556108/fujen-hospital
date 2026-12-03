@@ -313,7 +313,7 @@ function source(value: unknown, kind: TrainingKind) {
 
 function tabular(value: unknown, kind: TrainingKind) {
   const raw = dict(value, '結構式設定');
-  const extra = unknownKeys(raw, ['target', 'features', 'steps', 'algorithm', 'missing']);
+  const extra = unknownKeys(raw, ['target', 'features', 'steps', 'algorithm', 'missing', 'keep_target']);
   if (extra.length) throw new ConfigError(`不支援的結構式設定：${extra.join('、')}`);
   const algorithms = ALGORITHMS[kind]!;
   const algorithm = (raw.algorithm as string) || Object.keys(algorithms)[0];
@@ -325,7 +325,10 @@ function tabular(value: unknown, kind: TrainingKind) {
   const steps = Array.isArray(raw.steps) ? raw.steps : [];
   const missing = raw.missing;
   if (missing !== undefined && missing !== 'impute' && missing !== 'drop') throw new ConfigError('缺值處理必須是 impute（補值）或 drop（不使用有缺值的病人）');
-  return { value: { target: raw.target, features: [...features], steps, algorithm, ...(missing ? { missing } : {}) }, allowed: algorithms[algorithm] };
+  const keep = raw.keep_target;
+  if (keep !== undefined && (typeof keep !== 'string' || keep.length > 200)) throw new ConfigError('保留 Target 的標記（keep_target）必須是 200 字以內的欄位名稱');
+  const keepTarget = typeof keep === 'string' && keep.trim() && keep.trim() !== raw.target ? { keep_target: keep.trim() } : {};
+  return { value: { target: raw.target, features: [...features], steps, algorithm, ...(missing ? { missing } : {}), ...keepTarget }, allowed: algorithms[algorithm] };
 }
 
 export function normalise(data: unknown): TrainingConfig {

@@ -261,10 +261,11 @@ def create_run(body: RunIn, request: Request, ctx: ProjectContext = Depends(inge
 
 
 @projects.get("/runs")
-def list_runs(schedule_id: int | None = None, limit: int = Query(100, ge=1, le=500),
-              ctx: ProjectContext = Depends(read_access)) -> list[dict]:
+def list_runs(schedule_id: int | None = None, source_id: int | None = None,
+              limit: int = Query(100, ge=1, le=500), ctx: ProjectContext = Depends(read_access)) -> list[dict]:
+    """執行紀錄（新到舊）。source_id：只看某個來源（執行轉換連線中斷後，畫面用來找回這次的結果）。"""
     return [service.run_out(r) for r in service.list_runs(ctx.session, ctx.project.id, schedule_id=schedule_id,
-                                                          limit=limit)]
+                                                          source_id=source_id, limit=limit)]
 
 
 @projects.get("/runs/{run_id}")

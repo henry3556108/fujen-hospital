@@ -99,7 +99,9 @@ export interface TrainingConfig {
   validation?: Validation;
   image?: { resize: [number, number] | number[]; labels: string[] | null };
   /** missing：缺值處理（impute 補值、drop 不使用有缺值的病人）；沒有＝drop */
-  tabular?: { target: string; features: string[]; steps: Step[]; algorithm: string; missing?: MissingChoice };
+  tabular?: { target: string; features: string[]; steps: Step[]; algorithm: string; missing?: MissingChoice;
+    /** 六-8：套用資料集設定時選了保留自己的 Target；值是當時資料集的 Target（比對差異用，不影響訓練） */
+    keep_target?: string };
   augmentation?: Augmentation;
   hyperparameters: Hyperparameters;
 }

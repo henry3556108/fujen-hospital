@@ -1,0 +1,23 @@
+# 十一-3（高效能資料交換通道）：平台自己的 FHIR 寫入（資料接入與對應的「執行轉換」、排程、HL7 V2、生理監視器）
+# 改送專用的 HAPI「hapi-ingest」，它不再跑 HAPI 的請求驗證（RequestValidatingInterceptor）。
+#
+# 為什麼：平台送出前已逐筆驗證（app/fhir/resources.py：fhir.resources 的 R4 結構與型別＋值域與必要欄位），
+# 不合格整批不送；HAPI 再用 FHIR Validator 驗一次 1,200 筆要 12～20 秒（CPU 上限 0.75 核，HighPodCpu 門檻 0.8 核
+# 不能再加），且驗證的 regex 有固定 500 ms 上限，GC 停頓時會整批被拒。本機以同映像、同 CPU／記憶體上限量測
+# 1,200 筆 csv-encounter（已暖機）：有請求驗證 12.6～15.7 秒；hapi-ingest 的設定 2～4 秒。
+# 外部經 API Gateway（/fhir/projects/{pid}/）的 FHIR REST 仍到原本的 hapi（請求驗證開著、HPA 照舊）；
+# $validate（十一-4 的 FHIR Validator）與請求驗證無關，兩邊都能用。兩者共用同一個 hapi 資料庫（與 HPA 多份相同）。
+#
+# 用法：overlay 的 components 加上 ../../components/fhir-ingest，**要放在 ../../components/images 之前**
+# （images 元件只換它之前已存在的映像名稱；放在後面 hapi-ingest 會用到沒有版本的 ai-platform/hapi）。
+# 檢查：kubectl kustomize <overlay> | grep -A3 'FHIR_URL'  → http://hapi-ingest:8080/fhir
+# 不加這個元件：平台照舊寫到 hapi（有請求驗證），功能相同、只是慢。
+apiVersion: kustomize.config.k8s.io/v1alpha1
+kind: Component
+resources:
+  - hapi-ingest.yaml
+configMapGenerator:
+  - name: api-env
+    behavior: merge
+    literals:
+      - FHIR_URL=http://hapi-ingest:8080/fhir

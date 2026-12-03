@@ -2,7 +2,7 @@
 // 批次推論是背景工作：POST .../inference/batch 回 202 與推論紀錄（status: queued），之後以 record(id) 輪詢
 // 到 succeeded／failed／cancelled；waitForRecord() 做這件事。上傳推論仍是同步，回 201 與結果。
 import { useMemo } from 'react';
-import { ApiError, apiErrorFromResponse, filenameFromDisposition, type ApiClient } from '../../api/client';
+import { apiErrorFromResponse, networkError, filenameFromDisposition, type ApiClient } from '../../api/client';
 import { useSession } from '../../auth/SessionContext';
 import { platformEnv } from '../../runtimeConfig';
 
@@ -180,7 +180,7 @@ export function createInferenceApi(
         headers: { ...(init.headers ?? {}), ...(token ? { Authorization: `Bearer ${token}` } : {}) },
       });
     } catch {
-      throw new ApiError(0, '無法連線到伺服器，請確認網路或稍後再試');
+      throw networkError(init.method);
     }
     if (!res.ok) throw await errorOf(res);
     return res;

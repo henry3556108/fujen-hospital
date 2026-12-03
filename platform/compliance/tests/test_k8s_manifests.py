@@ -468,3 +468,38 @@ def test_hl7_mllp_component_only_opens_mllp_to_hospital_networks(tmp_path):
     assert [p["port"] for p in rule["ports"]] == [2575]
     assert {b["ipBlock"]["cidr"] for b in rule["from"]} == {"10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"}
     assert all(set(b) == {"ipBlock"} for b in rule["from"])
+
+
+def test_fhir_ingest_component_sends_platform_writes_to_a_private_hapi(tmp_path):
+    """十一-3：平台自己的 FHIR 寫入改送 hapi-ingest（不跑請求驗證，平台送出前已驗證）；Gateway 的 FHIR REST 仍到 hapi
+    （請求驗證開著、照舊 HPA）。hapi-ingest 只有平台程式連得到，與 hapi 相同的映像、資料庫與資源限制。"""
+    if shutil.which("kubectl") is None:
+        pytest.skip("需要 kubectl")
+    import os
+    rel = lambda p: os.path.relpath(p, tmp_path)   # noqa: E731
+    (tmp_path / "kustomization.yaml").write_text(
+        "apiVersion: kustomize.config.k8s.io/v1beta1\nkind: Kustomization\n"
+        f"resources: [{rel(K8S / 'overlays/production')}]\n"
+        f"components: [{rel(K8S / 'components/fhir-ingest')}]\n", encoding="utf-8")
+    out = subprocess.run(["kubectl", "kustomize", str(tmp_path)], check=True, capture_output=True, text=True).stdout
+    docs = [d for d in yaml.safe_load_all(out) if d]
+    find = lambda kind, name: next(d for d in docs if d["kind"] == kind and d["metadata"]["name"] == name)  # noqa: E731
+    env = lambda d: {e["name"]: e.get("value") for e in pod_spec(d)["containers"][0]["env"]}  # noqa: E731
+    ingest, gateway = find("Deployment", "hapi-ingest"), find("Deployment", "hapi")
+    assert ingest["metadata"]["namespace"] == "ai-platform" and ingest["spec"]["replicas"] == 1
+    assert env(ingest)["hapi.fhir.validation.requests_enabled"] == "false"
+    assert env(gateway)["hapi.fhir.validation.requests_enabled"] == "true"
+    # 除了請求驗證，設定與 hapi 相同（同一個資料庫、同樣的多租戶設定與資源限制）
+    differ = {k for k in env(ingest).keys() | env(gateway).keys() if env(ingest).get(k) != env(gateway).get(k)}
+    assert differ == {"hapi.fhir.validation.requests_enabled"}
+    [ci], [cg] = pod_spec(ingest)["containers"], pod_spec(gateway)["containers"]
+    assert ci["resources"] == cg["resources"] and ci["image"].split(":")[0].endswith("hapi")
+    assert pod_spec(ingest)["nodeSelector"] == {"platform/pool": "cpu-web"}
+    # 平台程式的 FHIR_URL 指向 hapi-ingest；Gateway 的上游仍是 hapi
+    api_env = next(d for d in docs if d["kind"] == "ConfigMap" and d["metadata"]["name"].startswith("api-env"))
+    assert api_env["data"]["FHIR_URL"] == "http://hapi-ingest:8080/fhir"
+    # 只有平台程式（platform/backend）連得到，Gateway 連不到
+    [rule] = find("NetworkPolicy", "hapi-ingest")["spec"]["ingress"]
+    assert rule["from"] == [{"podSelector": {"matchLabels": {"platform/backend": "true"}}}]
+    assert [p["port"] for p in rule["ports"]] == [8080]
+    assert find("Service", "hapi-ingest")["spec"]["selector"] == {"app": "hapi-ingest"}

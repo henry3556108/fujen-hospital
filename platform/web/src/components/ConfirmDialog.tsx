@@ -13,10 +13,12 @@ interface Props {
   busyLabel?: string;
   /** 「取消」與確認按鈕之間的其他按鈕（例如先下載再刪除） */
   extraActions?: ReactNode;
+  /** 確認按鈕的樣式：預設紅色（危險操作）；建議做法、不會刪資料的確認用 primary */
+  tone?: 'danger' | 'primary';
 }
 
 /** 危險操作前的確認視窗：開啟時焦點移到「取消」，Esc 關閉，Tab 不會離開視窗，關閉後焦點回到觸發按鈕。 */
-export function ConfirmDialog({ title, children, confirmLabel, cancelLabel = '取消', onConfirm, onCancel, busy, busyLabel, extraActions }: Props) {
+export function ConfirmDialog({ title, children, confirmLabel, cancelLabel = '取消', onConfirm, onCancel, busy, busyLabel, extraActions, tone = 'danger' }: Props) {
   const titleId = useId();
   const descId = useId();
   const ref = useRef<HTMLDivElement>(null);
@@ -69,7 +71,7 @@ export function ConfirmDialog({ title, children, confirmLabel, cancelLabel = '�
             {cancelLabel}
           </button>
           {extraActions}
-          <button type="button" className="btn btn--danger" onClick={onConfirm} disabled={busy}>
+          <button type="button" className={`btn btn--${tone}`} onClick={onConfirm} disabled={busy}>
             {busy && busyLabel ? busyLabel : confirmLabel}
           </button>
         </div>
