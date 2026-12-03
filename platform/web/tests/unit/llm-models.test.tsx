@@ -175,4 +175,44 @@ describe('模型管理', () => {
     expect(within(loadRow).getByRole('button', { name: '載入設定' })).toBeInTheDocument();
     expect(within(loadRow).queryByRole('button', { name: '刪除模型' })).toBeNull();
   });
+
+  it('Admin 可「移出清單」；已下載的提示先刪除模型檔；一般使用者沒有這個按鈕', async () => {
+    let listed = true;
+    const removed: string[] = [];
+    server.use(
+      http.get(`${P}/models/catalog`, () =>
+        HttpResponse.json([
+          ...(listed ? [{ name: 'gemma-test', source: 'huggingface.co', repo: 'org/gemma-test', revision: 'a'.repeat(40), sha256: 'f'.repeat(64),
+            license: 'gemma', requires_token: false, has_remote_code: false, installed: false, loaded: false, remote_code_approved: false }] : []),
+          { name: 'gemma-done', source: 'huggingface.co', repo: 'org/gemma-done', revision: 'b'.repeat(40), sha256: 'e'.repeat(64),
+            license: 'gemma', requires_token: false, has_remote_code: false, installed: true, loaded: false, remote_code_approved: false },
+        ])),
+      http.delete('*/api/admin/llm/whitelist/:name', ({ params }) => {
+        removed.push(String(params.name));
+        listed = false;
+        return new HttpResponse(null, { status: 204 });
+      }),
+    );
+    const { user } = await renderApp('/llm/models', 'admin01');
+    const done = (await screen.findByRole('rowheader', { name: 'gemma-done' })).closest('tr')!;
+    await user.click(within(done).getByRole('button', { name: '移出清單' }));
+    expect(await screen.findByText('「gemma-done」已下載，不能移出清單。請先按「刪除模型」刪除模型檔，再按「移出清單」。')).toBeInTheDocument();
+    expect(removed).toEqual([]);
+
+    const row = screen.getByRole('rowheader', { name: 'gemma-test' }).closest('tr')!;
+    await user.click(within(row).getByRole('button', { name: '移出清單' }));
+    const dialog = await screen.findByRole('dialog');
+    await user.click(within(dialog).getByRole('button', { name: '移出清單' }));
+    expect(await screen.findByText('已將「gemma-test」移出預載模型清單。之後要使用，請按「新增模型」重新加入。')).toBeInTheDocument();
+    expect(removed).toEqual(['gemma-test']);
+    await waitFor(() => expect(screen.queryByRole('rowheader', { name: 'gemma-test' })).not.toBeInTheDocument());
+  });
+
+  it('一般使用者看不到「移出清單」', async () => {
+    server.use(catalog(false, false));
+    await renderApp('/llm/models', 'ca01');
+    const row = (await screen.findByRole('rowheader', { name: 'gemma-test' })).closest('tr')!;
+    expect(within(row).getByRole('button', { name: '申請下載' })).toBeInTheDocument();
+    expect(within(row).queryByRole('button', { name: '移出清單' })).not.toBeInTheDocument();
+  });
 });

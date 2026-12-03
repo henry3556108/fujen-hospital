@@ -144,6 +144,27 @@ def test_tc_d01_02_removed_from_whitelist_blocks_pending_request(client, llm, wh
     assert client.post(f"/api/admin/llm/downloads/{download_id}/approve", headers=admin).status_code == 404
 
 
+def test_remove_from_preload_list_admin_only_blocks_installed_or_downloading(client, llm, whitelist, install, admin,
+                                                                              coder, base, session):
+    """八-1：「移出清單」只有 Admin 能用；已下載或下載中的不能移出（提示先刪除模型檔）；移出寫稽核。"""
+    assert client.delete("/api/admin/llm/whitelist/small", headers=coder).status_code == 403
+    install("small")
+    r = client.delete("/api/admin/llm/whitelist/small", headers=admin)
+    assert r.status_code == 409 and "刪除模型檔" in r.text
+    assert client.delete(f"{base}/models/small", headers=admin).status_code in (200, 204)
+    session.add(ModelDownload(name="small", source="x", repo="org/small", status="downloading", requested_by="u"))
+    session.commit()
+    r = client.delete("/api/admin/llm/whitelist/small", headers=admin)
+    assert r.status_code == 409 and "正在下載" in r.text
+    session.query(ModelDownload).filter(ModelDownload.status == "downloading").update({"status": "completed"})
+    session.commit()
+    assert client.delete("/api/admin/llm/whitelist/small", headers=admin).status_code == 204
+    assert "small" not in [m["name"] for m in client.get("/api/admin/llm/whitelist", headers=admin).json()]
+    log = audits(session, "llm.whitelist.remove")
+    assert len(log) == 1 and log[0].actor == "admin01" and log[0].target == "model:small"
+    assert client.delete("/api/admin/llm/whitelist/small", headers=admin).status_code == 404
+
+
 def test_tc_d01_03_approved_download_record_has_every_field(client, llm, whitelist, install, admin, coder, base,
                                                            session):
     install("small")

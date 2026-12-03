@@ -564,6 +564,8 @@ export function ModelsPage() {
   // undefined＝還沒選，自動開第一個已載入（或已下載）的模型
   const [selected, setSelected] = useState<string | null | undefined>(undefined);
   const [removing, setRemoving] = useState<string | null>(null);
+  const [unlisting, setUnlisting] = useState<string | null>(null);
+  const [unlistNote, setUnlistNote] = useState<{ tone: 'success' | 'warning'; text: string } | null>(null);
   const [adding, setAdding] = useState(false);
   const [added, setAdded] = useState('');
   const [proposed, setProposed] = useState('');
@@ -669,6 +671,7 @@ export function ModelsPage() {
           />
           <ApiErrorAlert error={catalog.error ?? downloads.error ?? error} />
           {added && <Alert tone="success">已將 {added} 加入白名單，可以在清單上按「申請下載」。</Alert>}
+          {unlistNote && <Alert tone={unlistNote.tone}>{unlistNote.text}</Alert>}
           {proposed && (
             <Alert tone="success">已送出「{proposed}」的新增申請。管理者核准後會出現在「可用模型」，再按「下載」；申請狀態在「下載申請」分頁。</Alert>
           )}
@@ -758,6 +761,25 @@ export function ModelsPage() {
                                   {m.installed && m.can_manage !== false && (
                                     <button type="button" className="btn btn--small btn--danger" onClick={() => setRemoving(m.name)}>
                                       刪除模型
+                                    </button>
+                                  )}
+                                  {me.account_type === 'admin' && (
+                                    <button
+                                      type="button"
+                                      className="btn btn--small btn--ghost"
+                                      onClick={() => {
+                                        setUnlistNote(null);
+                                        if (m.installed || active) {
+                                          setUnlistNote({
+                                            tone: 'warning',
+                                            text: `「${m.name}」${active ? '正在下載' : '已下載'}，不能移出清單。請${active ? '等下載結束後' : ''}先按「刪除模型」刪除模型檔，再按「移出清單」。`,
+                                          });
+                                          return;
+                                        }
+                                        setUnlisting(m.name);
+                                      }}
+                                    >
+                                      移出清單
                                     </button>
                                   )}
                                 </div>
@@ -921,6 +943,23 @@ export function ModelsPage() {
           </div>
         </SplitLayout>
       </div>
+      {unlisting && (
+        <ConfirmDialog
+          title="移出預載模型清單"
+          confirmLabel="移出清單"
+          onConfirm={() => {
+            const name = unlisting;
+            setUnlisting(null);
+            void act(async () => {
+              await llm!.removeFromList(name);
+              setUnlistNote({ tone: 'success', text: `已將「${name}」移出預載模型清單。之後要使用，請按「新增模型」重新加入。` });
+            });
+          }}
+          onCancel={() => setUnlisting(null)}
+        >
+          將「{unlisting}」移出預載模型清單？移出後清單上不再顯示，也不能申請下載；尚未核准的下載申請將無法核准。
+        </ConfirmDialog>
+      )}
       {removing && (
         <ConfirmDialog
           title="刪除模型"

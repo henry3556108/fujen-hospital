@@ -437,6 +437,8 @@ export function llmApi(api: ApiClient, projectId: number, options: { auth?: Auth
         name, source: seen.source, repo: seen.repo, revision: seen.commit, sha256: seen.sha256,
         requires_token: seen.gated, has_remote_code: seen.has_remote_code, files,
       }),
+    /** 移出預載模型清單（白名單；只有 Admin）。已下載或下載中的回 409 */
+    removeFromList: (name: string) => api.delete(`/api/admin/llm/whitelist/${encodeURIComponent(name)}`),
     approveRemoteCode: (name: string) => api.post(`/api/admin/llm/models/${name}/remote-code-approval`),
     // 發布 API
     services: () => api.get<PublishedService[]>(`${base}/services`),
