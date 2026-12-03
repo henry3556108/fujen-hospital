@@ -63,3 +63,16 @@ describe('project settings (PI)', () => {
     ]);
   });
 });
+
+describe('四-4 專案 ID 與 DICOMweb／FHIR 網址', () => {
+  it('專案設定的「專案資訊」顯示專案 ID、DICOMweb 與 FHIR 網址，附「複製」', async () => {
+    const { user } = await renderApp('/project-settings', 'pi01');
+    const box = await screen.findByTestId('project-access');
+    const pid = mockDb().projects[0].id;
+    expect(box).toHaveTextContent(`專案 ID${pid}`);
+    expect(box).toHaveTextContent(`/dicomweb/projects/${pid}/`);
+    expect(box).toHaveTextContent(`/fhir/projects/${pid}/`);
+    await user.click(within(box).getByRole('button', { name: '複製DICOMweb 網址' }));
+    expect(await within(box).findByText('已複製')).toBeInTheDocument();
+  });
+});

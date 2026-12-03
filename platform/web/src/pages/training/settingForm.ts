@@ -330,6 +330,63 @@ export function settingDifference(
   return parts.length ? `與資料集目前的設定不同：${parts.join('；')}。` : null;
 }
 
+type TabularConfig = NonNullable<TrainingConfig['tabular']>;
+type DatasetTF = { target: string; features: string[]; steps: Step[]; missing?: MissingChoice };
+
+const TASK_NAMES: Record<string, string> = { tabular_classification: '結構式分類', tabular_regression: '結構式迴歸' };
+const COLUMN_KIND_NAMES: Record<string, string> = { numeric: '數值', categorical: '類別', text: '文字', boolean: '是否', datetime: '日期時間' };
+
+/** 「套用資料集設定」的計畫：全部套用後的設定、任務類型是否相符、會變更的內容，以及保留原 Target 的替代做法。 */
+export interface ApplyPlan {
+  /** 全部套用（Target 也換成資料集的） */
+  full: TabularConfig;
+  /** 資料集的 Target 與這份設定的任務類型不符時的說明；相符或無法判斷時為 null */
+  mismatch: string | null;
+  /** 不符時是否仍可全部套用：迴歸的結果必須是數值欄位，非數值 Target 不能套到迴歸設定 */
+  fullAllowed: boolean;
+  /** 保留原 Target、其餘照資料集套用；原 Target 在資料集前處理後已不存在（或不能當迴歸結果）時為 null */
+  keepTarget: TabularConfig | null;
+  /** 全部套用會變更的內容（一行一項） */
+  changes: string[];
+  /** 保留 Target 時會變更的內容 */
+  keepChanges: string[];
+}
+
+function changesOf(from: TabularConfig, to: TabularConfig): string[] {
+  const out: string[] = [];
+  if (from.target !== to.target) out.push(`Target 欄位：「${from.target}」改成「${to.target}」`);
+  const more = to.features.filter((f) => !from.features.includes(f));
+  const fewer = from.features.filter((f) => !to.features.includes(f));
+  if (more.length) out.push(`Feature 欄位：加入 ${more.join('、')}`);
+  if (fewer.length) out.push(`Feature 欄位：移除 ${fewer.join('、')}`);
+  if (stepKey(from.steps) !== stepKey(to.steps)) out.push(`前處理步驟：${from.steps.length} 個改成資料集的 ${to.steps.length} 個`);
+  if ((from.missing ?? 'drop') !== (to.missing ?? 'drop')) {
+    out.push(`缺值處理：「${MISSING_NAMES[from.missing ?? 'drop']}」改成「${MISSING_NAMES[to.missing ?? 'drop']}」`);
+  }
+  return out;
+}
+
+/**
+ * 六-8：迴歸設定套用 Target 是分類欄位的資料集設定（或相反）時，先警告再讓使用者決定。
+ * columns 是資料集套用自己的前處理步驟後的欄位（含種類與不同值個數），用來判斷 Target 適合分類還是迴歸（規則同 suggestKind）。
+ */
+export function planApplyDataset(kind: TrainingKind, tabular: TabularConfig, dataset: DatasetTF,
+  columns: { name: string; kind: string; unique?: number }[]): ApplyPlan {
+  const full: TabularConfig = { ...tabular, target: dataset.target, features: [...dataset.features], steps: dataset.steps,
+    ...(dataset.missing ? { missing: dataset.missing } : {}) };
+  const col = (name: string) => columns.find((c) => c.name === name);
+  const target = col(dataset.target);
+  const suggested = target ? suggestKind(target.kind, target.unique ?? null) : null;
+  const mismatch = dataset.target !== tabular.target && suggested !== null && suggested !== kind && kind in TASK_NAMES
+    ? `資料集的 Target「${dataset.target}」是${COLUMN_KIND_NAMES[target!.kind] ?? target!.kind}欄位${target!.kind === 'numeric' && typeof target!.unique === 'number' ? `（${target!.unique} 種不同的值）` : ''}，適合「${TASK_NAMES[suggested]}」；這份設定是「${TASK_NAMES[kind]}」。`
+    : null;
+  const fullAllowed = !(mismatch && kind === 'tabular_regression' && target?.kind !== 'numeric');
+  const own = col(tabular.target);
+  const keepOk = !!tabular.target && !!own && !(kind === 'tabular_regression' && own.kind !== 'numeric');
+  const keepTarget = keepOk ? { ...full, target: tabular.target, features: full.features.filter((f) => f !== tabular.target) } : null;
+  return { full, mismatch, fullAllowed, keepTarget, changes: changesOf(tabular, full), keepChanges: keepTarget ? changesOf(tabular, keepTarget) : [] };
+}
+
 /** 資料增強各項的名稱（與後端 AUGMENTATION 相同順序），結果頁「這次訓練的資料與設定」用 */
 const AUGMENTATION_TITLES: [string, string][] = [
   ['rotation_range', '旋轉角度範圍（度）'],

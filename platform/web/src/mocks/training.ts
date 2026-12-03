@@ -699,6 +699,15 @@ function file(body: BodyInit, filename: string, type: string, sha256?: string) {
   });
 }
 
+/** 與 platform/api/app/training/service.py copy_name 相同：「X（複本）」，已存在就「X（複本 2）」「X（複本 3）」… */
+export function copySettingName(base: string, taken: Set<string>): string {
+  for (let i = 1; ; i += 1) {
+    const suffix = i === 1 ? '（複本）' : `（複本 ${i}）`;
+    const name = base.slice(0, 128 - suffix.length) + suffix;
+    if (!taken.has(name)) return name;
+  }
+}
+
 // ---------------------------------------------------------------- handlers
 
 export const trainingHandlers = [
@@ -753,6 +762,20 @@ export const trainingHandlers = [
       Object.assign(row, { name, kind: config.kind, config, updated_by: ctx.user.username, updated_at: isoNow() });
       return json(row);
     });
+  }),
+  http.post(`${P}/training/settings/:sid/copy`, ({ request, params }) => {
+    const ctx = requireProject(request, params.pid, 'training');
+    if (ctx instanceof Response) return ctx;
+    const s = state();
+    const src = s.settings.find((x) => x.id === Number(params.sid) && x.project_id === ctx.project.id);
+    if (!src) return detail(404, `找不到訓練設定 ${String(params.sid)}`);
+    const taken = new Set(s.settings.filter((x) => x.project_id === ctx.project.id).map((x) => x.name));
+    const name = copySettingName(src.name, taken);
+    const now = isoNow();
+    const row: TrainingSetting = { id: s.nextSetting++, project_id: ctx.project.id, name, kind: src.kind, config: structuredClone(src.config),
+      created_by: ctx.user.username, updated_by: ctx.user.username, created_at: now, updated_at: now };
+    s.settings.push(row);
+    return json(row, 201);
   }),
   http.delete(`${P}/training/settings/:sid`, ({ request, params }) => {
     const ctx = requireProject(request, params.pid, 'training');

@@ -132,6 +132,24 @@ def create_setting(ctx: ProjectContext, *, name: Any, config: Any, source_ip: st
     return row
 
 
+def copy_name(session: Session, project_id: int, base: str) -> str:
+    """複製設定的名稱：「X（複本）」，已存在就依序試「X（複本 2）」「X（複本 3）」…；超過 128 字時截短原名。"""
+    taken = set(session.scalars(select(TrainingSetting.name).where(TrainingSetting.project_id == project_id)))
+    for i in range(1, len(taken) + 2):
+        suffix = "（複本）" if i == 1 else f"（複本 {i}）"
+        name = base[:128 - len(suffix)] + suffix
+        if name not in taken:
+            return name
+    raise Conflict("找不到可用的複本名稱")  # pragma: no cover（集合有限，迴圈一定找得到）
+
+
+def copy_setting(ctx: ProjectContext, setting_id: int, *, source_ip: str | None) -> TrainingSetting:
+    """複製訓練設定（同專案）：自動取不重複的名稱，稽核記下來源。"""
+    src = get_setting(ctx.session, ctx.project.id, setting_id)
+    return create_setting(ctx, name=copy_name(ctx.session, ctx.project.id, src.name), config=src.config,
+                          source_ip=source_ip, detail={"copied_from": src.id})
+
+
 def update_setting(ctx: ProjectContext, setting_id: int, *, name: Any, config: Any,
                    source_ip: str | None) -> TrainingSetting:
     row = get_setting(ctx.session, ctx.project.id, setting_id)

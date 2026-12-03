@@ -178,3 +178,36 @@ def overview(request: Request, ctx: ProjectContext = Depends(can_view)) -> dict:
         out["models"] = _models(ctx)
         out["predictions"] = _predictions(ctx)
     return out
+
+
+def _external_origin(request: Request) -> str:
+    """用戶端看到的平台位址（Gateway 帶 X-Forwarded-Proto／Host；與 FHIR CapabilityStatement 的對外位址相同規則）。"""
+    proto = request.headers.get("x-forwarded-proto") or request.url.scheme
+    host = request.headers.get("x-forwarded-host") or request.headers.get("host") or request.url.netloc
+    return f"{proto}://{host}"
+
+
+def _fhir_available(request: Request, ctx: ProjectContext) -> bool:
+    """平台有設定 FHIR（FHIR_URL）且管理者沒有停用 FHIR REST 路由。只讀，不建立路由政策。"""
+    from app.fhir.client import fhir_from_env
+    from app.fhir.gateway import FHIR_ROUTE
+    from app.fhir.models import GatewayRoutePolicy
+
+    if getattr(request.app.state, "fhir", None) is None and fhir_from_env() is None:
+        return False
+    policy = ctx.session.scalar(select(GatewayRoutePolicy).where(GatewayRoutePolicy.route_id == FHIR_ROUTE))
+    return policy is None or policy.enabled
+
+
+@router.get("/api/projects/{project_id}/access-info")
+def access_info(request: Request, ctx: ProjectContext = Depends(can_view)) -> dict:
+    """四-4：專案 ID 與這個專案經 Gateway 的 DICOMweb／FHIR 網址，給外部程式（Python、R、curl、PACS 工具）設定用。
+    只回給專案成員（任一權限；Admin 亦可）；網址只在有 Project 權限時回傳（DICOMweb、FHIR 都要 Project 權限才能存取）。"""
+    perms = effective_permissions(ctx.session, ctx.user, ctx.project.id)
+    out: dict = {"project_id": ctx.project.id, "project_name": ctx.project.name, "dicomweb_url": None, "fhir_url": None}
+    if Permission.PROJECT in perms:
+        origin = _external_origin(request)
+        out["dicomweb_url"] = f"{origin}/dicomweb/projects/{ctx.project.id}/"
+        if _fhir_available(request, ctx):
+            out["fhir_url"] = f"{origin}/fhir/projects/{ctx.project.id}/"
+    return out

@@ -143,3 +143,23 @@ describe('API 存取權杖', () => {
     expect(screen.getByRole('link', { name: 'API 存取權杖' })).toHaveAttribute('href', '/api-tokens');
   });
 });
+
+describe('四-4 API 存取權杖頁的目前專案', () => {
+  it('API 存取權杖頁：一般成員（viewer）在「目前專案」看得到專案 ID 與網址；權杖申請的專案欄也寫專案 ID', async () => {
+    mock();
+    await renderApp('/api-tokens', 'vw01');
+    const box = await screen.findByTestId('project-access');
+    const pid = 1;
+    expect(screen.getByRole('heading', { name: `目前專案：${'P1-lung-ct'}` })).toBeInTheDocument();
+    expect(box).toHaveTextContent(`專案 ID${pid}`);
+    expect(box).toHaveTextContent(`/dicomweb/projects/${pid}/`);
+    expect(screen.getByText(new RegExp(`專案 ID：${pid}。權杖只能存取這個專案的資料`))).toBeInTheDocument();
+  });
+
+  it('沒有加入專案的帳號看不到', async () => {
+    mock();
+    await renderApp('/api-tokens', 'user01');
+    await screen.findByRole('heading', { name: '申請新權杖' });
+    expect(screen.queryByTestId('project-access')).toBeNull();
+  });
+});

@@ -7,14 +7,18 @@
 delete_tenant：刪專案時清掉該租戶的所有資料（由 app.project_cleanup 在 commit 後呼叫，失敗會重試）。
 """
 import copy
+import logging
 import os
 import re
-from collections.abc import Mapping
+import time
+from collections.abc import Callable, Mapping
 from typing import Protocol
 
 import httpx
 
 from app.fhir.resources import SUPPORTED_TYPES, validate as validate_resource
+
+log = logging.getLogger(__name__)
 
 _CONDITION = re.compile(r"^(?P<type>[A-Za-z]+)\?identifier=(?P<system>[^|&]+)\|(?P<value>[^&]+)"
                         r"(?:&_tag=(?P<tag_system>[^|&]+)\|(?P<tag_code>[^&]+))?$")
@@ -261,14 +265,39 @@ def _missing_partition(response: httpx.Response) -> bool:
         _outcome_errors(HttpFhir._json(response)))
 
 
+# HAPI 驗證基本型別（dateTime、uri…）的 regex 有固定 500 毫秒上限（org.hl7.fhir.utilities.regex.RegexTimeout，
+# 每次另開執行緒、不能設定）。HAPI 剛擴充的新份數還在暖機、或 CPU 被限流時，偶爾會超過而拒絕整批（資料本身沒問題）。
+# Transaction 是全有全無，條件式 PUT 重送也不會重複建立，所以這類錯誤自動重送整批。
+_TRANSIENT_MARKERS = ("Regex evaluation timed out",)
+
+
+def _transient(response: httpx.Response) -> bool:
+    if response.status_code < 400:
+        return False
+    text = " ".join(_outcome_errors(HttpFhir._json(response))) or response.text[:2000]
+    return any(marker in text for marker in _TRANSIENT_MARKERS)
+
+
 class HttpFhir:
     def __init__(self, base_url: str, *, timeout: float = 30.0, transport: httpx.BaseTransport | None = None,
-                 delete_batch: int = 500):
+                 delete_batch: int = 500, transient_retries: int = 3, retry_delay: float = 2.0,
+                 sleep: Callable[[float], None] = time.sleep):
         self._delete_batch = delete_batch
-        self._http = httpx.Client(base_url=base_url.rstrip("/"), timeout=timeout, transport=transport,
-                                  headers={"Accept": "application/fhir+json",
-                                           "Cache-Control": "no-cache"})   # 不用 HAPI 的搜尋結果快取
+        self._transient_retries = max(0, transient_retries)
+        self._retry_delay = max(0.0, retry_delay)
+        self._sleep = sleep
+        self.retried = 0          # 最近一次 transaction 重送的次數（給執行紀錄與測試）
+        self._client_args = dict(base_url=base_url.rstrip("/"), timeout=timeout, transport=transport,
+                                 headers={"Accept": "application/fhir+json",
+                                          "Cache-Control": "no-cache"})   # 不用 HAPI 的搜尋結果快取
+        self._http = httpx.Client(**self._client_args)
         self._tenants: set[int] = set()
+
+    def _reconnect(self) -> None:
+        """重送前換新連線：hapi 是 headless Service，新連線重新查 DNS（CoreDNS loadbalance 會輪替順序），
+        通常會換到另一份已暖機的 HAPI，不會一直卡在剛擴充、還在暖機的那一份。"""
+        old, self._http = self._http, httpx.Client(**self._client_args)
+        old.close()
 
     def _send(self, method: str, url: str, **kwargs) -> httpx.Response:
         try:
@@ -306,8 +335,21 @@ class HttpFhir:
         self._tenants.add(tenant)
 
     def transaction(self, tenant: int, bundle: dict) -> list[dict]:
+        self.retried = 0
         response = self._send("POST", f"/{tenant}", json=bundle, headers={"Content-Type": "application/fhir+json"})
+        while _transient(response) and self.retried < self._transient_retries:
+            self.retried += 1
+            delay = self._retry_delay * (2 ** (self.retried - 1))     # 2、4、8 秒：讓新份數暖機
+            log.warning("FHIR transaction 遇到暫時性錯誤（HTTP %s），%.0f 秒後重送整批（第 %d 次）",
+                        response.status_code, delay, self.retried)
+            self._sleep(delay)
+            self._reconnect()
+            response = self._send("POST", f"/{tenant}", json=bundle,
+                                  headers={"Content-Type": "application/fhir+json"})
         if response.status_code >= 300:
+            if _transient(response):
+                raise FhirError(f"FHIR 服務忙碌，重試 {self.retried} 次仍未完成，整批未寫入；請稍後再執行一次"
+                                f"（{'；'.join(_outcome_errors(self._json(response)))[:300]}）", response.status_code)
             raise self._fail(response)
         body = self._json(response) or {}
         return [{"status": e.get("response", {}).get("status", ""),
@@ -435,4 +477,6 @@ def fhir_from_env(env: Mapping[str, str] = os.environ) -> FhirClient | None:
     url = env.get("FHIR_URL", "").strip()
     if not url:
         return None
-    return HttpFhir(url, timeout=float(env.get("FHIR_TIMEOUT_SECONDS", "30")))
+    return HttpFhir(url, timeout=float(env.get("FHIR_TIMEOUT_SECONDS", "30")),
+                    transient_retries=int(env.get("FHIR_TRANSIENT_RETRIES", "3")),
+                    retry_delay=float(env.get("FHIR_RETRY_DELAY_SECONDS", "2")))

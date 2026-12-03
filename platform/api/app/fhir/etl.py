@@ -123,6 +123,9 @@ def _write(session: Session, client: FhirClient, run: FhirRun, mapped: list[Mapp
         return _finish(session, run, status="failed", action=action, target=target, source_ip=source_ip, now=now,
                        errors=[{"reasons": [exc.message]}], detail=detail)
     written = dict(Counter(e["resource"]["resourceType"] for e in bundle["entry"]))
+    retried = getattr(client, "retried", 0)
+    if retried:     # HAPI 暫時性錯誤（驗證 regex 逾時）自動重送後才成功：稽核記下重送次數
+        detail = {**(detail or {}), "transient_retries": retried}
     return _finish(session, run, status="succeeded", action=action, target=target, source_ip=source_ip,
                    written=written, now=now, detail=detail)
 

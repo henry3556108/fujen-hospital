@@ -208,3 +208,65 @@ def test_http_capability_statement():
     assert http_fhir(handler).capability_statement(7)["implementation"]["url"] == "http://hapi:8080/fhir"
     with pytest.raises(FhirUnavailable):
         http_fhir(lambda r: httpx.Response(200, json={"resourceType": "Bundle"})).capability_statement(7)
+
+
+# ---------- 十一-3：HAPI 驗證 regex 逾時（新份數暖機、CPU 限流時偶發）自動重送整批 ----------
+
+REGEX_TIMEOUT = {"resourceType": "OperationOutcome", "issue": [{"severity": "error", "code": "processing",
+                 "diagnostics": "HAPI-0450: Failed to parse request body as JSON resource. "
+                                "Error was: Regex evaluation timed out after 500ms (dateTime)"}]}
+
+
+def _flaky(fail_times, status=400):
+    calls = []
+
+    def handler(request):
+        calls.append(request.url.path)
+        if len(calls) <= fail_times:
+            return httpx.Response(status, json=REGEX_TIMEOUT)
+        return httpx.Response(200, json={"resourceType": "Bundle", "entry": [{"response": {"status": "201 Created"}}]})
+    return calls, handler
+
+
+@pytest.mark.parametrize("status", [400, 500])
+def test_http_transaction_retries_the_whole_bundle_on_regex_timeout(status):
+    calls, handler = _flaky(2, status)
+    sleeps = []
+    client = HttpFhir("http://hapi:8080/fhir", transport=httpx.MockTransport(handler), sleep=sleeps.append)
+    out = client.transaction(3, bundle(patient("A")))
+    assert out == [{"status": "201 Created", "location": ""}]
+    assert calls == ["/fhir/3", "/fhir/3", "/fhir/3"] and client.retried == 2
+    assert sleeps == [2.0, 4.0]
+
+
+def test_http_transaction_gives_up_after_the_retries_with_a_clear_message():
+    calls, handler = _flaky(99)
+    client = HttpFhir("http://hapi:8080/fhir", transport=httpx.MockTransport(handler), sleep=lambda s: None,
+                      transient_retries=3)
+    with pytest.raises(FhirError) as exc:
+        client.transaction(3, bundle(patient("A")))
+    assert len(calls) == 4 and "重試 3 次仍未完成，整批未寫入" in exc.value.message
+    assert not isinstance(exc.value, FhirUnavailable)
+
+
+def test_http_transaction_does_not_retry_real_data_errors():
+    calls = []
+
+    def handler(request):
+        calls.append(1)
+        return httpx.Response(422, json={"resourceType": "OperationOutcome", "issue": [
+            {"severity": "error", "diagnostics": "Patient.gender: unknown code 'Q'"}]})
+    client = HttpFhir("http://hapi:8080/fhir", transport=httpx.MockTransport(handler), sleep=lambda s: None)
+    with pytest.raises(FhirError):
+        client.transaction(3, bundle(patient("A")))
+    assert len(calls) == 1 and client.retried == 0
+
+
+def test_fhir_from_env_reads_retry_settings():
+    from app.fhir.client import fhir_from_env
+
+    client = fhir_from_env({"FHIR_URL": "http://hapi:8080/fhir", "FHIR_TRANSIENT_RETRIES": "5",
+                            "FHIR_RETRY_DELAY_SECONDS": "1"})
+    assert client._transient_retries == 5 and client._retry_delay == 1.0
+    default = fhir_from_env({"FHIR_URL": "http://hapi:8080/fhir"})
+    assert default._transient_retries == 3 and default._retry_delay == 2.0

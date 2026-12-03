@@ -249,3 +249,36 @@ def test_build_bundle_tags_conditional_references_and_sets_full_urls():
     assert entry["fullUrl"].startswith("urn:uuid:")
     assert etl.build_bundle([enc], 3)["entry"][0]["fullUrl"] == entry["fullUrl"]
     assert enc.resource["subject"]["reference"] == "Patient?identifier=urn:ai-platform:mrn|A"   # 不改原資源
+
+
+def test_tender_11_3_1200_rows_succeed_in_one_run_when_hapi_regex_validation_times_out(session, project, builtin, add):
+    """十一-3：1,200 筆門診 CSV 轉換。HAPI 剛擴充的份數回「Regex evaluation timed out」時自動重送整批，
+    一次執行就成功（以前 3 次失敗 2 次）；稽核記下重送次數。"""
+    import httpx
+
+    from app.fhir.client import HttpFhir
+
+    rows = ["encounter_id,patient_id,class,department,start,end,status"] + [
+        f"ENC{i:05d},SYN-42-{i % 20 + 1:04d},AMB,Internal Medicine,2024-01-05T10:32:00+08:00,"
+        f"2024-01-05T11:32:00+08:00,finished" for i in range(1200)]
+    source = add(FhirSource(project_id=project.id, name="門診1200", kind="csv", content="\n".join(rows),
+                            created_by="admin01"))
+    posts = []
+
+    def hapi(request):
+        if "partition-management" in request.url.path:
+            return httpx.Response(200, json={"resourceType": "Parameters"})
+        body = json.loads(request.content)
+        posts.append(len(body["entry"]))
+        if len(posts) <= 2:      # 前兩次被還在暖機的那一份拒絕
+            return httpx.Response(400, json={"resourceType": "OperationOutcome", "issue": [
+                {"severity": "error", "diagnostics": "Regex evaluation timed out after 500ms (uri)"}]})
+        return httpx.Response(200, json={"resourceType": "Bundle", "entry": [
+            {"response": {"status": "201 Created"}} for _ in body["entry"]]})
+
+    fhir = HttpFhir("http://hapi:8080/fhir", transport=httpx.MockTransport(hapi), sleep=lambda s: None)
+    out = run(session, fhir, project, source, builtin("csv-encounter"))
+    assert out.status == "succeeded", out.errors
+    assert out.records_read == 1200 and out.resources_written == {"Encounter": 1200}
+    assert posts == [1200, 1200, 1200]             # 每次都是同一整批，沒有拆開或少送
+    assert audits(session)[-1].detail["transient_retries"] == 2
