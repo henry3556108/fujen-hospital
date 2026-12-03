@@ -12,6 +12,10 @@ metadata:
   namespace: kube-system
 spec:
   valuesContent: |-
+    # 稽核要記用戶端 IP：ServiceLB 預設（Cluster）會把來源換成節點位址，Local 才保留用戶端 IP（單節點不影響連線）
+    service:
+      spec:
+        externalTrafficPolicy: Local
     ports:
       web:
         http:

@@ -35,3 +35,10 @@ nginx_config:
     - ORTHANC_GATEWAY_AUTH
     - CORS_ALLOW_ORIGINS
     - DICOMWEB_CORS_REGEX
+  http:
+    real_ip_header: X-Forwarded-For
+    real_ip_recursive: "on"
+    real_ip_from:
+      - 127.0.0.1
+      - "unix:"
+      - 10.42.0.0/16

@@ -70,7 +70,11 @@ def apisix_config() -> str:
     text = replace(text, "apisix:\n  node_listen:", "apisix:\n  trusted_addresses:\n    - 10.42.0.0/16   # k3s Pod 網段（Traefik）\n  node_listen:")
     text += ("# Kubernetes：apisix.yaml 內以 ${{VAR}} 引用的環境變數，nginx worker 要宣告才讀得到\n"
              "nginx_config:\n  worker_processes: 2   # 預設依 CPU 數開 worker，每個約 30 MB；平台節點記憶體有限\n  envs:\n    - DNS_SERVER\n    - ORTHANC_GATEWAY_AUTH\n"
-             "    - CORS_ALLOW_ORIGINS\n    - DICOMWEB_CORS_REGEX\n")
+             "    - CORS_ALLOW_ORIGINS\n    - DICOMWEB_CORS_REGEX\n"
+             # 稽核的來源 IP：Traefik 把它看到的用戶端位址放進 X-Forwarded-For；APISIX 只從 k3s Pod 網段（Traefik）採信，
+             # 由右往左略過受信任的代理，$remote_addr 才是用戶端，轉給 API 的 X-Forwarded-For 最右邊也就是用戶端
+             "  http:\n    real_ip_header: X-Forwarded-For\n    real_ip_recursive: \"on\"\n    real_ip_from:\n"
+             "      - 127.0.0.1\n      - \"unix:\"\n      - 10.42.0.0/16\n")
     return HEADER.format(src="apisix/config.yaml") + text
 
 
