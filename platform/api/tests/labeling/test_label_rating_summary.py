@@ -65,7 +65,7 @@ def test_summary_counts_per_study_kind_and_label(client, lab):
     summary = client.get(f"{lab.base}/summary", headers=lab.viewer).json()
     assert summary["total"] == 5
     assert summary["by_kind"] == {"classification": 3, "segmentation": 1, "detection": 1}
-    assert summary["by_source"] == {"manual": 5, "csv": 0, "autolabel": 0}
+    assert summary["by_source"] == {"manual": 5, "csv": 0, "fhir": 0, "autolabel": 0}
     assert summary["labels"] == {"classification": {"nodule": 2, "normal": 1},
                                  "segmentation": {"lung": 1, "nodule": 1},
                                  "detection": {"lung": 1, "nodule": 1}}

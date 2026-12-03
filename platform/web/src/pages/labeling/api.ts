@@ -76,6 +76,7 @@ export interface AnnotationFilter {
 
 /** CSV 匯入診斷時寫到哪一份標註資料集：加入既有（datasetId）或建立新的（datasetName）。 */
 export type CsvDatasetTarget = { datasetId: number } | { datasetName: string };
+export type FhirDiagnosisType = 'Condition' | 'DiagnosticReport';
 
 export interface LabelingApi {
   projectId: number;
@@ -88,6 +89,8 @@ export interface LabelingApi {
   rate(id: number, rating: number | null): Promise<Annotation>;
   remove(id: number): Promise<void>;
   classifyCsv(file: File, key: CsvKey, keyColumn?: string, labelColumn?: string, target?: CsvDatasetTarget): Promise<CsvResult>;
+  /** 從平台整合的 FHIR Server 依病歷號取得診斷（Condition／DiagnosticReport），做研究層級分類標註 */
+  classifyFhir(target?: CsvDatasetTarget, resourceTypes?: FhirDiagnosisType[]): Promise<CsvResult>;
   /** 把自動標註的草稿標成已確認 */
   confirm(id: number): Promise<Annotation>;
   datasets(): Promise<LabelDataset[]>;
@@ -180,6 +183,12 @@ export function createLabelingApi(
     removeDataset: (id) => api.delete(`${root}/datasets/${id}`),
     datasetItems: (id, offset, limit) => api.get(withQuery(`${root}/datasets/${id}/items`, { offset, limit })),
     datasetVersions: (id) => api.get(`${root}/datasets/${id}/versions`),
+    classifyFhir: (target, resourceTypes) =>
+      api.post(`${root}/classification-fhir`, {
+        ...(target && 'datasetId' in target ? { dataset_id: target.datasetId } : {}),
+        ...(target && 'datasetName' in target ? { dataset_name: target.datasetName } : {}),
+        ...(resourceTypes ? { resource_types: resourceTypes } : {}),
+      }),
     async classifyCsv(file, key, keyColumn, labelColumn, target) {
       // 檔案上傳用 multipart，共用的 ApiClient 只送 JSON，所以這裡自己組請求
       const fields: [string, string][] = [['key', key]];

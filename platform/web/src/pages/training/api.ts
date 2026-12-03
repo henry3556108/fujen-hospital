@@ -163,7 +163,7 @@ export interface LabelDataset {
     annotations: number;
     studies: number;
     by_class: Record<string, number>;
-    by_source: Partial<Record<'manual' | 'csv' | 'autolabel', number>>;
+    by_source: Partial<Record<'manual' | 'csv' | 'fhir' | 'autolabel', number>>;
     drafts_excluded: number;
   };
   latest_version: { version: number; created_at: string; created_by: string; annotations: number; by_class: Record<string, number> } | null;

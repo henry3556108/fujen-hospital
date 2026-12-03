@@ -87,6 +87,8 @@ ADDED_COLUMNS = (
     ("training_runs", "test_count", "INTEGER"),
     # 帳號停用：既有帳號一律為啟用
     ("users", "enabled", "BOOLEAN NOT NULL DEFAULT true"),
+    # 標註資料集固定成員（診斷結果匯入建立的資料集只含那次匯入的標註）；NULL＝依條件篩選
+    ("label_datasets", "pinned_annotation_ids", "JSON"),
 )
 
 

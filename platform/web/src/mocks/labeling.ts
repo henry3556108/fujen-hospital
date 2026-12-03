@@ -224,7 +224,7 @@ function summary(projectId: number): LabelSummary {
     total: rows.length,
     rated: rows.filter((a) => a.rating !== null).length,
     by_kind: count(kinds, (a) => a.kind),
-    by_source: count(['manual', 'csv', 'autolabel'] as const, (a) => a.source),
+    by_source: count(['manual', 'csv', 'fhir', 'autolabel'] as const, (a) => a.source),
     labels,
     pending:
       studiesOf(projectId).filter((s) => !rows.some((a) => a.study_instance_uid === s.study_instance_uid && a.status !== 'draft')).length +
@@ -387,8 +387,10 @@ interface MockVersion extends LabelDatasetVersion {
   members: [number, number][];
 }
 
-interface MockLabelDataset extends Omit<LabelDataset, 'current' | 'latest_version'> {
+interface MockLabelDataset extends Omit<LabelDataset, 'current' | 'latest_version' | 'pinned'> {
   project_id: number;
+  /** 固定成員（診斷結果匯入時建立的資料集）；沒有＝依條件篩選 */
+  pinned_ids?: number[] | null;
   versions: MockVersion[];
 }
 
@@ -397,7 +399,11 @@ const TASK_NAMES: Record<AnnotationKind, string> = { classification: '分類標�
 /** 資料集目前涵蓋的標註（含草稿；草稿不計入訓練）。資料範圍在模擬裡不另外篩。 */
 function datasetRows(d: MockLabelDataset): Annotation[] {
   return load().annotations.filter(
-    (a) => a.project_id === d.project_id && a.kind === d.task && (d.classes.length === 0 || labelsOf(a).some((l) => d.classes.includes(l))),
+    (a) =>
+      a.project_id === d.project_id &&
+      a.kind === d.task &&
+      (d.pinned_ids == null || d.pinned_ids.includes(a.id)) &&
+      (d.classes.length === 0 || labelsOf(a).some((l) => d.classes.includes(l))),
   );
 }
 
@@ -417,6 +423,7 @@ function datasetJson(d: MockLabelDataset): LabelDataset {
     task: d.task,
     scope_id: d.scope_id,
     classes: d.classes,
+    pinned: d.pinned_ids != null,
     created_by: d.created_by,
     created_at: d.created_at,
     current: {
@@ -426,6 +433,7 @@ function datasetJson(d: MockLabelDataset): LabelDataset {
       by_source: {
         manual: confirmed.filter((a) => a.source === 'manual').length,
         csv: confirmed.filter((a) => a.source === 'csv').length,
+        fhir: confirmed.filter((a) => a.source === 'fhir').length,
         autolabel: confirmed.filter((a) => a.source === 'autolabel').length,
       },
       drafts_excluded: rows.length - confirmed.length,
@@ -511,6 +519,126 @@ function getAnnotation(ctx: Ctx, id: string | readonly string[] | undefined): An
 export function createLabelingHandlers(getDb: () => MockDb) {
   mockDb = getDb;
   return labelingHandlers;
+}
+
+/** 模擬的 FHIR Server 診斷（病歷號 → 診斷；空陣列＝有病人沒診斷；沒有鍵＝查無病人）。測試可直接改。 */
+export const mockFhirDiagnoses: { offline: boolean; byPatient: Record<string, string[]> } = { offline: false, byPatient: {} };
+
+/** 診斷結果（CSV 或 FHIR）逐列對到研究、寫成研究層級分類標註，並寫進指定的資料集。 */
+function classifyRows(
+  ctx: Ctx,
+  rows: { row: number; key: string; label: string; reason?: string }[],
+  key: string,
+  source: 'csv' | 'fhir',
+  wantedId: string,
+  wantedName: string,
+): Response {
+  const perKey = new Map<string, Set<string>>();
+  for (const r of rows) if (r.key && r.label) perKey.set(r.key, (perKey.get(r.key) ?? new Set()).add(r.label));
+  const s = load();
+  const counts = { created: 0, updated: 0, unchanged: 0 };
+  const written = new Map<string, number[]>();
+  const results: CsvRowResult[] = rows.map((r) => {
+    const item: CsvRowResult = { row: r.row, key: r.key, label: r.label, status: 'matched', reason: '', study_instance_uids: [], annotation_ids: [] };
+    const matches = studiesOf(ctx.projectId).filter((st) => (key === 'patient_id' ? st.patient_id : st.accession_number) === r.key);
+    if (r.key && !r.label && source === 'fhir') return { ...item, status: 'unmatched', reason: r.reason ?? '缺少診斷結果' };
+    if (!r.key || !r.label) return { ...item, status: 'invalid', reason: r.key ? '缺少診斷結果' : '缺少鍵值' };
+    if ((perKey.get(r.key)?.size ?? 0) > 1) {
+      return { ...item, status: 'conflict', reason: `同一個鍵有不同的診斷結果：${[...perKey.get(r.key)!].sort().join('、')}` };
+    }
+    if (matches.length === 0) return { ...item, status: 'unmatched', reason: '專案內找不到對應的研究（或不在 Accession Number 清單內）' };
+    if (!written.has(r.key)) {
+      written.set(
+        r.key,
+        matches.map((st) => {
+          let a = s.annotations.find(
+            (x) =>
+              x.project_id === ctx.projectId &&
+              x.study_instance_uid === st.study_instance_uid &&
+              x.source === source &&
+              x.kind === 'classification' &&
+              x.sop_instance_uid === null,
+          );
+          if (!a) {
+            a = {
+              id: s.nextAnnotationId++,
+              project_id: ctx.projectId,
+              study_instance_uid: st.study_instance_uid,
+              series_instance_uid: null,
+              sop_instance_uid: null,
+              kind: 'classification',
+              payload: { label: r.label },
+              source,
+              status: 'confirmed',
+              confirmed_by: ctx.username,
+              confirmed_at: now(),
+              rating: null,
+              version: 1,
+              autolabel_run_id: null,
+              created_by: ctx.username,
+              updated_by: ctx.username,
+              created_at: now(),
+              updated_at: now(),
+            };
+            s.annotations.push(a);
+            counts.created++;
+          } else if ((a.payload as { label: string }).label !== r.label) {
+            a.payload = { label: r.label };
+            a.version += 1;
+            a.updated_by = ctx.username;
+            a.updated_at = now();
+            counts.updated++;
+          } else counts.unchanged++;
+          return a.id;
+        }),
+      );
+    }
+    return { ...item, study_instance_uids: matches.map((m) => m.study_instance_uid), annotation_ids: written.get(r.key)! };
+  });
+  ensureDefaultDatasets(ctx.projectId, ctx.username);
+  // 寫進指定的資料集：加入既有（dataset_id）或用名稱建立新的（dataset_name）
+  let datasetId: number | null = null;
+  const csvLabels = [...new Set(results.filter((r) => r.status === 'matched').map((r) => r.label))].sort();
+  const importedIds = [...new Set([...written.values()].flat())];
+  if (wantedId) {
+    const d = s.datasets.find((x) => x.id === Number(wantedId) && x.project_id === ctx.projectId);
+    if (!d) return detail(404, `找不到標註資料集 ${wantedId}`);
+    if (d.classes.length) d.classes = [...new Set([...d.classes, ...csvLabels])].sort();
+    if (d.pinned_ids != null) d.pinned_ids = [...new Set([...d.pinned_ids, ...importedIds])].sort((x, y) => x - y);
+    datasetId = d.id;
+  } else if (wantedName) {
+    const d: MockLabelDataset = {
+      id: s.nextDatasetId++,
+      project_id: ctx.projectId,
+      name: wantedName,
+      task: 'classification',
+      scope_id: null,
+      classes: csvLabels,
+      created_by: ctx.username,
+      created_at: now(),
+      versions: [],
+      pinned_ids: importedIds,
+    };
+    s.datasets.push(d);
+    datasetId = d.id;
+  }
+  save();
+  const tally = (st: string) => results.filter((r) => r.status === st).length;
+  return json(
+    {
+      key,
+      rows: rows.length,
+      matched: tally('matched'),
+      unmatched: tally('unmatched'),
+      conflict: tally('conflict'),
+      invalid: tally('invalid'),
+      ...counts,
+      annotated_studies: new Set([...written.values()].flat()).size,
+      results,
+      dataset_id: datasetId,
+    },
+    201,
+  );
 }
 
 const labelingHandlers = [
@@ -647,110 +775,24 @@ const labelingHandlers = [
     if (labelAt < 0) return detail(422, `CSV 找不到診斷欄位（${LABEL_ALIASES.join('、')}）；目前的欄位：${lines[0].join('、')}`);
     if (lines.length === 1) return detail(422, 'CSV 沒有資料列');
     const rows = lines.slice(1).map((l, i) => ({ row: i + 2, key: l[keyAt] ?? '', label: l[labelAt] ?? '' }));
-    const perKey = new Map<string, Set<string>>();
-    for (const r of rows) if (r.key && r.label) perKey.set(r.key, (perKey.get(r.key) ?? new Set()).add(r.label));
-    const s = load();
-    const counts = { created: 0, updated: 0, unchanged: 0 };
-    const written = new Map<string, number[]>();
-    const results: CsvRowResult[] = rows.map((r) => {
-      const item: CsvRowResult = { ...r, status: 'matched', reason: '', study_instance_uids: [], annotation_ids: [] };
-      const matches = studiesOf(ctx.projectId).filter((st) => (key === 'patient_id' ? st.patient_id : st.accession_number) === r.key);
-      if (!r.key || !r.label) return { ...item, status: 'invalid', reason: r.key ? '缺少診斷結果' : '缺少鍵值' };
-      if ((perKey.get(r.key)?.size ?? 0) > 1) {
-        return { ...item, status: 'conflict', reason: `同一個鍵有不同的診斷結果：${[...perKey.get(r.key)!].sort().join('、')}` };
-      }
-      if (matches.length === 0) return { ...item, status: 'unmatched', reason: '專案內找不到對應的研究（或不在 Accession Number 清單內）' };
-      if (!written.has(r.key)) {
-        written.set(
-          r.key,
-          matches.map((st) => {
-            let a = s.annotations.find(
-              (x) =>
-                x.project_id === ctx.projectId &&
-                x.study_instance_uid === st.study_instance_uid &&
-                x.source === 'csv' &&
-                x.kind === 'classification' &&
-                x.sop_instance_uid === null,
-            );
-            if (!a) {
-              a = {
-                id: s.nextAnnotationId++,
-                project_id: ctx.projectId,
-                study_instance_uid: st.study_instance_uid,
-                series_instance_uid: null,
-                sop_instance_uid: null,
-                kind: 'classification',
-                payload: { label: r.label },
-                source: 'csv',
-                status: 'confirmed',
-                confirmed_by: ctx.username,
-                confirmed_at: now(),
-                rating: null,
-                version: 1,
-                autolabel_run_id: null,
-                created_by: ctx.username,
-                updated_by: ctx.username,
-                created_at: now(),
-                updated_at: now(),
-              };
-              s.annotations.push(a);
-              counts.created++;
-            } else if ((a.payload as { label: string }).label !== r.label) {
-              a.payload = { label: r.label };
-              a.version += 1;
-              a.updated_by = ctx.username;
-              a.updated_at = now();
-              counts.updated++;
-            } else counts.unchanged++;
-            return a.id;
-          }),
-        );
-      }
-      return { ...item, study_instance_uids: matches.map((m) => m.study_instance_uid), annotation_ids: written.get(r.key)! };
-    });
-    ensureDefaultDatasets(ctx.projectId, ctx.username);
-    // 寫進指定的資料集：加入既有（dataset_id）或用名稱建立新的（dataset_name）
-    let datasetId: number | null = null;
-    const csvLabels = [...new Set(results.filter((r) => r.status === 'matched').map((r) => r.label))].sort();
-    const wantedId = String(form.get('dataset_id') ?? '').trim();
-    const wantedName = String(form.get('dataset_name') ?? '').trim();
-    if (wantedId) {
-      const d = s.datasets.find((x) => x.id === Number(wantedId) && x.project_id === ctx.projectId);
-      if (!d) return detail(404, `找不到標註資料集 ${wantedId}`);
-      if (d.classes.length) d.classes = [...new Set([...d.classes, ...csvLabels])].sort();
-      datasetId = d.id;
-    } else if (wantedName) {
-      const d: MockLabelDataset = {
-        id: s.nextDatasetId++,
-        project_id: ctx.projectId,
-        name: wantedName,
-        task: 'classification',
-        scope_id: null,
-        classes: csvLabels,
-        created_by: ctx.username,
-        created_at: now(),
-        versions: [],
-      };
-      s.datasets.push(d);
-      datasetId = d.id;
+    return classifyRows(ctx, rows, key, 'csv', String(form.get('dataset_id') ?? '').trim(), String(form.get('dataset_name') ?? '').trim());
+  }),
+
+  http.post(`${LABELS}/classification-fhir`, async ({ request, params }) => {
+    const ctx = authorize(request, params.pid, 'labeling');
+    if (ctx instanceof Response) return ctx;
+    if (mockFhirDiagnoses.offline) return detail(503, 'FHIR Server 目前無法連線：FHIR 服務無法連線');
+    const body = ((await request.json().catch(() => ({}))) ?? {}) as { dataset_id?: number; dataset_name?: string };
+    const patients = [...new Set(studiesOf(ctx.projectId).map((st) => st.patient_id).filter(Boolean))].sort();
+    let line = 0;
+    const rows: { row: number; key: string; label: string; reason?: string }[] = [];
+    for (const pid of patients) {
+      const found = mockFhirDiagnoses.byPatient[pid];
+      if (!found || found.length === 0) {
+        rows.push({ row: ++line, key: pid, label: '', reason: found ? 'FHIR Server 這位病人沒有診斷紀錄（Condition、DiagnosticReport）' : 'FHIR Server 查無此病歷號的病人' });
+      } else for (const label of found) rows.push({ row: ++line, key: pid, label });
     }
-    save();
-    const tally = (st: string) => results.filter((r) => r.status === st).length;
-    return json(
-      {
-        key,
-        rows: rows.length,
-        matched: tally('matched'),
-        unmatched: tally('unmatched'),
-        conflict: tally('conflict'),
-        invalid: tally('invalid'),
-        ...counts,
-        annotated_studies: new Set([...written.values()].flat()).size,
-        results,
-        dataset_id: datasetId,
-      },
-      201,
-    );
+    return classifyRows(ctx, rows, 'patient_id', 'fhir', body.dataset_id ? String(body.dataset_id) : '', (body.dataset_name ?? '').trim());
   }),
 
   http.get(`${LABELS}/autolabel/models`, ({ request, params }) => {
