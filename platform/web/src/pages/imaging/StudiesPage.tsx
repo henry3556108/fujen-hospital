@@ -273,6 +273,12 @@ export function StudiesPage({ adding = false }: { adding?: boolean }) {
           <div className="rd-filter__grid">
             {scopes.data && scopes.data.length > 0 && <ScopeSelect id="f-scope" scopes={scopes.data} value={scopeId} onChange={chooseScope} />}
             <div className="field">
+              <label htmlFor="f-accession" title="DICOM 欄位 Accession Number（影像編號），輸入部分文字即可">
+                Accession Number<span className="visually-hidden">（包含）</span>
+              </label>
+              <input id="f-accession" className="input" placeholder="Accession Number" value={draft.accession_number} onChange={set('accession_number')} />
+            </div>
+            <div className="field">
               <label htmlFor="f-modality" title="DICOM 欄位 Modality">
                 Modality
               </label>

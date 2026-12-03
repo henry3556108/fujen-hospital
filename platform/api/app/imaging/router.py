@@ -75,14 +75,15 @@ def get_job(job_id: int, ctx: ProjectContext = Depends(can_read)) -> dict:
 def list_studies(modality: str | None = None, patient_sex: str | None = None, study_description: str | None = None,
                  study_date: str | None = None, series_description: str | None = None,
                  study_date_from: str | None = None, study_date_to: str | None = None,
-                 scope_id: int | None = None,
+                 accession_number: str | None = None, scope_id: int | None = None,
                  limit: int | None = Query(None, ge=1, le=500), offset: int = Query(0, ge=0),
                  ctx: ProjectContext = Depends(can_read)) -> list[dict] | dict:
     """不帶 limit：回完整陣列（既有行為）。帶 limit：分頁，回 {items, total, offset, limit}。
     scope_id：只列資料範圍內的研究，可再加其他條件（同時成立）。"""
     filters = dict(modality=modality, patient_sex=patient_sex, study_description=study_description,
                    study_date=study_date, series_description=series_description,
-                   study_date_from=study_date_from, study_date_to=study_date_to)
+                   study_date_from=study_date_from, study_date_to=study_date_to,
+                   accession_number=accession_number)
     if scope_id is not None:
         filters["scope_filters"] = scopes.get_scope(ctx.session, ctx.project.id, scope_id).filters or {}
     if limit is None:

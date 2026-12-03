@@ -262,7 +262,7 @@ def _studies_query(session: Session, project_id: int, *, modality: str | None = 
                    patient_sex: str | None = None, study_description: str | None = None,
                    study_date: str | None = None, series_description: str | None = None,
                    study_date_from: str | None = None, study_date_to: str | None = None,
-                   scope_filters: dict | None = None):
+                   accession_number: str | None = None, scope_filters: dict | None = None):
     q = select(ImagingStudy).where(ImagingStudy.project_id == project_id)
     if scope_filters is not None:       # 資料範圍：與其他條件同時成立（AND）
         inner = _studies_query(session, project_id, **scope_filters).with_only_columns(ImagingStudy.id)
@@ -281,6 +281,8 @@ def _studies_query(session: Session, project_id: int, *, modality: str | None = 
         q = q.where(ImagingStudy.series.any(func.upper(ImagingSeries.modality) == modality.strip().upper()))
     if patient_sex:
         q = q.where(func.upper(ImagingStudy.patient_sex) == patient_sex.strip().upper())
+    if accession_number:                # 影像編號（Accession Number）：輸入部分文字即可，不分大小寫
+        q = q.where(ImagingStudy.accession_number.ilike(_like(accession_number.strip()), escape="\\"))
     if study_description:
         q = q.where(ImagingStudy.study_description.ilike(_like(study_description.strip()), escape="\\"))
     if series_description:

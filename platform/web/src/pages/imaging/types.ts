@@ -85,6 +85,8 @@ export interface StudyFilters {
   study_description: string;
   study_date: string;
   series_description: string;
+  /** 影像編號（Accession Number），部分文字即可 */
+  accession_number: string;
 }
 
 export const EMPTY_FILTERS: StudyFilters = {
@@ -93,6 +95,7 @@ export const EMPTY_FILTERS: StudyFilters = {
   study_description: '',
   study_date: '',
   series_description: '',
+  accession_number: '',
 };
 
 export const FILE_STATUS_LABELS: Record<FileStatus, string> = { imported: '新增', duplicate: '重複', failed: '失敗' };

@@ -56,3 +56,22 @@ def test_like_wildcards_are_literal(loaded):
 
 def test_bad_date_is_422(loaded):
     assert loaded(study_date="2024-01-01").status_code == 422
+
+
+def test_tender_4_6_accession_number(loaded):
+    """招標四-6：影像清單可依 Accession Number 搜尋（部分文字、不分大小寫）；可與其他條件並用。"""
+    assert _uids(loaded(accession_number="ACC0003")) == [study_uid(3)]
+    assert _uids(loaded(accession_number="acc000")) == _expected(lambda m: True)
+    assert _uids(loaded(accession_number="ACC000", modality="MR")) == [study_uid(2), study_uid(4)]
+    assert _uids(loaded(accession_number="NOPE")) == []
+    assert _uids(loaded(accession_number="%")) == []
+
+
+def test_tender_4_6_accession_number_in_scope(client, orthanc, project, member):
+    p1 = project()
+    h = member("ra01", p1)
+    upload(client, h, p1.id, [f for no in STUDIES for f in study_files(no)])
+    r = client.post(f"/api/projects/{p1.id}/imaging/scopes", headers=h,
+                    json={"name": "ACC0002", "filters": {"accession_number": "ACC0002"}})
+    assert r.status_code == 201, r.text
+    assert r.json()["study_count"] == 1
