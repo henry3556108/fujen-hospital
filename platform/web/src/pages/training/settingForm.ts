@@ -38,6 +38,8 @@ export interface FormState {
   algorithm: string;
   /** 有缺值的病人：補值或不使用（新設定預設補值；舊設定沒有＝不使用） */
   missing: MissingChoice;
+  /** 六-8：套用資料集設定時保留自己 Target 的標記（當時資料集的 Target）；空字串＝沒有 */
+  keepTarget: string;
   /** 結構式的驗證方式（舊設定沒有＝固定比例分群） */
   validationMethod: 'holdout' | 'kfold';
   folds: string;
@@ -102,6 +104,7 @@ export function emptyForm(catalogue: Catalogue, kind: TrainingKind = 'image_clas
     steps: [],
     algorithm,
     missing: 'impute',
+    keepTarget: '',
     validationMethod: 'holdout',
     folds: '5',
     train: pct(catalogue.default_split.train),
@@ -125,7 +128,7 @@ export function changeKind(catalogue: Catalogue, form: FormState, kind: Training
   const fresh = emptyForm(catalogue, kind);
   return { ...fresh, name: form.name, train: form.train, validation: form.validation, test: form.test, seed: form.seed,
     datasetId: form.datasetId, target: form.target, features: form.features, steps: form.steps, missing: form.missing,
-    validationMethod: form.validationMethod, folds: form.folds };
+    keepTarget: form.keepTarget, validationMethod: form.validationMethod, folds: form.folds };
 }
 
 export function changeAlgorithm(catalogue: Catalogue, form: FormState, algorithm: string): FormState {
@@ -170,6 +173,7 @@ export function formFromSetting(catalogue: Catalogue, setting: TrainingSetting):
     form.steps = c.tabular.steps;
     form.algorithm = c.tabular.algorithm;
     form.missing = c.tabular.missing ?? 'drop';
+    form.keepTarget = c.tabular.keep_target ?? '';
     if (c.validation?.method === 'kfold') {
       form.validationMethod = 'kfold';
       form.folds = String(c.validation.folds);
@@ -205,7 +209,8 @@ export function configFromForm(catalogue: Catalogue, form: FormState): TrainingC
       ...base,
       source: { type: 'tabular', dataset_id: Number(form.datasetId) },
       validation: kfold ? { method: 'kfold', folds: Number(form.folds) } : { method: 'holdout' },
-      tabular: { target: form.target, features: form.features, steps: form.steps, algorithm: form.algorithm, missing: form.missing },
+      tabular: { target: form.target, features: form.features, steps: form.steps, algorithm: form.algorithm, missing: form.missing,
+        ...(form.keepTarget && form.keepTarget !== form.target ? { keep_target: form.keepTarget } : {}) },
     };
   }
   const labels = list(form.labels);
@@ -310,13 +315,17 @@ const MISSING_NAMES: Record<MissingChoice, string> = { impute: '補值', drop: '
  * Feature 不看順序；前處理以正規化後的內容比較；資料集沒有選缺值處理時不比較缺值處理。
  */
 export function settingDifference(
-  setting: { target: string; features: string[]; steps: Step[]; missing?: MissingChoice },
+  setting: { target: string; features: string[]; steps: Step[]; missing?: MissingChoice; keep_target?: string },
   dataset: { target: string; features: string[]; steps: Step[]; missing?: MissingChoice },
 ): string | null {
   const parts: string[] = [];
-  if (setting.target !== dataset.target) parts.push(`Target 欄位是「${setting.target}」，資料集是「${dataset.target}」`);
-  const more = setting.features.filter((f) => !dataset.features.includes(f));
-  const fewer = dataset.features.filter((f) => !setting.features.includes(f));
+  // 六-8：這份設定已選擇保留自己的 Target（當時資料集的 Target 和現在相同）時，Target 不同、
+  // 以及自己的 Target 不在 Feature 裡都是刻意的，不算差異；資料集之後換了 Target 或改了其他設定仍會提示。
+  const kept = !!setting.keep_target && setting.keep_target === dataset.target && setting.target !== dataset.target;
+  const datasetFeatures = kept ? dataset.features.filter((f) => f !== setting.target) : dataset.features;
+  if (setting.target !== dataset.target && !kept) parts.push(`Target 欄位是「${setting.target}」，資料集是「${dataset.target}」`);
+  const more = setting.features.filter((f) => !datasetFeatures.includes(f));
+  const fewer = datasetFeatures.filter((f) => !setting.features.includes(f));
   if (more.length || fewer.length) {
     const bits = [more.length ? `多了 ${more.join('、')}` : '', fewer.length ? `少了 ${fewer.join('、')}` : ''].filter(Boolean);
     parts.push(`Feature ${bits.join('，')}`);
@@ -372,7 +381,9 @@ function changesOf(from: TabularConfig, to: TabularConfig): string[] {
  */
 export function planApplyDataset(kind: TrainingKind, tabular: TabularConfig, dataset: DatasetTF,
   columns: { name: string; kind: string; unique?: number }[]): ApplyPlan {
-  const full: TabularConfig = { ...tabular, target: dataset.target, features: [...dataset.features], steps: dataset.steps,
+  const { keep_target: _kept, ...rest } = tabular; // 全部套用（Target 換成資料集的）時不再保留標記
+  void _kept;
+  const full: TabularConfig = { ...rest, target: dataset.target, features: [...dataset.features], steps: dataset.steps,
     ...(dataset.missing ? { missing: dataset.missing } : {}) };
   const col = (name: string) => columns.find((c) => c.name === name);
   const target = col(dataset.target);
@@ -383,7 +394,9 @@ export function planApplyDataset(kind: TrainingKind, tabular: TabularConfig, dat
   const fullAllowed = !(mismatch && kind === 'tabular_regression' && target?.kind !== 'numeric');
   const own = col(tabular.target);
   const keepOk = !!tabular.target && !!own && !(kind === 'tabular_regression' && own.kind !== 'numeric');
-  const keepTarget = keepOk ? { ...full, target: tabular.target, features: full.features.filter((f) => f !== tabular.target) } : null;
+  const keepTarget = keepOk
+    ? { ...full, target: tabular.target, features: full.features.filter((f) => f !== tabular.target), keep_target: dataset.target }
+    : null;
   return { full, mismatch, fullAllowed, keepTarget, changes: changesOf(tabular, full), keepChanges: keepTarget ? changesOf(tabular, keepTarget) : [] };
 }
 

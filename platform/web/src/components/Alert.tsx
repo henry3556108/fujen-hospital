@@ -30,6 +30,7 @@ const STATUS_TITLES: Record<number, string> = {
   403: '沒有權限',
   404: '找不到資料',
   409: '資料衝突',
+  499: '連線中斷',
   422: '資料驗證失敗',
   502: '服務暫時無法使用',
   503: '服務暫時無法使用',
@@ -40,7 +41,7 @@ const STATUS_TITLES: Record<number, string> = {
 export function ApiErrorAlert({ error }: { error: unknown }) {
   if (!error) return null;
   if (error instanceof ApiError) {
-    const title = STATUS_TITLES[error.status] ?? '錯誤';
+    const title = error.code === 'interrupted' ? '連線中斷' : STATUS_TITLES[error.status] ?? '錯誤';
     if (error.status === 422 && error.fieldErrors.length > 0) {
       return (
         <Alert tone="error" title={title}>

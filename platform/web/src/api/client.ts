@@ -170,6 +170,25 @@ export function withQuery(path: string, params: Record<string, string | number |
   return text ? `${path}?${text}` : path;
 }
 
+/** 讀取資料（GET）時連不上伺服器 */
+export const OFFLINE_MESSAGE = '無法連線到伺服器，請確認網路或稍後再試';
+/** 送出操作（POST／PUT／PATCH／DELETE）時沒收到回應：請求可能已到伺服器，不能直接當成失敗 */
+export const INTERRUPTED_MESSAGE =
+  '連線中斷或無法連線到伺服器：如果剛才已經送出，伺服器可能仍在處理，請重新整理頁面確認結果，再決定是否重做。';
+
+/** fetch 沒收到回應時的錯誤：讀取＝連線失敗；送出操作＝連線中斷（code 'interrupted'，結果未知）。 */
+export function networkError(method = 'GET'): ApiError {
+  return method.toUpperCase() === 'GET' ? new ApiError(0, OFFLINE_MESSAGE) : new ApiError(0, INTERRUPTED_MESSAGE, [], 'interrupted');
+}
+
+/**
+ * 送出的請求沒有拿到伺服器的結果：瀏覽器中斷（fetch 失敗、狀態 0）、閘道記錄的用戶端關閉（499）或閘道逾時（504）。
+ * 這些情況伺服器可能已經完成或仍在處理，畫面要重新讀取結果，不能直接說失敗。
+ */
+export function isInterrupted(err: unknown): err is ApiError {
+  return err instanceof ApiError && (err.status === 0 || err.status === 499 || err.status === 504);
+}
+
 export function createApiClient(opts: ApiClientOptions): ApiClient {
   async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
     const url = new URL(path, opts.base || window.location.origin);
@@ -186,7 +205,7 @@ export function createApiClient(opts: ApiClientOptions): ApiClient {
         body: body === undefined ? undefined : isForm ? (body as FormData) : JSON.stringify(body),
       });
     } catch {
-      throw new ApiError(0, '無法連線到伺服器，請確認網路或稍後再試');
+      throw networkError(method);
     }
     if (res.status === 204) return undefined as T;
     const text = await res.text();

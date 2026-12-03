@@ -290,8 +290,10 @@ export const fhirHandlers = [
   http.get(`${API}/projects/:pid/fhir/runs`, ({ request, params }) => {
     const denied = admin(request);
     if (denied) return denied;
-    const limit = Number(new URL(request.url).searchParams.get('limit') ?? 100);
-    return json(tenant(params.pid).runs.slice(0, limit));
+    const q = new URL(request.url).searchParams;
+    const limit = Number(q.get('limit') ?? 100);
+    const source = q.get('source_id');
+    return json(tenant(params.pid).runs.filter((r) => !source || r.source_id === Number(source)).slice(0, limit));
   }),
   http.get(`${API}/projects/:pid/fhir/schedules`, ({ request, params }) => admin(request) ?? json(tenant(params.pid).schedules)),
   http.post(`${API}/projects/:pid/fhir/schedules`, async ({ request, params }) => {

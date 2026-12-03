@@ -200,3 +200,51 @@ def test_tender_6_5_copy_picks_a_free_name_instead_of_409(client, pi, member, pr
     audit = [a for a in session.query(AuditLog).filter_by(action="training_setting.create")
              if (a.detail or {}).get("copied_from") == src["id"]]
     assert len(audit) == 4
+
+
+def test_tender_6_8_keep_target_marker_is_kept_and_put_always_updates_the_time(client, pi, member, project, synth,
+                                                                               table, session):
+    """六-8：保留 Target 的標記（keep_target）會存下來、不影響訓練；與自己的 Target 相同或空白不存；
+    再存一次相同內容，最後修改時間也會更新。權限與邊界同其他設定操作。"""
+    from datetime import timedelta
+
+    from app.permissions import Role
+    from app.training.models import TrainingSetting
+
+    body = body_for("tabular_regression", synth, table)
+    tab = body["config"]["tabular"]
+    saved = ok(client.post(f"{base(project.id)}/settings", headers=pi, json=body), 201)
+    # 把最後修改時間調舊，才看得出 PUT 有更新
+    row = session.get(TrainingSetting, saved["id"])
+    row.updated_at = row.updated_at - timedelta(hours=1)
+    session.commit()
+    old = ok(client.get(f"{base(project.id)}/settings/{saved['id']}", headers=pi))["updated_at"]
+
+    kept = copy.deepcopy(saved["config"])
+    kept["tabular"]["keep_target"] = " diagnosis_other "
+    out = ok(client.put(f"{base(project.id)}/settings/{saved['id']}", headers=pi, json={"name": saved["name"], "config": kept}))
+    assert out["config"]["tabular"]["keep_target"] == "diagnosis_other"
+    assert out["updated_at"] != old
+    assert cfg.normalise(out["config"]) == out["config"]
+    # 內容完全相同再存一次：時間仍更新
+    again = ok(client.put(f"{base(project.id)}/settings/{saved['id']}", headers=pi,
+                          json={"name": saved["name"], "config": out["config"]}))
+    assert again["updated_at"] >= out["updated_at"]
+    # 與自己的 Target 相同或空白：沒有意義，不存
+    for value in (tab["target"], "  "):
+        same = copy.deepcopy(saved["config"])
+        same["tabular"]["keep_target"] = value
+        assert "keep_target" not in cfg.normalise(same)["tabular"]
+    # 型別錯或太長：422
+    for bad in (123, "x" * 201):
+        wrong = copy.deepcopy(saved["config"])
+        wrong["tabular"]["keep_target"] = bad
+        response = client.put(f"{base(project.id)}/settings/{saved['id']}", headers=pi,
+                              json={"name": saved["name"], "config": wrong})
+        assert response.status_code == 422 and "keep_target" in response.json()["detail"], response.text
+    # 權限：沒有訓練權限 403、未登入 401
+    viewer = member("vw01", Role.VIEWER)
+    assert client.put(f"{base(project.id)}/settings/{saved['id']}", headers=viewer,
+                      json={"name": saved["name"], "config": kept}).status_code == 403
+    assert client.put(f"{base(project.id)}/settings/{saved['id']}",
+                      json={"name": saved["name"], "config": kept}).status_code == 401

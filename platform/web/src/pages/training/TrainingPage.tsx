@@ -400,6 +400,7 @@ function ApplyMismatchDialog({ setting, plan, onChoose, onCancel }: {
       onConfirm={() => (plan.keepTarget ? onChoose('keep') : onCancel())}
       onCancel={onCancel}
       extraActions={plan.keepTarget ? fullButton : null}
+      tone="primary"
     >
       <span className="stack" data-testid="apply-mismatch">
         <span>{plan.mismatch}</span>

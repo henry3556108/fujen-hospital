@@ -1,6 +1,7 @@
-import { useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { Link } from 'react-router-dom';
-import { ApiError } from '../../api/client';
+import { ApiError, isInterrupted } from '../../api/client';
+import { recheck } from '../../api/recheck';
 import type { Project } from '../../api/types';
 import { useResource } from '../../api/useResource';
 import { useSession } from '../../auth/SessionContext';
@@ -200,6 +201,13 @@ export function ProjectsPage() {
   const [deleting, setDeleting] = useState<Project | null>(null);
   const [deleteError, setDeleteError] = useState<unknown>(null);
   const [busy, setBusy] = useState(false);
+  const alive = useRef(true);
+  useEffect(() => {
+    alive.current = true;
+    return () => {
+      alive.current = false;
+    };
+  }, []);
 
   async function create(v: FormValues) {
     const p = await api.post<Project & { accession_count?: number }>('/api/admin/projects', {
@@ -241,10 +249,27 @@ export function ProjectsPage() {
       projects.reload();
       refreshMe();
     } catch (e) {
+      if (isInterrupted(e)) {
+        // 連線中斷（例如 FHIR 資料多、刪除要數十秒）：伺服器可能已刪除或仍在刪除，重新讀取專案清單確認
+        const target = deleting;
+        const gone = await recheck(() => api.get<Project[]>('/api/admin/projects'), (list) => (list.some((p) => p.id === target.id) ? null : true),
+          { cancelled: () => !alive.current });
+        if (!alive.current) return;
+        setDeleting(null);
+        if (gone) {
+          setNotice(`已刪除專案「${target.name}」（連線曾中斷，已重新讀取專案清單確認）`);
+          projects.reload();
+          refreshMe();
+        } else {
+          setDeleteError(new ApiError(0, `連線中斷，刪除專案「${target.name}」可能仍在伺服器執行；請稍後重新整理專案清單，確認還在再決定是否重刪。`, [], 'interrupted'));
+          projects.reload();
+        }
+        return;
+      }
       setDeleteError(e);
       setDeleting(null);
     } finally {
-      setBusy(false);
+      if (alive.current) setBusy(false);
     }
   }
 

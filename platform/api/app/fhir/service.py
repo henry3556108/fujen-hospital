@@ -308,11 +308,13 @@ def _aware(value):
     return value if value.tzinfo else value.replace(tzinfo=timezone.utc)   # SQLite 讀回來不帶時區
 
 
-def list_runs(session: Session, project_id: int, *, schedule_id: int | None = None, limit: int = 100
-              ) -> list[FhirRun]:
-    q = select(FhirRun).where(FhirRun.project_id == project_id)
+def list_runs(session: Session, project_id: int, *, schedule_id: int | None = None, source_id: int | None = None,
+              limit: int = 100) -> list[FhirRun]:
+    q = select(FhirRun).where(FhirRun.project_id == project_id)     # 資料邊界：只有這個專案的紀錄
     if schedule_id is not None:
         q = q.where(FhirRun.schedule_id == schedule_id)
+    if source_id is not None:
+        q = q.where(FhirRun.source_id == source_id)
     return list(session.scalars(q.order_by(FhirRun.id.desc()).limit(limit)))
 
 

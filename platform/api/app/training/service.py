@@ -162,6 +162,7 @@ def update_setting(ctx: ProjectContext, setting_id: int, *, name: Any, config: A
         raise Conflict(f"「{'、'.join(locked)}」環節由匯入的檔案控制，不能在介面修改；"
                        "要修改請到「各階段處理程式碼」編輯，或按「改回用介面設定」")
     row.name, row.kind, row.config, row.updated_by = name, normal["kind"], normal, ctx.user.username
+    row.updated_at = utcnow()       # 內容沒變（例如再按一次套用）也算一次修改，最後修改時間要更新
     record(ctx.session, actor=ctx.user.username, category=AuditCategory.TRAINING, action="training_setting.update",
            target=f"training_setting:{row.id}", source_ip=source_ip,
            detail={"project_id": ctx.project.id, "name": name, "kind": row.kind})

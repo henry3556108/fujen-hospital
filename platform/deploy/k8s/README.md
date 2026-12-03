@@ -13,6 +13,7 @@ manifest 全部以 Kustomize（kubectl 內建）管理；部署時包成一個 H
 | `overlays/kind/` | 本機 kind：開發密碼、fake-llm、fake-autolabel、Mailpit、模擬 PACS、NodePort、種子工作 |
 | `overlays/production/` | 甲方範本：沒有假服務與模擬 PACS，多了 LLM 模型服務 Ollama（GPU）；網域、TLS、外部服務是佔位（`CHANGE-ME`、`*.example.invalid`） |
 | `components/autoscaling/` | **選用**：無狀態服務（api、web、apisix、hapi、fhir-worker、ohif）的 HorizontalPodAutoscaler，1～3 份、CPU 70%；手動擴充指令與各服務能否多份的判斷見該目錄 README |
+| `components/fhir-ingest/` | **選用**（十一-3）：平台自己的 FHIR 寫入改送專用的 `hapi-ingest`（不跑 HAPI 請求驗證，平台送出前已驗證），1,200 筆約快 4 倍；Gateway 的 FHIR REST 仍到 `hapi`。要放在 `components/images` 之前 |
 | `components/images/` | **唯一的映像清單**。manifest 只寫 `ai-platform/<服務>`，版本與 digest 只改這裡 |
 | `render-config.py` | 產生設定檔；`--check` 檢查是否與 compose 原始檔同步（manifest 測試會跑） |
 | `create-secrets.sh` | 建立 Secret `platform-secrets`（`--dev` 開發值；預設隨機產生） |

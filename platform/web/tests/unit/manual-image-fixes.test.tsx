@@ -54,6 +54,22 @@ describe('訓練設定的標註資料集', () => {
   });
 });
 
+describe('六-8 保留 Target 的標記', () => {
+  const tabularSetting = (keep?: string) => ({ id: 3, name: 'reg', kind: 'tabular_regression', config: {
+    version: 1, kind: 'tabular_regression', split: { train: 0.6, validation: 0.2, test: 0.2 }, seed: 42,
+    source: { type: 'tabular', dataset_id: 1 }, hyperparameters: {},
+    tabular: { target: 'sbp', features: ['age'], steps: [], algorithm: 'random_forest', ...(keep ? { keep_target: keep } : {}) },
+  } }) as unknown as TrainingSetting;
+
+  it('修改設定存回去不會掉；改成資料集的 Target 後不再帶標記；沒有標記就不帶', () => {
+    const form = formFromSetting(CATALOGUE, tabularSetting('diagnosis'));
+    expect(form.keepTarget).toBe('diagnosis');
+    expect(configFromForm(CATALOGUE, form).tabular!.keep_target).toBe('diagnosis');
+    expect(configFromForm(CATALOGUE, { ...form, target: 'diagnosis' }).tabular).not.toHaveProperty('keep_target');
+    expect(configFromForm(CATALOGUE, formFromSetting(CATALOGUE, tabularSetting())).tabular).not.toHaveProperty('keep_target');
+  });
+});
+
 describe('結果的單位：影像是「張」，結構式是「人」', () => {
   const metrics = { samples: { train: 60, validation: 20, test: 20 }, labels: { majority: 'normal' },
                     test: { accuracy: 0.8, baseline_accuracy: 0.5 } };

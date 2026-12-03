@@ -188,6 +188,17 @@ describe('4 與資料集設定的差異', () => {
     expect(settingDifference({ ...tf, target: 'event', missing: 'drop' }, { ...tf, missing: 'impute' })).toBe(
       '與資料集目前的設定不同：Target 欄位是「event」，資料集是「diagnosis」；缺值處理是「不使用有缺值的病人」，資料集是「補值」。');
     expect(settingDifference({ ...tf, steps: [] }, tf)).toBe('與資料集目前的設定不同：前處理步驟不同（這裡 0 個，資料集 1 個）。');
+    // 六-8：選了保留自己的 Target（當時資料集 Target 是 diagnosis）：Target 不同、自己的 Target 不在 Feature 都不算差異
+    const ds = { target: 'diagnosis', features: ['age', 'bmi', 'sbp'], steps: [] };
+    const kept = { target: 'sbp', features: ['age', 'bmi'], steps: [], keep_target: 'diagnosis' };
+    expect(settingDifference(kept, ds)).toBeNull();
+    // 沒有標記：照舊提示
+    expect(settingDifference({ ...kept, keep_target: undefined }, ds)).toBe(
+      '與資料集目前的設定不同：Target 欄位是「sbp」，資料集是「diagnosis」；Feature 少了 sbp。');
+    // 資料集之後又改了 Feature 或換了 Target：仍要提示
+    expect(settingDifference(kept, { ...ds, features: ['age', 'bmi', 'sbp', 'dbp'] })).toBe('與資料集目前的設定不同：Feature 少了 dbp。');
+    expect(settingDifference(kept, { ...ds, target: 'event' })).toBe(
+      '與資料集目前的設定不同：Target 欄位是「sbp」，資料集是「event」；Feature 少了 sbp。');
   });
 
   it('a setting saved from the dataset shows no difference right after saving', async () => {

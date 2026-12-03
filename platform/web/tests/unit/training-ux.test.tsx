@@ -270,12 +270,22 @@ describe('設定與資料集同步、執行方式、部署捷徑、即時推論'
     expect(screen.queryByRole('dialog')).toBeNull();
     expect(trainingMock().settings[0].config.tabular!.target).toBe('sbp');
     // 保留 Target：其他照資料集，Target 不會同時出現在 Feature
+    const before = trainingMock().settings[0].updated_at;
     await user.click(screen.getByRole('button', { name: '套用資料集設定到「血壓迴歸」' }));
-    await user.click(within(await screen.findByRole('dialog')).getByRole('button', { name: '保留 Target「sbp」，套用其他設定' }));
+    const keep = within(await screen.findByRole('dialog')).getByRole('button', { name: '保留 Target「sbp」，套用其他設定' });
+    // 建議的做法不是危險操作：主要色，不是紅色
+    expect(keep).toHaveClass('btn--primary');
+    expect(keep).not.toHaveClass('btn--danger');
+    await user.click(keep);
     await screen.findByText('已把資料集的 Feature 與前處理套用到「血壓迴歸」，Target 維持「sbp」。');
     expect(trainingMock().settings[0].config.tabular!.target).toBe('sbp');
     expect(trainingMock().settings[0].config.tabular!.features).toEqual(['age', 'bmi', 'dbp']);
+    expect(trainingMock().settings[0].config.tabular!.keep_target).toBe('diagnosis');
     expect(trainingMock().settings[0].kind).toBe('tabular_regression');
+    expect(trainingMock().settings[0].updated_at).not.toBe(before);
+    // 已選擇保留 Target：提示與列上的「資料集設定已變更」都消失
+    await waitFor(() => expect(screen.queryByText('與資料集設定不同')).toBeNull());
+    expect(screen.queryByText('資料集設定已變更')).toBeNull();
   });
 
   it('六-8 a classification setting can still take a many-valued numeric Target after confirming', async () => {

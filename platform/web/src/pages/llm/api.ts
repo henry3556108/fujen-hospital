@@ -1,5 +1,5 @@
 // WP7「LLM No-code 開發」的 API 型別與呼叫。回應形狀與 platform/api/app/llm 相同。
-import { ApiError, apiErrorFromResponse, type ApiClient } from '../../api/client';
+import { ApiError, apiErrorFromResponse, networkError, type ApiClient } from '../../api/client';
 import type { AuthAdapter } from '../../auth/adapter';
 
 export interface GenerationParams {
@@ -390,7 +390,7 @@ export function llmApi(api: ApiClient, projectId: number, options: { auth?: Auth
       try {
         res = await fetch(url, { method: 'POST', body: form, headers: token ? { Authorization: `Bearer ${token}` } : {} });
       } catch {
-        throw new ApiError(0, '無法連線到伺服器，請確認網路或稍後再試');
+        throw networkError('POST');
       }
       if (!res.ok) throw await apiErrorFromResponse(res);
       return (await res.json()) as UploadResult;

@@ -365,7 +365,7 @@ def normalise_source(value: Any, kind: str) -> dict[str, Any]:
 
 def normalise_tabular(value: Any, kind: str) -> tuple[dict[str, Any], dict[str, tuple]]:
     raw = _dict(value, "結構式設定")
-    unknown = sorted(set(raw) - {"target", "features", "steps", "algorithm", "missing"})
+    unknown = sorted(set(raw) - {"target", "features", "steps", "algorithm", "missing", "keep_target"})
     if unknown:
         raise ConfigError(f"不支援的結構式設定：{'、'.join(unknown)}")
     algorithms = ALGORITHMS[kind]
@@ -381,6 +381,14 @@ def normalise_tabular(value: Any, kind: str) -> tuple[dict[str, Any], dict[str, 
            "algorithm": algorithm}
     if parsed.missing is not None:      # 缺值處理：impute 補值、drop 不使用；沒有＝drop（舊設定不變）
         out["missing"] = parsed.missing
+    # 六-8：套用資料集設定時選了「保留 Target」，記下當時資料集的 Target；只用來比對差異，不影響訓練。
+    # 與自己的 Target 相同或空白時沒有意義，不保存。
+    keep = raw.get("keep_target")
+    if keep is not None:
+        if not isinstance(keep, str) or len(keep) > 200:
+            raise ConfigError("保留 Target 的標記（keep_target）必須是 200 字以內的欄位名稱")
+        if keep.strip() and keep.strip() != out["target"]:
+            out["keep_target"] = keep.strip()
     return out, algorithms[algorithm]
 
 

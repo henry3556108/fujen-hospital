@@ -68,6 +68,23 @@ def test_tc_c03_04_four_sources_through_the_api(client, admin, base, load):
     assert client.get(f"{base}/runs/{history[0]['id']}", headers=admin).json()["id"] == history[0]["id"]
 
 
+def test_tender_11_3_runs_can_be_filtered_by_source_within_the_project(client, admin, base, load, p1, p2, member,
+                                                                       add_user):
+    """十一-3：執行轉換連線中斷時，畫面依來源重新讀取執行紀錄；只回這個專案、這個來源的紀錄，權限同執行紀錄。"""
+    runs = load(("sql", "csv"))
+    sql_source = runs["sql"]["source_id"]
+    only = client.get(f"{base}/runs", headers=admin, params={"source_id": sql_source}).json()
+    assert [r["id"] for r in only] == [runs["sql"]["id"]]
+    assert client.get(f"{base}/runs", headers=admin, params={"source_id": 999999}).json() == []
+    # 別的專案用同一個來源編號查：看不到這個專案的紀錄
+    other_pi = member(p2, "pi02", Role.PRINCIPAL_INVESTIGATOR)
+    assert client.get(f"/api/projects/{p2.id}/fhir/runs", headers=other_pi,
+                      params={"source_id": sql_source}).json() == []
+    assert client.get(f"{base}/runs", headers=other_pi, params={"source_id": sql_source}).status_code == 403
+    assert client.get(f"{base}/runs", headers=add_user("user01")[1], params={"source_id": sql_source}).status_code == 403
+    assert client.get(f"{base}/runs", params={"source_id": sql_source}).status_code == 401
+
+
 def test_tc_c03_01_validate_endpoint(client, admin, base, load):
     load(("sql",))
     rows = client.get(f"{base}/resources/Patient?count=200", headers=admin).json()
