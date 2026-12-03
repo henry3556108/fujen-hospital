@@ -87,6 +87,11 @@ def authenticate_bearer(state, authorization: str, *, path: str, method: str, so
         except api_tokens.TokenRejected as exc:
             raise HTTPException(exc.status, {"code": "api_token_rejected", "message": str(exc)})
         return Identity(subject=subject, username=subject), use
+    from app import integration_tokens
+    if integration_tokens.looks_like_token(raw):
+        # 送入端點由 integration_tokens.ingest_access 處理，走到這裡的都不是送入端點：說清楚原因，不要回「登入已失效」
+        with state.sessionmaker() as session:
+            raise integration_tokens.reject_outside_ingest(session, raw, path=path, source_ip=source_ip)
     try:
         return state.verifier.verify(raw), None
     except TokenError:
