@@ -7,6 +7,7 @@ from sqlalchemy.exc import IntegrityError, ProgrammingError
 from app import admin_service, api_tokens, db_init, labeling_groups, metrics, scanning
 from app.db import make_engine, make_sessionmaker
 from app.fhir import router as fhir_router
+from app.imaging.receive_router import router as dicom_receive_router
 from app.imaging.router import router as imaging_router
 from app.labeling.router import router as labeling_router
 from app.llm.router import router as llm_router
@@ -70,6 +71,7 @@ def create_app(*, database_url: str = "sqlite://", verifier=None, idp=None, stor
     app.include_router(overview.router)
     app.include_router(tabular_router)
     app.include_router(imaging_router)
+    app.include_router(dicom_receive_router)
     app.include_router(scheduling.router)
     app.include_router(fhir_router)
     app.include_router(labeling_router)

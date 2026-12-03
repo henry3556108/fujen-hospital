@@ -104,6 +104,7 @@ describe('app shell', () => {
       'GPU／CPU 伺服器管理',
       '系統監控',
       'HL7 FHIR 醫療資料交換',
+      'DICOM 接收',
       '稽核與審核',
       '功能目錄',
     ]);

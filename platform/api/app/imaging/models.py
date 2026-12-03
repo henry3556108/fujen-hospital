@@ -76,7 +76,7 @@ class ImportJob(Base):
     __tablename__ = "imaging_import_jobs"
     id: Mapped[int] = mapped_column(primary_key=True)
     project_id: Mapped[int] = mapped_column(ForeignKey("projects.id", **_PROJECT_FK), index=True)
-    kind: Mapped[str] = mapped_column(String(16))            # dicom | files | pacs
+    kind: Mapped[str] = mapped_column(String(16))            # dicom | files | pacs | dimse（DICOM 接收）| stow（DICOMweb）
     status: Mapped[str] = mapped_column(String(16))          # succeeded | partial | failed
     created_by: Mapped[str] = mapped_column(String(64))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
@@ -128,3 +128,49 @@ class ImagingScope(Base):
     filters: Mapped[dict] = mapped_column(JSON, default=dict)
     created_by: Mapped[str] = mapped_column(String(64))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+# ---------- DICOM 接收（設備以 DIMSE C-STORE 送進平台節點） ----------
+
+class DicomReceiveRoute(Base):
+    """呼叫端 AE Title → 專案。設備送進來的影像依呼叫端 AE 自動登記到專案；沒有對應的放「待指派」。"""
+    __tablename__ = "dicom_receive_routes"
+    __table_args__ = (UniqueConstraint("calling_aet"),)
+    id: Mapped[int] = mapped_column(primary_key=True)
+    calling_aet: Mapped[str] = mapped_column(String(16))
+    project_id: Mapped[int] = mapped_column(ForeignKey("projects.id", **_PROJECT_FK), index=True)
+    note: Mapped[str] = mapped_column(String(256), default="")
+    created_by: Mapped[str] = mapped_column(String(64))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class DicomReceiveState(Base):
+    """讀到 Orthanc 變更紀錄（/changes）的哪一筆；只有一列（id＝1），輪詢時鎖住這列避免多個 API 重複處理。"""
+    __tablename__ = "dicom_receive_state"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    last_change: Mapped[int] = mapped_column(default=0)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+
+
+class DicomReceivedInstance(Base):
+    """經 DIMSE 收到的每一張影像：登記到哪個專案（assigned）、待指派（pending）、捨棄（discarded）或失敗（failed）。"""
+    __tablename__ = "dicom_received_instances"
+    __table_args__ = (UniqueConstraint("orthanc_id"),)
+    id: Mapped[int] = mapped_column(primary_key=True)
+    orthanc_id: Mapped[str] = mapped_column(String(64))
+    sop_instance_uid: Mapped[str] = mapped_column(String(64), default="")
+    study_instance_uid: Mapped[str] = mapped_column(String(64), default="", index=True)
+    accession_number: Mapped[str] = mapped_column(String(64), default="")
+    patient_id: Mapped[str] = mapped_column(String(64), default="")
+    study_date: Mapped[str] = mapped_column(String(8), default="")
+    study_description: Mapped[str] = mapped_column(String(256), default="")
+    modality: Mapped[str] = mapped_column(String(16), default="")
+    remote_aet: Mapped[str] = mapped_column(String(16), default="", index=True)
+    remote_ip: Mapped[str] = mapped_column(String(64), default="")
+    status: Mapped[str] = mapped_column(String(16), index=True)
+    project_id: Mapped[int | None] = mapped_column(ForeignKey("projects.id", ondelete="SET NULL"), default=None)
+    job_id: Mapped[int | None] = mapped_column(default=None)
+    reason: Mapped[str] = mapped_column(String(512), default="")
+    received_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    handled_by: Mapped[str] = mapped_column(String(64), default="")
+    handled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)

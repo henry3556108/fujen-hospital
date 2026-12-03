@@ -2,11 +2,13 @@
 from typing import Any
 
 from fastapi import APIRouter, Depends, File, HTTPException, Query, Request, Response, UploadFile
+from fastapi.concurrency import run_in_threadpool
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
 from app import scanning
 from app.deps import ProjectContext, client_ip, require_project_permission
-from app.imaging import scopes, service
+from app.imaging import dicomweb, scopes, service
 from app.imaging.orthanc import OrthancClient
 from app.permissions import AccountType, Permission
 
@@ -177,3 +179,68 @@ def get_study(study_uid: str, ctx: ProjectContext = Depends(can_read)) -> dict:
     if study is None:
         raise HTTPException(404, "找不到研究，或不在本專案的 Accession 清單內")
     return service.studies_to_dicts(ctx.session, [study])[0]
+
+
+# ---------- DICOMweb：研究查詢（QIDO-RS）與存入（STOW-RS）；Gateway 由 /dicomweb/projects/{id}/studies 轉來 ----------
+
+def _dicomweb_root(request: Request, project_id: int) -> str:
+    """用戶端看到的 DICOMweb 位址（Gateway 帶 X-Forwarded-Proto／Host）。"""
+    proto = request.headers.get("x-forwarded-proto") or request.url.scheme
+    host = request.headers.get("x-forwarded-host") or request.headers.get("host") or request.url.netloc
+    return f"{proto}://{host}/dicomweb/projects/{project_id}"
+
+
+def _dicom_error(status: int, message: str) -> JSONResponse:
+    return JSONResponse(status_code=status, content={"detail": message})
+
+
+@router.get("/dicomweb/studies")
+def qido_studies(request: Request, ctx: ProjectContext = Depends(can_read)) -> Response:
+    """QIDO-RS 研究查詢：只在本專案的影像裡找。"""
+    try:
+        query, limit, offset = dicomweb.parse_query(list(request.query_params.multi_items()))
+        studies = dicomweb.search(ctx.session, ctx.project.id, query, limit=limit, offset=offset)
+    except dicomweb.QidoError as exc:
+        return _dicom_error(400, str(exc))
+    body = dicomweb.study_json(ctx.session, studies, root=_dicomweb_root(request, ctx.project.id),
+                               node=getattr(request.app.state, "orthanc", None))
+    return JSONResponse(body, media_type=dicomweb.DICOM_JSON)
+
+
+def _stow(request: Request, ctx: ProjectContext, orthanc: OrthancClient, content_type: str, body: bytes) -> Response:
+    try:
+        parts = dicomweb.split_multipart(content_type, body)
+    except dicomweb.StowError as exc:
+        return _dicom_error(exc.status, str(exc))
+    limit = service.upload_limits(request.app.state)[0]
+    items: list[service.FileItem] = []
+    for i, (ctype, data) in enumerate(parts, start=1):
+        name = f"stow/{i}.dcm"
+        if ctype != "application/dicom":
+            items.append((name, service.Rejected(f"分段的 Content-Type {ctype} 不是 application/dicom")))
+        elif len(data) > limit:
+            items.append((name, service.Oversize(limit)))
+        else:
+            blocked = scanning.blocked_reason(request, name, data)
+            items.append((name, service.Rejected(blocked) if blocked else data))
+    job = service.import_dicom(ctx.session, orthanc, project_id=ctx.project.id, actor=ctx.user.username,
+                               files=items, source_ip=client_ip(request), kind="stow")
+    status, payload = dicomweb.stow_response(items, job, root=_dicomweb_root(request, ctx.project.id))
+    return JSONResponse(payload, status_code=status, media_type=dicomweb.DICOM_JSON)
+
+
+@router.post("/dicomweb/studies")
+async def stow_studies(request: Request, ctx: ProjectContext = Depends(can_import),
+                       orthanc: OrthancClient = Depends(get_orthanc)) -> Response:
+    """STOW-RS：存入影像並登記到本專案（需要上傳影像的權限，與網頁「匯入資料」相同）。"""
+    max_body = service.upload_limits(request.app.state)[1]   # 整批上限沿用解壓後上限（IMAGING_MAX_DECOMPRESSED_MB）
+    declared = request.headers.get("content-length")
+    if declared and declared.isdigit() and int(declared) > max_body:
+        return _dicom_error(413, f"單次 STOW-RS 不可超過 {max_body / 1024 / 1024:g} MB")
+    body = bytearray()
+    async for chunk in request.stream():
+        body += chunk
+        if len(body) > max_body:
+            return _dicom_error(413, f"單次 STOW-RS 不可超過 {max_body / 1024 / 1024:g} MB")
+    return await run_in_threadpool(_stow, request, ctx, orthanc, request.headers.get("content-type", ""),
+                                   bytes(body))

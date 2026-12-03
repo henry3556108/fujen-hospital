@@ -1,15 +1,17 @@
 """平台 DICOM 節點（Orthanc）的介面。
 
-`OrthancClient` 只有平台需要的 5 個動作；`InMemoryOrthanc` 給單元測試（內含一個模擬 PACS），
+`OrthancClient` 只有平台需要的 5 個動作（DICOM 接收與 DICOMweb 另用 `ReceiveNode` 的動作）；`InMemoryOrthanc` 給單元測試（內含一個模擬 PACS），
 `HttpOrthanc` 走 Orthanc REST（/instances、/modalities/{pacs}/query|move、/tools/find）。
 PACS 查詢都在 Study 層級。查詢鍵：StudyInstanceUID、AccessionNumber、PatientID、PatientSex、
 StudyDate（YYYYMMDD 或 YYYYMMDD-YYYYMMDD）、StudyDescription、Modality。
 """
 import fnmatch
+import io
 from collections.abc import Mapping
 from typing import Protocol
 
 import httpx
+import pydicom
 
 from app.imaging.dicom import InvalidDicom, parse_dicom
 
@@ -21,6 +23,8 @@ class OrthancError(RuntimeError):
 _RETURN_KEYS = ["StudyInstanceUID", "AccessionNumber", "PatientID", "PatientSex", "StudyDate",
                 "StudyDescription", "ModalitiesInStudy", "NumberOfStudyRelatedSeries",
                 "NumberOfStudyRelatedInstances"]
+# DICOMweb 研究查詢回應要補的研究／病人標籤（平台索引沒有存的）
+_STUDY_TAGS = ("PatientName", "PatientBirthDate", "StudyTime", "StudyID", "ReferringPhysicianName")
 QUERY_KEYS = {"StudyInstanceUID", "AccessionNumber", "PatientID", "PatientSex", "StudyDate",
               "StudyDescription", "Modality"}
 
@@ -31,6 +35,21 @@ class OrthancClient(Protocol):
     def pacs_move(self, study_uid: str) -> None: ...
     def study_instances(self, study_uid: str) -> list[bytes]: ...
     def delete(self, sop_instance_uid: str) -> None: ...
+
+
+class ReceiveNode(Protocol):
+    """DICOM 接收（設備以 C-STORE 送進來）與 DICOMweb 研究查詢用到的動作。"""
+    def changes(self, since: int, limit: int) -> dict: ...                 # Orthanc /changes 的回應
+    def instance_metadata(self, orthanc_id: str) -> dict | None: ...        # Origin、RemoteAET…；不存在回 None
+    def instance_file(self, orthanc_id: str) -> bytes: ...
+    def pacs_aet(self) -> str | None: ...
+    def receive_modalities(self) -> dict[str, str]: ...                     # 平台登錄的接收端：名稱 → AE Title
+    def put_receive_modality(self, name: str, aet: str) -> None: ...
+    def delete_receive_modality(self, name: str) -> None: ...
+    def study_tags(self, study_uid: str) -> dict[str, str]: ...             # 研究與病人的主要標籤（查不到回空）
+
+
+RECEIVE_PREFIX = "recv-"   # 平台替 DICOM 接收對應登錄到 Orthanc 的 modality 名稱前綴（允許 C-ECHO／C-FIND）
 
 
 def _matches(value: str, pattern: str, key: str) -> bool:
@@ -45,17 +64,72 @@ def _matches(value: str, pattern: str, key: str) -> bool:
 
 
 class InMemoryOrthanc:
-    def __init__(self, pacs: list[bytes] | None = None):
+    def __init__(self, pacs: list[bytes] | None = None, pacs_aet: str = "PACS"):
         self.instances: dict[str, bytes] = {}     # SOP Instance UID -> 檔案（平台節點）
         self.pacs: dict[str, bytes] = {parse_dicom(d).sop_instance_uid: d for d in pacs or []}
+        self.pacs_aet_value = pacs_aet
+        self.metadata: dict[str, dict] = {}       # Orthanc ID -> Origin、RemoteAET…
+        self.change_log: list[dict] = []          # 與 Orthanc /changes 相同的欄位
+        self.modalities: dict[str, str] = {}      # 執行期登錄的 modality：名稱 -> AE Title
 
-    def store(self, data: bytes) -> str:
+    def _keep(self, data: bytes, metadata: dict) -> str:
         try:
             sop = parse_dicom(data).sop_instance_uid
         except InvalidDicom as exc:
             raise OrthancError(f"影像節點拒收：{exc}") from exc
+        oid = f"orthanc-{sop}"
+        if sop not in self.instances:
+            self.change_log.append({"Seq": len(self.change_log) + 1, "ChangeType": "NewInstance",
+                                    "ResourceType": "Instance", "ID": oid})
+            self.metadata[oid] = metadata
         self.instances[sop] = data
-        return f"orthanc-{sop}"
+        return oid
+
+    def store(self, data: bytes) -> str:
+        return self._keep(data, {"Origin": "RestApi"})
+
+    def receive(self, data: bytes, remote_aet: str, remote_ip: str = "10.0.0.5") -> str:
+        """模擬設備以 C-STORE 送進平台節點。"""
+        return self._keep(data, {"Origin": "DicomProtocol", "RemoteAET": remote_aet, "RemoteIP": remote_ip,
+                                 "CalledAET": "PLATFORM"})
+
+    # --- ReceiveNode ---
+    def changes(self, since: int, limit: int) -> dict:
+        page = [c for c in self.change_log if c["Seq"] > since][:limit]
+        last = page[-1]["Seq"] if page else max(since, len(self.change_log))
+        return {"Changes": page, "Done": last >= len(self.change_log), "Last": last}
+
+    def _sop_of(self, orthanc_id: str) -> str | None:
+        sop = orthanc_id.removeprefix("orthanc-")
+        return sop if sop in self.instances else None
+
+    def instance_metadata(self, orthanc_id: str) -> dict | None:
+        return dict(self.metadata.get(orthanc_id, {})) if self._sop_of(orthanc_id) else None
+
+    def instance_file(self, orthanc_id: str) -> bytes:
+        sop = self._sop_of(orthanc_id)
+        if sop is None:
+            raise OrthancError(f"影像節點回應 404：找不到 {orthanc_id}")
+        return self.instances[sop]
+
+    def pacs_aet(self) -> str | None:
+        return self.pacs_aet_value
+
+    def receive_modalities(self) -> dict[str, str]:
+        return dict(self.modalities)
+
+    def put_receive_modality(self, name: str, aet: str) -> None:
+        self.modalities[name] = aet
+
+    def delete_receive_modality(self, name: str) -> None:
+        self.modalities.pop(name, None)
+
+    def study_tags(self, study_uid: str) -> dict[str, str]:
+        for data in self.instances.values():
+            ds = pydicom.dcmread(io.BytesIO(data), stop_before_pixels=True)
+            if str(ds.get("StudyInstanceUID", "")) == study_uid:
+                return {k: str(ds.get(k, "") or "") for k in _STUDY_TAGS}
+        return {}
 
     def pacs_find(self, query: Mapping[str, str]) -> list[dict]:
         studies: dict[str, dict] = {}
@@ -83,8 +157,8 @@ class InMemoryOrthanc:
         moved = [d for d in self.pacs.values() if parse_dicom(d).study_instance_uid == study_uid]
         if not moved:
             raise OrthancError(f"PACS 找不到研究 {study_uid}")
-        for data in moved:
-            self.store(data)
+        for data in moved:      # C-MOVE：PACS 以 C-STORE 回送到平台節點
+            self._keep(data, {"Origin": "DicomProtocol", "RemoteAET": self.pacs_aet_value, "CalledAET": "PLATFORM"})
 
     def study_instances(self, study_uid: str) -> list[bytes]:
         return [d for d in self.instances.values() if parse_dicom(d).study_instance_uid == study_uid]
@@ -145,6 +219,49 @@ class HttpOrthanc:
                          json={"Level": "Instance", "Query": {"SOPInstanceUID": sop_instance_uid}}).json()
         for i in ids:
             self._call("DELETE", f"/instances/{i}")
+
+
+    # --- ReceiveNode ---
+    def changes(self, since: int, limit: int) -> dict:
+        return self._call("GET", "/changes", params={"since": since, "limit": limit}).json()
+
+    def instance_metadata(self, orthanc_id: str) -> dict | None:
+        try:
+            return self._call("GET", f"/instances/{orthanc_id}/metadata", params={"expand": ""}).json()
+        except OrthancError as exc:
+            if "回應 404" in str(exc):
+                return None
+            raise
+
+    def instance_file(self, orthanc_id: str) -> bytes:
+        return self._call("GET", f"/instances/{orthanc_id}/file").content
+
+    def pacs_aet(self) -> str | None:
+        try:
+            return self._call("GET", f"/modalities/{self.pacs_modality}/configuration").json().get("AET")
+        except OrthancError:
+            return None
+
+    def receive_modalities(self) -> dict[str, str]:
+        found = self._call("GET", "/modalities", params={"expand": ""}).json()
+        return {name: (cfg or {}).get("AET", "") for name, cfg in found.items() if name.startswith(RECEIVE_PREFIX)}
+
+    def put_receive_modality(self, name: str, aet: str) -> None:
+        # 只登錄 AE Title（Orthanc 預設不檢查來源主機），讓它可以 C-ECHO、C-FIND、C-STORE；不允許它要求 C-MOVE／C-GET
+        self._call("PUT", f"/modalities/{name}", json={
+            "AET": aet, "Host": "127.0.0.1", "Port": 104, "AllowEcho": True, "AllowFind": True,
+            "AllowStore": True, "AllowMove": False, "AllowGet": False})
+
+    def delete_receive_modality(self, name: str) -> None:
+        self._call("DELETE", f"/modalities/{name}")
+
+    def study_tags(self, study_uid: str) -> dict[str, str]:
+        found = self._call("POST", "/tools/find", json={"Level": "Study", "Expand": True,
+                                                        "Query": {"StudyInstanceUID": study_uid}}).json()
+        if not found:
+            return {}
+        tags = {**(found[0].get("PatientMainDicomTags") or {}), **(found[0].get("MainDicomTags") or {})}
+        return {k: str(tags.get(k, "") or "") for k in _STUDY_TAGS}
 
 
 def orthanc_from_env(env: Mapping[str, str]) -> OrthancClient | None:

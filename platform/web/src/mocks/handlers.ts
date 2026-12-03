@@ -3,6 +3,7 @@ import { http, HttpResponse, type JsonBodyType } from 'msw';
 import { DEFAULT_ROLE_PERMISSIONS, PERMISSIONS, ROLES, type Permission, type Role, type User } from '../api/types';
 import { USERNAME_PATTERN, USERNAME_RULE } from '../api/username';
 import { meFor, seedDb, type MockDb } from './data';
+import { createDicomReceiveHandlers, resetDicomReceiveMock } from './dicomReceive';
 import { fhirHandlers, resetFhirMock } from './fhir';
 import { createLabelingHandlers } from './labeling';
 import { createInferenceHandlers } from './inference';
@@ -19,6 +20,7 @@ export function resetMockDb(): void {
   db = seedDb();
   resetFhirMock();
   resetLlmMock();
+  resetDicomReceiveMock();
 }
 export function mockDb(): MockDb {
   return db;
@@ -438,6 +440,8 @@ export const handlers = [
   }),
   // WP6 FHIR（C-03）
   ...fhirHandlers,
+  // 招標四-4 DICOM 接收（管理後台）
+  ...createDicomReceiveHandlers((id) => db.projects.find((p) => p.id === id)?.name),
   // M2 建模管理與 AI 模型部署：定義在 mocks/training.ts（標註頁「建立訓練任務」也走這裡）
   ...trainingStageHandlers,
   ...trainingHandlers,

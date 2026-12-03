@@ -7,6 +7,7 @@ import { computeRoutes, legacySchedulingRoutes } from '../scheduling/SchedulingR
 import { NotFoundPage } from '../SimplePages';
 import { AuditPage } from './AuditPage';
 import { DashboardPage } from './DashboardPage';
+import { DicomReceivePage } from './DicomReceivePage';
 import { projectDetailRoutes } from './ProjectDetailPage';
 import { ProjectsPage } from './ProjectsPage';
 import { UsersPage } from './UsersPage';
@@ -41,6 +42,7 @@ export function adminRoutes() {
       <Route path="compute">{computeRoutes()}</Route>
       <Route path="monitoring" element={<MonitoringPage />} />
       <Route path="fhir">{fhirRoutes()}</Route>
+      <Route path="dicom-receive" element={<DicomReceivePage />} />
       <Route element={<ReviewLayout />}>
         <Route path="audit" element={<AuditPage />} />
         <Route path="approvals" element={<LlmApprovalsPanel />} />

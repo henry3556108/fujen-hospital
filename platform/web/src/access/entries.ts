@@ -143,6 +143,7 @@ export const ADMIN_NAV: readonly AdminNavItem[] = [
   { key: 'compute', label: 'GPU／CPU 伺服器管理', path: '/admin/compute', icon: 'server' },
   { key: 'monitoring', label: '系統監控', path: '/admin/monitoring', icon: 'pulse' },
   { key: 'fhir', label: 'HL7 FHIR 醫療資料交換', path: '/admin/fhir', icon: 'swap' },
+  { key: 'dicom-receive', label: 'DICOM 接收', path: '/admin/dicom-receive', icon: 'download' },
   { key: 'audit', label: '稽核與審核', path: '/admin/audit', icon: 'doc', match: ['/admin/approvals'] },
 ];
 

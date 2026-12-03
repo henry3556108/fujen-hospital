@@ -13,7 +13,7 @@ routes:
         "api:8000": 1
   # WP2：DICOMweb 只經這裡。forward-auth 把原始 URI／方法交給平台 API 檢查
   # （專案權限、研究在專案內、Accession 清單、canonical-or-deny），通過後改寫到 Orthanc /dicom-web/，
-  # 由 Gateway 換上 Orthanc 的 Basic 認證。唯讀：只開 GET/HEAD。
+  # 由 Gateway 換上 Orthanc 的 Basic 認證。唯讀：只開 GET/HEAD（研究列表的查詢與 STOW 存入由下面的 dicomweb-studies 路由交給平台 API）。
   # 注意：proxy-rewrite 在 rewrite 階段、forward-auth 在 access 階段，若用 proxy-rewrite 換 Authorization，
   # forward-auth 會收到 Basic 而不是使用者的 Bearer；所以換認證放在 access 階段最後的 serverless-post-function。
   - id: dicomweb
@@ -65,6 +65,28 @@ routes:
       type: roundrobin
       nodes:
         "orthanc:8042": 1
+  # 招標四-4：DICOMweb 研究查詢（QIDO-RS GET）與存入（STOW-RS POST）由平台 API 處理：
+  # 查詢只在專案的影像索引裡找（可用 PatientID、AccessionNumber、StudyDate、ModalitiesInStudy 等條件，不會列出別的專案），
+  # 存入需要專案的上傳影像權限，存進平台節點後登記到專案（匯入紀錄、稽核）。API 自己驗使用者的 Bearer token。
+  # 其他 DICOMweb 路徑（series、metadata、frames…）仍走上面的 dicomweb 路由（forward-auth＋Orthanc）。
+  - id: dicomweb-studies
+    uri: /dicomweb/projects/*
+    vars: [["uri", "~~", "^/dicomweb/projects/[0-9]+/studies$"]]   # 只有研究列表本身；專案編號只能是數字
+    priority: 10                                                  # 比上面的 dicomweb 路由先比對
+    methods: ["GET", "POST", "OPTIONS"]
+    plugins:
+      cors:
+        allow_origins_by_regex: ["^http://(localhost|127\\.0\\.0\\.1)(:[0-9]+)?$"]
+        allow_methods: "GET,POST,OPTIONS"
+        allow_headers: "Authorization,Accept,Content-Type"
+        expose_headers: "Content-Type"
+        max_age: 600
+      proxy-rewrite:
+        regex_uri: ["^/dicomweb/projects/([0-9]+)/studies$", "/api/projects/$1/imaging/dicomweb/studies"]
+    upstream:
+      type: roundrobin
+      nodes:
+        "api:8000": 1
   # ---- WP5a 影像標註：OHIF 檢視器 ----
   # 只在 Gateway 的 9081 埠（compose.labeling.yaml 才會開）；/api/* 與 /dicomweb/* 優先序較高，
   # 所以 OHIF 與 DICOMweb 同源，OHIF 帶著使用者的 Bearer token 走上面的 dicomweb 路由。

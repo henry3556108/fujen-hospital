@@ -76,7 +76,7 @@ def apisix_config() -> str:
 
 def apisix_routes() -> str:
     text = (LOCAL / "apisix/apisix.yaml").read_text(encoding="utf-8")
-    text = replace(text, '"api:8000": 1', f'"api{SVC}:8000": 1', count=1)
+    text = replace(text, '"api:8000": 1', f'"api{SVC}:8000": 1', count=2)   # /api/* 與 DICOMweb 研究查詢／存入
     text = replace(text, "uri: http://api:8000/authz/check", f"uri: http://api{SVC}:8000/authz/check", count=2)
     text = replace(text, '"orthanc:8042": 1', f'"orthanc{SVC}:8042": 1', count=1)
     text = replace(text, '"ohif:80": 1', f'"ohif{SVC}:80": 1', count=1)
@@ -86,7 +86,7 @@ def apisix_routes() -> str:
     text = replace(text, 'allow_origins: "http://localhost:5173"', 'allow_origins: "${{CORS_ALLOW_ORIGINS}}"', count=1)
     text = replace(text, 'allow_origins_by_regex: ["^http://(localhost|127\\\\.0\\\\.0\\\\.1)(:[0-9]+)?$"]',
                    # 單引號：APISIX 3.19 先在原文替換環境變數再解析 YAML，正規表示式的反斜線在雙引號內是無效的跳脫
-                   "allow_origins_by_regex: ['${{DICOMWEB_CORS_REGEX}}']", count=1)
+                   "allow_origins_by_regex: ['${{DICOMWEB_CORS_REGEX}}']", count=2)
     text = replace(text, "ngx.req.set_header('Authorization', 'Basic Z2F0ZXdheTpvcnRoYW5jLWd3LWRldg==')",
                    "ngx.req.set_header('Authorization', '${{ORTHANC_GATEWAY_AUTH}}')", count=1)
     text = replace(text, "（compose.labeling.yaml 才會開）", "（Kubernetes：apisix Service 的 9081 埠）")

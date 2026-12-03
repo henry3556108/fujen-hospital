@@ -68,7 +68,7 @@ def allowlist(session: Session, project_id: int) -> set[str]:
 
 
 def _finish_job(session: Session, job: ImportJob, results: list[ImportFileResult], *, actor: str,
-                source_ip: str | None, extra: dict | None = None) -> ImportJob:
+                source_ip: str | None, extra: dict | None = None, commit: bool = True) -> ImportJob:
     counts = {"imported": 0, "duplicate": 0, "failed": 0}
     for r in results:
         counts[r.status] += 1
@@ -84,7 +84,8 @@ def _finish_job(session: Session, job: ImportJob, results: list[ImportFileResult
     record(session, actor=actor, category=AuditCategory.DATASET, action=f"imaging.import_{job.kind}",
            target=f"project:{job.project_id}", result="success" if job.status == "succeeded" else job.status,
            source_ip=source_ip, detail={"job_id": job.id, "counts": counts, **(extra or {})})
-    session.commit()
+    if commit:
+        session.commit()
     return job
 
 
@@ -148,7 +149,7 @@ def _remember_path(session: Session, instance: ImagingInstance, path: str) -> bo
 
 
 def _import_one_dicom(session: Session, orthanc: OrthancClient, project_id: int, name: str, data: bytes,
-                      *, store_in_orthanc: bool = True) -> ImportFileResult:
+                      *, store_in_orthanc: bool = True, orthanc_id: str = "") -> ImportFileResult:
     if isinstance(data, (Oversize, Rejected)):
         return ImportFileResult(filename=name, status="failed", reason=data.reason)
     ext = posixpath.splitext(name.lower())[1]
@@ -165,7 +166,6 @@ def _import_one_dicom(session: Session, orthanc: OrthancClient, project_id: int,
         return ImportFileResult(filename=name, status="duplicate",
                                 reason=f"SOP Instance UID {info.sop_instance_uid} 已匯入"
                                        + ("；已補記來源路徑" if noted else ""))
-    orthanc_id = ""
     if store_in_orthanc:
         try:
             orthanc_id = orthanc.store(data)
@@ -176,8 +176,9 @@ def _import_one_dicom(session: Session, orthanc: OrthancClient, project_id: int,
 
 
 def import_dicom(session: Session, orthanc: OrthancClient, *, project_id: int, actor: str,
-                 files: Sequence[FileItem], source_ip: str | None = None) -> ImportJob:
-    job = ImportJob(project_id=project_id, kind="dicom", status="running", created_by=actor)
+                 files: Sequence[FileItem], source_ip: str | None = None, kind: str = "dicom") -> ImportJob:
+    """kind：dicom（網頁上傳）或 stow（DICOMweb STOW-RS）；兩者都先存平台節點再登記到專案。"""
+    job = ImportJob(project_id=project_id, kind=kind, status="running", created_by=actor)
     session.add(job)
     results = [_import_one_dicom(session, orthanc, project_id, clean_name(n), d) for n, d in files]
     resolve_pairings(session, project_id)

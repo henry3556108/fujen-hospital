@@ -4,6 +4,7 @@ import jwt
 
 from app.identity import JwtVerifier
 from app.imaging.orthanc import orthanc_from_env
+from app.imaging.receive import start_poller
 from app.keycloak import KeycloakIdentityProvider
 from app.main import create_app
 from app.settings import Settings
@@ -20,6 +21,7 @@ def build():
     store = store_from_env(os.environ)  # STORAGE_BACKEND=local|s3
     app = create_app(database_url=s.database_url, verifier=verifier, idp=idp, store=store)
     app.state.orthanc = orthanc_from_env(os.environ)  # 未設定 ORTHANC_URL 時影像端點回 503
+    start_poller(app, os.environ)  # DICOM 接收：每 DICOM_RECEIVE_POLL_SECONDS 秒（預設 15，0＝關閉）檢查新收到的影像
     return app, idp
 
 

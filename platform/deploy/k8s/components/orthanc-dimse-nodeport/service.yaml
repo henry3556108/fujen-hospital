@@ -1,0 +1,12 @@
+# 平台 DICOM 節點的 DIMSE 埠（4242）對院內開放：主機 IP 的 30424 → orthanc:4242
+apiVersion: v1
+kind: Service
+metadata:
+  name: orthanc-dimse
+spec:
+  type: NodePort
+  # Local：保留設備的來源 IP（NetworkPolicy 的 ipBlock 才比對得到；單節點不影響可用性）
+  externalTrafficPolicy: Local
+  selector: {app: orthanc}
+  ports:
+    - {name: dicom, port: 4242, targetPort: 4242, nodePort: 30424, protocol: TCP}

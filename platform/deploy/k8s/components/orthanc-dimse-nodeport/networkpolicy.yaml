@@ -1,0 +1,16 @@
+# 允許院內設備連 Orthanc 的 DIMSE 埠 4242（base 的 orthanc NetworkPolicy 只開 8042 給 Gateway 與平台後端）
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: orthanc-dimse-from-hospital
+spec:
+  podSelector:
+    matchLabels: {app: orthanc}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - ipBlock: {cidr: 10.0.0.0/8, except: [10.42.0.0/16, 10.43.0.0/16]}   # 排除 k3s Pod／Service 網段
+        - ipBlock: {cidr: 172.16.0.0/12}
+        - ipBlock: {cidr: 192.168.0.0/16}
+      ports:
+        - {port: 4242, protocol: TCP}
