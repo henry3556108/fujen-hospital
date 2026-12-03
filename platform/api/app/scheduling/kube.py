@@ -21,7 +21,7 @@ from collections import defaultdict
 from collections.abc import Callable
 from dataclasses import dataclass, replace
 
-from app.scheduling.backend import (LABEL_GPU_PHYSICAL, LABEL_GPU_SOURCE, LABEL_POOL, Allocation, BackendJob, GpuCard, JobSpec, NodeInfo,
+from app.scheduling.backend import (LABEL_GPU_PHYSICAL, LABEL_GPU_PRODUCT, LABEL_GPU_SOURCE, LABEL_POOL, Allocation, BackendJob, GpuCard, JobSpec, NodeInfo,
                                     NotWaiting, PartialReorder, slot_position)
 from app.scheduling.states import JobStatus
 
@@ -261,7 +261,8 @@ def node_info(node, shared_resource: str | None = None) -> NodeInfo:
                     gpu_capacity=_qty(capacity.get(GPU)) + shared,
                     gpu_allocatable=_qty(allocatable.get(GPU)) + shared_alloc,
                     gpu_physical=_qty(labels.get(LABEL_GPU_PHYSICAL)),
-                    real_gpu=labels.get(LABEL_GPU_SOURCE) == "device-plugin", shared_capacity=shared)
+                    real_gpu=labels.get(LABEL_GPU_SOURCE) == "device-plugin", shared_capacity=shared,
+                    gpu_product=labels.get(LABEL_GPU_PRODUCT) or None)
 
 
 def _pod_gpus(pod, resource: str = GPU) -> int:

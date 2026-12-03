@@ -71,8 +71,35 @@ def ensure_defaults(session: Session) -> SharedSchedulingSettings:
     return settings
 
 
-def group_out(g: GpuGroup) -> dict:
-    return {"name": g.name, "pool": g.pool, "gpu_count": g.gpu_count, "mode": g.mode, "queue": g.pool}
+def group_out(g: GpuGroup, detected: dict[str, list[str]] | None = None) -> dict:
+    """detected：池 → 節點標籤回報的 GPU 型號（gpu_products）；群組沒填型號時以偵測到的為準。"""
+    found = (detected or {}).get(g.pool, [])
+    return {"name": g.name, "pool": g.pool, "gpu_count": g.gpu_count, "mode": g.mode, "queue": g.pool,
+            "gpu_model": g.gpu_model or "", "detected_models": found,
+            "model_label": g.gpu_model or "、".join(found)}
+
+
+def gpu_products(backend: JobBackend | None) -> dict[str, list[str]]:
+    """每個 GPU 池的節點標籤 nvidia.com/gpu.product（去重、排序）。後端不可用時回空的。"""
+    if backend is None:
+        return {}
+    try:
+        nodes = backend.nodes()
+    except Exception:  # noqa: BLE001  叢集暫時連不上不影響群組清單
+        log.warning("讀取節點 GPU 型號失敗", exc_info=True)
+        return {}
+    found: dict[str, set[str]] = {}
+    for n in nodes:
+        if n.pool and n.gpu_product:
+            found.setdefault(n.pool, set()).add(n.gpu_product)
+    return {pool: sorted(models) for pool, models in found.items()}
+
+
+def _clean_model(value: str | None) -> str:
+    value = (value or "").strip()
+    if len(value) > 128:
+        raise Invalid("GPU 型號最長 128 字")
+    return value
 
 
 def _validate(pool: str, mode: str, gpu_count: int) -> None:
@@ -92,11 +119,11 @@ def get_group(session: Session, name: str) -> GpuGroup:
 
 
 def create_group(session: Session, *, actor: str, name: str, pool: str, gpu_count: int, mode: str,
-                 source_ip: str | None) -> GpuGroup:
+                 source_ip: str | None, gpu_model: str | None = None) -> GpuGroup:
     _validate(pool, mode, gpu_count)
     if session.scalar(select(GpuGroup).where(GpuGroup.name == name)):
         raise Conflict(f"GPU 群組「{name}」已存在")
-    group = GpuGroup(name=name, pool=pool, gpu_count=gpu_count, mode=mode)
+    group = GpuGroup(name=name, pool=pool, gpu_count=gpu_count, mode=mode, gpu_model=_clean_model(gpu_model))
     session.add(group)
     record(session, actor=actor, category=AuditCategory.PROJECT, action="gpu_group.create",
            target=f"gpu_group:{name}", source_ip=source_ip, detail=group_out(group))
@@ -106,6 +133,8 @@ def create_group(session: Session, *, actor: str, name: str, pool: str, gpu_coun
 
 def update_group(session: Session, *, actor: str, name: str, changes: dict, source_ip: str | None) -> GpuGroup:
     group = get_group(session, name)
+    if "gpu_model" in changes:
+        changes = {**changes, "gpu_model": _clean_model(changes["gpu_model"])}
     merged = {"pool": group.pool, "mode": group.mode, "gpu_count": group.gpu_count} | changes
     _validate(merged["pool"], merged["mode"], merged["gpu_count"])
     for key, value in changes.items():

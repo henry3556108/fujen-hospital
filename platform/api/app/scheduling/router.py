@@ -151,34 +151,46 @@ class GroupIn(BaseModel):
     pool: str
     gpu_count: int
     mode: str
+    gpu_model: str = Field(default="", max_length=128)
 
 
 class GroupPatch(BaseModel):
     pool: str = Field(default=None)
     gpu_count: int = Field(default=None)
     mode: str = Field(default=None)
+    gpu_model: str = Field(default=None, max_length=128)
+
+
+def optional_backend(request: Request) -> JobBackend | None:
+    """GPU 型號偵測用：排程後端沒設定時回 None（群組清單照常顯示）。"""
+    try:
+        return get_backend(request)
+    except HTTPException:
+        return None
 
 
 @router.get("/api/admin/gpu-groups")
-def list_groups(admin: User = Depends(require_admin), session: Session = Depends(sched_session)) -> list[dict]:
-    return [service.group_out(g) for g in session.scalars(select(GpuGroup).order_by(GpuGroup.id))]
+def list_groups(admin: User = Depends(require_admin), session: Session = Depends(sched_session),
+                backend: JobBackend | None = Depends(optional_backend)) -> list[dict]:
+    detected = service.gpu_products(backend)
+    return [service.group_out(g, detected) for g in session.scalars(select(GpuGroup).order_by(GpuGroup.id))]
 
 
 @router.post("/api/admin/gpu-groups", status_code=201)
 def create_group(body: GroupIn, request: Request, admin: User = Depends(require_admin),
-                 session: Session = Depends(sched_session)) -> dict:
+                 session: Session = Depends(sched_session), backend: JobBackend | None = Depends(optional_backend)) -> dict:
     with _errors():
         g = service.create_group(session, actor=admin.username, source_ip=client_ip(request), **body.model_dump())
-    return service.group_out(g)
+    return service.group_out(g, service.gpu_products(backend))
 
 
 @router.patch("/api/admin/gpu-groups/{name}")
 def update_group(name: str, body: GroupPatch, request: Request, admin: User = Depends(require_admin),
-                 session: Session = Depends(sched_session)) -> dict:
+                 session: Session = Depends(sched_session), backend: JobBackend | None = Depends(optional_backend)) -> dict:
     with _errors():
         g = service.update_group(session, actor=admin.username, name=name,
                                  changes=body.model_dump(exclude_unset=True), source_ip=client_ip(request))
-    return service.group_out(g)
+    return service.group_out(g, service.gpu_products(backend))
 
 
 @router.delete("/api/admin/gpu-groups/{name}", status_code=204)

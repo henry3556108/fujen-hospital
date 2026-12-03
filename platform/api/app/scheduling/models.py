@@ -14,6 +14,8 @@ class GpuGroup(Base):
     pool: Mapped[str] = mapped_column(String(64))
     gpu_count: Mapped[int] = mapped_column(Integer)
     mode: Mapped[str] = mapped_column(String(16))  # exclusive | shared
+    # GPU 型號（招標八-4「GPU 類型須於本系統內能管理的 GPU 種類」）。空白＝依池內節點的 nvidia.com/gpu.product 標籤
+    gpu_model: Mapped[str] = mapped_column(String(128), default="")
 
 
 class Job(Base):

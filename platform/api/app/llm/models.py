@@ -112,6 +112,24 @@ class ModelLoadConfig(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
+class ExternalModel(Base):
+    """外部模型服務（OpenAI 相容 API，例：OpenAI、Azure OpenAI、院內另一台 vLLM）。招標八-1「未來能支援其他開源或
+    閉源之 LLM 模型如 OpenAI」。由管理者登錄；預設停用。API Key 以 LLM_SECRET_KEY 加密存放，不回傳、不寫稽核與紀錄。
+    不需下載、不需載入，量化與 GPU 資源設定不適用。"""
+    __tablename__ = "llm_external_models"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    name: Mapped[str] = mapped_column(String(128), unique=True)        # 平台上顯示與選用的名稱
+    base_url: Mapped[str] = mapped_column(String(512))                  # 例：https://api.openai.com/v1
+    remote_model: Mapped[str] = mapped_column(String(128))              # 送給外部服務的模型名稱，例：gpt-4o-mini
+    api_key_encrypted: Mapped[str] = mapped_column(Text, default="")    # 空＝不需要 API Key
+    enabled: Mapped[bool] = mapped_column(Boolean, default=False)
+    note: Mapped[str] = mapped_column(String(512), default="")
+    created_by: Mapped[str] = mapped_column(String(64))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_by: Mapped[str] = mapped_column(String(64), default="")
+    updated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
+
+
 # ---------------------------------------------------------------- Prompt 範本、生成參數
 
 
@@ -120,7 +138,7 @@ class PromptTemplate(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     project_id: Mapped[int] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"), index=True)
     owner: Mapped[str] = mapped_column(String(64), index=True)
-    visibility: Mapped[str] = mapped_column(String(16))      # personal | public
+    visibility: Mapped[str] = mapped_column(String(16))      # personal | public（專案內）| global（全系統）
     title: Mapped[str] = mapped_column(String(128))
     content: Mapped[str] = mapped_column(Text)
     tags: Mapped[list[str]] = mapped_column(JSON, default=list)
@@ -241,6 +259,9 @@ class PublishedService(Base):
     kb_id: Mapped[int | None] = mapped_column(Integer, default=None)
     top_k: Mapped[int] = mapped_column(Integer, default=3)
     params: Mapped[dict] = mapped_column(JSON)
+    # 發布時帶入的 Prompt Template：存內容快照，之後範本被改或刪除，服務的行為不變（招標八-8「開發測試好的」設定）
+    prompt_id: Mapped[int | None] = mapped_column(Integer, default=None)
+    prompt_content: Mapped[str] = mapped_column(Text, default="")
     enabled: Mapped[bool] = mapped_column(Boolean, default=True)
     grants: Mapped[list[str]] = mapped_column(JSON, default=list)   # 可呼叫的帳號
     published_by: Mapped[str] = mapped_column(String(64))

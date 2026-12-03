@@ -17,7 +17,8 @@ class Client(OllamaClient):
 
 def run(client):
     settings = SimpleNamespace(chat_model="gemma", embed_model="embed")
-    session = SimpleNamespace(scalars=lambda _q: ["embed", "gemma", "stale", "real"])
+    # 外部模型（llm_external_models）另外查，這裡沒有
+    session = SimpleNamespace(scalars=lambda q: [] if "llm_external_models" in str(q) else ["embed", "gemma", "stale", "real"])
     return allowed_models(session, SimpleNamespace(settings=settings, client=client))
 
 

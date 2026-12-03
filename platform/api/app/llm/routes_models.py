@@ -3,7 +3,9 @@ from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.orm import Session
 
 from app.deps import ProjectContext, client_ip, get_session, require_admin
-from app.llm import registry
+from app.llm import external, registry, resources
+from app.scheduling.router import optional_backend
+from app.scheduling.service import gpu_products
 from app.llm.http import coding, errors, is_admin
 from app.llm.services import LlmServices, get_services
 from app.models import User
@@ -68,7 +70,68 @@ class LoadConfigIn(BaseModel):
     gpu_count: int = Field(ge=0, le=16)
 
 
+class ExternalIn(BaseModel):
+    """欄位都有預設值、API Key 不設驗證：缺欄位的 422 會把整個輸入原樣帶回（含 API Key）；
+    必填與長度由 external 檢查，錯誤訊息不含 API Key。"""
+    model_config = ConfigDict(extra="forbid")
+    name: str = ""
+    base_url: str = ""
+    remote_model: str = ""
+    api_key: str | None = None
+    enabled: bool = False
+    note: str = Field(default="", max_length=512)
+
+
+class ExternalPatch(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    base_url: str | None = None
+    remote_model: str | None = None
+    api_key: str | None = None            # 有填才換新的
+    clear_api_key: bool = False
+    enabled: bool | None = None
+    note: str | None = Field(default=None, max_length=512)
+
+
 # ---------------------------------------------------------------- Admin
+
+@router.get("/api/admin/llm/external-models")
+def admin_external(admin: User = Depends(require_admin), session: Session = Depends(get_session)) -> list[dict]:
+    return [external.external_out(m) for m in external.list_external(session)]
+
+
+@router.post("/api/admin/llm/external-models", status_code=201)
+def create_external(body: ExternalIn, request: Request, admin: User = Depends(require_admin),
+                    session: Session = Depends(get_session), services: LlmServices = Depends(get_services)) -> dict:
+    with errors():
+        m = external.create_external(session, services, actor=admin.username, source_ip=client_ip(request),
+                                     **body.model_dump())
+    return external.external_out(m)
+
+
+@router.patch("/api/admin/llm/external-models/{name}")
+def update_external(name: str, body: ExternalPatch, request: Request, admin: User = Depends(require_admin),
+                    session: Session = Depends(get_session), services: LlmServices = Depends(get_services)) -> dict:
+    with errors():
+        m = external.update_external(session, services, actor=admin.username, source_ip=client_ip(request),
+                                     name=name, changes=body.model_dump())
+    return external.external_out(m)
+
+
+@router.delete("/api/admin/llm/external-models/{name}", status_code=204)
+def delete_external(name: str, request: Request, admin: User = Depends(require_admin),
+                    session: Session = Depends(get_session)) -> Response:
+    with errors():
+        external.delete_external(session, actor=admin.username, source_ip=client_ip(request), name=name)
+    return Response(status_code=204)
+
+
+@router.post("/api/admin/llm/external-models/{name}/test")
+def test_external(name: str, request: Request, admin: User = Depends(require_admin),
+                  session: Session = Depends(get_session), services: LlmServices = Depends(get_services)) -> dict:
+    with errors():
+        return external.test_connection(session, services, actor=admin.username, source_ip=client_ip(request),
+                                        name=name)
+
 
 @router.get("/api/admin/llm/whitelist")
 def list_whitelist(admin: User = Depends(require_admin), session: Session = Depends(get_session)) -> list[dict]:
@@ -171,6 +234,12 @@ def catalog(ctx: ProjectContext = Depends(coding)) -> list[dict]:
     return registry.list_catalog(ctx.session)
 
 
+@router.get(P + "/external")
+def external_models(ctx: ProjectContext = Depends(coding)) -> list[dict]:
+    """外部模型清單（唯讀，不含 API Key）：一般使用者看得到有哪些、是否啟用；登錄與修改限管理者。"""
+    return [external.external_out(m) for m in external.list_external(ctx.session)]
+
+
 @router.post(P + "/downloads", status_code=201)
 def request_download(body: DownloadIn, request: Request, ctx: ProjectContext = Depends(coding)) -> dict:
     with errors():
@@ -223,10 +292,18 @@ def delete_model(name: str, request: Request, ctx: ProjectContext = Depends(codi
     return Response(status_code=204)
 
 
+@router.get(P + "/gpu-options")
+def gpu_options(ctx: ProjectContext = Depends(coding), services: LlmServices = Depends(get_services),
+                backend=Depends(optional_backend)) -> list[dict]:
+    """載入設定「GPU 類型」的選項：平台 GPU 群組（含 GPU 型號）＋只用 CPU（招標八-4）。"""
+    return resources.gpu_options(ctx.session, detected=gpu_products(backend), runtime_pool=services.runtime_pool)
+
+
 @router.get(P + "/{name}/load-config")
-def get_load_config(name: str, ctx: ProjectContext = Depends(coding)) -> dict:
+def get_load_config(name: str, ctx: ProjectContext = Depends(coding), services: LlmServices = Depends(get_services)) -> dict:
     with errors():
-        return registry.load_config_out(registry.get_load_config(ctx.session, name, actor=ctx.user.username))
+        return registry.load_config_out(registry.get_load_config(ctx.session, name, actor=ctx.user.username,
+                                                                 runtime_pool=services.runtime_pool))
 
 
 @router.put(P + "/{name}/load-config")
@@ -242,14 +319,15 @@ def load(name: str, request: Request, ctx: ProjectContext = Depends(coding),
          services: LlmServices = Depends(get_services)) -> dict:
     with errors():
         return registry.load_model(ctx.session, runtime=services.runtime, actor=ctx.user.username,
-                                   source_ip=client_ip(request), name=name)
+                                   source_ip=client_ip(request), name=name, runtime_pool=services.runtime_pool)
 
 
 @router.get(P + "/{name}/runtime")
 def runtime_status(name: str, ctx: ProjectContext = Depends(coding),
                    services: LlmServices = Depends(get_services)) -> dict:
     with errors():
-        return registry.describe_model(ctx.session, runtime=services.runtime, name=name)
+        return registry.describe_model(ctx.session, runtime=services.runtime, name=name,
+                                       runtime_pool=services.runtime_pool)
 
 
 @router.post(P + "/{name}/unload")

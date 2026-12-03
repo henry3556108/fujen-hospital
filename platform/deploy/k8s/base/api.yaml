@@ -66,6 +66,9 @@ spec:
             # 告警 Webhook 的 token（LINE channel access token 等）；沒有這個 Secret 時為空（optional）
             - name: ALERT_WEBHOOK_TOKEN
               valueFrom: {secretKeyRef: {name: alert-webhook, key: token, optional: true}}
+            # 外部模型（OpenAI 相容 API）API Key 的加密金鑰（招標八-1）；沒有這個 Secret 時只能登錄不需要 API Key 的外部服務
+            - name: LLM_SECRET_KEY
+              valueFrom: {secretKeyRef: {name: llm-secret, key: secret-key, optional: true}}
           ports:
             - {name: http, containerPort: 8000}
           startupProbe:

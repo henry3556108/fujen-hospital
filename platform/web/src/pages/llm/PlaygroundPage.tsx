@@ -3,7 +3,7 @@ import { Link } from 'react-router-dom';
 import { useResource } from '../../api/useResource';
 import { useUnsavedChanges } from '../../components/unsaved';
 import { Alert, ApiErrorAlert, Card, Icon, SegmentedTabs, SidePanel, SlideOver, SplitLayout, tabPanelId } from '../../components/ui';
-import { PARAM_FIELDS, isRetryable, type ChatMessage, type GenerationParams, type KnowledgeBase, type LlmApi, type PromptTemplate } from './api';
+import { PARAM_FIELDS, externalHost, isRetryable, modelLabel, type ChatMessage, type GenerationParams, type KnowledgeBase, type LlmApi, type PromptTemplate } from './api';
 import { LlmHeader } from './LlmLayout';
 import { DocumentList, DocumentUpload, FileBadge, fmtDateTime } from './parts';
 import { useLlm } from './useLlm';
@@ -130,7 +130,7 @@ function ParamsForm({ draft }: { draft: ParamsDraft }) {
 
 /** 左側「Prompt Template」：個人／共用、搜尋與 tag，點一下套用（設計稿 B14）。 */
 function PromptPicker({ prompts, value, onChange }: { prompts: PromptTemplate[]; value: number | null; onChange: (id: number | null) => void }) {
-  const [scope, setScope] = useState<'personal' | 'public'>('personal');
+  const [scope, setScope] = useState<'personal' | 'public' | 'global'>('personal');
   const [q, setQ] = useState('');
   const [tag, setTag] = useState('');
   const inScope = prompts.filter((p) => p.visibility === scope);
@@ -154,6 +154,7 @@ function PromptPicker({ prompts, value, onChange }: { prompts: PromptTemplate[];
         items={[
           { key: 'personal', label: '個人 Prompt' },
           { key: 'public', label: '公開 Prompt' },
+          { key: 'global', label: '全系統公開' },
         ]}
         value={scope}
         onChange={(k) => {
@@ -176,7 +177,7 @@ function PromptPicker({ prompts, value, onChange }: { prompts: PromptTemplate[];
           </div>
         )}
         {shown.length === 0 ? (
-          <p className="text-muted">{inScope.length === 0 ? (scope === 'personal' ? '還沒有個人 Prompt。' : '還沒有公開 Prompt。') : '沒有符合的 Prompt。'}</p>
+          <p className="text-muted">{inScope.length === 0 ? (scope === 'personal' ? '還沒有個人 Prompt。' : scope === 'global' ? '還沒有全系統公開的 Prompt。' : '還沒有公開 Prompt。') : '沒有符合的 Prompt。'}</p>
         ) : (
           <ul aria-label="Prompt 清單" className="llm-picker__list">
             {shown.map((p) => (
@@ -346,11 +347,25 @@ export function PlaygroundPage() {
   }
 
   const needsKb = mode === 'kb' && kbId === null;
+  const chosen = model || available.data?.default || '';
+  const remoteHost = externalHost(available.data, chosen);
+  // 「發布內部服務」帶入目前測試中的模型、RAG 知識庫與 Prompt Template（System Prompt 與參數由發布時自動帶入）
+  const publishLink = (() => {
+    const q = new URLSearchParams();
+    if (model) q.set('model', model);
+    if (mode === 'kb' && kbId !== null) q.set('kb', String(kbId));
+    if (promptId !== null) q.set('prompt', String(promptId));
+    const qs = q.toString();
+    return `/llm/services${qs ? `?${qs}` : ''}`;
+  })();
 
   const settings = settingsOpen ? (
     <div data-testid="chat-settings" id="chat-settings">
       <SidePanel title="System Prompt 與文字產生設定參數" onClose={() => setSettingsOpen(false)}>
         <p className="field__hint">模型的載入、量化與資源在「LLM 模型管理」分頁設定。</p>
+        {remoteHost && (
+          <Alert tone="info">外部服務的模型只使用 Temperature、Max New Tokens、Top P 與 System Prompt；Repetition Penalty、Length Penalty、Top K 不會送出，量化與 GPU 資源設定也不適用。</Alert>
+        )}
         <ParamsForm draft={params} />
       </SidePanel>
     </div>
@@ -378,7 +393,7 @@ export function PlaygroundPage() {
                 >
                   {available.data.models.map((m) => (
                     <option key={m} value={m}>
-                      {m === available.data!.default ? `${m}（預設）` : m}
+                      {modelLabel(available.data!, m)}
                     </option>
                   ))}
                 </select>
@@ -387,7 +402,7 @@ export function PlaygroundPage() {
             <button type="button" className="btn btn--secondary" aria-expanded={settingsOpen} aria-controls="chat-settings" onClick={() => setSettingsOpen((o) => !o)}>
               <Icon name="gear" /> 設定
             </button>
-            <Link to="/llm/services" className="btn btn--secondary">
+            <Link to={publishLink} className="btn btn--secondary">
               發布內部服務
             </Link>
           </>
@@ -407,6 +422,11 @@ export function PlaygroundPage() {
               對話
             </h2>
             <ApiErrorAlert error={kbs.error ?? prompts.error} />
+            {remoteHost && (
+              <Alert tone="warning" title="外部服務模型">
+                {chosen} 是外部服務的模型：對話內容（含 System Prompt、Prompt Template 與 RAG 知識庫檢索到的段落）會送到 {remoteHost}，不在院內處理。請勿輸入病人個資。
+              </Alert>
+            )}
             {turns.length === 0 && pending === null && (
               <p className="chat-log__empty">
                 {mode === 'kb' ? '先在左側選擇 RAG 知識庫，再輸入想查證的內容。回答會附上參考來源。' : '輸入問題，或從左側選一個 Prompt Template 套用。'}

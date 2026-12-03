@@ -8,6 +8,7 @@ from pathlib import Path
 from fastapi import Request
 
 from app.llm.client import LlmClient, LlmSettings, client_from_env, settings_from_env
+from app.llm.resources import runtime_pool_from_env
 from app.llm.runtime import ModelRuntime, RecordingModelRuntime, runtime_from_env
 from app.llm.sources import ModelSource, OfflinePreloadSource, offline_from_env, sources_from_env
 
@@ -28,6 +29,11 @@ class LlmServices:
     # 沒有 session_factory（單元測試）時一律等下載完成。
     session_factory: Callable | None = None
     download_wait: float = DEFAULT_DOWNLOAD_WAIT_SECONDS
+    # 模型服務（Ollama）所在的 GPU 池；None＝不檢查載入設定選的 GPU 群組（app.llm.resources）
+    runtime_pool: str | None = None
+    # 外部模型 API Key 的加密金鑰（LLM_SECRET_KEY）；None＝不能登錄需要 API Key 的外部模型（app.llm.external）
+    secret_key: str | None = None
+    external_http: object | None = None   # httpx.Client；None＝外部模型共用預設連線池
 
 
 def services_from_env(app, env: Mapping[str, str] = os.environ) -> LlmServices:
@@ -38,7 +44,8 @@ def services_from_env(app, env: Mapping[str, str] = os.environ) -> LlmServices:
                        sources=sources_from_env(env), offline=offline_from_env(env), runtime=runtime_from_env(env),
                        model_dir=model_dir, vectors=store_from_env(app.state.sessionmaker, env),
                        wiki=wiki_from_env(env), session_factory=app.state.sessionmaker,
-                       download_wait=float(env.get("LLM_DOWNLOAD_WAIT_SECONDS", DEFAULT_DOWNLOAD_WAIT_SECONDS)))
+                       download_wait=float(env.get("LLM_DOWNLOAD_WAIT_SECONDS", DEFAULT_DOWNLOAD_WAIT_SECONDS)),
+                       runtime_pool=runtime_pool_from_env(env), secret_key=env.get("LLM_SECRET_KEY", "").strip() or None)
 
 
 def get_services(request: Request) -> LlmServices:

@@ -25,6 +25,7 @@ class ServiceIn(BaseModel):
     top_k: int = Field(default=3, ge=1, le=20)
     params: GenerationParams | None = None
     grants: list[str] = Field(default_factory=list)
+    prompt_id: int | None = None
 
 
 class ServicePatch(BaseModel):
@@ -35,6 +36,7 @@ class ServicePatch(BaseModel):
     kb_id: int | None = None
     top_k: int = Field(default=None, ge=1, le=20)
     params: GenerationParams = Field(default=None)
+    prompt_id: int | None = None
     enabled: bool = Field(default=None)
 
 

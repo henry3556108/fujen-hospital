@@ -12,7 +12,8 @@ def names(client, admin):
 def test_default_groups_match_seed_baseline(client, backend, admin):
     groups = {g["name"]: g for g in client.get(BASE, headers=admin).json()}
     assert groups["gpu-exclusive"] == {"name": "gpu-exclusive", "pool": "gpu-exclusive", "gpu_count": 2,
-                                       "mode": "exclusive", "queue": "gpu-exclusive"}
+                                       "mode": "exclusive", "queue": "gpu-exclusive", "gpu_model": "",
+                                       "detected_models": [], "model_label": ""}
     assert groups["gpu-shared"]["mode"] == "shared" and groups["gpu-shared"]["gpu_count"] == 1
 
 
@@ -78,3 +79,21 @@ def test_group_changes_are_audited(client, backend, admin, session):
     rows = session.scalars(select(AuditLog).where(AuditLog.target == "gpu_group:g2")).all()
     assert [(r.category, r.action, r.actor) for r in rows] == [("project", "gpu_group.create", "admin01"),
                                                                ("project", "gpu_group.delete", "admin01")]
+
+
+def test_gpu_model_from_group_setting_or_node_label(client, backend, admin, session):
+    """招標八-4：GPU 群組帶 GPU 型號。沒填型號時取池內節點的 nvidia.com/gpu.product 標籤；填了以填的為準。"""
+    backend.set_product("gpu-shared-1", "NVIDIA-RTX-PRO-6000-Blackwell-Workstation-Edition")
+    groups = {g["name"]: g for g in client.get(BASE, headers=admin).json()}
+    assert groups["gpu-shared"]["detected_models"] == ["NVIDIA-RTX-PRO-6000-Blackwell-Workstation-Edition"]
+    assert groups["gpu-shared"]["model_label"] == "NVIDIA-RTX-PRO-6000-Blackwell-Workstation-Edition"
+    assert groups["gpu-exclusive"]["model_label"] == ""          # 池內節點沒有標籤
+    patched = client.patch(f"{BASE}/gpu-exclusive", headers=admin, json={"gpu_model": " NVIDIA H100 80GB "})
+    assert patched.status_code == 200 and patched.json()["gpu_model"] == "NVIDIA H100 80GB"
+    assert patched.json()["model_label"] == "NVIDIA H100 80GB"
+    made = client.post(BASE, headers=admin, json={"name": "a100", "pool": "gpu-exclusive", "gpu_count": 1,
+                                                  "mode": "exclusive", "gpu_model": "NVIDIA A100"})
+    assert made.status_code == 201 and made.json()["gpu_model"] == "NVIDIA A100"
+    assert client.patch(f"{BASE}/a100", headers=admin, json={"gpu_model": "x" * 129}).status_code == 422
+    log = session.scalars(select(AuditLog).where(AuditLog.action == "gpu_group.update")).all()
+    assert log[-1].detail == {"gpu_model": "NVIDIA H100 80GB"}

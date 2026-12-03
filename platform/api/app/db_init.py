@@ -95,6 +95,11 @@ ADDED_COLUMNS = (
     ("label_datasets", "pinned_annotation_ids", "JSON"),
     # DICOM 接收對應的設備來源 IP／網段：既有對應為空白（收到的影像放待指派，直到重新設定）
     ("dicom_receive_routes", "source_host", "VARCHAR(64) NOT NULL DEFAULT ''"),
+    # GPU 群組的 GPU 型號（LLM 載入設定的 GPU 類型列出）：既有群組空白＝依節點標籤偵測
+    ("gpu_groups", "gpu_model", "VARCHAR(128) NOT NULL DEFAULT ''"),
+    # 發布內部服務時帶入的 Prompt Template（內容快照）：既有服務不套用
+    ("llm_published_services", "prompt_id", "INTEGER"),
+    ("llm_published_services", "prompt_content", "TEXT NOT NULL DEFAULT ''"),
 )
 
 
