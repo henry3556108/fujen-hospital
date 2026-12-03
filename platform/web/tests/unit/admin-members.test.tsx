@@ -25,6 +25,7 @@ function captureWrites() {
   const seen: { method: string; url: string; body: unknown }[] = [];
   server.events.on('request:start', async ({ request }) => {
     if (request.method === 'GET') return;
+    if (/\/api\/me\/(login|logout)-event$/.test(new URL(request.url).pathname)) return; // 登入稽核，與本頁無關
     let body: unknown = null;
     try {
       body = await request.clone().json();

@@ -377,6 +377,123 @@ export const handlers = [
     return json(rows as unknown as JsonBodyType);
   }),
 
+  // ---- 研究區「專案設定」：PI 管理自己主持的專案（招標三-4），規則同 platform/api routers/project_manage.py ----
+  ...(() => {
+    const PI: Role = 'principal_investigator';
+    function manager(request: Request, pid: number): User | Response {
+      const u = authUser(request);
+      if (u instanceof Response) return u;
+      const project = db.projects.find((p) => p.id === pid);
+      if (u.account_type === 'admin') return project ? u : detail(404, `找不到專案 ${pid}`);
+      const m = db.memberships.find((x) => x.project_id === pid && x.user_id === u.id);
+      if (!project || m?.role !== PI)
+        return json({ detail: { code: 'forbidden', message: '只有本專案的計畫主持人（PI）或系統管理者可以管理專案' } }, 403);
+      return u;
+    }
+    const forbid = (message: string) => json({ detail: { code: 'forbidden', message } }, 403);
+    function limits(actor: User, pid: number, target: User, role: Role | null): Response | null {
+      if (actor.account_type === 'admin') return null;
+      if (target.id === actor.id) return forbid('不能調整自己的成員資格，請洽系統管理者');
+      if (target.account_type === 'admin') return forbid('系統管理者帳號不需要加入專案');
+      const current = db.memberships.find((x) => x.project_id === pid && x.user_id === target.id);
+      if (current?.role === PI || role === PI) return forbid('計畫主持人（PI）角色只能由系統管理者指派或調整');
+      return null;
+    }
+    const base = `${API}/projects/:pid/manage`;
+    return [
+      http.get(base, ({ request, params }) => {
+        const pid = Number(params.pid);
+        const a = manager(request, pid);
+        if (a instanceof Response) return a;
+        const p = db.projects.find((x) => x.id === pid)!;
+        const members = db.memberships
+          .filter((m) => m.project_id === pid)
+          .map((m) => {
+            const u = db.users.find((x) => x.id === m.user_id)!;
+            const editable = a.account_type === 'admin' || (u.id !== a.id && m.role !== PI);
+            return { user_id: u.id, username: u.username, role: m.role, enabled: u.enabled !== false, permissions: [...m.permissions].sort(), editable };
+          })
+          .sort((x, y) => x.username.localeCompare(y.username));
+        return json({
+          project: { id: p.id, name: p.name, description: p.description, gpu_group: p.gpu_group },
+          as_admin: a.account_type === 'admin',
+          members,
+        } as unknown as JsonBodyType);
+      }),
+      http.put(`${base}/description`, async ({ request, params }) => {
+        const pid = Number(params.pid);
+        const a = manager(request, pid);
+        if (a instanceof Response) return a;
+        const b = await body(request);
+        if (typeof b.description !== 'string') return validation(['description']);
+        if (b.description.length > 1024) return validation(['description'], 'String should have at most 1024 characters', 'string_too_long');
+        const p = db.projects.find((x) => x.id === pid)!;
+        p.description = b.description;
+        audit(a, 'project', 'update', `project:${pid}`, { description: b.description });
+        return json({ id: pid, description: p.description });
+      }),
+      http.put(`${base}/members/:username`, async ({ request, params }) => {
+        const pid = Number(params.pid);
+        const a = manager(request, pid);
+        if (a instanceof Response) return a;
+        const target = db.users.find((u) => u.username === params.username);
+        if (!target) return detail(404, `找不到帳號「${String(params.username)}」`);
+        const b = await body(request);
+        if (!ROLES.includes(b.role as Role)) return validation(['role'], 'Input should be a valid role', 'enum');
+        const role = b.role as Role;
+        const blocked = limits(a, pid, target, role);
+        if (blocked) return blocked;
+        let permissions: Permission[];
+        if (b.permissions === null || b.permissions === undefined) permissions = [...DEFAULT_ROLE_PERMISSIONS[role]];
+        else if (Array.isArray(b.permissions) && b.permissions.every((x) => PERMISSIONS.includes(x as Permission)))
+          permissions = [...new Set(b.permissions as Permission[])];
+        else return validation(['permissions'], 'Input should be a valid permission', 'enum');
+        const existing = db.memberships.find((m) => m.project_id === pid && m.user_id === target.id);
+        const m = { project_id: pid, user_id: target.id, role, permissions: permissions.sort() };
+        const t = `project:${pid}/user:${target.id}`;
+        if (!existing) {
+          audit(a, 'role', 'assign', t, { role });
+          audit(a, 'permission', 'grant', t, { permissions: m.permissions });
+          db.memberships.push(m);
+        } else {
+          if (existing.role !== role) audit(a, 'role', 'change', t, { from: existing.role, to: role });
+          if ([...existing.permissions].sort().join() !== m.permissions.join())
+            audit(a, 'permission', 'change', t, { from: existing.permissions, to: m.permissions });
+          Object.assign(existing, m);
+        }
+        return json({ user_id: target.id, username: target.username, role, permissions: m.permissions });
+      }),
+      http.delete(`${base}/members/:username`, ({ request, params }) => {
+        const pid = Number(params.pid);
+        const a = manager(request, pid);
+        if (a instanceof Response) return a;
+        const target = db.users.find((u) => u.username === params.username);
+        if (!target) return detail(404, `找不到帳號「${String(params.username)}」`);
+        const blocked = limits(a, pid, target, null);
+        if (blocked) return blocked;
+        const before = db.memberships.length;
+        db.memberships = db.memberships.filter((m) => !(m.project_id === pid && m.user_id === target.id));
+        if (db.memberships.length === before) return detail(404, `找不到成員資格：使用者 ${target.id} 不在專案 ${pid}`);
+        for (const g of db.labelGroups) if (g.project_id === pid) g.member_ids = g.member_ids.filter((x) => x !== target.id);
+        audit(a, 'role', 'revoke', `project:${pid}/user:${target.id}`);
+        return noContent();
+      }),
+      http.get(`${base}/user-lookup`, ({ request, params }) => {
+        const pid = Number(params.pid);
+        const a = manager(request, pid);
+        if (a instanceof Response) return a;
+        const q = (new URL(request.url).searchParams.get('q') ?? '').trim().toLowerCase();
+        if (!q) return json([]);
+        const inProject = new Set(db.memberships.filter((m) => m.project_id === pid).map((m) => m.user_id));
+        const hits = db.users.filter((u) => u.username.toLowerCase().startsWith(q)).sort((x, y) => x.username.localeCompare(y.username));
+        return json([
+          ...hits.filter((u) => inProject.has(u.id)).map((u) => ({ username: u.username, member: true })),
+          ...hits.filter((u) => !inProject.has(u.id)).map((u) => ({ username: u.username, member: false })),
+        ].slice(0, 10));
+      }),
+    ];
+  })(),
+
   // ---- 標註群組 ----
   http.get(`${API}/admin/projects/:pid/labeling-groups`, ({ request, params }) => {
     const a = requireAdmin(request);

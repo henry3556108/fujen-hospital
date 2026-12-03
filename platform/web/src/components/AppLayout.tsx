@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type MouseEvent } from 'react';
 import { Link, Outlet, useLocation } from 'react-router-dom';
+import { canManageProject } from '../pages/global/ProjectSettingsPage';
 import { ADMIN_NAV, AREAS, isActive, visibleNav, type AdminNavItem, type NavArea } from '../access/entries';
 import { ACCOUNT_TYPE_LABELS, ACCOUNT_TYPE_NAMES_ZH, ROLE_LABELS, ROLE_NAMES_ZH, type Me, type MeProject } from '../api/types';
 import { useMe, useSession } from '../auth/SessionContext';
@@ -155,7 +156,7 @@ function SideLink({
   );
 }
 
-function ResearchNav({ items, pathname, isAdmin }: { items: NavArea[]; pathname: string; isAdmin: boolean }) {
+function ResearchNav({ items, pathname, isAdmin, canManage }: { items: NavArea[]; pathname: string; isAdmin: boolean; canManage: boolean }) {
   return (
     <>
       <ul>
@@ -166,6 +167,12 @@ function ResearchNav({ items, pathname, isAdmin }: { items: NavArea[]; pathname:
         ))}
       </ul>
       <ul className="sidenav__bottom">
+        {canManage && (
+          <li>
+            {/* 專案的計畫主持人（PI）管理自己主持的專案（招標三-4） */}
+            <SideLink to="/project-settings" label="專案設定" icon="users" active={pathname === '/project-settings'} />
+          </li>
+        )}
         <li>
           <SideLink to="/catalog" label="功能目錄" icon="grid" active={pathname === '/catalog'} />
         </li>
@@ -231,7 +238,7 @@ export function AppLayout() {
           aria-label={adminArea ? '管理後台選單' : '功能選單'}
           className={`sidenav ${menuOpen ? 'sidenav--open' : ''}`}
         >
-          {adminArea ? <AdminNav items={ADMIN_NAV} pathname={pathname} /> : <ResearchNav items={items} pathname={pathname} isAdmin={isAdmin} />}
+          {adminArea ? <AdminNav items={ADMIN_NAV} pathname={pathname} /> : <ResearchNav items={items} pathname={pathname} isAdmin={isAdmin} canManage={!!project && canManageProject(me.account_type, project.role)} />}
         </nav>
       </div>
       <div className="shell__main">
