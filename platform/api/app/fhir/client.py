@@ -14,7 +14,7 @@ from typing import Protocol
 
 import httpx
 
-from app.fhir.resources import validate as validate_resource
+from app.fhir.resources import SUPPORTED_TYPES, validate as validate_resource
 
 _CONDITION = re.compile(r"^(?P<type>[A-Za-z]+)\?identifier=(?P<system>[^|&]+)\|(?P<value>[^&]+)"
                         r"(?:&_tag=(?P<tag_system>[^|&]+)\|(?P<tag_code>[^&]+))?$")
@@ -41,6 +41,7 @@ class FhirClient(Protocol):
     def count(self, tenant: int, resource_type: str) -> int: ...
     def validate(self, tenant: int, resource: dict) -> list[str]: ...
     def delete_tenant(self, tenant: int) -> int: ...
+    def capability_statement(self, tenant: int) -> dict: ...
 
 
 def parse_condition(url: str) -> tuple[str, str, str] | None:
@@ -96,6 +97,15 @@ class InMemoryFhir:
     def ensure_tenant(self, tenant: int) -> None:
         self._check_online()
         self._tenants.setdefault(tenant, {})
+
+    def capability_statement(self, tenant: int) -> dict:
+        """模擬 HAPI：網址是伺服器快取的內部位址，不分租戶。"""
+        self._check_online()
+        return {"resourceType": "CapabilityStatement", "status": "active", "fhirVersion": "4.0.1",
+                "implementation": {"description": "HAPI FHIR R4 Server", "url": "http://hapi:8080/fhir"},
+                "rest": [{"mode": "server", "resource": [{"type": t} for t in sorted(SUPPORTED_TYPES)],
+                          "operation": [{"name": "everything",
+                                         "definition": "http://hapi:8080/fhir/OperationDefinition/Patient-i-everything"}]}]}
 
     def _store(self, tenant: int) -> dict[str, dict[str, dict]]:
         if tenant not in self._tenants:
@@ -205,6 +215,38 @@ def _outcome_errors(body) -> list[str]:
             for i in body.get("issue") or [] if i.get("severity") in ("error", "fatal")]
 
 
+# HAPI 常見錯誤碼 → 使用者看得懂的說明；原始訊息放在括號裡，給資訊人員查。
+_MATCH_URL = re.compile(r'Invalid match URL "(?P<url>[^"]+)"')
+
+
+def _match_target(diagnostic: str) -> tuple[str, str]:
+    """從 HAPI 的 match URL 取出資源類型與識別碼值（例：Patient、SYN-ZZ-9999）。"""
+    found = _MATCH_URL.search(diagnostic)
+    if not found:
+        return "", ""
+    url = found.group("url")
+    kind = url.split("?", 1)[0]
+    value = ""
+    ident = re.search(r"identifier=(?:[^|&]*\|)?(?P<value>[^&]+)", url)
+    if ident:
+        value = ident.group("value")
+    return kind, value
+
+
+def explain_error(diagnostic: str) -> str:
+    text = (diagnostic or "").strip()
+    code = re.match(r"HAPI-(\d+)", text)
+    if not code:
+        return text
+    kind, value = _match_target(text)
+    what = f"{kind or '資源'}" + (f"（識別碼 {value}）" if value else " ")
+    if code.group(1) == "1091":
+        return f"參照的 {what}在這個專案的 FHIR 資料中不存在，整批未寫入；請先轉入被參照的資料再重新執行（{text}）"
+    if code.group(1) == "1092":
+        return f"參照的 {what}對到多筆資料，無法判斷要參照哪一筆，整批未寫入（{text}）"
+    return f"FHIR 伺服器拒絕這批資料（{text}）"
+
+
 # 刪除租戶時最後才刪的型別（常被其他資源參照）；其他型別先刪
 _REFERENCED_LAST = ("Encounter", "EpisodeOfCare", "Group", "Device", "Location", "PractitionerRole", "Practitioner",
                     "Organization", "Patient")
@@ -246,7 +288,7 @@ class HttpFhir:
     def _fail(self, response: httpx.Response) -> FhirError:
         if response.status_code >= 500:
             return FhirUnavailable(f"FHIR 服務錯誤（HTTP {response.status_code}）", response.status_code)
-        errors = _outcome_errors(self._json(response))
+        errors = [explain_error(e) for e in _outcome_errors(self._json(response))]
         return FhirError("；".join(errors) or f"FHIR 服務拒絕請求（HTTP {response.status_code}）",
                          response.status_code)
 
@@ -270,6 +312,15 @@ class HttpFhir:
         body = self._json(response) or {}
         return [{"status": e.get("response", {}).get("status", ""),
                  "location": e.get("response", {}).get("location", "")} for e in body.get("entry") or []]
+
+    def capability_statement(self, tenant: int) -> dict:
+        response = self._send("GET", f"/{tenant}/metadata")
+        if response.status_code >= 300:
+            raise self._fail(response)
+        body = self._json(response)
+        if not isinstance(body, dict) or body.get("resourceType") != "CapabilityStatement":
+            raise FhirUnavailable("FHIR 服務回傳的 CapabilityStatement 格式不正確")
+        return body
 
     def search(self, tenant, resource_type, params=None, *, count=50, offset=0):
         query = {**(params or {}), "_count": str(count), "_offset": str(offset), "_total": "accurate",

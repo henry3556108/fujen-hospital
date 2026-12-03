@@ -81,11 +81,15 @@ def match(session: Session, *, remote_ip: str | None, sending_application: str, 
     app, facility = _hd(sending_application), _hd(sending_facility)
     if not app:
         return Match(None, "MSH-3（傳送端應用程式）必填")
-    hits = [r for r in session.scalars(select(Hl7MllpRoute).where(Hl7MllpRoute.enabled.is_(True))
-                                       .order_by(Hl7MllpRoute.id))
-            if _hd(r.sending_application) == app and (not r.sending_facility or _hd(r.sending_facility) == facility)
-            and host_matches(r.source_host, remote_ip)]
+    candidates = [r for r in session.scalars(select(Hl7MllpRoute).order_by(Hl7MllpRoute.id))
+                  if _hd(r.sending_application) == app
+                  and (not r.sending_facility or _hd(r.sending_facility) == facility)
+                  and host_matches(r.source_host, remote_ip)]
+    hits = [r for r in candidates if r.enabled]
     if not hits:
+        if candidates:   # 有登錄但全部停用：和「沒有登錄」分開寫，管理者才知道要去啟用
+            return Match(None, f"對應已停用：來源 {remote_ip}、傳送端 {app}／{facility or '（空白）'} 的對應已停用，"
+                               "請管理者到管理後台「院方介接」→「HL7 MLLP 接收」啟用")
         return Match(None, f"沒有對應：來源 {remote_ip}、傳送端 {app}／{facility or '（空白）'} 未在平台登錄")
     projects = {r.project_id for r in hits}
     if len(projects) > 1:

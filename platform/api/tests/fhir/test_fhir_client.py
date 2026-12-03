@@ -174,3 +174,37 @@ def test_http_search_count_and_validate():
 def test_fhir_from_env():
     assert fhir_from_env({}) is None
     assert isinstance(fhir_from_env({"FHIR_URL": "http://hapi:8080/fhir"}), HttpFhir)
+
+
+def test_hapi_codes_are_explained_in_chinese_with_original_in_parentheses():
+    """十一-6 B 批：參照的病人不存在時，畫面原因要是中文，原始 HAPI 訊息放括號。"""
+    raw = ('HAPI-1091: Invalid match URL "Patient?identifier=urn:ai-platform:mrn|SYN-ZZ-9999'
+           '&_tag=urn:ai-platform:tenant|71" - No resources match this search of type Patient')
+
+    def rejected(request):
+        return httpx.Response(412, json={"resourceType": "OperationOutcome", "issue": [
+            {"severity": "error", "diagnostics": raw}]})
+
+    with pytest.raises(FhirError) as exc:
+        http_fhir(rejected).transaction(71, bundle(patient("A")))
+    message = exc.value.message
+    assert message.startswith("參照的 Patient（識別碼 SYN-ZZ-9999）在這個專案的 FHIR 資料中不存在")
+    assert message.endswith(f"（{raw}）")
+
+
+def test_explain_error_other_codes():
+    from app.fhir.client import explain_error
+    assert "對到多筆" in explain_error('HAPI-1092: Invalid match URL "Encounter?identifier=s|E1" - Multiple resources match this search')
+    assert explain_error("HAPI-9999: boom") == "FHIR 伺服器拒絕這批資料（HAPI-9999: boom）"
+    assert explain_error("plain text") == "plain text"
+
+
+def test_http_capability_statement():
+    def handler(request):
+        assert request.url.path == "/fhir/7/metadata"
+        return httpx.Response(200, json={"resourceType": "CapabilityStatement",
+                                         "implementation": {"url": "http://hapi:8080/fhir"}})
+
+    assert http_fhir(handler).capability_statement(7)["implementation"]["url"] == "http://hapi:8080/fhir"
+    with pytest.raises(FhirUnavailable):
+        http_fhir(lambda r: httpx.Response(200, json={"resourceType": "Bundle"})).capability_statement(7)
