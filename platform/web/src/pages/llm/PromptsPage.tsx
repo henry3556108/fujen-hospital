@@ -1,11 +1,11 @@
 import { useState, type FormEvent } from 'react';
 import { useResource } from '../../api/useResource';
 import { Alert, ApiErrorAlert, Badge, Card, ConfirmDialog, SegmentedTabs, SidePanel, SplitLayout, tabPanelId } from '../../components/ui';
-import type { PromptTemplate } from './api';
+import { VISIBILITY_LABEL, type PromptTemplate, type PromptVisibility } from './api';
 import { LlmHeader } from './LlmLayout';
 import { useLlm } from './useLlm';
 
-type Scope = 'all' | 'personal' | 'public';
+type Scope = 'all' | PromptVisibility;
 
 export function PromptsPage() {
   const { llm } = useLlm();
@@ -14,7 +14,7 @@ export function PromptsPage() {
   const [scope, setScope] = useState<Scope>('all');
   const [tag, setTag] = useState('');
   const list = useResource(() => llm!.prompts(applied), [llm, applied]);
-  const [form, setForm] = useState({ title: '', content: '', tags: '', visibility: 'personal' as 'personal' | 'public' });
+  const [form, setForm] = useState({ title: '', content: '', tags: '', visibility: 'personal' as PromptVisibility });
   const [error, setError] = useState<unknown>(null);
   const [done, setDone] = useState('');
   const [removing, setRemoving] = useState<PromptTemplate | null>(null);
@@ -69,10 +69,12 @@ export function PromptsPage() {
         </div>
         <div className="field">
           <label htmlFor="prompt-visibility">可見範圍</label>
-          <select id="prompt-visibility" className="select" value={form.visibility} onChange={(e) => setForm({ ...form, visibility: e.target.value as 'personal' | 'public' })}>
+          <select id="prompt-visibility" className="select" value={form.visibility} onChange={(e) => setForm({ ...form, visibility: e.target.value as PromptVisibility })} aria-describedby="prompt-visibility-hint">
             <option value="personal">個人（只有自己看得到）</option>
             <option value="public">公開（專案成員都看得到）</option>
+            <option value="global">全系統公開（所有登入的帳號都看得到）</option>
           </select>
+          <p id="prompt-visibility-hint" className="field__hint">全系統公開的 Prompt 會出現在每個專案的清單，只有建立者與管理者可以修改或刪除。</p>
         </div>
         <button type="submit" className="btn btn--primary llm-block-btn">
           新增 Prompt Template
@@ -83,7 +85,7 @@ export function PromptsPage() {
 
   return (
     <>
-      <LlmHeader title="Prompt Template" subtitle="常用的提問方式存成範本，對話時從左側點選套用。個人 Prompt 只有自己看得到，公開 Prompt 專案成員都看得到。" />
+      <LlmHeader title="Prompt Template" subtitle="常用的提問方式存成範本，對話時從左側點選套用。個人 Prompt 只有自己看得到，公開 Prompt 專案成員都看得到，全系統公開的 Prompt 所有登入的帳號都看得到。" />
       <div className="llm-stretch">
         <SplitLayout side={side}>
           <Card title="Prompt Template" flush>
@@ -95,6 +97,7 @@ export function PromptsPage() {
                   { key: 'all', label: '全部' },
                   { key: 'personal', label: '個人 Prompt' },
                   { key: 'public', label: '公開 Prompt' },
+                  { key: 'global', label: '全系統公開' },
                 ]}
                 value={scope}
                 onChange={(k) => {
@@ -157,7 +160,7 @@ export function PromptsPage() {
                         </span>
                       </td>
                       <td>
-                        <Badge tone={p.visibility === 'public' ? 'info' : 'neutral'}>{p.visibility === 'public' ? '公開' : '個人'}</Badge>
+                        <Badge tone={p.visibility === 'global' ? 'success' : p.visibility === 'public' ? 'info' : 'neutral'}>{VISIBILITY_LABEL[p.visibility] ?? p.visibility}</Badge>
                       </td>
                       <td>{p.owner}</td>
                       <td>

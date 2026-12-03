@@ -32,6 +32,10 @@ export interface GpuGroup {
   gpu_count: number;
   mode: string;
   queue: string;
+  /** 管理者填的 GPU 型號；空白時以 detected_models（節點標籤 nvidia.com/gpu.product）為準 */
+  gpu_model?: string;
+  detected_models?: string[];
+  model_label?: string;
 }
 
 export interface ClusterNode {

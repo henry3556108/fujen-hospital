@@ -85,7 +85,7 @@ test('E1 準備大型語言模型', async ({ browser }) => {
     detail: '4-bit 占用記憶體最少；8-bit 品質較好、占用較多；「不量化」最占資源。',
   });
   await s.step('確認 CPU、記憶體與 GPU 類型', sec.getByRole('group', { name: 'GPU 類型', exact: true }), undefined, {
-    detail: '「CPU 核心數」「記憶體（GB）」「GPU 張數」照預設即可；GPU 類型可選「獨占」「共享」「只用 CPU」。',
+    detail: '「CPU 核心數」「記憶體（GB）」「GPU 張數」照預設即可；GPU 類型列出「GPU 群組」管理的群組與 GPU 型號，另有「只用 CPU」。記憶體是模型佔用的上限。',
   });
   await s.step('按「載入」', sec.getByRole('button', { name: '載入', exact: true }), 'click');
   await s.wait('出現「已載入」，模型可以使用了', () => expect(sec.getByRole('status').filter({ hasText: '已載入' }).first()).toBeVisible({ timeout: 180_000 }));

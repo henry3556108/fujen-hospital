@@ -14,6 +14,7 @@ from app.audit import AuditCategory, record
 from app.llm.errors import Conflict, Forbidden, Invalid, LlmServiceError, NotFound, Unavailable
 from app.llm.models import (InstalledModel, KnowledgeBase, ModelDownload, ModelLoadConfig, ModelProposal, ModelWhitelist,
                             PublishedService, RemoteCodeApproval)
+from app.llm import resources
 from app.llm.runtime import LoadRequest, ModelRuntime, RuntimeLoadError, digests_path, write_digests
 from app.llm.sources import (HF_SOURCE_HOST, ModelSource, SourceAuthError, SourceError, SourceIntegrityError, SourceListing,
                              SourceNotFound, SourceUnreachable)
@@ -21,7 +22,8 @@ from app.models import utcnow
 from app.llm.util import iso
 
 QUANTIZATIONS = ("none", "4bit", "8bit")
-GPU_TYPES = ("gpu-exclusive", "gpu-shared", "cpu")
+# GPU 類型＝GPU 群組名稱或 cpu（app.llm.resources）；預設群組的名稱與這兩個池同名
+DEFAULT_GPU_TYPE = "gpu-exclusive"
 HEARTBEAT_SECONDS = 5.0                 # 背景下載多久寫一次進度
 STALE_AFTER = timedelta(minutes=2)      # 進度超過這麼久沒更新＝下載程序已中斷（例：API 重啟）
 _ACTIVE: set[int] = set()               # 這個程序內正在下載的申請編號
@@ -531,11 +533,13 @@ def revoke_remote_code(session: Session, *, actor: str, source_ip: str | None, n
     session.commit()
 
 
-def get_load_config(session: Session, name: str, *, actor: str = "") -> ModelLoadConfig:
+def get_load_config(session: Session, name: str, *, actor: str = "", runtime_pool: str | None = None) -> ModelLoadConfig:
     _whitelisted(session, name)
     config = session.scalar(select(ModelLoadConfig).where(ModelLoadConfig.name == name))
+    # 還沒設定過：GPU 類型預設模型服務所在池的同名群組
     return config or ModelLoadConfig(name=name, quantization="none", cpu=4, memory_gb=16,
-                                     gpu_type="gpu-exclusive", gpu_count=1, updated_by=actor, updated_at=None)
+                                     gpu_type=runtime_pool or DEFAULT_GPU_TYPE, gpu_count=1, updated_by=actor,
+                                     updated_at=None)
 
 
 def put_load_config(session: Session, *, actor: str, source_ip: str | None, name: str, quantization: str, cpu: int,
@@ -547,12 +551,7 @@ def put_load_config(session: Session, *, actor: str, source_ip: str | None, name
         raise Forbidden("只有下載這個模型的人或管理者可以修改載入設定")
     if quantization not in QUANTIZATIONS:
         raise Invalid(f"量化方式只能是 {'、'.join(QUANTIZATIONS)}")
-    if gpu_type not in GPU_TYPES:
-        raise Invalid(f"GPU 類型只能是 {'、'.join(GPU_TYPES)}")
-    if gpu_type == "cpu" and gpu_count:
-        raise Invalid("GPU 類型為 cpu 時 GPU 張數必須是 0")
-    if gpu_type != "cpu" and gpu_count < 1:
-        raise Invalid("使用 GPU 時至少需要 1 張")
+    group = resources.check_gpu(session, gpu_type, gpu_count)
     config = session.scalar(select(ModelLoadConfig).where(ModelLoadConfig.name == name))
     if config is None:
         config = ModelLoadConfig(name=name, updated_by=actor)
@@ -563,7 +562,7 @@ def put_load_config(session: Session, *, actor: str, source_ip: str | None, name
     record(session, actor=actor, category=AuditCategory.INFERENCE, action="llm.model.load_config",
            target=f"model:{name}", source_ip=source_ip,
            detail={"quantization": quantization, "cpu": cpu, "memory_gb": memory_gb, "gpu_type": gpu_type,
-                   "gpu_count": gpu_count})
+                   "gpu_count": gpu_count, **({"gpu_pool": group.pool, "gpu_model": group.gpu_model} if group else {})})
     session.commit()
     return config
 
@@ -575,7 +574,14 @@ def _runtime(action):
         raise (Invalid(str(exc)) if exc.invalid else Unavailable(str(exc)))
 
 
-def load_model(session: Session, *, runtime: ModelRuntime, actor: str, source_ip: str | None, name: str) -> dict:
+def _load_failed(session: Session, *, actor: str, source_ip: str | None, name: str, reason: str, **detail) -> None:
+    record(session, actor=actor, category=AuditCategory.INFERENCE, action="llm.model.load", target=f"model:{name}",
+           result="failed", source_ip=source_ip, detail={"reason": reason[:200], **detail})
+    session.commit()
+
+
+def load_model(session: Session, *, runtime: ModelRuntime, actor: str, source_ip: str | None, name: str,
+               runtime_pool: str | None = None) -> dict:
     model = _installed(session, name)
     entry = _whitelisted(session, name)
     trust = False
@@ -589,7 +595,12 @@ def load_model(session: Session, *, runtime: ModelRuntime, actor: str, source_ip
             session.commit()
             raise Forbidden(f"模型 {name} 夾帶程式碼，需管理者核准後才能載入", code="remote_code_not_approved")
         trust = True
-    config = get_load_config(session, name, actor=actor)
+    config = get_load_config(session, name, actor=actor, runtime_pool=runtime_pool)
+    try:
+        resources.check_runtime_pool(session, config.gpu_type, config.gpu_count, runtime_pool)
+    except Invalid as exc:
+        _load_failed(session, actor=actor, source_ip=source_ip, name=name, reason=str(exc), gpu_type=config.gpu_type)
+        raise
     request = LoadRequest(name=name, location=model.location, quantization=config.quantization, cpu=config.cpu,
                           memory_gb=config.memory_gb, gpu_type=config.gpu_type, gpu_count=config.gpu_count,
                           trust_remote_code=trust)
@@ -601,8 +612,16 @@ def load_model(session: Session, *, runtime: ModelRuntime, actor: str, source_ip
                detail={"reason": str(exc)[:200], "quantization": config.quantization})
         session.commit()
         raise
-    model.loaded = True
     actual = _runtime(lambda: runtime.describe(name))
+    # 記憶體設定是上限：模型服務回報的實際佔用超過就卸載，不讓它佔著（招標八-4 啟動資源設定）
+    over = resources.check_memory((actual or {}).get("memory_bytes"), config.memory_gb)
+    if over:
+        _runtime(lambda: runtime.unload(name))
+        model.loaded = False
+        _load_failed(session, actor=actor, source_ip=source_ip, name=name, reason=over,
+                     memory_gb=config.memory_gb, memory_bytes=(actual or {}).get("memory_bytes"))
+        raise Invalid(over)
+    model.loaded = True
     record(session, actor=actor, category=AuditCategory.INFERENCE, action="llm.model.load", target=f"model:{name}",
            source_ip=source_ip, detail={"commit": model.commit, "quantization": config.quantization,
                                         "trust_remote_code": trust, "revision": entry.revision,
@@ -612,10 +631,10 @@ def load_model(session: Session, *, runtime: ModelRuntime, actor: str, source_ip
             "runtime": actual}
 
 
-def describe_model(session: Session, *, runtime: ModelRuntime, name: str) -> dict:
+def describe_model(session: Session, *, runtime: ModelRuntime, name: str, runtime_pool: str | None = None) -> dict:
     """平台記錄的載入設定與模型服務實際狀態並列，供核對「配置值與設定一致」。"""
     model = _installed(session, name)
-    config = get_load_config(session, name)
+    config = get_load_config(session, name, runtime_pool=runtime_pool)
     return {"name": name, "loaded": model.loaded, "config": load_config_out(config),
             "runtime": _runtime(lambda: runtime.describe(name)) if model.loaded else None}
 

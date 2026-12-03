@@ -8,7 +8,7 @@ import { useSession } from '../../auth/SessionContext';
 export const LLM_TABS = [
   { to: '/llm/chat', label: 'LLM Playground', hint: 'Free Chat 與 Chat with Knowledge Base' },
   { to: '/llm/docs', label: 'RAG 知識庫', hint: '把文件製作成向量資料庫（Vector DB）' },
-  { to: '/llm/prompts', label: 'Prompt Template', hint: '個人 Prompt 與公開 Prompt' },
+  { to: '/llm/prompts', label: 'Prompt Template', hint: '個人、專案內公開與全系統公開的 Prompt' },
   { to: '/llm/services', label: '內部服務', hint: '開啟為內部服務並提供 RESTful API' },
   { to: '/llm/models', label: 'LLM 模型管理', hint: '下載、載入、量化與資源' },
   { to: '/llm/workflows', label: 'LangGraph 工作流', hint: '多步驟節點與狀態管理' },

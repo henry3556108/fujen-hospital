@@ -54,8 +54,9 @@ interface State {
 function seed(): State {
   return {
     groups: [
-      { name: 'gpu-exclusive', pool: 'gpu-exclusive', gpu_count: 2, mode: 'exclusive', queue: 'gpu-exclusive' },
-      { name: 'gpu-shared', pool: 'gpu-shared', gpu_count: 1, mode: 'shared', queue: 'gpu-shared' },
+      { name: 'gpu-exclusive', pool: 'gpu-exclusive', gpu_count: 2, mode: 'exclusive', queue: 'gpu-exclusive', gpu_model: '', detected_models: [], model_label: '' },
+      { name: 'gpu-shared', pool: 'gpu-shared', gpu_count: 1, mode: 'shared', queue: 'gpu-shared', gpu_model: '',
+        detected_models: ['NVIDIA-RTX-PRO-6000-Blackwell-Workstation-Edition'], model_label: 'NVIDIA-RTX-PRO-6000-Blackwell-Workstation-Edition' },
     ],
     settings: { time_slice_replicas: 4, job_timeout_minutes: 60 },
     jobs: [],
@@ -431,7 +432,9 @@ export const schedulingHandlers = [
     const bad = validateGroup(b.pool, b.mode, b.gpu_count);
     if (bad) return bad;
     if (s.groups.some((g) => g.name === b.name)) return detail(409, `GPU 群組「${b.name}」已存在`);
-    const g: GpuGroup = { name: b.name, pool: b.pool as string, gpu_count: b.gpu_count as number, mode: b.mode as string, queue: b.pool as string };
+    const model = typeof b.gpu_model === 'string' ? b.gpu_model : '';
+    const g: GpuGroup = { name: b.name, pool: b.pool as string, gpu_count: b.gpu_count as number, mode: b.mode as string, queue: b.pool as string,
+      gpu_model: model, detected_models: [], model_label: model };
     s.groups.push(g);
     return json(g, 201);
   }),
@@ -446,6 +449,7 @@ export const schedulingHandlers = [
     const bad = validateGroup(next.pool, next.mode, next.gpu_count);
     if (bad) return bad;
     Object.assign(g, next, { queue: next.pool });
+    if (typeof b.gpu_model === 'string') Object.assign(g, { gpu_model: b.gpu_model, model_label: b.gpu_model || (g.detected_models ?? []).join('、') });
     return json(g);
   }),
   http.delete(`${API}/admin/gpu-groups/:name`, ({ request, params }) => {

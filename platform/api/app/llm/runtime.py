@@ -2,8 +2,9 @@
 
 - OllamaModelRuntime：把下載好的 GGUF 檔推進 Ollama 建立模型並常駐（LLM_RUNTIME=ollama）。
   量化：4bit 用 Q4 檔、8bit 用 Q8 檔；repo 只有 f16／bf16 時由 Ollama 載入時量化。
-  CPU 對應 num_thread；GPU 類型 cpu 時 num_gpu=0（全部在 CPU），其他類型全部層數放 GPU。
-  記憶體與 GPU 張數由 Ollama 服務本身的容器資源決定（部署設定），這裡只記錄。
+  CPU 對應 num_thread；GPU 類型 cpu 時 num_gpu=0（全部在 CPU），其他類型（GPU 群組）全部層數放 GPU。
+  記憶體是上限：模型檔比上限大就不載入；載入後實際佔用（/api/ps 的 size）由 registry 比對，超過就卸載。
+  GPU 張數由 Ollama 服務本身的容器資源決定（部署設定），平台檢查不超過 GPU 群組的張數。
 - RecordingModelRuntime：只記錄設定，不載入任何權重（單元測試、未接模型服務的開發環境）。
 """
 import json
@@ -71,8 +72,11 @@ class RecordingModelRuntime:
         request = self._loaded.get(name)
         if request is None:
             return None
+        folder = Path(request.location)
+        size = sum(p.stat().st_size for p in folder.rglob("*") if p.is_file()) if folder.is_dir() else 0
         return {"name": name, "running": True, "quantization": request.quantization, "num_thread": request.cpu,
-                "processor": "cpu" if request.gpu_type == "cpu" else "gpu", "runtime": "recording"}
+                "processor": "cpu" if request.gpu_type == "cpu" else "gpu", "gpu_type": request.gpu_type,
+                "memory_bytes": size, "runtime": "recording"}
 
 
 def digests_path(folder: Path) -> Path:
@@ -150,6 +154,11 @@ class OllamaModelRuntime:
     def load(self, request: LoadRequest) -> None:
         folder = Path(request.location)
         gguf, quantize = pick_gguf(folder, request.quantization)
+        size = gguf.stat().st_size
+        if quantize is None and size > request.memory_gb * 1024 ** 3:
+            # 權重本身就超過記憶體上限，不必送進模型服務（載入時量化的大小由載入後的實際佔用把關）
+            raise RuntimeLoadError(f"模型檔 {gguf.name} 有 {size / 1024 ** 3:.1f} GB，超過載入設定的記憶體上限 "
+                                   f"{request.memory_gb} GB，請調高記憶體或改用 4-bit 量化", invalid=True)
         digest = _digest(folder, gguf.relative_to(folder).as_posix())
         self._push_blob(gguf, digest)
         gpu = request.gpu_type != "cpu"
@@ -226,7 +235,8 @@ class OllamaModelRuntime:
                 "num_thread": int(params["num_thread"]) if params.get("num_thread", "").isdigit() else None,
                 "num_gpu": int(params["num_gpu"]) if params.get("num_gpu", "").isdigit() else None,
                 "processor": ("gpu" if running.get("size_vram") else "cpu") if running else None,
-                "vram_bytes": running.get("size_vram") if running else None, "runtime": "ollama"}
+                "vram_bytes": running.get("size_vram") if running else None,
+                "memory_bytes": running.get("size") if running else None, "runtime": "ollama"}
 
 
 def runtime_from_env(env: Mapping[str, str] = os.environ) -> ModelRuntime:

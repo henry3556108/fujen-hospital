@@ -1,11 +1,14 @@
-"""把對話設定（模型、生成參數、知識庫）發布成內部服務的 RESTful API，只有授權名單內的帳號可呼叫。"""
+"""把 LLM Playground 開發測試好的設定發布成內部服務的 RESTful API，只有授權名單內的帳號可呼叫（招標八-8）。
+
+發布時帶入：模型、RAG 知識庫與檢索段數、發布者目前的 System Prompt 與文字產生設定參數（快照），
+以及選用的 Prompt Template（內容快照）。之後在 Playground 改設定不影響已發布的服務；要更新請修改服務。"""
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.audit import AuditCategory, record
 from app.llm import knowledge, prompts
 from app.llm.calls import call_llm
-from app.llm.chat import build_messages, choose_model, source_refs
+from app.llm.chat import apply_prompt, build_messages, choose_model, source_refs
 from app.llm.client import LlmError
 from app.llm.errors import Conflict, Forbidden, Invalid, NotFound
 from app.llm.models import PublishedService
@@ -20,7 +23,8 @@ MAX_TURNS = 40
 
 def service_out(s: PublishedService) -> dict:
     return {"id": s.id, "project_id": s.project_id, "slug": s.slug, "name": s.name, "description": s.description,
-            "model": s.model, "kb_id": s.kb_id, "top_k": s.top_k, "params": s.params, "enabled": s.enabled,
+            "model": s.model, "kb_id": s.kb_id, "top_k": s.top_k, "params": s.params,
+            "prompt_id": s.prompt_id, "prompt_content": s.prompt_content or "", "enabled": s.enabled,
             "grants": list(s.grants), "endpoint": f"/api/llm-services/{s.slug}/invoke",
             "published_by": s.published_by, "published_at": iso(s.published_at)}
 
@@ -48,21 +52,28 @@ def list_services(session: Session, *, project_id: int) -> list[PublishedService
 
 def publish(session: Session, services: LlmServices, *, project_id: int, actor: str, source_ip: str | None,
             slug: str, name: str, description: str = "", model: str | None = None, kb_id: int | None = None,
-            top_k: int = 3, params: GenerationParams | None = None, grants: list[str] | None = None) -> PublishedService:
+            top_k: int = 3, params: GenerationParams | None = None, grants: list[str] | None = None,
+            prompt_id: int | None = None) -> PublishedService:
     if session.scalar(select(PublishedService).where(PublishedService.slug == slug)):
         raise Conflict(f"服務代號 {slug} 已被使用")
     if kb_id is not None:
         knowledge.get_kb(session, project_id=project_id, kb_id=kb_id)
     params = params or prompts.get_generation_params(session, project_id=project_id, username=actor)
+    # Prompt Template：發布者看得到的才能用（個人、專案內公開、全系統公開）
+    template = prompts.get_prompt(session, project_id=project_id, username=actor, prompt_id=prompt_id) \
+        if prompt_id is not None else None
     service = PublishedService(project_id=project_id, slug=slug, name=name.strip(), description=description,
                                model=choose_model(session, services, model), kb_id=kb_id, top_k=top_k,
                                params=params.model_dump(), grants=_check_grants(session, grants or []),
+                               prompt_id=prompt_id, prompt_content=template.content if template else "",
                                published_by=actor)
     session.add(service)
     session.flush()
     record(session, actor=actor, category=AuditCategory.INFERENCE, action="llm.service.publish",
            target=f"llm-service:{slug}", source_ip=source_ip,
-           detail={"service_id": service.id, "model": service.model, "kb_id": kb_id, "grants": service.grants})
+           detail={"service_id": service.id, "model": service.model, "kb_id": kb_id, "grants": service.grants,
+                   "prompt_id": prompt_id, "params": {k: v for k, v in service.params.items() if k != "system_prompt"},
+                   "system_prompt_set": bool(service.params.get("system_prompt"))})
     session.commit()
     return service
 
@@ -78,6 +89,10 @@ def update(session: Session, services: LlmServices, *, project_id: int, actor: s
         changes["params"] = GenerationParams(**changes["params"]).model_dump()
     if "grants" in changes:
         changes["grants"] = _check_grants(session, changes["grants"])
+    if "prompt_id" in changes:
+        template = prompts.get_prompt(session, project_id=project_id, username=actor, prompt_id=changes["prompt_id"]) \
+            if changes["prompt_id"] is not None else None
+        changes["prompt_content"] = template.content if template else ""
     for key, value in changes.items():
         setattr(service, key, value)
     record(session, actor=actor, category=AuditCategory.INFERENCE, action="llm.service.update",
@@ -129,8 +144,10 @@ def invoke(session: Session, services: LlmServices, *, caller: User, source_ip: 
             session, services, project_id=service.project_id, username=caller.username, origin="service",
             origin_ref=slug, model=service.model, params=to_openai(params),
             context_source="vector" if sources is not None else "none", context_refs=source_refs(sources or []),
+            prompt_id=service.prompt_id if service.prompt_content else None,
             messages=build_messages(system_prompt=params.system_prompt, sources=sources, history=history,
-                                    user_message=question))
+                                    user_message=apply_prompt(service.prompt_content, question)
+                                    if service.prompt_content else question))
     except LlmError as exc:
         session.rollback()
         record(session, actor=caller.username, category=AuditCategory.INFERENCE, action="llm.service.invoke",

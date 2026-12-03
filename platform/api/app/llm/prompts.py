@@ -1,5 +1,12 @@
-"""Prompt 範本（個人／公開、tag、搜尋）與每人每專案的生成參數。"""
-from sqlalchemy import select
+"""Prompt 範本（個人／專案內公開／全系統公開、tag、搜尋）與每人每專案的生成參數。
+
+可見範圍（招標八-2「個人使用的 Prompt 或是本系統上公開的 Prompt」）：
+- personal：只有建立者（在建立的專案內）看得到。
+- public：建立的專案內所有成員看得到。
+- global：全系統公開，任何登入的帳號都看得到（各專案的 Prompt 清單都會列出，另有不分專案的唯讀清單）。
+修改與刪除一律只有建立者與 Admin。
+"""
+from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
 from app.audit import AuditCategory, record
@@ -9,7 +16,8 @@ from app.llm.params import GenerationParams
 from app.models import utcnow
 from app.llm.util import iso
 
-VISIBILITIES = ("personal", "public")
+VISIBILITIES = ("personal", "public", "global")
+VISIBILITY_ERROR = "visibility 只能是 personal、public 或 global"
 
 
 def prompt_out(p: PromptTemplate) -> dict:
@@ -33,14 +41,16 @@ def clean_tags(tags: list[str]) -> list[str]:
     return cleaned
 
 
-def _visible(p: PromptTemplate, username: str) -> bool:
-    return p.visibility == "public" or p.owner == username
+def _visible(p: PromptTemplate, username: str, project_id: int) -> bool:
+    if p.visibility == "global":
+        return True
+    return p.project_id == project_id and (p.visibility == "public" or p.owner == username)
 
 
 def create_prompt(session: Session, *, project_id: int, actor: str, source_ip: str | None, title: str, content: str,
                   tags: list[str], visibility: str) -> PromptTemplate:
     if visibility not in VISIBILITIES:
-        raise Invalid("visibility 只能是 personal 或 public")
+        raise Invalid(VISIBILITY_ERROR)
     prompt = PromptTemplate(project_id=project_id, owner=actor, visibility=visibility, title=title.strip(),
                             content=content, tags=clean_tags(tags))
     session.add(prompt)
@@ -53,22 +63,40 @@ def create_prompt(session: Session, *, project_id: int, actor: str, source_ip: s
 
 def get_prompt(session: Session, *, project_id: int, username: str, prompt_id: int) -> PromptTemplate:
     prompt = session.get(PromptTemplate, prompt_id)
-    # 別人的個人範本與不存在的範本回一樣的訊息，不透露是否存在
-    if prompt is None or prompt.project_id != project_id or not _visible(prompt, username):
+    # 別人的個人範本、其他專案的範本與不存在的範本回一樣的訊息，不透露是否存在
+    if prompt is None or not _visible(prompt, username, project_id):
         raise NotFound(f"找不到 Prompt 範本 {prompt_id}")
     return prompt
 
 
 def search_prompts(session: Session, *, project_id: int, username: str, q: str = "", tags: list[str] | None = None,
                    visibility: str | None = None) -> list[PromptTemplate]:
-    rows = session.scalars(select(PromptTemplate).where(PromptTemplate.project_id == project_id)
+    rows = session.scalars(select(PromptTemplate).where(
+        or_(PromptTemplate.project_id == project_id, PromptTemplate.visibility == "global")).order_by(PromptTemplate.id))
+    needle = q.strip().lower()
+    wanted = [t.strip().lower() for t in (tags or []) if t.strip()]
+    found = []
+    for p in rows:
+        if not _visible(p, username, project_id) or (visibility and p.visibility != visibility):
+            continue
+        own_tags = [t.lower() for t in p.tags]
+        if any(t not in own_tags for t in wanted):
+            continue
+        if needle and needle not in p.title.lower() and needle not in p.content.lower() \
+                and not any(needle in t for t in own_tags):
+            continue
+        found.append(p)
+    return found
+
+
+def global_prompts(session: Session, *, q: str = "", tags: list[str] | None = None) -> list[PromptTemplate]:
+    """全系統公開的 Prompt（任何登入的帳號可讀，不需要專案權限）。"""
+    rows = session.scalars(select(PromptTemplate).where(PromptTemplate.visibility == "global")
                            .order_by(PromptTemplate.id))
     needle = q.strip().lower()
     wanted = [t.strip().lower() for t in (tags or []) if t.strip()]
     found = []
     for p in rows:
-        if not _visible(p, username) or (visibility and p.visibility != visibility):
-            continue
         own_tags = [t.lower() for t in p.tags]
         if any(t not in own_tags for t in wanted):
             continue
@@ -90,7 +118,7 @@ def update_prompt(session: Session, *, project_id: int, actor: str, is_admin: bo
                   prompt_id: int, changes: dict) -> PromptTemplate:
     prompt = _owned(session, project_id=project_id, username=actor, is_admin=is_admin, prompt_id=prompt_id)
     if "visibility" in changes and changes["visibility"] not in VISIBILITIES:
-        raise Invalid("visibility 只能是 personal 或 public")
+        raise Invalid(VISIBILITY_ERROR)
     if "tags" in changes:
         changes["tags"] = clean_tags(changes["tags"])
     if "title" in changes:
@@ -99,7 +127,9 @@ def update_prompt(session: Session, *, project_id: int, actor: str, is_admin: bo
         setattr(prompt, key, value)
     prompt.updated_at = utcnow()
     record(session, actor=actor, category=AuditCategory.PROJECT, action="llm.prompt.update",
-           target=f"prompt:{prompt.id}", source_ip=source_ip, detail={"fields": sorted(changes)})
+           target=f"prompt:{prompt.id}", source_ip=source_ip,
+           detail={"fields": sorted(changes), **({"visibility": changes["visibility"]} if "visibility" in changes else {}),
+                   **({"owner": prompt.owner} if prompt.owner != actor else {})})
     session.commit()
     return prompt
 

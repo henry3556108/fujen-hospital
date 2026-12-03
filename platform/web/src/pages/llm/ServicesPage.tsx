@@ -1,10 +1,11 @@
 import { useState, type FormEvent } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { useResource } from '../../api/useResource';
 import { useUserLookup } from '../../api/userLookup';
 import { UserPicker } from '../../components/UserPicker';
 import { platformTokenSteps, serviceCallExample } from '../../components/apiToken';
 import { Alert, ApiErrorAlert, Badge, Card, CodeBlock, EmptyState, InfoList, SidePanel, SplitLayout } from '../../components/ui';
-import { PARAM_FIELDS } from './api';
+import { PARAM_FIELDS, VISIBILITY_LABEL, externalHost, modelLabel } from './api';
 import { LlmHeader } from './LlmLayout';
 import { useLlm } from './useLlm';
 
@@ -15,7 +16,11 @@ export function ServicesPage() {
   const kbs = useResource(() => llm!.knowledgeBases(), [llm]);
   const params = useResource(() => llm!.getParams(), [llm]);
   const available = useResource(() => llm!.availableModels(), [llm]);
-  const [form, setForm] = useState({ slug: '', name: '', kb: '', grants: '', model: '' });
+  const prompts = useResource(() => llm!.prompts(), [llm]);
+  // 從 LLM Playground 按「發布內部服務」：帶入正在測試的模型、RAG 知識庫與 Prompt Template（招標八-8）
+  const [search] = useSearchParams();
+  const fromPlayground = ['model', 'kb', 'prompt'].some((k) => search.has(k));
+  const [form, setForm] = useState({ slug: '', name: '', kb: search.get('kb') ?? '', grants: '', model: search.get('model') ?? '', prompt: search.get('prompt') ?? '' });
   const [error, setError] = useState<unknown>(null);
   const [done, setDone] = useState('');
 
@@ -24,7 +29,7 @@ export function ServicesPage() {
     setError(null);
     try {
       const s = await llm!.publish({ slug: form.slug, name: form.name, kb_id: form.kb ? Number(form.kb) : null,
-        grants: form.grants.split(/[,，\s]+/).filter(Boolean), model: form.model || null });
+        grants: form.grants.split(/[,，\s]+/).filter(Boolean), model: form.model || null, prompt_id: form.prompt ? Number(form.prompt) : null });
       setDone(`已發布「${s.name}」：POST ${s.endpoint}`);
       services.reload();
     } catch (err) {
@@ -38,11 +43,14 @@ export function ServicesPage() {
   const usedModels = [chatModel && `${chatModel}（對話）`, chosenKb && `${chosenKb.embed_model}（RAG 知識庫檢索）`].filter(Boolean).join('、');
 
   const kbName = (id: number | null) => (id === null ? '不使用' : (kbs.data ?? []).find((k) => k.id === id)?.name ?? `#${id}`);
+  const chosenPrompt = (prompts.data ?? []).find((p) => String(p.id) === form.prompt);
+  const remoteHost = externalHost(available.data, chatModel);
 
   const side = (
     <SidePanel title="發布為內部服務">
       <form aria-label="發布為內部服務" className="stack" onSubmit={publish} noValidate>
-        <p className="text-muted">發布時使用你目前的 System Prompt 與文字產生設定參數。只有授權名單內的帳號可以經 Gateway 呼叫。</p>
+        <p className="text-muted">發布時帶入你在 LLM Playground 測試好的設定：System Prompt 與文字產生設定參數（自動帶入），加上下面選的模型、RAG 知識庫與 Prompt Template。發布後改 Playground 不影響已發布的服務。只有授權名單內的帳號可以經 Gateway 呼叫。</p>
+        {fromPlayground && <Alert tone="info">已帶入 LLM Playground 目前的模型、RAG 知識庫與 Prompt Template，請確認下方的發布內容摘要。</Alert>}
         {done && <Alert tone="success">{done}</Alert>}
         <ApiErrorAlert error={error} />
         <div className="field">
@@ -59,12 +67,13 @@ export function ServicesPage() {
             <select id="svc-model" className="select" value={chatModel} onChange={(e) => setForm({ ...form, model: e.target.value === available.data!.default ? '' : e.target.value })}>
               {available.data.models.map((m) => (
                 <option key={m} value={m}>
-                  {m === available.data!.default ? `${m}（預設）` : m}
+                  {modelLabel(available.data!, m)}
                 </option>
               ))}
             </select>
           </div>
         )}
+        {remoteHost && <Alert tone="warning">這是外部服務的模型：呼叫這個服務時，問題與 RAG 知識庫段落會送到 {remoteHost}。</Alert>}
         <div className="field">
           <label htmlFor="svc-kb">RAG 知識庫</label>
           <select id="svc-kb" className="select" value={form.kb} onChange={(e) => setForm({ ...form, kb: e.target.value })}>
@@ -77,6 +86,18 @@ export function ServicesPage() {
           </select>
         </div>
         <div className="field">
+          <label htmlFor="svc-prompt">Prompt Template</label>
+          <select id="svc-prompt" className="select" value={form.prompt} onChange={(e) => setForm({ ...form, prompt: e.target.value })}>
+            <option value="">不使用</option>
+            {(prompts.data ?? []).map((p) => (
+              <option key={p.id} value={p.id}>
+                {p.title}（{VISIBILITY_LABEL[p.visibility] ?? p.visibility}）
+              </option>
+            ))}
+          </select>
+          <p className="field__hint">發布時存下範本內容，之後修改範本不影響已發布的服務。</p>
+        </div>
+        <div className="field">
           <label htmlFor="svc-grants">授權帳號（以逗號分隔）</label>
           <UserPicker id="svc-grants" value={form.grants} lookup={lookup} onChange={(grants) => setForm({ ...form, grants })} />
         </div>
@@ -84,6 +105,7 @@ export function ServicesPage() {
         <PublishSummary
           model={usedModels || '—'}
           docs={chosenKb?.name ?? '不使用'}
+          prompt={chosenPrompt?.title ?? '不使用'}
           rules={params.data?.system_prompt ?? ''}
           params={params.data ? PARAM_FIELDS.map((f) => `${f.label} ${params.data![f.key]}`).join('、') : '—'}
           grants={form.grants.split(/[,，\s]+/).filter(Boolean)}
@@ -111,6 +133,7 @@ export function ServicesPage() {
                     <tr>
                       <th>名稱</th>
                       <th>端點</th>
+                      <th>模型</th>
                       <th>RAG 知識庫</th>
                       <th>授權帳號</th>
                       <th>狀態</th>
@@ -124,6 +147,7 @@ export function ServicesPage() {
                         <td>
                           <code>{s.endpoint}</code>
                         </td>
+                        <td>{s.model}</td>
                         <td>{kbName(s.kb_id)}</td>
                         <td>{s.grants.join('、') || '（無）'}</td>
                         <td>
@@ -160,13 +184,14 @@ export function ServicesPage() {
 }
 
 /** 發布前的摘要：這次會用的模型、RAG 知識庫、回答規則、文字產生設定參數與授權對象，避免發布到另一組設定。 */
-export function PublishSummary({ model, docs, rules, params, grants }: { model: string; docs: string; rules: string; params: string; grants: string[] }) {
+export function PublishSummary({ model, docs, prompt = '不使用', rules, params, grants }: { model: string; docs: string; prompt?: string; rules: string; params: string; grants: string[] }) {
   return (
     <div data-testid="publish-summary" aria-label="發布內容摘要" role="group">
       <InfoList
         items={[
           { label: '模型', value: model },
           { label: 'RAG 知識庫', value: docs },
+          { label: 'Prompt Template', value: prompt },
           { label: 'System Prompt', value: rules || '（沒有設定）' },
           { label: '文字產生設定參數', value: params },
           { label: '授權對象', value: grants.length ? grants.join('、') : '（還沒有指定）' },

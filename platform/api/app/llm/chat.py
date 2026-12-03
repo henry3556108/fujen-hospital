@@ -6,6 +6,7 @@ from app.audit import AuditCategory, record
 from app.llm import knowledge, prompts
 from app.llm.calls import allowed_models, call_llm
 from app.llm.client import LlmError
+from app.llm.documents import join_wrapped_lines
 from app.llm.errors import Invalid, NotFound
 from app.llm.models import ChatMessage, ChatSession
 from app.llm.params import GenerationParams, to_openai
@@ -19,10 +20,21 @@ HISTORY_MESSAGES = 20
 # 多輪 49/60 → 51/60，不可回答的題目兩者都 30/30 誠實回答沒有提到（紀錄：八-6八-8測試紀錄/RAG指示文字比較.json）。
 GROUNDING = ("請根據以下資料回答使用者的問題。資料能直接回答或可以合理推論出答案時，請直接回答並簡短說明依據；"
              "資料完全沒有相關內容時，才回答「資料中沒有提到」，不要自行補充資料以外的內容。")
+# 12/3 八-6 第 1 題：文件寫「下午 14:00 至 16:30」，gemma-3-4b 答「下午兩點到四點」（改寫並把 16:30 捨成四點）。
+# 正式機以同一組 6 題（各 10 次）＋3 題不可回答（各 10 次）比較：這句放在資料「後面」並接回 PDF 斷行，
+# 可回答 50/60 → 60/60（第 1 題 0/10 → 10/10），不可回答維持 30/30；放在資料前面第 1 題仍只有 0～3/10。
+# 不要舉例時間（舉「14:00」當例子會讓模型挑含 14:00 的段落，答錯窗口號碼）。
+VERBATIM = "回答時，資料中的時間、日期、數字與金額請照原文寫出，不要換算或改寫。"
+
+
+def _source_text(s: dict) -> str:
+    # 修正前建立的知識庫，PDF 切片仍是斷行的文字：送給模型前一樣接回（可重複套用，結果不變）
+    name = s.get("filename") or ""
+    return join_wrapped_lines(s["content"]) if name.lower().endswith(".pdf") else s["content"]
 
 
 def context_block(sources: list[dict]) -> str:
-    lines = [f"[{i}]（{s.get('filename') or s.get('title') or s.get('path', '')}）{s['content']}"
+    lines = [f"[{i}]（{s.get('filename') or s.get('title') or s.get('path', '')}）{_source_text(s)}"
              for i, s in enumerate(sources, start=1)]
     return "Context:\n" + "\n".join(lines)
 
@@ -30,7 +42,7 @@ def context_block(sources: list[dict]) -> str:
 def build_messages(*, system_prompt: str, sources: list[dict] | None, history: list[dict], user_message: str) -> list[dict]:
     system = [system_prompt.strip()] if system_prompt.strip() else []
     if sources is not None:
-        system += [GROUNDING, context_block(sources)]
+        system += [GROUNDING, context_block(sources), VERBATIM]
     messages = [{"role": "system", "content": "\n\n".join(system)}] if system else []
     return [*messages, *history, {"role": "user", "content": user_message}]
 

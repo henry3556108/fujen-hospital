@@ -46,13 +46,69 @@ export interface ChatReply {
   latency_ms: number;
 }
 
-/** 可用來對話的模型：預設對話模型在第一個，後面是已載入的其他對話模型（不含向量模型）。 */
+/** 可用來對話的模型：預設對話模型在第一個，後面是已載入的其他對話模型（不含向量模型），最後是已啟用的外部模型。 */
 export interface AvailableModels {
   default: string;
   models: string[];
   configured: boolean;
   api: 'ollama' | 'openai' | null;
   embed_model: string;
+  /** 外部模型（OpenAI 相容 API）：對話內容會送到 host */
+  external?: { name: string; host: string; remote_model: string }[];
+}
+
+/** 外部模型（OpenAI 相容 API，招標八-1）：API Key 不會回傳，只看得到有沒有設定 */
+export interface ExternalModel {
+  name: string;
+  base_url: string;
+  host: string;
+  remote_model: string;
+  has_api_key: boolean;
+  enabled: boolean;
+  note: string;
+  created_by: string;
+  updated_by: string | null;
+}
+
+export interface ExternalModelIn {
+  name?: string;
+  base_url?: string;
+  remote_model?: string;
+  api_key?: string | null;
+  clear_api_key?: boolean;
+  enabled?: boolean;
+  note?: string;
+}
+
+/** 選到外部模型時的說明：資料會送到哪台主機 */
+export function externalHost(available: AvailableModels | null | undefined, model: string): string | null {
+  return available?.external?.find((m) => m.name === model)?.host ?? null;
+}
+
+/** 對話模型下拉選單的文字 */
+export function modelLabel(available: AvailableModels, model: string): string {
+  if (model === available.default) return `${model}（預設）`;
+  return externalHost(available, model) ? `${model}（外部服務）` : model;
+}
+
+/** 載入設定「GPU 類型」的選項：平台 GPU 群組（含型號）＋只用 CPU（招標八-4） */
+export interface GpuOption {
+  value: string;
+  kind: 'gpu' | 'cpu';
+  group: string | null;
+  pool: string | null;
+  mode: 'exclusive' | 'shared' | null;
+  gpu_count: number;
+  gpu_model: string;
+  model_source: 'group' | 'node_label' | '';
+  available: boolean;
+  reason: string;
+}
+
+export function gpuOptionLabel(o: GpuOption): string {
+  if (o.kind === 'cpu') return '只用 CPU';
+  const mode = o.mode === 'shared' ? '共享' : '獨占';
+  return `${o.value}（${mode}・${o.gpu_model || '型號未設定'}・${o.gpu_count} 張）`;
 }
 
 export interface KnowledgeBase {
@@ -79,10 +135,15 @@ export interface UploadResult {
   results: { filename: string; status: 'indexed' | 'duplicate' | 'failed'; reason: string }[];
 }
 
+/** 可見範圍：個人、專案內公開、全系統公開（任何登入的帳號都看得到；招標八-2） */
+export type PromptVisibility = 'personal' | 'public' | 'global';
+
+export const VISIBILITY_LABEL: Record<PromptVisibility, string> = { personal: '個人', public: '公開', global: '全系統公開' };
+
 export interface PromptTemplate {
   id: number;
   owner: string;
-  visibility: 'personal' | 'public';
+  visibility: PromptVisibility;
   title: string;
   content: string;
   tags: string[];
@@ -163,6 +224,7 @@ export interface ModelRuntimeStatus {
     num_thread: number | null;
     processor: string | null;
     vram_bytes?: number | null;
+    memory_bytes?: number | null;
     runtime: string;
   } | null;
 }
@@ -171,7 +233,8 @@ export interface LoadConfig {
   quantization: 'none' | '4bit' | '8bit';
   cpu: number;
   memory_gb: number;
-  gpu_type: 'gpu-exclusive' | 'gpu-shared' | 'cpu';
+  /** GPU 群組名稱或 cpu */
+  gpu_type: string;
   gpu_count: number;
 }
 
@@ -181,6 +244,8 @@ export interface PublishedService {
   name: string;
   model: string;
   kb_id: number | null;
+  prompt_id?: number | null;
+  prompt_content?: string;
   enabled: boolean;
   grants: string[];
   endpoint: string;
@@ -346,6 +411,13 @@ export function llmApi(api: ApiClient, projectId: number, options: { auth?: Auth
     loadModel: (name: string) => api.post<{ loaded: boolean; trust_remote_code: boolean }>(`${base}/models/${name}/load`),
     unloadModel: (name: string) => api.post(`${base}/models/${name}/unload`),
     modelRuntime: (name: string) => api.get<ModelRuntimeStatus>(`${base}/models/${name}/runtime`),
+    gpuOptions: () => api.get<GpuOption[]>(`${base}/models/gpu-options`),
+    externalModels: () => api.get<ExternalModel[]>(`${base}/models/external`),
+    createExternal: (body: ExternalModelIn) => api.post<ExternalModel>('/api/admin/llm/external-models', body),
+    updateExternal: (name: string, body: ExternalModelIn) => api.patch<ExternalModel>(`/api/admin/llm/external-models/${encodeURIComponent(name)}`, body),
+    deleteExternal: (name: string) => api.delete(`/api/admin/llm/external-models/${encodeURIComponent(name)}`),
+    testExternal: (name: string) =>
+      api.post<{ ok: boolean; listed: boolean; message: string }>(`/api/admin/llm/external-models/${encodeURIComponent(name)}/test`),
     proposals: () => api.get<ModelProposal[]>(`${base}/models/proposals`),
     proposeModel: (repo: string, token: string, files: string[], note: string) =>
       api.post<ModelProposal>(`${base}/models/proposals`, { repo, token: token || null, files, note }),
@@ -361,7 +433,8 @@ export function llmApi(api: ApiClient, projectId: number, options: { auth?: Auth
     approveRemoteCode: (name: string) => api.post(`/api/admin/llm/models/${name}/remote-code-approval`),
     // 發布 API
     services: () => api.get<PublishedService[]>(`${base}/services`),
-    publish: (body: { slug: string; name: string; kb_id: number | null; grants: string[]; model?: string | null }) => api.post<PublishedService>(`${base}/services`, body),
+    publish: (body: { slug: string; name: string; kb_id: number | null; grants: string[]; model?: string | null; prompt_id?: number | null }) =>
+      api.post<PublishedService>(`${base}/services`, body),
     setGrants: (id: number, grants: string[]) => api.put<PublishedService>(`${base}/services/${id}/grants`, { grants }),
     setEnabled: (id: number, enabled: boolean) => api.patch<PublishedService>(`${base}/services/${id}`, { enabled }),
     unpublish: (id: number) => api.delete(`${base}/services/${id}`),

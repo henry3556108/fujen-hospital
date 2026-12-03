@@ -110,8 +110,12 @@ def search(kb_id: int, body: SearchIn, ctx: ProjectContext = Depends(coding),
 def available_models(ctx: ProjectContext = Depends(coding), services: LlmServices = Depends(get_services)) -> dict:
     models = calls.allowed_models(ctx.session, services)
     api = "ollama" if isinstance(services.client, OllamaClient) else "openai" if services.client else None
+    # 外部模型（OpenAI 相容 API）另外列出服務主機，畫面據此註明「資料會送到外部服務」
+    from app.llm.external import external_out, list_external
+    remote = [{k: v for k, v in external_out(m).items() if k in ("name", "host", "remote_model")}
+              for m in list_external(ctx.session, enabled_only=True)]
     return {"default": models[0], "models": models, "configured": services.client is not None, "api": api,
-            "embed_model": services.settings.embed_model}
+            "embed_model": services.settings.embed_model, "external": remote}
 
 
 @router.post("/chat")

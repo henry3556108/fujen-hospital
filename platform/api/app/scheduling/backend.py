@@ -14,6 +14,8 @@ LABEL_POOL = "platform/pool"
 LABEL_GPU_PHYSICAL = "platform/gpu-physical"
 # 節點的 GPU 來自 NVIDIA device plugin（值 device-plugin）。沒有這個標籤的 GPU 節點是 kind 的假 GPU
 LABEL_GPU_SOURCE = "platform/gpu-source"
+# NVIDIA GPU Feature Discovery 給節點加的 GPU 型號標籤（例：NVIDIA-RTX-PRO-6000-Blackwell-Workstation-Edition）
+LABEL_GPU_PRODUCT = "nvidia.com/gpu.product"
 
 
 @dataclass(frozen=True)
@@ -101,6 +103,7 @@ class NodeInfo:
     gpus: tuple[GpuCard, ...] = ()
     # 不經 Kueue 的常駐服務（Ollama、MONAI Label）在這個節點占用的份數（GPU_SHARED_RESERVED），已配置份數要算進去
     gpu_reserved: int = 0
+    gpu_product: str | None = None   # 節點標籤 nvidia.com/gpu.product；沒有裝 GPU Feature Discovery 時為空
 
 
 @dataclass(frozen=True)
@@ -162,6 +165,7 @@ class _FakeNode:
     physical: int = 0
     capacity: int = 0          # GPU 份數；CPU 節點以 cpu_slots 限制併行
     cpu_slots: int = 8
+    product: str | None = None
 
 
 class FakeJobBackend:
@@ -196,8 +200,12 @@ class FakeJobBackend:
     def start_order(self) -> list[str]:
         return list(self._started)
 
-    def add_node(self, name: str, pool: str, *, gpus: int = 0) -> None:
-        self._nodes.append(_FakeNode(name, pool, physical=gpus, capacity=gpus))
+    def add_node(self, name: str, pool: str, *, gpus: int = 0, product: str | None = None) -> None:
+        self._nodes.append(_FakeNode(name, pool, physical=gpus, capacity=gpus, product=product))
+
+    def set_product(self, name: str, product: str | None) -> None:
+        """測試用：模擬節點的 nvidia.com/gpu.product 標籤。"""
+        self._node(name).product = product
 
     # --- JobBackend ---
     def submit(self, spec: JobSpec) -> None:
@@ -221,7 +229,8 @@ class FakeJobBackend:
 
     def nodes(self) -> list[NodeInfo]:
         return [NodeInfo(name=n.name, pool=n.pool or None, ready=True, gpu_capacity=n.capacity,
-                         gpu_allocatable=n.capacity, gpu_physical=n.physical) for n in self._nodes]
+                         gpu_allocatable=n.capacity, gpu_physical=n.physical, gpu_product=n.product)
+                for n in self._nodes]
 
     def allocations(self) -> list[Allocation]:
         rows = []

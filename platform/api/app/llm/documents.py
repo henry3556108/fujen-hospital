@@ -205,6 +205,18 @@ def normalise(text: str) -> str:
     return re.sub(r"\n{3,}", "\n\n", "\n".join(lines)).strip()
 
 
+# PDF 的文字層照版面換行，中文句子會在行尾被硬切斷（「家醫科診\n間」「虛構內\n容）」）。八-6 示範時
+# gemma-3-4b 讀到斷行的「下午 14:00 至 16:30，地點在門診大樓一樓家醫科診\n間」常答成「下午兩點到四點」；
+# 接回斷行並要求照原文寫數字後，同一組 6 題各 10 次從 50/60 → 59/60（第 1 題 0/10 → 10/10）。
+# 只接「中文字（或逗號、頓號、左括號）＋換行＋中文字或全形標點」：句號、問號、右括號結尾的行與空行不動。
+_WRAPPED_LINE = re.compile(r"(?<=[\u3400-\u9fff\uf900-\ufaff，、（「『])\n(?=[\u3400-\u9fff\uf900-\ufaff\u3000-\u303f\uff00-\uffef])")
+
+
+def join_wrapped_lines(text: str) -> str:
+    """接回 PDF 版面造成的中文斷行。"""
+    return _WRAPPED_LINE.sub("", text)
+
+
 def extract_text(filename: str, data: bytes) -> tuple[str, str]:
     """回傳 (格式, 純文字)。"""
     fmt = detect_format(filename)
@@ -213,6 +225,8 @@ def extract_text(filename: str, data: bytes) -> tuple[str, str]:
     if len(data) > MAX_DOCUMENT_BYTES:
         raise DocumentError(f"檔案超過 {MAX_DOCUMENT_BYTES // (1024 * 1024)} MB 上限")
     text = normalise(_PARSERS[fmt](data))
+    if fmt == "pdf":
+        text = join_wrapped_lines(text)
     if not text:
         raise DocumentError("檔案沒有文字內容")
     if len(text) > MAX_TEXT_CHARS:

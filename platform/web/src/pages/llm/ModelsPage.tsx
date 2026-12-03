@@ -2,7 +2,7 @@ import { useEffect, useState, type ChangeEvent } from 'react';
 import { useResource } from '../../api/useResource';
 import { useMe } from '../../auth/SessionContext';
 import { Alert, ApiErrorAlert, Badge, Card, ConfirmDialog, EmptyState, SegmentedTabs, SidePanel, SplitLayout, tabPanelId, type BadgeTone } from '../../components/ui';
-import type { CatalogModel, Download, LoadConfig, ModelInspection, ModelProposal } from './api';
+import { gpuOptionLabel, type CatalogModel, type Download, type ExternalModel, type ExternalModelIn, type LoadConfig, type ModelInspection, type ModelProposal } from './api';
 import { LlmHeader } from './LlmLayout';
 import { fmtDateTime } from './parts';
 import { useLlm } from './useLlm';
@@ -15,7 +15,7 @@ const STATUS_TONE: Record<Download['status'], BadgeTone> = {
   pending: 'warning', approved: 'info', rejected: 'neutral', downloading: 'info', completed: 'success', failed: 'error',
 };
 
-type Tab = 'catalog' | 'downloads' | 'load';
+type Tab = 'catalog' | 'downloads' | 'load' | 'external';
 
 function megabytes(bytes: number) {
   return `${(bytes / 1024 / 1024).toFixed(0)} MB`;
@@ -53,21 +53,24 @@ function RuntimeStatus({ name, version }: { name: string; version: number }) {
     rt.processor === 'gpu' ? '在 GPU 上執行' : rt.processor === 'cpu' ? '在 CPU 上執行' : '未在執行',
   ];
   if (rt.vram_bytes) parts.push(`顯示記憶體 ${megabytes(rt.vram_bytes)}`);
+  if (rt.memory_bytes) parts.push(`佔用記憶體 ${(rt.memory_bytes / 1024 ** 3).toFixed(1)} GB（上限 ${data?.config.memory_gb ?? '—'} GB）`);
   return <p className="text-muted" aria-label={`${name} 執行狀態`}>模型服務回報：{parts.join('、')}</p>;
 }
 
-function Radios<V extends string>({ name, legend, value, options, onChange }: { name: string; legend: string; value: V; options: { value: V; label: string }[]; onChange: (v: V) => void }) {
+function Radios<V extends string>({ name, legend, value, options, onChange, hint }: { name: string; legend: string; value: V; options: { value: V; label: string; disabled?: boolean; note?: string }[]; onChange: (v: V) => void; hint?: string }) {
   return (
     <fieldset className="llm-radios">
       <legend>{legend}</legend>
       <div className="llm-radios__opts">
         {options.map((o) => (
           <label key={o.value} className="llm-radios__opt">
-            <input type="radio" name={name} value={o.value} checked={value === o.value} onChange={() => onChange(o.value)} />
+            <input type="radio" name={name} value={o.value} checked={value === o.value} disabled={o.disabled} onChange={() => onChange(o.value)} />
             {o.label}
+            {o.note && <span className="llm-cell-note">{o.note}</span>}
           </label>
         ))}
       </div>
+      {hint && <p className="field__hint">{hint}</p>}
     </fieldset>
   );
 }
@@ -76,6 +79,7 @@ function Radios<V extends string>({ name, legend, value, options, onChange }: { 
 function LoadConfigForm({ model, onChange }: { model: CatalogModel; onChange: () => void }) {
   const { llm } = useLlm();
   const { data, error, setData } = useResource(() => llm!.getLoadConfig(model.name), [llm, model.name]);
+  const gpus = useResource(() => llm!.gpuOptions(), [llm]);
   const [message, setMessage] = useState<{ tone: 'success' | 'error'; text: unknown } | null>(null);
   const [version, setVersion] = useState(0);
   const [busy, setBusy] = useState(false);
@@ -128,22 +132,21 @@ function LoadConfigForm({ model, onChange }: { model: CatalogModel; onChange: ()
       </div>
       <div className="llm-load-form__row">
         <label htmlFor={id('mem')}>記憶體（GB）</label>
-        <input id={id('mem')} className="input" type="number" min={1} value={data.memory_gb} onChange={(e) => set('memory_gb', Number(e.target.value))} />
+        <input id={id('mem')} className="input" type="number" min={1} value={data.memory_gb} aria-describedby={id('mem-hint')} onChange={(e) => set('memory_gb', Number(e.target.value))} />
       </div>
+      <p id={id('mem-hint')} className="field__hint">模型佔用記憶體的上限：模型檔或載入後的實際佔用超過時不載入。</p>
+      <ApiErrorAlert error={gpus.error} />
       <Radios
         name={id('gpu')}
         legend="GPU 類型"
         value={data.gpu_type}
-        onChange={(v) => set('gpu_type', v)}
-        options={[
-          { value: 'gpu-exclusive', label: '獨占' },
-          { value: 'gpu-shared', label: '共享' },
-          { value: 'cpu', label: '只用 CPU' },
-        ]}
+        onChange={(v) => setData({ ...data, gpu_type: v, gpu_count: v === 'cpu' ? 0 : Math.max(1, data.gpu_count) })}
+        hint="GPU 類型是「GPU／CPU 伺服器管理 › GPU 群組」管理的群組與 GPU 型號。"
+        options={(gpus.data ?? []).map((o) => ({ value: o.value, label: gpuOptionLabel(o), disabled: !o.available, note: o.available ? undefined : o.reason }))}
       />
       <div className="llm-load-form__row">
         <label htmlFor={id('count')}>GPU 張數</label>
-        <input id={id('count')} className="input" type="number" min={0} value={data.gpu_count} onChange={(e) => set('gpu_count', Number(e.target.value))} />
+        <input id={id('count')} className="input" type="number" min={0} max={(gpus.data ?? []).find((o) => o.value === data.gpu_type)?.gpu_count} value={data.gpu_count} onChange={(e) => set('gpu_count', Number(e.target.value))} />
       </div>
       {model.loaded ? (
         <>
@@ -352,12 +355,209 @@ function ProposeModelPanel({ onClose, onSent }: { onClose: () => void; onSent: (
   );
 }
 
+const EXTERNAL_WARNING = '外部模型的對話內容（含 System Prompt、Prompt Template 與 RAG 知識庫檢索到的段落）會送到外部服務，不在院內處理。請勿送出病人個資。';
+
+/**
+ * 右側「登錄外部模型」／「編輯外部模型」（限管理者，招標八-1）：OpenAI 相容 API 的服務網址、模型名稱、API Key。
+ * API Key 存進平台後不會再顯示；編輯時留白＝不變。
+ */
+function ExternalModelPanel({ editing, onClose, onSaved }: { editing: ExternalModel | null; onClose: () => void; onSaved: (m: ExternalModel) => void }) {
+  const { llm } = useLlm();
+  const [form, setForm] = useState({
+    name: editing?.name ?? '', base_url: editing?.base_url ?? '', remote_model: editing?.remote_model ?? '',
+    api_key: '', note: editing?.note ?? '', enabled: editing?.enabled ?? false, clear: false,
+  });
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<unknown>(null);
+  const field = (k: 'name' | 'base_url' | 'remote_model' | 'api_key' | 'note') => (e: ChangeEvent<HTMLInputElement>) => setForm({ ...form, [k]: e.target.value });
+  return (
+    <SidePanel title={editing ? '編輯外部模型' : '登錄外部模型'} onClose={onClose}>
+      <form
+        aria-label={editing ? '編輯外部模型' : '登錄外部模型'}
+        className="stack"
+        noValidate
+        onSubmit={(e) => {
+          e.preventDefault();
+          setBusy(true);
+          setError(null);
+          const body: ExternalModelIn = { base_url: form.base_url.trim(), remote_model: form.remote_model.trim(), note: form.note, enabled: form.enabled };
+          if (form.api_key) body.api_key = form.api_key;
+          const work = editing ? llm!.updateExternal(editing.name, { ...body, clear_api_key: form.clear }) : llm!.createExternal({ ...body, name: form.name.trim() });
+          work
+            .then((m) => {
+              setForm((f) => ({ ...f, api_key: '' }));
+              onSaved(m);
+            })
+            .catch(setError)
+            .finally(() => setBusy(false));
+        }}
+      >
+        <Alert tone="warning" title="資料會送到外部服務">
+          {EXTERNAL_WARNING}
+        </Alert>
+        <div className="field">
+          <label htmlFor="ext-name">名稱（平台上顯示）</label>
+          <input id="ext-name" className="input" required disabled={!!editing} placeholder="例如 openai-gpt-4o-mini" value={form.name} onChange={field('name')} />
+        </div>
+        <div className="field">
+          <label htmlFor="ext-url">服務網址（OpenAI 相容 API）</label>
+          <input id="ext-url" className="input" required placeholder="例如 https://api.openai.com/v1" value={form.base_url} onChange={field('base_url')} />
+          <p className="field__hint">平台會呼叫「服務網址/chat/completions」。</p>
+        </div>
+        <div className="field">
+          <label htmlFor="ext-remote">模型名稱（外部服務上的）</label>
+          <input id="ext-remote" className="input" required placeholder="例如 gpt-4o-mini" value={form.remote_model} onChange={field('remote_model')} />
+        </div>
+        <div className="field">
+          <label htmlFor="ext-key">API Key{editing ? '（留白＝不變）' : '（選填）'}</label>
+          <input id="ext-key" className="input" type="password" autoComplete="off" placeholder={editing?.has_api_key ? '已設定，不會顯示' : '加密儲存，不會再顯示'} value={form.api_key} onChange={field('api_key')} />
+          {editing?.has_api_key && (
+            <label className="llm-radios__opt">
+              <input type="checkbox" checked={form.clear} onChange={(e) => setForm({ ...form, clear: e.target.checked })} />
+              清除已設定的 API Key
+            </label>
+          )}
+        </div>
+        <div className="field">
+          <label htmlFor="ext-note">說明（選填）</label>
+          <input id="ext-note" className="input" maxLength={512} value={form.note} onChange={field('note')} />
+        </div>
+        <label className="llm-radios__opt">
+          <input type="checkbox" checked={form.enabled} onChange={(e) => setForm({ ...form, enabled: e.target.checked })} />
+          啟用（LLM Playground 與內部服務可以選用）
+        </label>
+        <p className="field__hint">外部模型不需下載與載入；量化、CPU、記憶體、GPU 設定不適用。Repetition Penalty、Length Penalty、Top K 不會送出。</p>
+        <button type="submit" className="btn btn--primary llm-block-btn" disabled={busy}>
+          {editing ? '儲存' : '登錄外部模型'}
+        </button>
+      </form>
+      <ApiErrorAlert error={error} />
+    </SidePanel>
+  );
+}
+
+/** 「外部模型」分頁：OpenAI 相容 API 的模型清單。一般使用者唯讀；管理者可登錄、編輯、啟用／停用、測試連線、刪除。 */
+function ExternalModelsTab({ admin, list, onEdit, onAdd, onChanged }: { admin: boolean; list: ExternalModel[] | null; onEdit: (m: ExternalModel) => void; onAdd: () => void; onChanged: () => void }) {
+  const { llm } = useLlm();
+  const [message, setMessage] = useState<{ tone: 'success' | 'warning'; text: string } | null>(null);
+  const [error, setError] = useState<unknown>(null);
+  const [removing, setRemoving] = useState<string | null>(null);
+  async function act(work: () => Promise<unknown>) {
+    setError(null);
+    setMessage(null);
+    try {
+      await work();
+      onChanged();
+    } catch (e) {
+      setError(e);
+    }
+  }
+  return (
+    <>
+      <p className="text-muted">
+        除了 Hugging Face 與離線預載的開源模型，平台也可以接 OpenAI 等外部服務的模型（OpenAI 相容 API）。外部模型由管理者登錄，預設不啟用；啟用後在「LLM Playground」與「內部服務」的模型清單出現，名稱後面標示「外部服務」。
+      </p>
+      <Alert tone="warning">{EXTERNAL_WARNING}</Alert>
+      {admin && (
+        <div className="row-actions">
+          <button type="button" className="btn btn--primary" onClick={onAdd}>
+            登錄外部模型
+          </button>
+        </div>
+      )}
+      {message && <Alert tone={message.tone}>{message.text}</Alert>}
+      <ApiErrorAlert error={error} />
+      <Card flush>
+        <div className="table-wrap">
+          <table aria-label="外部模型">
+            <thead>
+              <tr>
+                <th>名稱</th>
+                <th>服務網址與模型</th>
+                <th>API Key</th>
+                <th>狀態</th>
+                {admin && <th>操作</th>}
+              </tr>
+            </thead>
+            <tbody>
+              {(list ?? []).map((m) => (
+                <tr key={m.name}>
+                  <th scope="row">{m.name}</th>
+                  <td>
+                    {m.base_url}
+                    <span className="llm-cell-note">模型 {m.remote_model}{m.note ? `・${m.note}` : ''}</span>
+                  </td>
+                  <td>{m.has_api_key ? '已設定（不顯示）' : '未設定'}</td>
+                  <td>
+                    <Badge tone={m.enabled ? 'success' : 'neutral'}>{m.enabled ? '啟用' : '停用'}</Badge>
+                  </td>
+                  {admin && (
+                    <td>
+                      <div className="row-actions">
+                        <button type="button" className="btn btn--small btn--secondary" onClick={() => onEdit(m)}>
+                          編輯
+                        </button>
+                        <button type="button" className="btn btn--small btn--secondary" onClick={() => void act(() => llm!.updateExternal(m.name, { enabled: !m.enabled }))}>
+                          {m.enabled ? '停用' : '啟用'}
+                        </button>
+                        <button
+                          type="button"
+                          className="btn btn--small btn--secondary"
+                          onClick={() =>
+                            void act(async () => {
+                              const r = await llm!.testExternal(m.name);
+                              setMessage({ tone: r.ok && r.listed ? 'success' : 'warning', text: `${m.name}：${r.message}` });
+                            })
+                          }
+                        >
+                          測試連線
+                        </button>
+                        <button type="button" className="btn btn--small btn--danger" onClick={() => setRemoving(m.name)}>
+                          刪除
+                        </button>
+                      </div>
+                    </td>
+                  )}
+                </tr>
+              ))}
+              {list && list.length === 0 && (
+                <tr>
+                  <td colSpan={admin ? 5 : 4} className="llm-empty-row">
+                    還沒有登錄外部模型。
+                  </td>
+                </tr>
+              )}
+            </tbody>
+          </table>
+        </div>
+      </Card>
+      {removing && (
+        <ConfirmDialog
+          title="刪除外部模型"
+          confirmLabel="刪除"
+          onConfirm={() => {
+            const name = removing;
+            setRemoving(null);
+            void act(() => llm!.deleteExternal(name));
+          }}
+          onCancel={() => setRemoving(null)}
+        >
+          刪除外部模型「{removing}」？已儲存的 API Key 會一起刪除。
+        </ConfirmDialog>
+      )}
+    </>
+  );
+}
+
 export function ModelsPage() {
   const me = useMe();
   const { llm } = useLlm();
   const catalog = useResource(() => llm!.catalog(), [llm]);
   const downloads = useResource(() => llm!.downloads(), [llm]);
   const proposals = useResource(() => llm!.proposals(), [llm]);
+  const externals = useResource(() => llm!.externalModels(), [llm]);
+  // undefined＝沒有開；null＝登錄新的
+  const [externalEdit, setExternalEdit] = useState<ExternalModel | null | undefined>(undefined);
   const [tab, setTab] = useState<Tab>('catalog');
   const [q, setQ] = useState('');
   const [recordsOf, setRecordsOf] = useState('');
@@ -373,6 +573,7 @@ export function ModelsPage() {
     catalog.reload();
     downloads.reload();
     proposals.reload();
+    externals.reload();
   };
   async function act(work: () => Promise<unknown>) {
     setError(null);
@@ -420,7 +621,17 @@ export function ModelsPage() {
       <div className="llm-stretch">
         <SplitLayout
           side={
-            adding && me.account_type !== 'admin' ? (
+            externalEdit !== undefined && me.account_type === 'admin' ? (
+              <ExternalModelPanel
+                key={externalEdit?.name ?? 'new'}
+                editing={externalEdit}
+                onClose={() => setExternalEdit(undefined)}
+                onSaved={() => {
+                  setExternalEdit(undefined);
+                  externals.reload();
+                }}
+              />
+            ) : adding && me.account_type !== 'admin' ? (
               <ProposeModelPanel
                 onClose={() => setAdding(false)}
                 onSent={(p) => {
@@ -453,6 +664,7 @@ export function ModelsPage() {
               { key: 'catalog', label: '可用模型' },
               { key: 'downloads', label: '下載申請' },
               { key: 'load', label: '載入設定' },
+              { key: 'external', label: '外部模型' },
             ]}
           />
           <ApiErrorAlert error={catalog.error ?? downloads.error ?? error} />
@@ -463,7 +675,18 @@ export function ModelsPage() {
           <div role="tabpanel" id={tabPanelId('llm-models', tab)} aria-labelledby={`llm-models-${tab}-tab`} className="stack llm-fill">
             {tab === 'catalog' && (
               <>
-                <p className="text-muted">只有白名單內的模型可以下載。要用清單外的模型，請按「新增模型」輸入 Hugging Face 模型名稱與 Token 送出申請，管理者核准後就會出現在清單上；下載前需管理者在「管理後台 › 稽核與審核」核准，夾帶程式碼的模型需另外核准才能載入。</p>
+                <section aria-label="模型來源說明" className="stack">
+                  <p className="text-muted">
+                    下方「預載模型清單」是系統預先登錄、可以下載的 LLM 模型（白名單：已核對版本與檔案 hash，來源是 Hugging Face，沒有對外網路時改用離線預載目錄）。只有清單內的模型可以下載；按「申請下載」並經管理者在「管理後台 › 稽核與審核」核准後，回到這裡按「下載」。夾帶程式碼的模型需另外核准才能載入。
+                  </p>
+                  <p className="text-muted">要用清單外的模型（使用者自行輸入）：</p>
+                  <ol className="text-muted" aria-label="自行輸入模型的流程">
+                    <li>按右上「新增模型」，輸入 Hugging Face 模型名稱與 Token（需要授權的模型才填），送出申請。</li>
+                    <li>管理者在「管理後台 › 稽核與審核」核准後，模型加入預載模型清單。</li>
+                    <li>回到這裡，在清單上按「下載」（需要授權的模型再填一次 Token）。</li>
+                  </ol>
+                  <p className="text-muted">OpenAI 等外部服務的模型見「外部模型」分頁。</p>
+                </section>
                 <div className="llm-model-filters">
                   <div className="field">
                     <label htmlFor="model-q">搜尋模型</label>
@@ -474,7 +697,7 @@ export function ModelsPage() {
                     <input id="model-token" className="input" type="password" autoComplete="off" placeholder="需要時填寫，不會被儲存" value={token} onChange={(e) => setToken(e.target.value)} />
                   </div>
                 </div>
-                <Card flush>
+                <Card title="預載模型清單" flush>
                   <div className="table-wrap">
                     <table aria-label="白名單模型">
                       <thead>
@@ -643,6 +866,16 @@ export function ModelsPage() {
                   </div>
                 </Card>
               </>
+            )}
+
+            {tab === 'external' && (
+              <ExternalModelsTab
+                admin={me.account_type === 'admin'}
+                list={externals.data}
+                onAdd={() => setExternalEdit(null)}
+                onEdit={(m) => setExternalEdit(m)}
+                onChanged={externals.reload}
+              />
             )}
 
             {tab === 'load' &&

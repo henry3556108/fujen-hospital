@@ -43,7 +43,8 @@ def setup_model(session, services, spec: dict, *, actor: str, token: str | None,
     if load and spec.get("load"):
         registry.put_load_config(session, actor=actor, source_ip=None, name=name,
                                  **{k: spec["load"][k] for k in LOAD_KEYS})
-        result = registry.load_model(session, runtime=services.runtime, actor=actor, source_ip=None, name=name)
+        result = registry.load_model(session, runtime=services.runtime, actor=actor, source_ip=None, name=name,
+                                     runtime_pool=services.runtime_pool)
         runtime = result.get("runtime") or {}
         print(f"{name}：已載入（{runtime.get('quantization_level') or runtime.get('quantization')}，"
               f"{runtime.get('processor')}）", flush=True)

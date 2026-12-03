@@ -21,7 +21,12 @@ def require_client(services: LlmServices):
 
 
 def allowed_models(session: Session, services: LlmServices) -> list[str]:
-    """可用來對話的模型：部署設定的預設模型，加上已載入的白名單模型。"""
+    """可用來對話的模型：部署設定的預設模型、已載入的白名單模型，最後是已啟用的外部模型（OpenAI 相容 API）。"""
+    from app.llm.external import enabled_names
+    return [*_local_models(session, services), *enabled_names(session)]
+
+
+def _local_models(session: Session, services: LlmServices) -> list[str]:
     from app.llm.models import InstalledModel
     loaded = session.scalars(select(InstalledModel.name).where(InstalledModel.loaded.is_(True)))
     skip = {services.settings.chat_model, services.settings.embed_model}   # 嵌入模型不能對話
@@ -41,7 +46,16 @@ def call_llm(session: Session, services: LlmServices, *, project_id: int, userna
              prompt_id: int | None = None) -> tuple[LlmCallRecord, ChatResult]:
     """失敗時先把紀錄 commit 再把錯誤往上丟，呼叫端不需要自己補寫。"""
     assert context_source in CONTEXT_SOURCES
-    client = require_client(services)
+    from app.llm.external import ExternalCall, find
+    external = find(session, model)
+    if external is not None:
+        # 外部服務：送出的模型名稱換成外部服務的名稱、參數只留標準欄位；API Key 不進紀錄
+        remote = ExternalCall(services, external)
+        params = remote.params(params)
+        send = lambda: remote.chat(messages=messages, params=params)  # noqa: E731
+    else:
+        client = require_client(services)
+        send = lambda: client.chat(model=model, messages=messages, params=params)  # noqa: E731
     request = {"model": model, "messages": messages, **(params or {})}
     record = LlmCallRecord(project_id=project_id, username=username, origin=origin, origin_ref=origin_ref,
                            model=model, context_source=context_source, context_refs=context_refs or [],
@@ -49,7 +63,7 @@ def call_llm(session: Session, services: LlmServices, *, project_id: int, userna
                            request=request, status="success")
     started = time.monotonic()
     try:
-        result = client.chat(model=model, messages=messages, params=params)
+        result = send()
     except LlmError as exc:
         record.latency_ms = round((time.monotonic() - started) * 1000, 1)
         record.status = ("timeout" if isinstance(exc, LlmTimeout)
@@ -60,6 +74,8 @@ def call_llm(session: Session, services: LlmServices, *, project_id: int, userna
         raise
     record.latency_ms = round((time.monotonic() - started) * 1000, 1)
     record.request, record.response = result.request, result.response
+    if external is not None:
+        record.request = {**result.request, "external_service": external.base_url}
     session.add(record)
     session.flush()
     return record, result

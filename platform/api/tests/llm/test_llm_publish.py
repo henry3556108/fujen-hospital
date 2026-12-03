@@ -133,3 +133,44 @@ def test_publish_validation_and_permissions(client, llm, service, coder, viewer,
     outsider = member(other, "ca09")
     assert client.get(f"/api/projects/{other.id}/llm/services/{service['id']}", headers=outsider).status_code == 404
     assert client.get(f"/api/projects/{other.id}/llm/services", headers=outsider).json() == []
+
+
+def test_publish_carries_the_playground_settings_including_the_prompt_template(client, llm, kb, coder, caller, base,
+                                                                              session):
+    """招標八-8「上述開發測試好的 LLM 應用」：Playground 測好的模型、System Prompt、參數、知識庫、Prompt Template
+    發布後，服務送給模型的內容與 Playground 相同；之後改 Playground 或範本不影響已發布的服務。"""
+    tuned = {"temperature": 0.15, "max_new_tokens": 200, "repetition_penalty": 1.2, "length_penalty": 0.9,
+             "top_k": 25, "top_p": 0.75, "system_prompt": "你是門診服務台，請簡短回答。"}
+    client.put(f"{base}/generation-params", headers=coder, json=tuned)
+    template = client.post(f"{base}/prompts", headers=coder, json={
+        "title": "服務台問答", "content": "民眾問：{input}\n請列出依據。", "visibility": "personal"}).json()
+    # 1. 在 Playground 測試
+    tried = client.post(f"{base}/chat", headers=coder, json={"mode": "kb", "kb_id": kb["id"], "message": "夜間門診是星期幾",
+                                                             "prompt_id": template["id"]})
+    assert tried.status_code == 200, tried.text
+    playground = llm.client.chat_calls[-1]
+    # 2. 發布（帶入同一個知識庫與 Prompt Template；System Prompt 與參數自動帶入）
+    made = client.post(f"{base}/services", headers=coder, json={
+        "slug": "desk-qa", "name": "服務台問答", "kb_id": kb["id"], "prompt_id": template["id"], "grants": ["his-gateway"]})
+    assert made.status_code == 201, made.text
+    out = made.json()
+    assert out["params"] == tuned and out["prompt_id"] == template["id"]
+    assert out["prompt_content"] == template["content"] and out["kb_id"] == kb["id"]
+    # 3. 其他系統呼叫：送給模型的 messages 與參數和 Playground 完全相同
+    answer = client.post(out["endpoint"], headers=caller, json={"question": "夜間門診是星期幾"})
+    assert answer.status_code == 200, answer.text
+    assert llm.client.chat_calls[-1] == playground
+    call = session.get(LlmCallRecord, answer.json()["call_id"])
+    assert call.prompt_id == template["id"] and call.context_source == "vector"
+    # 4. 之後改 Playground 參數、改範本：已發布的服務不變
+    client.put(f"{base}/generation-params", headers=coder, json={**tuned, "temperature": 1.5, "system_prompt": "改了"})
+    client.patch(f"{base}/prompts/{template['id']}", headers=coder, json={"content": "改過的範本 {input}"})
+    client.post(out["endpoint"], headers=caller, json={"question": "夜間門診是星期幾"})
+    assert llm.client.chat_calls[-1] == playground
+    # 5. 修改服務可換範本或不用範本；看不到的範本（別人的個人範本）不能用
+    patched = client.patch(f"{base}/services/{out['id']}", headers=coder, json={"prompt_id": None})
+    assert patched.status_code == 200 and patched.json()["prompt_content"] == ""
+    client.post(out["endpoint"], headers=caller, json={"question": "夜間門診是星期幾"})
+    assert llm.client.chat_calls[-1]["messages"][-1]["content"] == "夜間門診是星期幾"
+    bad = client.post(f"{base}/services", headers=coder, json={"slug": "bad-qa", "name": "x", "prompt_id": 99999})
+    assert bad.status_code == 404

@@ -10,7 +10,7 @@ interface LlmMock {
   kbs: { id: number; name: string; description: string; embed_model: string; documents: number; chunks: number }[];
   docs: { id: number; kb_id: number; filename: string; format: string; chunks: number; size: number; uploaded_by: string; uploaded_at: string }[];
   prompts: { id: number; owner: string; visibility: string; title: string; content: string; tags: string[] }[];
-  services: { id: number; slug: string; name: string; model: string; kb_id: number | null; enabled: boolean; grants: string[]; endpoint: string }[];
+  services: { id: number; slug: string; name: string; model: string; kb_id: number | null; prompt_id?: number | null; prompt_content?: string; enabled: boolean; grants: string[]; endpoint: string }[];
   workflows: { id: number; name: string; description: string; definition: Record<string, unknown> }[];
   runs: Record<string, unknown>[];
   chatLoaded: boolean;
@@ -19,6 +19,7 @@ interface LlmMock {
   sessions: number;
   next: number;
   proposals: Record<string, unknown>[];
+  externals: { name: string; base_url: string; host: string; remote_model: string; has_api_key: boolean; enabled: boolean; note: string; created_by: string; updated_by: string | null }[];
 }
 
 const DEFAULT_PARAMS = {
@@ -36,11 +37,12 @@ function seed(): LlmMock {
     workflows: [],
     runs: [],
     chatLoaded: true,
-    loadConfig: { quantization: '4bit', cpu: 4, memory_gb: 16, gpu_type: 'gpu-exclusive', gpu_count: 1 },
+    loadConfig: { quantization: '4bit', cpu: 4, memory_gb: 16, gpu_type: 'gpu-shared', gpu_count: 1 },
     pages: [],
     sessions: 0,
     next: 100,
     proposals: [],
+    externals: [],
   };
 }
 
@@ -160,10 +162,47 @@ export const llmHandlers = [
     ]),
   ),
   // 可對話的模型：預設在第一個，後面是已載入的其他對話模型
-  http.get(`${P}/models/available`, () =>
-    json({ default: 'fake-llm-small', models: ['fake-llm-small', ...(db.chatLoaded ? ['fake-llm-chat'] : [])], configured: true, api: 'openai',
-      embed_model: 'fake-embed-small' }),
+  http.get(`${P}/models/available`, () => {
+    const remote = db.externals.filter((m) => m.enabled);
+    return json({ default: 'fake-llm-small', models: ['fake-llm-small', ...(db.chatLoaded ? ['fake-llm-chat'] : []), ...remote.map((m) => m.name)], configured: true, api: 'openai',
+      embed_model: 'fake-embed-small', external: remote.map(({ name, host, remote_model }) => ({ name, host, remote_model })) });
+  }),
+  // GPU 類型：平台 GPU 群組（含型號）＋只用 CPU（招標八-4）
+  http.get(`${P}/models/gpu-options`, () =>
+    json([
+      { value: 'gpu-exclusive', kind: 'gpu', group: 'gpu-exclusive', pool: 'gpu-exclusive', mode: 'exclusive', gpu_count: 2, gpu_model: '', model_source: '', available: false, reason: '模型服務在 GPU 池 gpu-shared，不在這個群組' },
+      { value: 'gpu-shared', kind: 'gpu', group: 'gpu-shared', pool: 'gpu-shared', mode: 'shared', gpu_count: 1, gpu_model: 'NVIDIA-RTX-PRO-6000-Blackwell-Workstation-Edition', model_source: 'node_label', available: true, reason: '' },
+      { value: 'cpu', kind: 'cpu', group: null, pool: null, mode: null, gpu_count: 0, gpu_model: '', model_source: '', available: true, reason: '' },
+    ]),
   ),
+  // 外部模型（OpenAI 相容 API，招標八-1）：API Key 不回傳
+  http.get(`${P}/models/external`, () => json(db.externals)),
+  http.get('*/api/admin/llm/external-models', () => json(db.externals)),
+  http.post('*/api/admin/llm/external-models', async ({ request }) => {
+    const b = await body(request);
+    const url = String(b.base_url ?? '');
+    if (!/^https?:\/\/[^/]+/.test(url)) return json({ detail: '服務網址要以 http:// 或 https:// 開頭，例：https://api.openai.com/v1' }, 422);
+    const m = { name: String(b.name), base_url: url.replace(/\/$/, ''), host: new URL(url).hostname, remote_model: String(b.remote_model ?? ''),
+      has_api_key: !!b.api_key, enabled: !!b.enabled, note: String(b.note ?? ''), created_by: 'admin01', updated_by: null };
+    db.externals.push(m);
+    return json(m, 201);
+  }),
+  http.patch('*/api/admin/llm/external-models/:name', async ({ request, params }) => {
+    const m = db.externals.find((x) => x.name === params.name);
+    if (!m) return json({ detail: '找不到外部模型' }, 404);
+    const b = await body(request);
+    if (typeof b.enabled === 'boolean') m.enabled = b.enabled;
+    if (typeof b.base_url === 'string') Object.assign(m, { base_url: b.base_url, host: new URL(b.base_url).hostname });
+    if (typeof b.remote_model === 'string') m.remote_model = b.remote_model;
+    if (b.api_key) m.has_api_key = true;
+    if (b.clear_api_key) m.has_api_key = false;
+    return json(m);
+  }),
+  http.delete('*/api/admin/llm/external-models/:name', ({ params }) => {
+    db.externals = db.externals.filter((x) => x.name !== params.name);
+    return new HttpResponse(null, { status: 204 });
+  }),
+  http.post('*/api/admin/llm/external-models/:name/test', ({ params }) => json({ name: params.name, ok: true, listed: true, message: '連線成功，服務上有這個模型' })),
   // 已下載的 fake-llm-chat：載入設定、載入／卸載、執行狀態
   http.get(`${P}/models/:name/load-config`, ({ params }) => json({ name: params.name, ...db.loadConfig })),
   http.put(`${P}/models/:name/load-config`, async ({ request }) => {
@@ -213,7 +252,9 @@ export const llmHandlers = [
   http.get(`${P}/services`, () => json(db.services)),
   http.post(`${P}/services`, async ({ request }) => {
     const b = await body(request);
+    const prompt = db.prompts.find((p) => p.id === (b.prompt_id as number));
     const s = { id: ++db.next, slug: String(b.slug), name: String(b.name), model: (b.model as string | null) || 'fake-llm-small', kb_id: (b.kb_id as number) ?? null,
+      prompt_id: prompt?.id ?? null, prompt_content: prompt?.content ?? '',
       enabled: true, grants: (b.grants as string[]) ?? [], endpoint: `/api/llm-services/${b.slug}/invoke` };
     db.services.push(s);
     return json(s, 201);
