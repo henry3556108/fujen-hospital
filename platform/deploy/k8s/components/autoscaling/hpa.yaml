@@ -1,0 +1,131 @@
+# 平台 API：登入用 OIDC Bearer（無伺服器端 session）、狀態都在 PostgreSQL／MinIO；/data/objects 為 RWO（local-path），多份會排在同一台節點
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: api
+  namespace: ai-platform
+spec:
+  scaleTargetRef: {apiVersion: apps/v1, kind: Deployment, name: api}
+  minReplicas: 1
+  maxReplicas: 3
+  metrics:
+    - type: Resource
+      resource: {name: cpu, target: {type: Utilization, averageUtilization: 70}}
+  behavior:
+    scaleUp:
+      stabilizationWindowSeconds: 30
+      policies: [{type: Pods, value: 1, periodSeconds: 60}]
+    # 負載下降後等 5 分鐘才縮，一次縮 1 份，避免來回加減
+    scaleDown:
+      stabilizationWindowSeconds: 300
+      policies: [{type: Pods, value: 1, periodSeconds: 120}]
+---
+# 網頁前端：靜態檔
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: web
+  namespace: ai-platform
+spec:
+  scaleTargetRef: {apiVersion: apps/v1, kind: Deployment, name: web}
+  minReplicas: 1
+  maxReplicas: 3
+  metrics:
+    - type: Resource
+      resource: {name: cpu, target: {type: Utilization, averageUtilization: 70}}
+  behavior:
+    scaleUp:
+      stabilizationWindowSeconds: 30
+      policies: [{type: Pods, value: 1, periodSeconds: 60}]
+    # 負載下降後等 5 分鐘才縮，一次縮 1 份，避免來回加減
+    scaleDown:
+      stabilizationWindowSeconds: 300
+      policies: [{type: Pods, value: 1, periodSeconds: 120}]
+---
+# Gateway：standalone，路由來自 ConfigMap，每份相同；沒有計數型限流外掛
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: apisix
+  namespace: ai-platform
+spec:
+  scaleTargetRef: {apiVersion: apps/v1, kind: Deployment, name: apisix}
+  minReplicas: 1
+  maxReplicas: 3
+  metrics:
+    - type: Resource
+      resource: {name: cpu, target: {type: Utilization, averageUtilization: 70}}
+  behavior:
+    scaleUp:
+      stabilizationWindowSeconds: 30
+      policies: [{type: Pods, value: 1, periodSeconds: 60}]
+    # 負載下降後等 5 分鐘才縮，一次縮 1 份，避免來回加減
+    scaleDown:
+      stabilizationWindowSeconds: 300
+      policies: [{type: Pods, value: 1, periodSeconds: 120}]
+---
+# HAPI FHIR：資料在 PostgreSQL；Gateway 以 headless Service 的 DNS 服務發現分流（TC-C03-11）
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: hapi
+  namespace: ai-platform
+spec:
+  scaleTargetRef: {apiVersion: apps/v1, kind: Deployment, name: hapi}
+  minReplicas: 1
+  maxReplicas: 3
+  metrics:
+    - type: Resource
+      resource: {name: cpu, target: {type: Utilization, averageUtilization: 70}}
+  behavior:
+    scaleUp:
+      stabilizationWindowSeconds: 30
+      policies: [{type: Pods, value: 1, periodSeconds: 60}]
+    # 負載下降後等 5 分鐘才縮，一次縮 1 份，避免來回加減
+    scaleDown:
+      stabilizationWindowSeconds: 300
+      policies: [{type: Pods, value: 1, periodSeconds: 120}]
+---
+# FHIR 排程 worker：以 SELECT … FOR UPDATE SKIP LOCKED 認領排程，多份不會重複執行
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: fhir-worker
+  namespace: ai-platform
+spec:
+  scaleTargetRef: {apiVersion: apps/v1, kind: Deployment, name: fhir-worker}
+  minReplicas: 1
+  maxReplicas: 3
+  metrics:
+    - type: Resource
+      resource: {name: cpu, target: {type: Utilization, averageUtilization: 70}}
+  behavior:
+    scaleUp:
+      stabilizationWindowSeconds: 30
+      policies: [{type: Pods, value: 1, periodSeconds: 60}]
+    # 負載下降後等 5 分鐘才縮，一次縮 1 份，避免來回加減
+    scaleDown:
+      stabilizationWindowSeconds: 300
+      policies: [{type: Pods, value: 1, periodSeconds: 120}]
+---
+# OHIF 檢視器：靜態檔
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: ohif
+  namespace: ai-platform
+spec:
+  scaleTargetRef: {apiVersion: apps/v1, kind: Deployment, name: ohif}
+  minReplicas: 1
+  maxReplicas: 3
+  metrics:
+    - type: Resource
+      resource: {name: cpu, target: {type: Utilization, averageUtilization: 70}}
+  behavior:
+    scaleUp:
+      stabilizationWindowSeconds: 30
+      policies: [{type: Pods, value: 1, periodSeconds: 60}]
+    # 負載下降後等 5 分鐘才縮，一次縮 1 份，避免來回加減
+    scaleDown:
+      stabilizationWindowSeconds: 300
+      policies: [{type: Pods, value: 1, periodSeconds: 120}]

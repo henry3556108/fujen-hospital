@@ -326,3 +326,37 @@ def test_jobs_can_only_reach_dns_and_the_api(rendered):
     others = [d for d in docs if d["kind"] == "NetworkPolicy" and d["metadata"].get("namespace") == "platform-jobs"
               and d is not policy]
     assert others == [], "platform-jobs 不能有其他放寬的政策"
+
+
+# 水平擴充元件（招標九-4、十一-11）：只給確認可多份的無狀態服務
+AUTOSCALED = {"api", "web", "apisix", "hapi", "fhir-worker", "ohif"}
+
+
+def test_autoscaling_component_targets_only_stateless_services(tmp_path):
+    if shutil.which("kubectl") is None:
+        pytest.skip("需要 kubectl")
+    import os
+    rel = lambda p: os.path.relpath(p, tmp_path)   # noqa: E731
+    (tmp_path / "kustomization.yaml").write_text(
+        "apiVersion: kustomize.config.k8s.io/v1beta1\nkind: Kustomization\n"
+        f"resources: [{rel(K8S / 'overlays/production')}]\n"
+        f"components: [{rel(K8S / 'components/autoscaling')}]\n", encoding="utf-8")
+    out = subprocess.run(["kubectl", "kustomize", str(tmp_path)], check=True, capture_output=True, text=True).stdout
+    docs = [d for d in yaml.safe_load_all(out) if d]
+    hpas = {d["metadata"]["name"]: d for d in docs if d["kind"] == "HorizontalPodAutoscaler"}
+    assert set(hpas) == AUTOSCALED
+    deployments = {d["metadata"]["name"]: d for d in docs if d["kind"] == "Deployment"}
+    for name, hpa in hpas.items():
+        assert hpa["metadata"]["namespace"] == "ai-platform"
+        assert hpa["spec"]["scaleTargetRef"] == {"apiVersion": "apps/v1", "kind": "Deployment", "name": name}
+        assert (hpa["spec"]["minReplicas"], hpa["spec"]["maxReplicas"]) == (1, 3)
+        assert hpa["spec"]["metrics"] == [{"type": "Resource", "resource": {
+            "name": "cpu", "target": {"type": "Utilization", "averageUtilization": 70}}}]
+        # 份數交給 HPA（helm upgrade 不會改回 1）；HPA 以 requests 為分母，每個容器都要有 CPU requests
+        assert "replicas" not in deployments[name]["spec"], name
+        for c in pod_spec(deployments[name])["containers"]:
+            assert c["resources"]["requests"]["cpu"], (name, c["name"])
+    # 有狀態或份數另有限制的服務不自動擴充，仍固定 1 份
+    for name in ("keycloak", "wiki", "inference", "monai-autolabel", "ollama", "monai-label"):
+        assert deployments[name]["spec"]["replicas"] == 1, name
+    assert not [d for d in docs if d["kind"] == "StatefulSet" and d["metadata"]["name"] in hpas]

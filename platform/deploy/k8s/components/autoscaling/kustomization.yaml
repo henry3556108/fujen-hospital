@@ -1,0 +1,19 @@
+# 水平擴充（招標九-4、十一-11）：無狀態服務各一個 HorizontalPodAutoscaler，最少 1 份、最多 3 份，CPU 平均使用率超過 requests 的 70% 就加份數。
+# 需要叢集有 metrics-server（k3s 內建；kubectl top pods 有數字即可）。各服務能不能多份的判斷見本目錄 README.md。
+# 用法：overlay 的 components 加上 ../../components/autoscaling。
+apiVersion: kustomize.config.k8s.io/v1alpha1
+kind: Component
+resources:
+  - hpa.yaml
+patches:
+  # 份數交給 HPA：拿掉 Deployment 的 replicas，否則每次 helm upgrade（deploy.sh）都會把份數改回 1、和 HPA 互搶
+  - target: {kind: Deployment, name: "^(api|web|apisix|hapi|fhir-worker|ohif)$"}
+    patch: |-
+      - op: remove
+        path: /spec/replicas
+  # HPA 的百分比以 requests 為分母。web、ohif 原本只要 10m，開一頁就會超過 70%（7m）而來回加減份數，提高到 50m
+  - target: {kind: Deployment, name: "^(web|ohif)$"}
+    patch: |-
+      - op: replace
+        path: /spec/template/spec/containers/0/resources/requests/cpu
+        value: 50m
