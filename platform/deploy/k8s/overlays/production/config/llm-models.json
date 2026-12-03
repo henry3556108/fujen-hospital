@@ -8,7 +8,7 @@
     "files": ["*Q4_K_M.gguf", "*Q8_0.gguf"],
     "license": "gemma",
     "note": "對話模型（Google Gemma 3 4B Instruct），4-bit（Q4_K_M）與 8-bit（Q8_0）兩種量化版",
-    "load": {"quantization": "4bit", "cpu": 8, "memory_gb": 16, "gpu_type": "gpu-exclusive", "gpu_count": 1}
+    "load": {"quantization": "4bit", "cpu": 8, "memory_gb": 16, "gpu_type": "gpu-shared", "gpu_count": 1}
   },
   {
     "name": "embeddinggemma-300m",
