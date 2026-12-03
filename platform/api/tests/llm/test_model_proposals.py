@@ -78,8 +78,34 @@ def test_validation_and_duplicates(client, llm, whitelist, admin, coder, base):
     r = client.post(f"{base}/models/proposals", headers=coder, json={"repo": "org/small"})
     assert r.status_code == 409 and "申請下載" in r.text
     # 同一模型已有待審核
-    assert client.post(f"{base}/models/proposals", headers=coder, json={"repo": "org/not-listed"}).status_code == 201
-    assert client.post(f"{base}/models/proposals", headers=coder, json={"repo": "org/not-listed"}).status_code == 409
+    first = client.post(f"{base}/models/proposals", headers=coder, json={"repo": "org/not-listed"})
+    assert first.status_code == 201
+    again = client.post(f"{base}/models/proposals", headers=coder, json={"repo": "org/not-listed", "files": ["*.gguf"]})
+    assert again.status_code == 409
+    assert again.json()["detail"] == f"已有待審核的申請（#{first.json()['id']}），請等管理者審核"
+    assert len(client.get("/api/admin/llm/proposals", headers=admin).json()) == 1
+
+
+def test_pending_check_repeated_after_source_lookup(llm, session, monkeypatch):
+    """查來源要數秒，期間同一模型已有人送出（例：連按兩次「送出申請」）：寫入前再查一次，不會出現兩筆待審。"""
+    import pytest
+    from app.llm import registry
+    from app.llm.errors import Conflict
+
+    real = registry.inspect_source
+
+    def slow_inspect(*args, **kwargs):
+        listing = real(*args, **kwargs)
+        session.add(ModelProposal(name="not-listed", source="x", repo="org/not-listed", revision="r", sha256="s",
+                                  status="pending", requested_by="other"))
+        session.flush()
+        return listing
+
+    monkeypatch.setattr(registry, "inspect_source", slow_inspect)
+    with pytest.raises(Conflict, match=r"已有待審核的申請（#\d+），請等管理者審核"):
+        registry.propose_model(session, llm.sources, actor="ca01", source_ip=None, project_id=None,
+                               repo="org/not-listed")
+    assert len(session.scalars(select(ModelProposal).where(ModelProposal.status == "pending")).all()) == 1
 
 
 def test_reject_and_permissions(client, llm, admin, coder, viewer, base, session):
@@ -93,4 +119,9 @@ def test_reject_and_permissions(client, llm, admin, coder, viewer, base, session
     assert client.post(f"/api/admin/llm/proposals/{pid}/approve", headers=admin).status_code == 409
     assert "not-listed" not in {m["name"] for m in client.get(f"{base}/models/catalog", headers=coder).json()}
     # 駁回後可以再申請
-    assert client.post(f"{base}/models/proposals", headers=coder, json={"repo": "org/not-listed"}).status_code == 201
+    again = client.post(f"{base}/models/proposals", headers=coder, json={"repo": "org/not-listed"})
+    assert again.status_code == 201
+    # 核准後不算待審核（改由「白名單已有」擋下，提示按「申請下載」）
+    assert client.post(f"/api/admin/llm/proposals/{again.json()['id']}/approve", headers=admin).status_code == 200
+    after = client.post(f"{base}/models/proposals", headers=coder, json={"repo": "org/not-listed"})
+    assert after.status_code == 409 and "待審核" not in after.text and "申請下載" in after.text

@@ -231,6 +231,8 @@ export const llmHandlers = [
     if (!/^[A-Za-z0-9][\w.-]*\/[A-Za-z0-9][\w.-]*$/.test(repo))
       return json({ detail: { code: 'invalid', message: 'Hugging Face 模型名稱格式是「組織/模型」，例如 ggml-org/gemma-3-4b-it-GGUF' } }, 422);
     const name = repo.split('/').pop()!;
+    const open = db.proposals.find((x) => x.name === name && x.status === 'pending');
+    if (open) return json({ detail: `已有待審核的申請（#${open.id}），請等管理者審核` }, 409);
     const p = {
       id: ++db.next, project_id: Number(params.pid), name, source: 'huggingface.co', repo, revision: 'e'.repeat(40), sha256: 'f'.repeat(64),
       gated: !!b.token, has_remote_code: false, files: (b.files as string[]) ?? [], total_bytes: 2_500_000_000, note: String(b.note ?? ''),

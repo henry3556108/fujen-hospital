@@ -7,7 +7,7 @@ import time
 from datetime import timedelta
 from pathlib import Path
 
-from sqlalchemy import select
+from sqlalchemy import select, text
 from sqlalchemy.orm import Session
 
 from app.audit import AuditCategory, record
@@ -150,6 +150,23 @@ def proposal_out(p: ModelProposal) -> dict:
             "reviewed_at": iso(p.reviewed_at), "message": p.message, "download_id": p.download_id}
 
 
+# 新增模型申請「查重＋寫入」的鎖（PostgreSQL advisory lock，多個 API 副本也有效；SQLite 單元測試只有一條連線，不需要）
+PROPOSAL_LOCK = 7_310_101
+
+
+def _lock_proposals(session: Session) -> None:
+    if session.get_bind().dialect.name == "postgresql":
+        session.execute(text("SELECT pg_advisory_xact_lock(:key)"), {"key": PROPOSAL_LOCK})
+
+
+def _refuse_if_pending(session: Session, name: str) -> None:
+    """同一模型（同一 repo 的模型名稱，白名單以此為鍵）已有待審核的新增申請就不再收；已核准、已駁回的不算。"""
+    open_one = session.scalar(select(ModelProposal).where(ModelProposal.name == name, ModelProposal.status == "pending")
+                              .order_by(ModelProposal.id))
+    if open_one:
+        raise Conflict(f"已有待審核的申請（#{open_one.id}），請等管理者審核")
+
+
 def propose_model(session: Session, sources: dict[str, ModelSource], *, actor: str, source_ip: str | None,
                   project_id: int | None, repo: str, token: str | None = None, files: list[str] | None = None,
                   note: str = "") -> ModelProposal:
@@ -163,10 +180,11 @@ def propose_model(session: Session, sources: dict[str, ModelSource], *, actor: s
     name = repo.split("/")[-1][:128]
     if session.scalar(select(ModelWhitelist).where(ModelWhitelist.name == name)):
         raise Conflict(f"白名單已有模型 {name}，請在清單上直接按「申請下載」")
-    open_one = session.scalar(select(ModelProposal).where(ModelProposal.name == name, ModelProposal.status == "pending"))
-    if open_one:
-        raise Conflict(f"模型 {name} 已有待審核的新增申請（編號 {open_one.id}）")
+    _refuse_if_pending(session, name)
     listing = inspect_source(sources, repo=repo, token=token or None, files=files or [])
+    # 查來源要數秒：期間同一模型可能已有人（或重複按鈕）送出。鎖住後再查一次才寫入
+    _lock_proposals(session)
+    _refuse_if_pending(session, name)
     # 使用者有填 Token 就當作需要授權：下載時也要求 Token
     proposal = ModelProposal(project_id=project_id, name=name, source=listing["source"], repo=repo,
                              revision=listing["commit"], sha256=listing["sha256"], gated=bool(listing["gated"] or token),
