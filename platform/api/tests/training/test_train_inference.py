@@ -4,6 +4,7 @@ import csv
 import hashlib
 import io
 import json
+from urllib.parse import quote
 
 import pytest
 
@@ -117,7 +118,7 @@ def test_tc_b06_05_download_model_three_times(client, pi, project, tabular_model
     for _ in range(3):
         response = client.get(f"{models(project.id)}/{tabular_model['id']}/download", headers=pi)
         assert response.status_code == 200
-        assert tabular_model["filename"] in response.headers["content-disposition"]
+        assert f"filename*=UTF-8''{quote(tabular_model['filename'])}" in response.headers["content-disposition"]
         hashes.add(hashlib.sha256(response.content).hexdigest())
         assert response.headers["x-content-sha256"] == tabular_model["sha256"]
     assert hashes == {tabular_model["sha256"]}

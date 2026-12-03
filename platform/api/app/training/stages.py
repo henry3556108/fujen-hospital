@@ -303,7 +303,7 @@ def stage_filename(setting: TrainingSetting, stage: str) -> str:
 def _slug(name: str) -> str:
     import re
 
-    return re.sub(r"[^A-Za-z0-9._-]+", "-", name).strip("-") or f"setting"
+    return re.sub(r"[^\w.-]+", "-", name).strip("-") or f"setting"
 
 
 # ---------------------------------------------------------------- 檢核（不符合框架的全部列出）

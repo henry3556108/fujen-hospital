@@ -1,8 +1,10 @@
 """訓練、模型、推論、部署的端點，以及只給 Job 容器用的工作 I/O 端點。"""
 import json
+import re
 from collections.abc import Iterator
 from contextlib import contextmanager
 from typing import Any
+from urllib.parse import quote
 
 from fastapi import APIRouter, Body, Depends, File, Form, Header, HTTPException, Query, Request, Response, UploadFile
 from pydantic import BaseModel
@@ -39,9 +41,20 @@ def _errors() -> Iterator[None]:
         raise HTTPException(exc.status_code, str(exc))
 
 
+def content_disposition(filename: str) -> str:
+    """下載的 Content-Disposition：filename* 用 RFC 5987（UTF-8 百分比編碼）保留中文檔名；
+    filename 是只含英數字的備用名稱，給不認得 filename* 的舊程式。"""
+    stem, dot, ext = filename.rpartition(".")
+    if not dot:
+        stem, ext = filename, ""
+    ascii_stem = re.sub(r"[^A-Za-z0-9._-]+", "-", stem).strip("-") or "download"
+    ascii_ext = re.sub(r"[^A-Za-z0-9]+", "", ext)
+    fallback = f"{ascii_stem}.{ascii_ext}" if ascii_ext else ascii_stem
+    return f"attachment; filename=\"{fallback}\"; filename*=UTF-8''{quote(filename, safe='')}"
+
+
 def _download(data: bytes, filename: str, media_type: str = "application/octet-stream") -> Response:
-    return Response(content=data, media_type=media_type,
-                    headers={"Content-Disposition": f'attachment; filename="{filename}"'})
+    return Response(content=data, media_type=media_type, headers={"Content-Disposition": content_disposition(filename)})
 
 
 # ---------------------------------------------------------------- 設定

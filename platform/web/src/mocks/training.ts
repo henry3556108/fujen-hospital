@@ -412,7 +412,17 @@ export function trainedModels(projectId: number): Model[] {
   return state().models.filter((m) => m.project_id === projectId).map(({ project_id: _p, ...m }) => m);
 }
 
-const slug = (name: string) => name.replace(/[^A-Za-z0-9._-]+/g, '-').replace(/^-+|-+$/g, '') || 'model';
+const slug = (name: string) => name.replace(/[^\p{L}\p{N}_.-]+/gu, '-').replace(/^-+|-+$/g, '') || 'model';
+
+/** 與 API 的 content_disposition 相同：filename* 保留中文，filename 是英數字備用名稱。 */
+export function contentDisposition(filename: string): string {
+  const dot = filename.lastIndexOf('.');
+  const [stem, ext] = dot >= 0 ? [filename.slice(0, dot), filename.slice(dot + 1)] : [filename, ''];
+  const asciiStem = stem.replace(/[^A-Za-z0-9._-]+/g, '-').replace(/^-+|-+$/g, '') || 'download';
+  const asciiExt = ext.replace(/[^A-Za-z0-9]+/g, '');
+  const fallback = asciiExt ? `${asciiStem}.${asciiExt}` : asciiStem;
+  return `attachment; filename="${fallback}"; filename*=UTF-8''${encodeURIComponent(filename)}`;
+}
 
 const r4 = (v: number) => Number(v.toFixed(4));
 
@@ -673,7 +683,7 @@ function file(body: BodyInit, filename: string, type: string, sha256?: string) {
   return new HttpResponse(body, {
     headers: {
       'Content-Type': type,
-      'Content-Disposition': `attachment; filename="${filename}"`,
+      'Content-Disposition': contentDisposition(filename),
       ...(sha256 ? { 'X-Content-SHA256': sha256 } : {}),
     },
   });

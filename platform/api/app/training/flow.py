@@ -54,7 +54,7 @@ def _sha(data: bytes) -> str:
 
 
 def _slug(name: str, fallback: str) -> str:
-    return re.sub(r"[^A-Za-z0-9._-]+", "-", name).strip("-") or fallback
+    return re.sub(r"[^\w.-]+", "-", name).strip("-") or fallback
 
 
 def _stage_dir() -> Path:

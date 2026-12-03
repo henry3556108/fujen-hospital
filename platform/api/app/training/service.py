@@ -779,7 +779,7 @@ def model_out(model: TrainedModel) -> dict[str, Any]:
 
 
 def _slug(name: str) -> str:
-    return re.sub(r"[^A-Za-z0-9._-]+", "-", name).strip("-") or "model"
+    return re.sub(r"[^\w.-]+", "-", name).strip("-") or "model"
 
 
 def ensure_deployable(model: TrainedModel) -> None:

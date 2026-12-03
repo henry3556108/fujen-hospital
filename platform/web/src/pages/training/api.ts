@@ -1,7 +1,7 @@
 // 建模管理（B-05）與 AI 模型部署（B-06 部署）的 API 呼叫。形狀照 platform/api/app/training（router.py、service.py、config.py）。
 // 頁面只透過 useTrainingApi() 取用，不直接組路徑。
 import { useMemo } from 'react';
-import { ApiError, withQuery, type ApiClient } from '../../api/client';
+import { ApiError, filenameFromDisposition, withQuery, type ApiClient } from '../../api/client';
 import { useSession } from '../../auth/SessionContext';
 import type { Study } from '../imaging/types';
 import type { ColumnInfo, Dataset, DatasetDetail, MissingChoice, Step, TargetFeature } from '../tabular/types';
@@ -468,8 +468,8 @@ export function createTrainingApi(
       throw new ApiError(0, '無法連線到伺服器，請確認網路或稍後再試');
     }
     if (!res.ok) throw await errorOf(res);
-    const match = /filename="([^"]+)"/.exec(res.headers.get('content-disposition') ?? '');
-    return { blob: await res.blob(), filename: match?.[1] ?? fallback, sha256: res.headers.get('x-content-sha256') };
+    const filename = filenameFromDisposition(res.headers.get('content-disposition'), fallback);
+    return { blob: await res.blob(), filename, sha256: res.headers.get('x-content-sha256') };
   }
   return {
     projectId,
