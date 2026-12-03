@@ -60,8 +60,14 @@ def test_viewer_origin_does_not_bypass_allowlist_or_membership(env):
     o, pid, studies = env
     assert o.get(f"/dicomweb/projects/{pid}/studies/{studies[0]['study_instance_uid']}/series",
                  headers=headers("user01")).status_code == 403
-    assert o.get(f"/dicomweb/projects/{pid}/studies?limit=101&offset=0&fuzzymatching=false",
-                 headers=headers("ra01")).status_code == 403                  # 不可列出全部研究
-    assert o.post(f"/dicomweb/projects/{pid}/studies", headers=headers("ra01")).status_code in (403, 404, 405)
+    # 研究列表（招標四-4 起由平台 API 依專案索引回答）：只列本專案的研究，非成員 403
+    listed = o.get(f"/dicomweb/projects/{pid}/studies?limit=101&offset=0&fuzzymatching=false", headers=headers("ra01"))
+    assert listed.status_code == 200
+    in_project = {s["study_instance_uid"] for s in o.get(f"/api/projects/{pid}/imaging/studies", headers=headers("ra01")).json()}
+    assert {x["0020000D"]["Value"][0] for x in listed.json()} <= in_project
+    assert o.get(f"/dicomweb/projects/{pid}/studies", headers=headers("user01")).status_code == 403
+    # STOW（需上傳權限）：非成員 403、不是 multipart/related 的內容 415
+    assert o.post(f"/dicomweb/projects/{pid}/studies", headers=headers("user01")).status_code == 403
+    assert o.post(f"/dicomweb/projects/{pid}/studies", headers=headers("ra01")).status_code == 415
     direct = o.get("/dicom-web/studies", headers=headers("ra01"))     # Orthanc 原生路徑：只會拿到 OHIF 的網頁
     assert "dicom+json" not in direct.headers.get("content-type", "")
