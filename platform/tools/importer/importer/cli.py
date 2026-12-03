@@ -27,7 +27,7 @@ import httpx
 from importer import __version__
 
 DICOM_EXT = ("", ".dcm", ".dicom", ".ima")
-FILE_EXT = (".nii", ".nii.gz", ".mha", ".json")
+FILE_EXT = (".nii", ".nii.gz", ".mha", ".nrrd", ".json")
 LOGIN_HINT = "尚未登入或登入已失效，請先執行：importer login（或 python -m importer login）"
 CLIENT_HEADER = {"X-Import-Client": f"importer/{__version__}"}
 API_TOKEN_PREFIX = "fjp_"

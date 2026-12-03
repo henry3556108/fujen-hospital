@@ -6,7 +6,7 @@ from pydantic import BaseModel
 
 from app import scanning
 from app.deps import ProjectContext, client_ip, require_project_permission
-from app.imaging import scopes, service
+from app.imaging import scopes, service, viewer
 from app.imaging.orthanc import OrthancClient
 from app.permissions import AccountType, Permission
 
@@ -48,7 +48,7 @@ def upload_dicom(request: Request, files: list[UploadFile] = File(...),
 @router.post("/files", status_code=201)
 def upload_files(request: Request, files: list[UploadFile] = File(...),
                  ctx: ProjectContext = Depends(can_import)) -> dict:
-    """NIfTI（.nii/.nii.gz）、ITK（.mha）、makesense（COCO .json）；存物件儲存並配對。"""
+    """NIfTI（.nii/.nii.gz）、ITK（.mha、.nrrd）、makesense（COCO .json）；存物件儲存並配對。"""
     max_file, max_decompressed = service.upload_limits(request.app.state)
     items = _read_all(files, max_file, request)
     job = service.import_files(ctx.session, request.app.state.store, project_id=ctx.project.id,
@@ -61,6 +61,19 @@ def upload_files(request: Request, files: list[UploadFile] = File(...),
 @router.get("/files")
 def list_files(ctx: ProjectContext = Depends(can_read)) -> list[dict]:
     return service.list_files(ctx.session, ctx.project.id)
+
+
+@router.get("/files/{file_id}/view")
+def view_file(file_id: int, request: Request, ctx: ProjectContext = Depends(can_read)) -> dict:
+    """「檢視」：NIfTI／ITK 回切面數與配對的標註；makesense 回每張影像對到的 DICOM 與方框。"""
+    return viewer.view(ctx.session, request.app.state.store, ctx.project.id, file_id)
+
+
+@router.get("/files/{file_id}/slices/{index}")
+def file_slice(file_id: int, index: int, request: Request, label_id: int | None = None,
+               ctx: ProjectContext = Depends(can_read)) -> dict:
+    """NIfTI／ITK 影像第 index 張切面（從 0 起）的像素；帶 label_id 時一併回傳該標註同一切面的遮罩。"""
+    return viewer.plane(ctx.session, request.app.state.store, ctx.project.id, file_id, index, label_id)
 
 
 @router.get("/jobs")

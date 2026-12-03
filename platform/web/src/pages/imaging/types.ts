@@ -58,6 +58,56 @@ export interface ImagingFile {
   paired_studies: PairedStudy[];
 }
 
+/** 「檢視」：GET /imaging/files/{id}/view。NIfTI／ITK 回切面資訊；makesense 回每張影像對到的 DICOM 與方框。 */
+export interface FileBrief {
+  id: number;
+  filename: string;
+}
+export interface VolumeView {
+  id: number;
+  filename: string;
+  format: 'nifti' | 'itk';
+  role: 'image' | 'label';
+  image: FileBrief;
+  labels: FileBrief[];
+  label_id: number | null;
+  slices: number;
+  rows: number;
+  columns: number;
+  window: { center: number; width: number };
+}
+export interface MakesenseImage {
+  file_name: string;
+  width: number | null;
+  height: number | null;
+  /** [x1, y1, x2, y2]，影像像素座標 */
+  boxes: { label: string; box: [number, number, number, number] }[];
+  study_instance_uid: string | null;
+  series_instance_uid: string | null;
+  sop_instance_uid: string | null;
+  accession_number: string | null;
+  note: string;
+}
+export interface MakesenseView {
+  id: number;
+  filename: string;
+  format: 'makesense';
+  role: 'label';
+  categories: string[];
+  images: MakesenseImage[];
+}
+export type FileView = VolumeView | MakesenseView;
+/** GET /imaging/files/{id}/slices/{index}：像素為 little-endian int16（base64），值＝像素 × slope ＋ intercept */
+export interface VolumeSlice {
+  index: number;
+  pixels: string;
+  slope: number;
+  intercept: number;
+  /** uint8（base64）：0＝背景，k＝label_values[k-1] */
+  mask: string | null;
+  label_values: number[];
+}
+
 export interface PairedStudy {
   study_instance_uid: string;
   accession_number: string;
@@ -109,7 +159,7 @@ export function importSourceLabel(job: Pick<ImportJob, 'kind' | 'source'>): stri
   if (job.source === 'importer') return IMPORTER_KIND_LABELS[job.kind] ?? '批次匯入程式';
   return IMPORT_KIND_LABELS[job.kind] ?? job.kind;
 }
-export const FORMAT_LABELS: Record<ImagingFile['format'], string> = { nifti: 'NIfTI', itk: 'ITK（.mha）', makesense: 'makesense' };
+export const FORMAT_LABELS: Record<ImagingFile['format'], string> = { nifti: 'NIfTI', itk: 'ITK（.mha／.nrrd）', makesense: 'makesense' };
 export const PAIRING_LABELS: Record<ImagingFile['pairing'], string> = { 'n/a': '影像（不需配對）', paired: '已配對', unpaired: '未配對' };
 export const SEX_LABELS: Record<string, string> = { F: '女（F）', M: '男（M）', O: '其他（O）' };
 

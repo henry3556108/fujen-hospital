@@ -171,13 +171,14 @@ const EXTENSIONS: [string, StoredFile['format']][] = [
   ['.nii.gz', 'nifti'],
   ['.nii', 'nifti'],
   ['.mha', 'itk'],
+  ['.nrrd', 'itk'],
   ['.json', 'makesense'],
 ];
 
 function parseOther(name: string, bytes: Uint8Array): Pick<StoredFile, 'format' | 'role' | 'case' | 'meta'> {
   const lower = name.toLowerCase();
   const hit = EXTENSIONS.find(([ext]) => lower.endsWith(ext));
-  if (!hit) throw new InvalidFile('不支援的副檔名（可用 .nii、.nii.gz、.mha、makesense .json）');
+  if (!hit) throw new InvalidFile('不支援的副檔名（可用 .nii、.nii.gz、.mha、.nrrd、makesense .json）');
   const [ext, format] = hit;
   const base = name.split('/').pop()!;
   const stem = base.slice(0, base.length - ext.length);
@@ -201,6 +202,8 @@ function parseOther(name: string, bytes: Uint8Array): Pick<StoredFile, 'format' 
     const gz = bytes[0] === 0x1f && bytes[1] === 0x8b;
     if (!gz && bytes.length < 348) throw new InvalidFile('NIfTI 標頭不完整');
     if (gz && bytes.length < 20) throw new InvalidFile('NIfTI 解壓縮失敗（檔案可能被截斷）');
+  } else if (lower.endsWith('.nrrd')) {
+    if (!new TextDecoder().decode(bytes.slice(0, 8)).startsWith('NRRD000')) throw new InvalidFile('NRRD 標頭錯誤（開頭不是 NRRD000x）');
   } else if (!new TextDecoder().decode(bytes.slice(0, 64)).includes('ObjectType')) {
     throw new InvalidFile('MetaImage 標頭錯誤（缺少 ObjectType）');
   }
@@ -518,6 +521,78 @@ export const imagingHandlers = [
         paired_studies: pairedStudies(f.paired_sop_instance_uids),
       })),
     );
+  }),
+
+  // 「檢視」：NIfTI／ITK 切面（模擬資料：漸層影像、中央方塊標註）；makesense 方框對到 DICOM
+  http.get(`${BASE}/files/:fid/view`, ({ request, params }) => {
+    const ctx = requireProject(request, params.pid, 'project');
+    if (ctx instanceof Response) return ctx;
+    const s = state();
+    const files = s.files.filter((f) => f.projectId === ctx.project.id);
+    const f = files.find((x) => x.id === Number(params.fid));
+    if (!f) return detail(404, `找不到檔案 ${String(params.fid)}`);
+    const out = { id: f.id, filename: f.filename, format: f.format, role: f.role };
+    if (f.format === 'makesense') {
+      const names = Array.isArray(f.meta.file_names) ? (f.meta.file_names as string[]) : [];
+      return json({
+        ...out,
+        categories: ['nodule'],
+        images: names.map((name) => {
+          const i = s.instances.find((x) => x.projectId === ctx.project.id && (x.sourcePath === name || x.sourcePath.endsWith(`/${name}`)));
+          return {
+            file_name: name,
+            width: null,
+            height: null,
+            boxes: [{ label: 'nodule', box: [1, 1, 3, 3] }],
+            study_instance_uid: i?.study ?? null,
+            series_instance_uid: i?.series ?? null,
+            sop_instance_uid: i?.sop ?? null,
+            accession_number: i?.accession ?? null,
+            note: i ? '' : '找不到對應的 DICOM 影像',
+          };
+        }),
+      });
+    }
+    const image = f.role === 'image' ? f : files.find((x) => x.id === f.pairedFileId);
+    if (!image) return detail(409, '這個標註還沒有配對到影像，請先匯入同一個 case 的影像');
+    const labels = files.filter((x) => x.role === 'label' && x.pairedFileId === image.id);
+    const [columns, rows, slices] = (Array.isArray(image.meta.dims) ? (image.meta.dims as number[]) : [4, 4, 2]).concat(1);
+    return json({
+      ...out,
+      image: { id: image.id, filename: image.filename },
+      labels: labels.map((l) => ({ id: l.id, filename: l.filename })),
+      label_id: f.role === 'label' ? f.id : (labels[0]?.id ?? null),
+      slices,
+      rows,
+      columns,
+      window: { center: 50, width: 100 },
+    });
+  }),
+
+  http.get(`${BASE}/files/:fid/slices/:index`, ({ request, params }) => {
+    const ctx = requireProject(request, params.pid, 'project');
+    if (ctx instanceof Response) return ctx;
+    const f = state().files.find((x) => x.projectId === ctx.project.id && x.id === Number(params.fid));
+    if (!f || f.role !== 'image') return detail(404, `找不到檔案 ${String(params.fid)}`);
+    const [columns, rows, slices] = (Array.isArray(f.meta.dims) ? (f.meta.dims as number[]) : [4, 4, 2]).concat(1);
+    const index = Number(params.index);
+    if (!(index >= 0 && index < slices)) return detail(404, `切面 ${index + 1} 超出範圍（共 ${slices} 張）`);
+    const pixels = new Int16Array(rows * columns).map((_, i) => Math.round((100 * (i % columns)) / Math.max(1, columns - 1)));
+    const labelId = new URL(request.url).searchParams.get('label_id');
+    const mask = new Uint8Array(rows * columns).map((_, i) => {
+      const x = i % columns;
+      const y = Math.floor(i / columns);
+      return x >= columns / 4 && x < (3 * columns) / 4 && y >= rows / 4 && y < (3 * rows) / 4 ? 1 : 0;
+    });
+    const b64 = (bytes: Uint8Array) => btoa(String.fromCharCode(...bytes));
+    return json({
+      index,
+      pixels: b64(new Uint8Array(pixels.buffer)),
+      slope: 1,
+      intercept: 0,
+      mask: labelId ? b64(mask) : null,
+      label_values: labelId ? [1] : [],
+    });
   }),
 
   http.get(`${BASE}/jobs`, ({ request, params }) => {

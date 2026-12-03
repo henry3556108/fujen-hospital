@@ -1,3 +1,4 @@
+import { Link } from 'react-router-dom';
 import { useResource } from '../../api/useResource';
 import { useSession } from '../../auth/SessionContext';
 import { ApiErrorAlert } from '../../components/Alert';
@@ -25,6 +26,12 @@ function metaText(f: ImagingFile): string {
   return '—';
 }
 
+/** 能不能開「檢視」：NIfTI／ITK 影像、已配對的 NIfTI／ITK 標註、至少配到一張 DICOM 的 makesense。 */
+function viewable(f: ImagingFile): boolean {
+  if (f.format === 'makesense') return f.paired_sop_instance_uids.length > 0;
+  return f.role === 'image' || f.pairing === 'paired';
+}
+
 /** TC-B01-03、04：NIfTI／ITK／makesense 檔案與「影像—標註」配對狀態。 */
 export function FilesPage() {
   const { api, project } = useSession();
@@ -42,6 +49,7 @@ export function FilesPage() {
       </div>
       <p className="text-muted">
         標註檔只在同一個專案內配對。先匯入標註、後匯入影像也可以，每次匯入後會重新配對尚未配對的標註。
+        按「檢視」可逐張瀏覽影像，並把標註疊在影像上（遮罩半透明上色、makesense 畫方框）。
       </p>
       <ApiErrorAlert error={files.error} />
       <p role="status">
@@ -59,6 +67,7 @@ export function FilesPage() {
               <th scope="col">配對</th>
               <th scope="col">配對對象</th>
               <th scope="col">說明</th>
+              <th scope="col">檢視</th>
             </tr>
           </thead>
           <tbody>
@@ -76,11 +85,20 @@ export function FilesPage() {
                 </td>
                 <td className="mono">{pairedWith(f)}</td>
                 <td>{f.pairing_note || '—'}</td>
+                <td>
+                  {viewable(f) ? (
+                    <Link to={`/data/imaging/files/${f.id}`} aria-label={`檢視 ${f.filename}`}>
+                      檢視
+                    </Link>
+                  ) : (
+                    '—'
+                  )}
+                </td>
               </tr>
             ))}
             {files.data?.length === 0 && (
               <tr>
-                <td colSpan={8}>這個專案還沒有 NIfTI、ITK 或 makesense 檔案</td>
+                <td colSpan={9}>這個專案還沒有 NIfTI、ITK 或 makesense 檔案</td>
               </tr>
             )}
           </tbody>

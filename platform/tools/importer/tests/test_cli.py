@@ -233,3 +233,10 @@ def test_expired_api_token_asks_to_login_again(env, tmp_path):
     rec = Recorder()
     code, _, err = run(["upload", "--project", "1", str(_folder(tmp_path, ["IM1.dcm"]))], rec)
     assert code == 2 and "登入" in err and rec.uploads == []
+
+
+def test_itk_nrrd_goes_to_files_endpoint():
+    from importer.cli import _kind
+    assert _kind("itk/c_label.nrrd") == "files"
+    assert _kind("itk/c_image.mha") == "files"
+    assert _kind("itk/c_image.nhdr") is None
