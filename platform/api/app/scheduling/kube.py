@@ -147,7 +147,7 @@ def build_job_manifest(spec: JobSpec, *, namespace: str, image: str, pinned: "Pi
         gpu = {resource: str(spec.gpus)} if spec.gpus else {}
         tolerations = [{"key": GPU, "operator": "Exists", "effect": "NoSchedule"}] if spec.gpus else []
         job_spec = {"suspend": True, "backoffLimit": 0, "ttlSecondsAfterFinished": 86400,
-                    "template": {"metadata": {"labels": dict(spec.labels)},
+                    "template": {"metadata": {"labels": dict(spec.labels) | {LABEL_POOL: spec.pool}},
                                  "spec": _workload_pod(spec, tolerations, gpu, extra_env)}}
         if spec.timeout_seconds:
             job_spec["activeDeadlineSeconds"] = spec.timeout_seconds
@@ -169,7 +169,7 @@ def build_job_manifest(spec: JobSpec, *, namespace: str, image: str, pinned: "Pi
         "backoffLimit": 0,
         "ttlSecondsAfterFinished": 86400,
         "template": {
-            "metadata": {"labels": dict(spec.labels)},
+            "metadata": {"labels": dict(spec.labels) | {LABEL_POOL: spec.pool}},
             "spec": {
                 "restartPolicy": "Never",
                 "nodeSelector": {LABEL_POOL: spec.pool},

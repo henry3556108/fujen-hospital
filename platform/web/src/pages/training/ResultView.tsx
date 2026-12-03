@@ -57,7 +57,7 @@ export function countsOf(run: Pick<TrainingRun, 'metrics'>, charts: Charts | nul
   return confusionCounts(charts?.confusion_matrix, positive);
 }
 
-/** actions：結論與重點指標下方的按鈕（例如「用這個模型預測病人」），不必捲到圖表下面才看到。hideReport：外層已有「下載報告」。 */
+/** actions：結論與重點指標下方的按鈕（例如「用這個模型預測病人」），不必捲到圖表下面才看到。hideReport：外層已有「下載報表（可列印）」。 */
 export function ResultView({ api, run, actions, hideReport }: { api: TrainingApi; run: TrainingRun; actions?: ReactNode; hideReport?: boolean }) {
   const [done, setDone] = useState('');
   const [error, setError] = useState<unknown>(null);
