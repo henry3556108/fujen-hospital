@@ -127,6 +127,8 @@ kubectl -n ai-platform create job seed-$(date +%s) --from=cronjob/seed      # ki
    `ingress.yaml`（ingressClassName、TLS Secret）、`networkpolicy-production.yaml`（PACS 位址）、`config/app-config.js`（Keycloak 網域）。
    `deploy.sh production` 發現還有 `CHANGE-ME` 或 `example.invalid` 就停止。
 3. `./create-secrets.sh`（隨機產生，不進版控；`--print-keys` 列出所有鍵）；`kubectl -n ai-platform create secret tls ai-platform-tls --cert=… --key=…`。
+   院內 CA 簽發的憑證另建公開 CA 憑證的 ConfigMap（只放 CA 憑證，**不放私鑰**），平台的「匯入資料」面板與「API 存取權杖」頁就會提供
+   「下載院內 CA 憑證（ca.crt）」（不需登入）：`kubectl -n ai-platform create configmap ai-platform-ca --from-file=ca.crt=<CA 憑證>`；沒建則不顯示。
 4. `./deploy.sh production`：不跑種子，改跑 `bootstrap-admin` 把 realm 匯入的 `admin01` 登記為平台 Admin；admin01 第一次登入必須改密碼。
 5. 正式 realm 關閉所有 public client 的密碼授權（`directAccessGrantsEnabled`），匯入 CLI 用 device-code。
 6. LLM 模型：部署後執行一次（可重複執行；依 `config/llm-models.json` 登記白名單、從 Hugging Face 下載並核對 commit 與 hash、推進 Ollama 常駐）

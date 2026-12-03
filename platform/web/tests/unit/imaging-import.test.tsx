@@ -1,6 +1,8 @@
 import '../upload-env';
 import { describe, expect, it } from 'vitest';
 import { screen, waitFor, within } from '@testing-library/react';
+import { http, HttpResponse } from 'msw';
+import { server } from '../../src/mocks/server';
 import { parseDicom } from '../../src/mocks/imaging';
 import { fixtureBytes, fixtureFile } from '../fixtures';
 import { renderData as renderApp } from './imaging-render';
@@ -287,6 +289,27 @@ describe('批次匯入程式（四-1）', () => {
     await user.click(within(section).getByText('使用說明'));
     expect(section).toHaveTextContent('importer login --api-token');
     expect(section).toHaveTextContent('開發用模擬說明');
+  });
+
+  it('安裝前置需求寫明 python3-venv，並提供院內 CA 憑證下載（公開網址）與 SHA-256 指紋', async () => {
+    await renderApp('/data/imaging/import', 'ra01');
+    const section = await screen.findByRole('region', { name: '批次匯入程式' });
+    const prereq = await within(section).findByRole('note', { name: '安裝前置需求' });
+    expect(prereq).toHaveTextContent('sudo apt install python3-venv');
+    expect(prereq).toHaveTextContent('uv');
+    const ca = await within(section).findByRole('group', { name: '院內 CA 憑證' });
+    const link = within(ca).getByRole('link', { name: '下載院內 CA 憑證（ca.crt）' });
+    expect(link.getAttribute('href')).toMatch(/\/api\/tools\/ca-cert\/download$/);
+    expect(link).toHaveAttribute('download', 'ca.crt');
+    expect(ca).toHaveTextContent('SHA-256 指紋：D8:C0:86:27');
+  });
+
+  it('環境沒有設定院內 CA 憑證時不顯示下載連結', async () => {
+    server.use(http.get('*/api/tools/ca-cert', () => HttpResponse.json({ available: false })));
+    await renderApp('/data/imaging/import', 'ra01');
+    const section = await screen.findByRole('region', { name: '批次匯入程式' });
+    expect(await within(section).findByText('0.1.0')).toBeInTheDocument();
+    expect(within(section).queryByRole('link', { name: '下載院內 CA 憑證（ca.crt）' })).toBeNull();
   });
 
   it('批次匯入程式送來的工作，匯入紀錄的來源顯示「批次匯入程式」，網頁上傳照舊', async () => {
