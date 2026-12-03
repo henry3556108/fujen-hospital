@@ -187,6 +187,14 @@ export interface PipelinePreview {
   row_count: number;
   columns: ColumnInfo[];
   preview: Preview;
+  /** 預覽時套用的缺值處理（請求帶 missing 時才有；舊版 API 沒有這欄） */
+  missing?: PreviewMissing | null;
+}
+
+export interface PreviewMissing {
+  missing: 'impute' | 'drop';
+  dropped_rows: number;
+  filled: { column: string; count: number; method: 'median' | 'most_frequent'; value: string | number | boolean }[];
 }
 
 export type MissingChoice = 'impute' | 'drop';

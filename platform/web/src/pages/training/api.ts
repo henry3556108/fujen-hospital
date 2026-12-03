@@ -363,7 +363,11 @@ export interface RunCharts {
   run_id: number;
   kind: TrainingKind;
   charts: Charts | null;
+  /** 影像訓練以病例／研究為單位切分時，各組的病例／研究數（舊版 API 沒有這欄）。 */
+  split_groups?: SplitGroups | null;
 }
+
+export type SplitGroups = Record<'train' | 'validation' | 'test', number>;
 
 export interface Download {
   blob: Blob;

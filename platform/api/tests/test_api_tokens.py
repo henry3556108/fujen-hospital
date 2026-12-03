@@ -40,7 +40,7 @@ def test_create_shows_raw_once_and_stores_only_hash(client, world, session):
     _, ra = world["ra01"]
     raw, info = _create(client, ra, world["p1"])
     assert raw.startswith("fjp_") and len(raw) > 40
-    assert info["prefix"] == raw[:12] and info["status"] == "active" and info["username"] == "ra01"
+    assert info["prefix"] == raw[:8] and info["status"] == "active" and info["username"] == "ra01"
     stored = session.scalars(select(ApiToken)).one()
     assert raw not in (stored.token_hash, stored.prefix) and len(stored.token_hash) == 64
     listed = client.get("/api/me/api-tokens", headers=ra).json()
@@ -48,6 +48,30 @@ def test_create_shows_raw_once_and_stores_only_hash(client, world, session):
     assert listed["day_choices"] == [1, 7, 30, 90] and listed["can_manage"] is False
     audit = session.scalars(select(AuditLog).where(AuditLog.action == "api_token_create")).one()
     assert audit.actor == "ra01" and audit.detail["prefix"] == info["prefix"] and raw not in str(audit.detail)
+
+    assert len(info["prefix"]) == 8 and stored.prefix == info["prefix"]
+
+
+def test_legacy_12_char_codes_are_shown_as_prefix_plus_4(client, world, session):
+    """舊資料：資料庫與稽核存的是前 12 碼；清單與稽核查詢一律只顯示前綴＋4 碼，撤銷用 id。"""
+    from app import api_tokens
+    _, ra = world["ra01"]
+    raw, info = _create(client, ra, world["p1"])
+    stored = session.scalars(select(ApiToken)).one()
+    stored.prefix = raw[:12]
+    session.add(AuditLog(actor="ra01", category="account", action="api_token_legacy", target="api_token:x",
+                         result="success", detail={"prefix": raw[:12], "api_token": raw[:12], "other": "keep"}))
+    session.commit()
+    listed = client.get("/api/me/api-tokens", headers=ra).json()["tokens"][0]
+    assert listed["prefix"] == raw[:8]
+    audit = client.get("/api/admin/audit", headers=world["admin"], params={"action": "api_token_legacy"}).json()
+    detail = audit["items"][0]["detail"]
+    assert detail == {"prefix": raw[:8], "api_token": raw[:8], "other": "keep"}
+    assert api_tokens.mask_detail({"prefix": raw[:12], "api_token": "fji_abcdefgh", "other": "keep"}) == {
+        "prefix": raw[:8], "api_token": "fji_abcd", "other": "keep"}
+    assert client.delete(f"/api/api-tokens/{info['id']}", headers=ra).status_code == 204
+    deleted = session.scalars(select(AuditLog).where(AuditLog.action == "api_token_delete")).one()
+    assert deleted.detail["prefix"] == raw[:8]
 
 
 @pytest.mark.parametrize("over, field", [

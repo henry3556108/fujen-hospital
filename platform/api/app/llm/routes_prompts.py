@@ -34,13 +34,14 @@ def create(body: PromptIn, request: Request, ctx: ProjectContext = Depends(codin
     with errors():
         p = prompts.create_prompt(ctx.session, project_id=ctx.project.id, actor=ctx.user.username,
                                   source_ip=client_ip(request), **body.model_dump())
-    return prompts.prompt_out(p)
+    return prompts.prompt_out(p, username=ctx.user.username, is_admin=is_admin(ctx.user))
 
 
 @router.get("/prompts")
 def search(q: str = "", tag: list[str] = Query(default_factory=list), visibility: str | None = None,
            ctx: ProjectContext = Depends(coding)) -> list[dict]:
-    return [prompts.prompt_out(p) for p in prompts.search_prompts(
+    admin = is_admin(ctx.user)
+    return [prompts.prompt_out(p, username=ctx.user.username, is_admin=admin) for p in prompts.search_prompts(
         ctx.session, project_id=ctx.project.id, username=ctx.user.username, q=q, tags=tag, visibility=visibility)]
 
 
@@ -48,7 +49,8 @@ def search(q: str = "", tag: list[str] = Query(default_factory=list), visibility
 def get(prompt_id: int, ctx: ProjectContext = Depends(coding)) -> dict:
     with errors():
         return prompts.prompt_out(prompts.get_prompt(ctx.session, project_id=ctx.project.id,
-                                                     username=ctx.user.username, prompt_id=prompt_id))
+                                                     username=ctx.user.username, prompt_id=prompt_id),
+                                  username=ctx.user.username, is_admin=is_admin(ctx.user))
 
 
 @router.patch("/prompts/{prompt_id}")
@@ -57,7 +59,7 @@ def update(prompt_id: int, body: PromptPatch, request: Request, ctx: ProjectCont
         p = prompts.update_prompt(ctx.session, project_id=ctx.project.id, actor=ctx.user.username,
                                   is_admin=is_admin(ctx.user), source_ip=client_ip(request), prompt_id=prompt_id,
                                   changes=body.model_dump(exclude_unset=True))
-    return prompts.prompt_out(p)
+    return prompts.prompt_out(p, username=ctx.user.username, is_admin=is_admin(ctx.user))
 
 
 @router.delete("/prompts/{prompt_id}", status_code=204)
@@ -84,4 +86,5 @@ def put_params(body: GenerationParams, request: Request, ctx: ProjectContext = D
 def list_global(q: str = "", tag: list[str] = Query(default_factory=list), user: User = Depends(current_user),
                 session: Session = Depends(get_session)) -> list[dict]:
     """全系統公開的 Prompt：任何登入的帳號可讀（招標八-2「本系統上公開的 Prompt」）。"""
-    return [prompts.prompt_out(p) for p in prompts.global_prompts(session, q=q, tags=tag)]
+    return [prompts.prompt_out(p, username=user.username, is_admin=is_admin(user))
+            for p in prompts.global_prompts(session, q=q, tags=tag)]

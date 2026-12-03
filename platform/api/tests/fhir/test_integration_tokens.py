@@ -42,14 +42,14 @@ def hl7(client, project, headers, message):
 
 def test_admin_creates_token_raw_shown_once_hash_stored(client, admin, make, p1, session):
     raw, out = make(p1, days=None, note="院方介面引擎")
-    assert raw.startswith("fji_") and out["prefix"] == raw[:12] and out["expires_at"] is None
+    assert raw.startswith("fji_") and out["prefix"] == raw[:8] and out["expires_at"] is None
     assert out["status"] == "active" and out["project_name"] == "P1-hif" and out["channels"] == ["hl7v2"]
     stored = session.scalars(select(IntegrationToken)).one()
     assert raw not in (stored.token_hash, stored.prefix)
     listed = client.get(URL, headers=admin).json()
     assert "token" not in listed["tokens"][0] and {c["key"] for c in listed["channels"]} >= {"hl7v2", "vitals", "stow"}
     audit = session.scalars(select(AuditLog).where(AuditLog.action == "integration_token_create")).one()
-    assert audit.detail["prefix"] == raw[:12] and raw not in str(audit.detail)
+    assert audit.detail["prefix"] == raw[:8] and raw not in str(audit.detail)
 
 
 def test_only_interactive_admin_manages_tokens(client, admin, add_user, member, p1, make):
@@ -78,7 +78,7 @@ def test_token_sends_hl7_to_its_project_and_is_audited(client, admin, make, p1, 
     assert response.status_code == 201, response.text
     assert response.json()["actor"] == "integration:介面引擎"
     audit = session.scalars(select(AuditLog).where(AuditLog.action == "fhir.hl7v2.receive")).one()
-    assert audit.actor == "integration:介面引擎" and audit.detail["api_token"] == raw[:12]
+    assert audit.actor == "integration:介面引擎" and audit.detail["api_token"] == raw[:8]
     used = client.get(URL, headers=admin).json()["tokens"][0]
     assert used["last_used_at"] is not None
 

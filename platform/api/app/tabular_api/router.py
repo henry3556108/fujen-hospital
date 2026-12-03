@@ -1,4 +1,5 @@
 from collections.abc import Callable
+from typing import Literal
 
 import pandas as pd
 from fastapi import APIRouter, Body, Depends, File, Form, Query, Request, Response, UploadFile
@@ -220,6 +221,38 @@ class PipelinePreviewIn(BaseModel):
     offset: int = 0
     limit: int = 50
     columns: list[str] | None = None
+    # 四-9：資料清洗頁「有缺值的病人怎麼處理」選「補值」時，預覽也照訓練的方式補上 Feature 欄位的缺值
+    missing: Literal["impute", "drop"] | None = None
+    features: list[str] | None = None
+
+
+def preview_missing(out: pd.DataFrame, missing: str | None, features: list[str] | None) -> tuple[pd.DataFrame, dict | None]:
+    """依「有缺值的病人怎麼處理」處理預覽資料（與訓練相同：數字補中位數、文字補最常見的值；或不使用有缺值的列）。
+    預覽用整份資料計算補值；訓練時以訓練集計算，數值可能略有不同。回傳處理後的資料與摘要（沒選時為 None）。"""
+    if missing is None:
+        return out, None
+    columns = [c for c in (features or []) if c in out.columns]
+    if missing == "drop":
+        gaps = out[columns].isna().any(axis=1) if columns else pd.Series(False, index=out.index)
+        return out[~gaps].reset_index(drop=True), {"missing": "drop", "dropped_rows": int(gaps.sum()), "filled": []}
+    out = out.copy()
+    filled = []
+    for column in columns:
+        count = int(out[column].isna().sum())
+        if not count:
+            continue
+        series = out[column]
+        if pd.api.types.is_numeric_dtype(series) and not pd.api.types.is_bool_dtype(series):
+            method, value = "median", series.median()
+        else:
+            modes = series.mode(dropna=True)
+            method, value = "most_frequent", (modes.iloc[0] if len(modes) else None)
+        if value is None or (isinstance(value, float) and pd.isna(value)):
+            continue                                    # 整欄都是缺值：訓練時同樣補不了，維持缺值
+        out[column] = series.fillna(value)
+        filled.append({"column": column, "count": count, "method": method,
+                       "value": value.item() if hasattr(value, "item") else value})
+    return out, {"missing": "impute", "dropped_rows": 0, "filled": filled}
 
 
 @router.get("/preprocessing/catalogue")
@@ -231,8 +264,9 @@ def preprocessing_catalogue(ctx: ProjectContext = Depends(read_access)) -> list[
 def pipeline_preview(body: PipelinePreviewIn, df: pd.DataFrame = Depends(_frame)) -> dict:
     """在資料副本上套用步驟後預覽；不改動已儲存的資料集。"""
     out = preprocess.apply_pipeline(df, body.steps)
+    out, handled = preview_missing(out, body.missing, body.features)
     return {"row_count": int(len(out)), "columns": explore.column_info(out),
-            "preview": explore.preview(out, body.offset, body.limit, body.columns)}
+            "preview": explore.preview(out, body.offset, body.limit, body.columns), "missing": handled}
 
 
 # ------------------------------------------------------------------ Target／Feature 設定（TC-B04-03）

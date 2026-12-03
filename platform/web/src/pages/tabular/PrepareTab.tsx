@@ -3,7 +3,7 @@ import { withQuery } from '../../api/client';
 import { useResource } from '../../api/useResource';
 import { useSession } from '../../auth/SessionContext';
 import { Alert, ApiErrorAlert } from '../../components/Alert';
-import { formatTime } from '../../components/format';
+import { formatNumber, formatTime } from '../../components/format';
 import { Badge, SidePanel, SplitLayout } from '../../components/ui';
 import { useProjectAccess } from '../data/access';
 import {
@@ -25,7 +25,7 @@ import { useDataset } from './DatasetLayout';
 import { MissingChoiceField } from './MissingChoiceField';
 import { RecipePanel } from './RecipePanel';
 import { StepsEditor, stepSummary } from './StepsEditor';
-import { KIND_LABELS, type CatalogueItem, type Describe, type MissingChoice, type PipelinePreview, type Preview, type Step, type TargetFeature } from './types';
+import { KIND_LABELS, type CatalogueItem, type Describe, type MissingChoice, type PipelinePreview, type Preview, type PreviewMissing, type Step, type TargetFeature } from './types';
 
 const PREVIEW_ROWS = 10;
 
@@ -40,6 +40,19 @@ export function handlingText(name: string, missingCount: number, used: boolean, 
 /** 一份預覽裡的缺值格數 */
 const nullCells = (p: Preview) => p.rows.reduce((n, r) => n + r.filter((v) => v === null).length, 0);
 
+const METHOD_TEXT: Record<PreviewMissing['filled'][number]['method'], string> = { median: '中位數', most_frequent: '最常見的值' };
+
+/** 四-9：預覽套用了哪種缺值處理、各欄補了幾筆、補什麼值。 */
+export function missingSummary(m: PreviewMissing | null | undefined): string {
+  if (!m) return '';
+  if (m.missing === 'drop') {
+    return m.dropped_rows > 0 ? `缺值處理：不使用有缺值的病人，共 ${m.dropped_rows} 列不使用。` : '缺值處理：不使用有缺值的病人；選的 Feature 欄位沒有缺值。';
+  }
+  if (!m.filled.length) return '缺值處理：補值；選的 Feature 欄位沒有缺值，不需要補。';
+  const parts = m.filled.map((f) => `${f.column} 補了 ${f.count} 筆（${METHOD_TEXT[f.method]} ${typeof f.value === 'number' ? formatNumber(f.value) : String(f.value)}）`);
+  return `缺值處理：補值，${parts.join('、')}。預覽用整份資料計算；訓練時改用訓練集的${[...new Set(m.filled.map((f) => METHOD_TEXT[f.method]))].join('或')}，數字可能略有不同。`;
+}
+
 /** 處理前後比較（A05 下方）：左右並排，處理前的缺值標橘、處理後補上的值標綠。 */
 function Compare({ before, after, steps }: { before: Preview; after: PipelinePreview; steps: number }) {
   const was = (row: number, column: string) => {
@@ -51,8 +64,9 @@ function Compare({ before, after, steps }: { before: Preview; after: PipelinePre
   return (
     <section className="section" aria-label="處理前後預覽">
       <p role="status">
-        套用 {steps} 個步驟後：{after.row_count} 列、{after.columns.length} 欄，缺值合計 {after.columns.reduce((a, c) => a + c.missing, 0)} 筆
+        套用 {steps} 個步驟{after.missing ? '與缺值處理' : ''}後：{after.row_count} 列、{after.columns.length} 欄，缺值合計 {after.columns.reduce((a, c) => a + c.missing, 0)} 筆
       </p>
+      {missingSummary(after.missing) ? <p data-testid="preview-missing">{missingSummary(after.missing)}</p> : null}
       <div className="rd-compare">
         <div>
           <h4>
@@ -70,7 +84,9 @@ function Compare({ before, after, steps }: { before: Preview; after: PipelinePre
           <DataTable
             label="處理後的資料"
             preview={after.preview}
-            cellClass={(row, column, v) => (v === null ? 'rd-cell--missing' : was(row, column) === null ? 'rd-cell--filled' : undefined)}
+            cellClass={(row, column, v) =>
+              v === null ? 'rd-cell--missing' : after.missing?.missing !== 'drop' && was(row, column) === null ? 'rd-cell--filled' : undefined
+            }
           />
         </div>
       </div>
@@ -136,7 +152,14 @@ export function PrepareTab() {
     try {
       const [before, after] = await Promise.all([
         api.get<Preview>(withQuery(`${base}/preview`, { offset: 0, limit: PREVIEW_ROWS })),
-        api.post<PipelinePreview>(`${base}/preprocess/preview`, { steps, offset: 0, limit: PREVIEW_ROWS }),
+        api.post<PipelinePreview>(`${base}/preprocess/preview`, {
+          steps,
+          offset: 0,
+          limit: PREVIEW_ROWS,
+          // 預覽也照「有缺值的病人怎麼處理」補值或排除，與訓練一致
+          missing: missingChoice,
+          features: [...new Set([...features, ...extra.split(/[,，\s]+/).filter(Boolean)])].filter((f) => f !== target),
+        }),
       ]);
       setCompare({ before, after });
     } catch (e) {
@@ -357,7 +380,15 @@ export function PrepareTab() {
                 </tbody>
               </table>
             </div>
-            <MissingChoiceField id="prep" columns={gaps} value={missingChoice} onChange={setMissing} />
+            <MissingChoiceField
+              id="prep"
+              columns={gaps}
+              value={missingChoice}
+              onChange={(v) => {
+                setMissing(v);
+                setCompare(null);
+              }}
+            />
             <details>
               <summary>進階：其他 Feature 欄位</summary>
               <div className="field">
@@ -370,7 +401,7 @@ export function PrepareTab() {
 
         <section className="card" aria-labelledby="prep-compare">
           <h3 id="prep-compare">資料預覽：處理前後比較</h3>
-          <p className="text-muted">按下方「預覽處理結果」看前 {PREVIEW_ROWS} 列套用前處理步驟後的樣子，不會改動原始資料。</p>
+          <p className="text-muted">按下方「預覽處理結果」看前 {PREVIEW_ROWS} 列套用前處理步驟與缺值處理後的樣子，不會改動原始資料。</p>
           <ApiErrorAlert error={compareError} />
           {compare && <Compare before={compare.before} after={compare.after} steps={steps.length} />}
           <div className="rd-bottom-bar">

@@ -5,7 +5,7 @@ import { Link } from 'react-router-dom';
 import { useResource } from '../../api/useResource';
 import { Alert, ApiErrorAlert } from '../../components/Alert';
 import { ConfirmDialog } from '../../components/ConfirmDialog';
-import { formatTime } from '../../components/format';
+import { formatDay, formatTime } from '../../components/format';
 import { StatusBadge, type BadgeTone } from '../../components/StatusBadge';
 import { KIND_NAMES } from '../inference/api';
 import { JOB_STATUS_LABELS } from '../scheduling/types';
@@ -64,11 +64,9 @@ export interface RunFilter {
 
 export const EMPTY_FILTER: RunFilter = { status: '', kind: '', creator: '', from: '', to: '' };
 
-/** 本地時間的日期（YYYY-MM-DD）。 */
+/** 台灣時間的日期（YYYY-MM-DD）。 */
 function dayOf(iso: string): string {
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return iso.slice(0, 10);
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  return formatDay(iso);
 }
 
 /** 依篩選條件過濾；「等待中」包含暫存；日期以建立日比較。 */

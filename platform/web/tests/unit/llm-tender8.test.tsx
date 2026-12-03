@@ -161,6 +161,29 @@ describe('八-2 全系統公開的 Prompt', () => {
     expect(within(table).queryByRole('rowheader', { name: '出院摘要' })).not.toBeInTheDocument();
   });
 
+  it('只有建立者（與 Admin）看得到「刪除」；別人的全系統公開範本只能檢視與套用', async () => {
+    server.use(
+      http.get(`${P}/prompts`, () =>
+        HttpResponse.json([
+          { id: 1, owner: 'ca01', visibility: 'global', title: '我的範本', content: 'x', tags: [], can_manage: true },
+          { id: 2, owner: 'ra01', visibility: 'global', title: '別人的範本', content: 'y', tags: [], can_manage: false },
+          // 舊版 API 沒有 can_manage：依建立者判斷
+          { id: 3, owner: 'ra01', visibility: 'public', title: '舊資料', content: 'z', tags: [] },
+        ])),
+    );
+    const { user } = await renderApp('/llm/prompts', 'ca01');
+    await user.click(await screen.findByRole('tab', { name: '全系統公開' }));
+    const table = screen.getByRole('table', { name: 'Prompt Template' });
+    const mine = within(table).getByRole('rowheader', { name: '我的範本' }).closest('tr')!;
+    const theirs = within(table).getByRole('rowheader', { name: '別人的範本' }).closest('tr')!;
+    expect(within(mine).getByRole('button', { name: '刪除' })).toBeInTheDocument();
+    expect(within(theirs).queryByRole('button', { name: '刪除' })).not.toBeInTheDocument();
+    expect(theirs).toHaveTextContent('僅供檢視與套用');
+    await user.click(screen.getByRole('tab', { name: '全部' }));
+    const legacy = within(screen.getByRole('table', { name: 'Prompt Template' })).getByRole('rowheader', { name: '舊資料' }).closest('tr')!;
+    expect(within(legacy).queryByRole('button', { name: '刪除' })).not.toBeInTheDocument();
+  });
+
   it('the Playground picker has a 全系統公開 tab', async () => {
     server.use(
       http.get(`${P}/prompts`, () => HttpResponse.json([{ id: 2, owner: 'ca09', visibility: 'global', title: '全院衛教', content: 'y', tags: [] }])),

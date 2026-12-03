@@ -1,3 +1,4 @@
+import { formatTime, taipeiInputToIso } from '../../components/format';
 import { useState, type FormEvent } from 'react';
 import { AUDIT_CATEGORIES, AUDIT_CATEGORY_LABELS, type AuditCategory, type AuditEntry, type AuditPage as Page } from '../../api/types';
 import { useResource } from '../../api/useResource';
@@ -137,7 +138,7 @@ interface Filters {
   category: string;
   actor: string;
   action: string;
-  since: string; // datetime-local（瀏覽器時區）
+  since: string; // datetime-local（台灣時間）
   until: string;
 }
 
@@ -148,12 +149,12 @@ function query(f: Filters, page: number, size: number): string {
   if (f.category) q.set('category', f.category);
   if (f.actor.trim()) q.set('actor', f.actor.trim());
   if (f.action.trim()) q.set('action', f.action.trim());
-  if (f.since) q.set('since', new Date(f.since).toISOString());
-  if (f.until) q.set('until', new Date(f.until).toISOString());
+  if (f.since) q.set('since', taipeiInputToIso(f.since));
+  if (f.until) q.set('until', taipeiInputToIso(f.until));
   return q.toString();
 }
 
-const formatAt = (iso: string) => new Date(iso).toLocaleString('zh-TW', { hour12: false });
+const formatAt = (iso: string) => formatTime(iso);
 
 /** 右側「操作詳情」：欄位、變更前後（攤平）、原始內容可展開 */
 function DetailPanel({ entry, onClose }: { entry: AuditEntry | null; onClose: () => void }) {

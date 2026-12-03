@@ -10,7 +10,8 @@ from sqlalchemy.orm import Session
 from app.deps import ProjectContext, client_ip, get_session, require_admin, require_project_permission
 from app.models import User
 from app.permissions import Permission
-from app.scheduling import alert_routing, service
+from app.audit import AuditCategory, record
+from app.scheduling import alert_routing, alert_test, service
 from app.scheduling.backend import JobBackend, backend_from_env
 from app.scheduling.models import GpuGroup
 
@@ -270,6 +271,46 @@ def get_alert_routing(request: Request, admin: User = Depends(require_admin)) ->
         return alert_routing.read_routing(state.alert_config_reader)
     except alert_routing.RoutingUnavailable as exc:
         raise HTTPException(503, str(exc))
+
+
+class TestAlertIn(BaseModel):
+    category: Literal["job-failure", "resource", "node"]
+    # 沒給：新的一則測試告警；給上一次回傳的 test_id：同一則再送一次（示範重複告警抑制）
+    test_id: str | None = Field(default=None, pattern=r"^[a-z0-9]{6,16}$")
+
+
+def get_alert_sender(request: Request) -> alert_test.Sender:
+    state = request.app.state
+    if not hasattr(state, "alert_sender"):
+        url = alert_test.url_from_env()
+        state.alert_sender = alert_test.http_sender(url) if url else None
+    if state.alert_sender is None:
+        raise HTTPException(503, "尚未設定 Alertmanager 位址（ALERTMANAGER_URL 或 JOB_BACKEND=kubernetes）")
+    return state.alert_sender
+
+
+@router.post("/api/admin/monitoring/test-alert")
+def send_test_alert(body: TestAlertIn, request: Request, admin: User = Depends(require_admin),
+                    session: Session = Depends(get_session),
+                    sender: alert_test.Sender = Depends(get_alert_sender)) -> dict:
+    """發送測試告警到 Alertmanager（招標十-4／C-02-4）：走該類的發送規則與管道；同一 test_id 再送一次會被抑制。"""
+    repeat = body.test_id is not None
+    test_id = body.test_id or alert_test.new_test_id()
+    alert = alert_test.build_alert(body.category, test_id, actor=admin.username)
+    detail = {"category": body.category, "test_id": test_id, "repeat": repeat}
+    try:
+        sender([alert])
+    except alert_test.AlertSendError as exc:
+        record(session, actor=admin.username, category=AuditCategory.PROJECT, action="monitoring.test_alert",
+               target=f"alert-category:{body.category}", result="failure", source_ip=client_ip(request),
+               detail=detail | {"error": str(exc)})
+        session.commit()
+        raise HTTPException(502, f"測試告警沒有送出：{exc}")
+    record(session, actor=admin.username, category=AuditCategory.PROJECT, action="monitoring.test_alert",
+           target=f"alert-category:{body.category}", source_ip=client_ip(request), detail=detail)
+    session.commit()
+    return {"category": body.category, "label": alert_routing.CATEGORY_LABELS[body.category], "test_id": test_id,
+            "repeat": repeat, "labels": alert["labels"], "starts_at": alert["startsAt"], "ends_at": alert["endsAt"]}
 
 
 @router.get("/api/admin/cluster/shared-scheduling")

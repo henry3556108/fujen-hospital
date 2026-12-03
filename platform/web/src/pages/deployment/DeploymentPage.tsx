@@ -315,7 +315,7 @@ function Deployments({ api, modelId }: { api: TrainingApi; modelId?: number }) {
               <summary>給資訊人員：程式呼叫方式</summary>
               <div className="stack">
                 <p className="text-muted">
-                  每個部署都有一個程式呼叫端點，可用 RESTful（經 Gateway）或 gRPC（主機的 50051 埠，方法 {GRPC_METHOD}）呼叫，兩者的 Token、授權與結果相同；呼叫者以「授權帳號」名單中的帳號（部署設為「開放給所有帳號」時，任何帳號）登入取得 Token，其他帳號會收到 403（gRPC 為 PERMISSION_DENIED）並留下稽核紀錄。
+                  每個部署都有一個程式呼叫端點，可用 RESTful（經 Gateway）或 gRPC（主機的 50051 埠，方法 {GRPC_METHOD}）呼叫，兩者的 Token、授權與結果相同；呼叫者以「授權帳號」名單中的帳號（部署設為「開放給所有帳號」時，任何帳號）在「API 存取權杖」申請權杖，其他帳號會收到 403（gRPC 為 PERMISSION_DENIED）並留下稽核紀錄。
                 </p>
                 <div className="table-wrap">
                   <table className="table" aria-label="程式呼叫端點">
@@ -525,7 +525,7 @@ export function pythonCallExample(deployment: Pick<Deployment, 'endpoint'>, mode
     'import os',
     'import requests',
     '',
-    '# GATEWAY：平台 Gateway 網址；TOKEN：以「授權帳號」名單中的帳號登入取得',
+    '# GATEWAY：平台 Gateway 網址；TOKEN：「授權帳號」名單中的帳號在「API 存取權杖」申請的權杖',
     'url = os.environ["GATEWAY"] + "' + deployment.endpoint + '"',
     'headers = {"Authorization": "Bearer " + os.environ["TOKEN"]}',
     '',
@@ -582,7 +582,7 @@ export function CallGuide({ modelId }: { modelId: number }) {
     <div className="stack">
       <Card title="呼叫說明">
         <ol className="stack">
-          <li>以「授權帳號」名單中的帳號（部署設為「開放給所有帳號」時，任何帳號）登入平台取得 Token；其他帳號呼叫會收到 403（拒絕）並留下稽核紀錄。</li>
+          <li>以「授權帳號」名單中的帳號（部署設為「開放給所有帳號」時，任何帳號）登入平台，從右上角帳號選單的「API 存取權杖」申請權杖（沒有加入專案的帳號選「服務呼叫」）；其他帳號呼叫會收到 403（拒絕）並留下稽核紀錄。</li>
           <li>經 Gateway 以 POST 呼叫下表的端點，結構式模型送 JSON（rows），影像模型以 multipart 上傳 files；或用 gRPC 呼叫 {GRPC_METHOD}（主機的 50051 埠，deployment 填技術名稱，介面定義按「下載 inference.proto」取得）。</li>
           <li>回應是 JSON，格式與「線上推論測試」看到的相同；可先在「模型部署」頁下方線上推論測試確認。</li>
         </ol>

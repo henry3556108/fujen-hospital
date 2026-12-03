@@ -21,6 +21,7 @@ from app.audit import AuditCategory, record
 from app.deps import ProjectContext
 from app.models import Membership, User, utcnow
 from app.storage import ObjectNotFound, ObjectStore
+from app.timefmt import TAIPEI
 from app.training import config as cfg, stages
 from app.training.models import Deployment, DeploymentStageOverride, DeploymentTitle, StageOverride, TrainedModel, \
     TrainingSetting
@@ -224,7 +225,7 @@ def _schema_dataset(ctx: ProjectContext, state, setting: TrainingSetting, schema
         errors.append(f"依新的欄位結構：{exc}")
         return None
     name = _unique_dataset_name(ctx.session, setting.project_id,
-                                f"{ds.name}（匯入結構 {datetime.now().strftime('%Y-%m-%d')}）")
+                                f"{ds.name}（匯入結構 {datetime.now(TAIPEI).strftime('%Y-%m-%d')}）")
     return {"dataset": ds, "raw": raw, "schema_text": json.dumps(parsed.to_dict(), ensure_ascii=False), "name": name,
             "valid_rows": report.get("valid_rows")}
 

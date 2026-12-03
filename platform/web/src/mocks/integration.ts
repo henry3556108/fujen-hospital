@@ -52,7 +52,7 @@ export function createIntegrationHandlers(projectName: (id: number) => string | 
       if (bad) return invalid('allowed_sources', `來源 ${bad} 不是 IP 位址或網段（例如 10.1.2.3 或 10.1.2.0/24）`);
       const raw = `fji_mock${String(state.nextId).padStart(4, '0')}abcdefghijklmnopqrstuvwxyz`;
       const row: IntegrationTokenRow = {
-        id: state.nextId++, name: b.name.trim(), prefix: raw.slice(0, 12), project_id: b.project_id, project_name: name,
+        id: state.nextId++, name: b.name.trim(), prefix: raw.slice(0, 8), project_id: b.project_id, project_name: name,
         channels: b.channels, allowed_sources: b.allowed_sources ?? [], note: b.note ?? '', created_by: 'admin01',
         created_at: '2026-12-03T00:00:00Z',
         expires_at: b.days == null ? null : new Date(Date.parse('2026-12-03T00:00:00Z') + b.days * 86400000).toISOString(),

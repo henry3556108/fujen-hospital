@@ -18,6 +18,39 @@ import { CATALOGUE, COHORT_CSV, COHORT_SCHEMA, STATS_FIXTURES } from './tabularD
 import { DEFAULT_MISSING_VALUES, InferError, inferFromTable } from './tabularInfer';
 import { API, detail, isoNow, json, jsonBody, moduleState, noContent, requireProject, tabularError, validation } from './support';
 
+/** 四-9：預覽照「有缺值的病人怎麼處理」補值（數字中位數、文字最常見的值）或排除，形狀同 API 的 preview_missing。 */
+function previewMissing(frame: Frame, missing: 'impute' | 'drop' | null, features: string[]): [Frame, unknown] {
+  if (!missing) return [frame, null];
+  const idx = features.map((f) => frame.columns.indexOf(f)).filter((i) => i >= 0);
+  if (missing === 'drop') {
+    const rows = frame.rows.filter((row) => idx.every((i) => row[i] !== null));
+    return [{ ...frame, rows }, { missing: 'drop', dropped_rows: frame.rows.length - rows.length, filled: [] }];
+  }
+  const rows = frame.rows.map((row) => [...row]);
+  const filled: unknown[] = [];
+  for (const i of idx) {
+    const present = rows.map((row) => row[i]).filter((v) => v !== null);
+    const count = rows.length - present.length;
+    if (!count || !present.length) continue;
+    let value: Cell;
+    let method: 'median' | 'most_frequent';
+    if (present.every((v) => typeof v === 'number')) {
+      const sorted = (present as number[]).slice().sort((a, b) => a - b);
+      const mid = Math.floor(sorted.length / 2);
+      value = sorted.length % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
+      method = 'median';
+    } else {
+      const tally = new Map<Cell, number>();
+      for (const v of present) tally.set(v, (tally.get(v) ?? 0) + 1);
+      value = [...tally.entries()].sort((a, b) => b[1] - a[1])[0][0];
+      method = 'most_frequent';
+    }
+    for (const row of rows) if (row[i] === null) row[i] = value;
+    filled.push({ column: frame.columns[i], count, method, value });
+  }
+  return [{ ...frame, rows }, { missing: 'impute', dropped_rows: 0, filled }];
+}
+
 interface Frame {
   columns: string[];
   kinds: Record<string, ColumnKind>;
@@ -901,11 +934,13 @@ export const tabularHandlers = [
     if (r instanceof Response) return r;
     const b = await jsonBody(request);
     return guarded(() => {
-      const out = applyPipeline(r.d.frame, b.steps ?? []);
+      const piped = applyPipeline(r.d.frame, b.steps ?? []);
+      const [out, missing] = previewMissing(piped, (b.missing as 'impute' | 'drop' | undefined) ?? null, (b.features as string[] | undefined) ?? []);
       return {
         row_count: out.rows.length,
         columns: columnInfo(out),
         preview: preview(out, Number(b.offset ?? 0), Number(b.limit ?? 50), (b.columns as string[] | null) ?? null),
+        missing,
       };
     });
   }),

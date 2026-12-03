@@ -1,7 +1,7 @@
 // 指標的中文名稱、一句話說明（什麼叫好）、主要分數，以及結果的白話解讀與提醒。
 // 說明文字與 platform/api/app/training/report.py 的 METRICS 相同，報表與畫面一致。
 import { formatNumber } from '../../components/format';
-import type { TrainingKind, TrainingRun } from './api';
+import type { SplitGroups, TrainingKind, TrainingRun } from './api';
 
 export interface MetricInfo {
   label: string;
@@ -196,6 +196,43 @@ export function countUnit(run: Pick<TrainingRun, 'kind'>): CountUnit {
 export function rowsOf(run: TrainingRun, split: string): number | null {
   const rows = obj(run.metrics.rows ?? run.metrics.samples);
   return typeof rows[split] === 'number' ? (rows[split] as number) : null;
+}
+
+/** 影像訓練切分的單位：分割以病例、分類與偵測以研究（同一個病例／研究的切片只會在同一組）。 */
+export function groupNoun(run: Pick<TrainingRun, 'kind'>): string {
+  return run.kind === 'image_segmentation' ? '病例' : '研究';
+}
+
+/** 「測試集（1 個病例、16 張）」的括號內容；沒有病例數時維持「16 筆」。 */
+export function splitCountText(run: TrainingRun, split: string, groups?: SplitGroups | null): string {
+  const n = rowsOf(run, split);
+  if (n === null) return '';
+  const g = groups?.[split as keyof SplitGroups];
+  return run.kind?.startsWith('image_') && typeof g === 'number' ? `${g} 個${groupNoun(run)}、${n} 張` : `${n} 筆`;
+}
+
+/**
+ * 影像訓練怎麼切分（六-1）：以病例／研究為單位，三組沒有重疊。病例很少時，各組筆數看起來一樣（例如 3 個病例、
+ * 每個 16 張切片 → 16／16／16），要說清楚不是同一批資料；切不出驗證或測試集時，明講指標只用訓練資料算。
+ */
+export function splitSentence(run: TrainingRun, groups?: SplitGroups | null): string {
+  if (!run.kind?.startsWith('image_') || !groups) return '';
+  const noun = groupNoun(run);
+  const names: Record<keyof SplitGroups, string> = { train: '訓練', validation: '驗證', test: '測試' };
+  const keys = (['train', 'validation', 'test'] as const).filter((k) => groups[k] > 0);
+  const parts = keys.map((k) => {
+    const n = rowsOf(run, k);
+    return `${names[k]} ${groups[k]} 個${noun}${n !== null ? `（${n} 張）` : ''}`;
+  });
+  const total = keys.reduce((a, k) => a + groups[k], 0);
+  let text = `以${noun}為單位切分，同一個${noun}的影像只會分到一組：${parts.join('、')}，${keys.length > 1 ? '各組沒有重疊' : '只有一組'}。`;
+  if (!groups.validation || !groups.test) {
+    text += `資料不足：只有 ${total} 個${noun}，切不出${[!groups.validation && '驗證集', !groups.test && '測試集'].filter(Boolean).join('與')}，` +
+      '下方指標只用其他組計算；至少要 3 個' + noun + '才能分成三組。';
+  } else if (Math.min(groups.train, groups.validation, groups.test) < 3) {
+    text += `${noun}數很少（共 ${total} 個），各組指標可能差很多，只能示範流程。`;
+  }
+  return text;
 }
 
 /** 一句話：例如「準確率 65%：測試集的 20 人中猜對 13 人」（影像：「20 張中猜對 13 張」）。 */

@@ -1,5 +1,6 @@
 // 影像標註的 API 呼叫。頁面只透過 useLabelingApi() 取用，不直接組路徑。
 import { useMemo } from 'react';
+import { taipeiParts } from '../../components/format';
 import { ApiError, withQuery, type ApiClient } from '../../api/client';
 import { useSession } from '../../auth/SessionContext';
 import { createDicomwebClient, type DicomwebClient } from './dicomweb';
@@ -61,7 +62,8 @@ export function trainingSetting(request: TrainingRequest, name: string) {
 
 export async function createTrainingJob(api: ApiClient, projectId: number, request: TrainingRequest): Promise<TrainingJob> {
   const root = `/api/projects/${projectId}/training`;
-  const stamp = new Date().toISOString().replace('T', ' ').slice(0, 19);
+  const p = taipeiParts(new Date());
+  const stamp = `${p.year}-${p.month}-${p.day} ${p.hour}:${p.minute}:${p.second}`;
   const name = `標註頁訓練 ${stamp} ${Math.random().toString(36).slice(2, 6)}`;
   const setting = await api.post<{ id: number }>(`${root}/settings`, trainingSetting(request, name));
   return api.post<TrainingJob>(`${root}/settings/${setting.id}/runs`, { executor: 'template' });

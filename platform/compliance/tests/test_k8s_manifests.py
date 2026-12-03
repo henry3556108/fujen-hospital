@@ -54,6 +54,22 @@ def test_config_is_in_sync_with_compose_sources():
     assert result.returncode == 0, result.stdout + result.stderr
 
 
+def test_fhir_is_only_reachable_through_the_project_route():
+    """招標十一-1／十一-2（C-03-2）：外部只能經 /fhir/projects/{pid}/…（forward-auth）到 HAPI；
+    其他 /fhir 路徑由 Gateway 直接回 404，不交給 HAPI，也不會被網頁路由接走回首頁。"""
+    text = (K8S / "base/config/apisix.yaml").read_text(encoding="utf-8").replace("\n#END", "\n")
+    routes = {r["id"]: r for r in yaml.safe_load(text)["routes"]}
+    to_hapi = [rid for rid, r in routes.items() if "hapi" in str((r.get("upstream") or {}).get("service_name", ""))
+               or any("hapi" in n for n in ((r.get("upstream") or {}).get("nodes") or {}))]
+    assert to_hapi == ["fhir-rest"]
+    assert routes["fhir-rest"]["uri"] == "/fhir/projects/*"
+    assert "forward-auth" in routes["fhir-rest"]["plugins"]
+    other = routes["fhir-other"]
+    assert set(other["uris"]) == {"/fhir", "/fhir/*"} and "upstream" not in other
+    assert routes["web"]["priority"] < other["priority"] < routes["fhir-rest"].get("priority", 0)
+    assert "exit(404" in other["plugins"]["serverless-pre-function"]["functions"][0]
+
+
 JOBS_POLICY = ("NetworkPolicy", "jobs-egress-api-only")
 # 只在 kind：WSL2 開發機的真 GPU 節點，改時間片份數要改 kube-system 的 device plugin 設定（overlays/kind/rbac-fake-gpu.yaml）
 GPU_PLUGIN_ROLE = "ai-platform-api-gpu-plugin"

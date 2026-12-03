@@ -1,5 +1,6 @@
 // 外部工具取得 Token 的步驟（B-07-6、B-06-5）。
-// 正式環境關閉帳密換 Token，所以用 device-code：在瀏覽器以授權帳號登入一次。範例只有網址與公開的 client id，沒有密鑰。
+// 預設用網頁申請的「API 存取權杖」；device-code（在瀏覽器以授權帳號登入一次）保留給不能用權杖的情境。
+// 範例只有網址與公開的 client id，沒有密鑰。
 import { platformEnv } from '../runtimeConfig';
 
 export const TOKEN_CLIENT_ID = 'ai-platform-importer';
@@ -20,7 +21,25 @@ export function tokenSteps(authority: string): string {
   ].join('\n');
 }
 
+/**
+ * 七-8、八-8「呼叫說明」：用網頁申請的「API 存取權杖」（fjp_）呼叫，不必在主機上走 device-code。
+ * 授權照權杖擁有人本人（部署／服務的授權帳號），沒被授權的帳號仍會被拒絕。
+ */
+export function webTokenSteps(): string {
+  return [
+    '# 1. 以授權帳號登入平台 → 右上角帳號選單 →「API 存取權杖」→「申請新權杖」',
+    '#    沒有加入任何專案的帳號，權限範圍選「服務呼叫」；已加入專案的帳號，任一張有效權杖都可以',
+    '# 2. 按「產生權杖」，複製畫面上的權杖（只顯示一次）',
+    'export TOKEN=<你的權杖（fjp_ 開頭）>',
+  ].join('\n');
+}
+
 export function platformTokenSteps(): string {
+  return webTokenSteps();
+}
+
+/** 進階：不用網頁權杖時，以 device-code 取得登入 Token（有效 5 分鐘） */
+export function deviceCodeTokenSteps(): string {
   return tokenSteps(platformEnv().VITE_OIDC_AUTHORITY || 'http://localhost:8080/realms/ai-platform');
 }
 

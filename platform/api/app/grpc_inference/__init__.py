@@ -4,7 +4,7 @@
 - 每個呼叫依序：metadata 的 authorization 驗身分（API 權杖或 Keycloak 登入 Token，deps.authenticate_bearer）
   → 帳號存在且未停用（deps.active_user）→ 部署授權（service.allows：授權帳號清單或「開放給所有帳號」，拒絕留稽核）
   → 影像掃毒（與 REST 相同）→ 大小上限（INFERENCE_MAX_UPLOAD_MB）→ 推論並寫推論紀錄（方式 grpc）與稽核。
-- 來源 IP：與 REST 相同規則（deps.forwarded_client_ip）：X-Forwarded-For 最右邊的值（Traefik 附加），沒有時用連線位址。
+- 來源 IP：與 REST 相同規則（deps.forwarded_client_ip）：X-Forwarded-For 由右往左跳過叢集內代理的第一個位址，沒有時用連線位址。
 - 錯誤碼：401→UNAUTHENTICATED、403→PERMISSION_DENIED、413→RESOURCE_EXHAUSTED、422→INVALID_ARGUMENT、
   503／502→UNAVAILABLE、404→NOT_FOUND。
 - 啟動：環境變數 GRPC_PORT（預設 0＝不啟動；components/grpc-inference 設 50051）。只收明文 HTTP/2（h2c），
@@ -91,7 +91,7 @@ class InferenceServicer:
         authorization = metadata.get("authorization", "")
         raw = authorization[7:].strip() if authorization.lower().startswith("bearer ") else ""
         # 稽核標上 API 權杖代號：與 REST 的中介層（main._mark_api_token）相同
-        reset = api_tokens.current_token_prefix.set(raw[:12] if api_tokens.looks_like_token(raw) else None)
+        reset = api_tokens.current_token_prefix.set(api_tokens.token_code(raw) if api_tokens.looks_like_token(raw) else None)
         try:
             out = self._predict(request, authorization, source_ip)
         except HTTPException as exc:

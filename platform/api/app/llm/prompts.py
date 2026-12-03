@@ -20,10 +20,16 @@ VISIBILITIES = ("personal", "public", "global")
 VISIBILITY_ERROR = "visibility 只能是 personal、public 或 global"
 
 
-def prompt_out(p: PromptTemplate) -> dict:
+def can_manage(p: PromptTemplate, *, username: str, is_admin: bool) -> bool:
+    """修改與刪除：只有建立者與 Admin（畫面依這個旗標決定是否顯示按鈕；後端 _owned 另外強制檢查）。"""
+    return is_admin or p.owner == username
+
+
+def prompt_out(p: PromptTemplate, *, username: str | None = None, is_admin: bool = False) -> dict:
     return {"id": p.id, "project_id": p.project_id, "owner": p.owner, "visibility": p.visibility, "title": p.title,
             "content": p.content, "tags": list(p.tags), "created_at": iso(p.created_at),
-            "updated_at": iso(p.updated_at)}
+            "updated_at": iso(p.updated_at),
+            "can_manage": username is not None and can_manage(p, username=username, is_admin=is_admin)}
 
 
 def clean_tags(tags: list[str]) -> list[str]:

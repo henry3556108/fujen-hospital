@@ -222,7 +222,32 @@ def test_tc_ss_04_source_password_is_never_returned(client, admin, base):
     texts = [made.text, client.get(f"{base}/sources", headers=admin).text,
              client.get(f"{base}/sources/{made.json()['id']}", headers=admin).text]
     assert all("Sup3r-Secret" not in t for t in texts)
-    assert "his_reader:***@his-db" in made.json()["config"]["dsn"]
+    assert "his_reader:****@his-db" in made.json()["config"]["dsn"]
+    assert made.json()["config"]["password"] == "****"
+
+
+def test_sql_source_password_field_is_used_but_never_returned_or_audited(client, admin, base, session, his_dsn):
+    """十一-3：密碼可獨立填（畫面 type=password），連線字串不含密碼；API 回應、列表、稽核都不出現密碼。"""
+    from sqlalchemy.engine import make_url
+    from app.fhir import sources
+    from app.models import AuditLog
+    secret = "Pw-Only-In-Field-9"
+    url = make_url(his_dsn)
+    assert sources.sql_url({"dsn": "postgresql://u@h/db", "password": secret})[1].password == secret
+    made = client.post(f"{base}/sources", headers=admin, json={
+        "name": "his-pw", "kind": "sql", "config": {"dsn": url.render_as_string(hide_password=False),
+                                                     "password": secret, "query": "SELECT * FROM patients"}})
+    assert made.status_code == 201, made.text
+    assert made.json()["config"]["password"] == "****"
+    listed = client.get(f"{base}/sources", headers=admin)
+    assert all(secret not in t for t in (made.text, listed.text))
+    assert next(s for s in listed.json() if s["name"] == "his-pw")["config"]["password"] == "****"
+    audits = session.query(AuditLog).filter(AuditLog.action.like("fhir.source.%")).all()
+    assert audits and all(secret not in str(a.detail) for a in audits)
+    # 沒有密碼的來源回傳空字串，畫面顯示「未設定」
+    bare = client.post(f"{base}/sources", headers=admin, json={
+        "name": "no-pw", "kind": "sql", "config": {"dsn": "postgresql://reader@h/db", "query": "select 1"}})
+    assert bare.status_code == 201 and bare.json()["config"]["password"] == ""
 
 
 def test_source_in_use_by_run_can_be_deleted_and_history_remains(client, admin, base, load):

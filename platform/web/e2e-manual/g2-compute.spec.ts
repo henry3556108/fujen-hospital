@@ -30,7 +30,7 @@ test('G2 管算力與排隊', async ({ browser }) => {
   await p.waitForLoadState('networkidle').catch(() => undefined);
   await s.step('按左側選單的「運算資源」', sideNav(p).getByRole('link', { name: '運算資源', exact: true }), 'click');
   await expect(p.getByRole('list', { name: 'GPU 使用狀況' })).toBeVisible();
-  await s.step('每張 GPU 顯示使用中或閒置', p.getByRole('list', { name: 'GPU 使用狀況' }), undefined, { zoom: false });
+  await s.step('每張 GPU 顯示常駐服務、排程工作與可用份數', p.getByRole('list', { name: 'GPU 使用狀況' }), undefined, { zoom: false });
   await s.step('下方列出執行中工作的專案與使用者', p.getByRole('table', { name: '執行中的 GPU 工作' }), undefined, {
     zoom: false,
     detail: '表格列出每件執行中工作所在的節點、GPU、專案、工作編號、訓練編號與使用者。',

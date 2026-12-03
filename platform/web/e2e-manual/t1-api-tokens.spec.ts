@@ -22,7 +22,7 @@ for (const pair of (process.env.KIT_PASSWORDS ?? '').split(',').filter(Boolean))
 const pw = (u: string) => PASSWORDS[u] ?? 'Dev-Passw0rd!';
 
 function shortToken(raw: string) {
-  return `${raw.slice(0, 12)}…${raw.slice(-4)}`;
+  return `${raw.slice(0, 8)}…`;
 }
 
 async function openTokensPage(s: Scenario, username: string) {

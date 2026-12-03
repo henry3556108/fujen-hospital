@@ -150,16 +150,45 @@ def test_open_to_all_and_disabled_account(ROWS, client, pi, member, add_user, pr
     assert code_of(grpc_call, "everyone", headers=other, rows=ROWS) == grpc.StatusCode.PERMISSION_DENIED
 
 
-def test_api_token_follows_the_same_path_rules_as_rest(ROWS, client, pi, member, project, tabular_model, session, grpc_call):
-    """API 權杖綁專案、只能呼叫 /api/projects/{id}/…：REST 呼叫推論端點回 403，gRPC 同樣 PERMISSION_DENIED。"""
+def test_web_api_token_can_call_inference_with_owner_grants(ROWS, client, pi, member, add_user, project, tabular_model,
+                                                             session, grpc_call):
+    """七-8：網頁申請的「API 存取權杖」（fjp_）可直接呼叫推論 REST 與 gRPC；授權照擁有人本人
+    （部署的授權帳號／開放給所有帳號），不另開後門。"""
     deploy(client, pi, project, tabular_model, "diagnosis-rf", ["pi01"])
     owner = session.query(User).filter_by(username="pi01").one()
-    _, raw = api_tokens.create(session, owner, project_id=project.id, name="ci", days=7, scope="full")
+    _, raw = api_tokens.create(session, owner, project_id=project.id, name="ci", days=7, scope="read")
     headers = {"Authorization": f"Bearer {raw}"}
-    assert client.post("/api/inference/diagnosis-rf/predict", headers=headers, json={"rows": ROWS}).status_code == 403
-    assert code_of(grpc_call, "diagnosis-rf", headers=headers, rows=ROWS) == grpc.StatusCode.PERMISSION_DENIED
-    assert session.query(InferenceRecord).count() == 0
+    rest = ok(client.post("/api/inference/diagnosis-rf/predict", headers=headers, json={"rows": ROWS}))
+    assert len(rest["predictions"]) == 2
+    response = grpc_call("diagnosis-rf", headers=headers, rows=ROWS)
+    record = session.get(InferenceRecord, response.inference_id)
+    assert (record.mode, record.user) == ("grpc", "pi01")
+    audit = session.query(AuditLog).filter_by(action="inference.online", result="success",
+                                              target=f"inference:{response.inference_id}").one()
+    assert audit.detail["api_token"] == raw[:8]
+    # 推論端點只接受 POST；權杖仍不能呼叫其他專案或管理區
+    assert client.get("/api/inference/diagnosis-rf/predict", headers=headers).status_code in (403, 405)
 
+    # 沒被授權的帳號：權杖有效也 403／PERMISSION_DENIED
+    vw = member("vw01", Role.VIEWER)  # noqa: F841
+    viewer = session.query(User).filter_by(username="vw01").one()
+    _, other_raw = api_tokens.create(session, viewer, project_id=project.id, name="x", days=7, scope="full")
+    other = {"Authorization": f"Bearer {other_raw}"}
+    assert client.post("/api/inference/diagnosis-rf/predict", headers=other, json={"rows": ROWS}).status_code == 403
+    assert code_of(grpc_call, "diagnosis-rf", headers=other, rows=ROWS) == grpc.StatusCode.PERMISSION_DENIED
+
+    # 沒有加入任何專案的帳號：申請「服務呼叫」權杖（不綁專案），可呼叫開放給所有帳號的部署
+    add_user("user01")
+    outsider = session.query(User).filter_by(username="user01").one()
+    _, invoke_raw = api_tokens.create(session, outsider, project_id=None, name="svc", days=7, scope="invoke")
+    invoke = {"Authorization": f"Bearer {invoke_raw}"}
+    assert client.post("/api/inference/diagnosis-rf/predict", headers=invoke, json={"rows": ROWS}).status_code == 403
+    deploy(client, pi, project, tabular_model, "everyone", [], open_to_all=True)
+    assert len(ok(client.post("/api/inference/everyone/predict", headers=invoke, json={"rows": ROWS}))["predictions"]) == 2
+    assert len(result_of(grpc_call("everyone", headers=invoke, rows=ROWS))["predictions"]) == 2
+    # 服務呼叫權杖不能讀專案資料
+    assert client.get(f"/api/projects/{project.id}/models", headers=invoke).status_code == 403
+    assert client.get("/api/me", headers=invoke).status_code == 200
 
 def test_image_upload_scanning_and_size_limit(app, client, pi, member, project, image_model, synth, session,
                                               grpc_call, monkeypatch):

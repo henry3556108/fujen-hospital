@@ -504,3 +504,15 @@ def test_nodes_report_resident_service_slots_as_reserved():
     pinned.pinned, pinned.shared_reserved = PINNED, 2
     from app.scheduling import service
     assert service.node_out(pinned.nodes()[0])["gpu_reserved"] == 2
+
+
+def test_unpinned_allocations_start_after_resident_service_slots():
+    """未固定共享卡（正式機 GPU_SHARED_RESERVED=2）：前 2 份是常駐服務（LLM、自動標註），排程工作從第 3 份開始，
+    GPU Dashboard 才不會把常駐服務的格子畫成工作或「可用」。"""
+    from datetime import datetime, timedelta
+    t0 = datetime(2026, 12, 3)
+    nodes = [node("maies", "gpu-shared", gpus=4, physical=1, real=True)]
+    pods = [pod("a", "maies", t0, labels=LABELS), pod("b", "maies", t0 + timedelta(seconds=1), labels=LABELS)]
+    b = make_backend(core=FakeCore(nodes, pods))
+    b.shared_reserved = 2
+    assert [(r.gpu_index, r.slot, r.job_name) for r in b.allocations()] == [(0, 2, "a"), (0, 3, "b")]

@@ -1,6 +1,6 @@
 // 大型語言模型各分頁共用的小元件：⋮ 選單、檔案格式小圖、文件上傳與文件清單。
 import { useEffect, useRef, useState, type FormEvent } from 'react';
-import { parseApiTime } from '../../components/format';
+import { parseApiTime, taipeiParts } from '../../components/format';
 import { FileInput } from '../../components/FileInput';
 import { Alert, ApiErrorAlert, Badge, ConfirmDialog } from '../../components/ui';
 import type { KbDocument, LlmApi, UploadResult } from './api';
@@ -10,14 +10,14 @@ export const docStatus = (chunks: number) => (chunks > 0 ? '可使用' : '未完
 
 const UPLOAD_STATUS: Record<string, string> = { indexed: '可使用', duplicate: '重複，已略過', failed: '未完成' };
 
-const pad = (n: number) => String(n).padStart(2, '0');
 
 /** 2026/10/23 */
 export function fmtDate(value: string | Date | null | undefined): string {
   if (!value) return '—';
   const d = typeof value === 'string' ? parseApiTime(value) : value;
   if (Number.isNaN(d.getTime())) return String(value);
-  return `${d.getFullYear()}/${pad(d.getMonth() + 1)}/${pad(d.getDate())}`;
+  const p = taipeiParts(d);
+  return `${p.year}/${p.month}/${p.day}`;
 }
 
 /** 2026/10/23 10:15 */
@@ -25,7 +25,8 @@ export function fmtDateTime(value: string | Date | null | undefined): string {
   if (!value) return '—';
   const d = typeof value === 'string' ? parseApiTime(value) : value;
   if (Number.isNaN(d.getTime())) return String(value);
-  return `${fmtDate(d)} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+  const p = taipeiParts(d);
+  return `${fmtDate(d)} ${p.hour}:${p.minute}`;
 }
 
 export function fmtSize(bytes: number): string {

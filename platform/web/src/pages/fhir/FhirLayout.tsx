@@ -72,7 +72,7 @@ function FhirLayout() {
       ) : (
         <p className="text-muted fhir-scope">
           目前租戶：<strong>{project ? `${project.name}（專案 ${project.id}）` : '未選擇'}</strong>
-          。外部系統經 Gateway 的 <span className="fhir-code">/fhir/projects/{project?.id ?? '{專案}'}/</span> 存取；切換專案後不保留其他專案的病人資料。
+          。外部系統經 Gateway 的 <span className="fhir-code">{window.location.origin}/fhir/projects/{project?.id ?? '{專案}'}/</span> 存取（帶「API 存取權杖」或登入 Token：Authorization: Bearer …；不能直接連 FHIR Server）；切換專案後不保留其他專案的病人資料。
         </p>
       )}
       <Outlet />

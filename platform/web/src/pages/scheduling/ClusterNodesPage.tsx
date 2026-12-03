@@ -4,7 +4,15 @@ import { useSession } from '../../auth/SessionContext';
 import { formatTime } from '../../components/format';
 import { Alert, ApiErrorAlert, Card, Icon, SidePanel, StatusDot, type IconName } from '../../components/ui';
 import { SchedulingPage } from './SchedulingRoutes';
-import { NODE_POOLS, NODE_PURPOSES, type ClusterNode, type NodeSetting, type RoutingReport } from './types';
+import {
+  NODE_POOLS,
+  NODE_PURPOSES,
+  gpuShareSummary,
+  type ClusterNode,
+  type GpuAllocation,
+  type NodeSetting,
+  type RoutingReport,
+} from './types';
 
 const SETTINGS = '/api/admin/cluster/node-settings';
 
@@ -20,7 +28,7 @@ const POOL_USE: Record<string, string> = {
 };
 
 /** 統計方塊（外觀同 ui StatTile；保留 stat-tile__label／__value 類名給驗收腳本讀數字） */
-function Tile({ label, value, icon }: { label: string; value: number; icon: IconName }) {
+function Tile({ label, value, icon }: { label: string; value: number | string; icon: IconName }) {
   return (
     <li className="ui-stat sch-tile">
       <span className="ui-stat__icon ui-stat__icon--primary" aria-hidden="true">
@@ -186,7 +194,11 @@ export function ClusterNodesPage() {
   const list = nodes.data ?? [];
   const ready = list.filter((n) => n.ready).length;
   const physical = list.reduce((a, n) => a + n.gpu_physical, 0);
-  const capacity = list.reduce((a, n) => a + n.gpu_capacity, 0);
+  // 排程工作占用的份數（GPU Dashboard 同一份資料）；讀不到時只顯示總份數與常駐服務
+  const allocations = useResource(() => api.get<GpuAllocation[]>('/api/admin/cluster/gpu-dashboard').catch(() => null));
+  const rows = allocations.data ?? null;
+  const shares = gpuShareSummary(list, rows);
+  const jobsOn = (name: string) => (rows ? rows.filter((r) => r.node === name).length : null);
   const settings = useResource(() => api.get<NodeSetting[]>(SETTINGS));
   const byName = new Map((settings.data ?? []).map((x) => [x.node_name, x]));
   const [editing, setEditing] = useState<ClusterNode | null>(null);
@@ -204,7 +216,7 @@ export function ClusterNodesPage() {
       title="GPU／CPU 伺服器管理"
       subtitle="管理 GPU 資源、群組與叢集節點"
       actions={
-        <button type="button" className="btn btn--secondary" onClick={() => { nodes.reload(); settings.reload(); }} disabled={nodes.loading}>
+        <button type="button" className="btn btn--secondary" onClick={() => { nodes.reload(); settings.reload(); allocations.reload(); }} disabled={nodes.loading}>
           重新整理
         </button>
       }
@@ -224,7 +236,10 @@ export function ClusterNodesPage() {
           <Tile label="節點數" value={list.length} icon="server" />
           <Tile label="就緒節點" value={ready} icon="check" />
           <Tile label="實體 GPU" value={physical} icon="cube" />
-          <Tile label="可排程 GPU 份數" value={capacity} icon="grid" />
+          <Tile label="GPU 總份數" value={shares.total} icon="grid" />
+          <Tile label="常駐服務占用" value={shares.resident} icon="lock" />
+          <Tile label="排程工作使用中" value={rows ? shares.jobs : '—'} icon="pulse" />
+          <Tile label="可用份數" value={rows ? shares.free : '—'} icon="check" />
         </ul>
       )}
       <Card title="叢集節點" flush extra={<span className="text-muted">節點清單直接讀取叢集，不需另外設定</span>}>
@@ -240,17 +255,23 @@ export function ClusterNodesPage() {
                   實體 GPU
                 </th>
                 <th scope="col" className="num">
-                  GPU 份數
+                  總份數
                 </th>
                 <th scope="col" className="num">
-                  可分配
+                  常駐服務
+                </th>
+                <th scope="col" className="num">
+                  排程工作使用中
+                </th>
+                <th scope="col" className="num">
+                  可用
                 </th>
               </tr>
             </thead>
             <tbody>
               {nodes.loading && !nodes.data && (
                 <tr>
-                  <td colSpan={7} role="status">
+                  <td colSpan={9} role="status">
                     載入中…
                   </td>
                 </tr>
@@ -264,13 +285,19 @@ export function ClusterNodesPage() {
                   <td>{pools(n).length ? pools(n).map((p) => POOL_USE[p] ?? p).join('、') : '控制平面'}</td>
                   <td>{n.ready ? <StatusDot tone="success">就緒</StatusDot> : <StatusDot tone="error">未就緒</StatusDot>}</td>
                   <td className="num">{n.gpu_physical}</td>
-                  <td className="num">{n.gpu_capacity}</td>
                   <td className="num">{n.gpu_allocatable}</td>
+                  <td className="num">{n.gpu_reserved ?? 0}</td>
+                  <td className="num">{jobsOn(n.name) ?? '—'}</td>
+                  <td className="num">
+                    {jobsOn(n.name) === null
+                      ? '—'
+                      : Math.max(0, n.gpu_allocatable - (n.gpu_reserved ?? 0) - (jobsOn(n.name) ?? 0))}
+                  </td>
                 </tr>
               ))}
               {nodes.data?.length === 0 && (
                 <tr>
-                  <td colSpan={7}>叢集沒有節點</td>
+                  <td colSpan={9}>叢集沒有節點</td>
                 </tr>
               )}
             </tbody>

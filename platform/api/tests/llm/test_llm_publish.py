@@ -174,3 +174,33 @@ def test_publish_carries_the_playground_settings_including_the_prompt_template(c
     assert llm.client.chat_calls[-1]["messages"][-1]["content"] == "夜間門診是星期幾"
     bad = client.post(f"{base}/services", headers=coder, json={"slug": "bad-qa", "name": "x", "prompt_id": 99999})
     assert bad.status_code == 404
+
+
+def test_web_api_token_can_invoke_granted_service(client, llm, service, caller, add_user, coder, base, session):
+    """八-8：網頁「API 存取權杖」申請的權杖可直接呼叫內部服務。不屬於任何專案的帳號申請「服務呼叫」權杖；
+    授權照擁有人本人（服務的授權帳號），未授權仍 403。"""
+    made = client.post("/api/me/api-tokens", headers=caller, json={"name": "HIS 問答", "days": 30, "scope": "invoke"})
+    assert made.status_code == 201, made.text
+    assert made.json()["api_token"]["project_id"] is None and made.json()["api_token"]["status"] == "active"
+    token = {"Authorization": f"Bearer {made.json()['token']}"}
+    for _ in range(3):
+        response = client.post(service["endpoint"], headers=token, json={"question": "夜間門診是星期幾"})
+        assert response.status_code == 200, response.text
+    session.expire_all()
+    audits = session.scalars(select(AuditLog).where(AuditLog.action == "llm.service.invoke")).all()
+    assert [a.actor for a in audits] == ["his-gateway"] * 3
+    assert all(a.detail.get("api_token") == made.json()["token"][:8] for a in audits)
+    # 服務呼叫權杖不能讀專案 API，也不能用其他方法
+    assert client.get(f"{base}/prompts", headers=token).status_code == 403
+    # 不在授權名單的帳號：權杖有效也 403
+    stranger = add_user("user01")[1]
+    raw = client.post("/api/me/api-tokens", headers=stranger, json={"name": "x", "days": 7, "scope": "invoke"}).json()["token"]
+    assert client.post(service["endpoint"], headers={"Authorization": f"Bearer {raw}"},
+                       json={"question": "x"}).status_code == 403
+    # 專案權杖（唯讀）也能呼叫，只要擁有人在授權名單內
+    client.put(f"{base}/services/{service['id']}/grants", headers=coder, json={"grants": ["his-gateway", "ca01"]})
+    pid = int(base.split("/")[3])
+    project_token = client.post("/api/me/api-tokens", headers=coder,
+                                json={"project_id": pid, "name": "ci", "days": 7, "scope": "read"}).json()["token"]
+    assert client.post(service["endpoint"], headers={"Authorization": f"Bearer {project_token}"},
+                       json={"question": "門診"}).status_code == 200

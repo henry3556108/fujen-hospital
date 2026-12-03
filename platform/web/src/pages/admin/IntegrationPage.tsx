@@ -1,3 +1,4 @@
+import { tokenCode } from '../../api/tokenCode';
 import { useState, type FormEvent } from 'react';
 import { Navigate, Outlet, Route } from 'react-router-dom';
 import type { Project } from '../../api/types';
@@ -217,7 +218,7 @@ function IntegrationTokensPanel() {
                       {t.note && <div className="text-muted">{t.note}</div>}
                     </th>
                     <td>
-                      <code>{t.prefix}…</code>
+                      <code>{tokenCode(t.prefix)}</code>
                     </td>
                     <td>{t.project_name ?? `#${t.project_id}`}</td>
                     <td>{t.channels.map(label).join('、')}</td>

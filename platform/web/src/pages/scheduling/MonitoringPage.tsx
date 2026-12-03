@@ -1,9 +1,18 @@
+import { useState, type FormEvent } from 'react';
 import { useResource } from '../../api/useResource';
 import { useSession } from '../../auth/SessionContext';
 import { platformEnv } from '../../runtimeConfig';
-import { ApiErrorAlert, Badge, Card, Icon, StatTile } from '../../components/ui';
+import { Alert, ApiErrorAlert, Badge, Card, Icon, StatTile } from '../../components/ui';
 import { SchedulingPage } from './SchedulingRoutes';
-import type { AlertChannel, AlertRouting, ClusterNode, GpuAllocation } from './types';
+import {
+  gpuShareSummary,
+  type AlertChannel,
+  type AlertRoute,
+  type AlertRouting,
+  type ClusterNode,
+  type GpuAllocation,
+  type TestAlertResult,
+} from './types';
 
 export interface MonitoringLink {
   key: string;
@@ -66,13 +75,12 @@ interface Snapshot {
 }
 
 /**
- * GPU 份數：總共＝各節點可分配的份數（時間片切出的份數）；已配置＝執行中 GPU 工作占用的份數＋常駐服務的份數。
- * 與 Grafana「GPU 份數：已配置／總共」同一個語意。
+ * GPU 份數：總共＝各節點可分配的份數（時間片切出的份數）；已配置＝排程工作使用中＋常駐服務。
+ * 與 Grafana「GPU 份數：已配置／總共」同一個語意；畫面上的說法見 types.ts 的 gpuShareSummary。
  */
 export function gpuShares(nodes: ClusterNode[], rows: GpuAllocation[]): { allocated: number; total: number } {
-  const total = nodes.reduce((a, n) => a + n.gpu_allocatable, 0);
-  const reserved = nodes.reduce((a, n) => a + (n.gpu_reserved ?? 0), 0);
-  return { allocated: rows.length + reserved, total };
+  const s = gpuShareSummary(nodes, rows);
+  return { allocated: s.resident + s.jobs, total: s.total };
 }
 
 const CHANNEL_TONE = { email: 'info', chat: 'success' } as const;
@@ -80,6 +88,84 @@ const CHANNEL_TONE = { email: 'info', chat: 'success' } as const;
 function channelText(c: AlertChannel): string {
   if (c.kind === 'email') return c.target ? `Email（${c.target}）` : 'Email';
   return c.type === 'Webhook' ? '通訊軟體（Webhook）' : `通訊軟體（${c.type}）`;
+}
+
+/**
+ * 招標十-4／C-02-4：三類告警各送一則測試告警，並示範重複告警抑制。
+ * 「發送測試告警」＝新的一則（Email／Webhook 約 5 秒後收到）；「同一則再送一次」＝同一個測試編號再送，
+ * Alertmanager 在重複告警間隔內不重送，Email／Webhook 不會再收到。
+ */
+function TestAlertForm({ routes }: { routes: AlertRoute[] }) {
+  const { api } = useSession();
+  const categories = routes.filter((r) => r.category);
+  const [category, setCategory] = useState(categories[0]?.category ?? 'job-failure');
+  const [last, setLast] = useState<Record<string, string>>({});
+  const [result, setResult] = useState<TestAlertResult | null>(null);
+  const [error, setError] = useState<unknown>(null);
+  const [busy, setBusy] = useState(false);
+  const route = categories.find((r) => r.category === category);
+  const channels = route?.channels.length ? route.channels.map(channelText).join('、') : '（這類沒有設定管道）';
+
+  async function send(repeat: boolean) {
+    setBusy(true);
+    setError(null);
+    try {
+      const r = await api.post<TestAlertResult>('/api/admin/monitoring/test-alert', {
+        category,
+        test_id: repeat ? last[category] : null,
+      });
+      setLast((m) => ({ ...m, [category]: r.test_id }));
+      setResult(r);
+    } catch (err) {
+      setError(err);
+      setResult(null);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function submit(e: FormEvent) {
+    e.preventDefault();
+    void send(false);
+  }
+
+  const resultRoute = result ? categories.find((r) => r.category === result.category) : undefined;
+  const resultChannels = resultRoute?.channels.length ? resultRoute.channels.map(channelText).join('、') : '設定的管道';
+  return (
+    <form className="sch-mon-test" aria-label="發送測試告警" onSubmit={submit}>
+      <div className="field">
+        <label htmlFor="test-alert-category">測試哪一類告警</label>
+        <select id="test-alert-category" className="select" value={category} onChange={(e) => setCategory(e.target.value)}>
+          {categories.map((r) => (
+            <option key={r.category} value={r.category ?? ''}>
+              {r.label}（category={r.category}）
+            </option>
+          ))}
+        </select>
+        <p className="field__hint">送到：{channels}。告警會標「【測試告警】」，10 分鐘後自動解除。</p>
+      </div>
+      <div className="sch-mon-test__actions">
+        <button type="submit" className="btn btn--primary" disabled={busy || categories.length === 0}>
+          發送測試告警
+        </button>
+        <button type="button" className="btn btn--secondary" disabled={busy || !last[category]} onClick={() => void send(true)}>
+          同一則再送一次（示範重複抑制）
+        </button>
+      </div>
+      <ApiErrorAlert error={error} />
+      {result && !result.repeat && (
+        <Alert tone="success">
+          已送出測試告警「{result.label}」（測試編號 {result.test_id}）。約 5 秒後送到：{resultChannels}。
+        </Alert>
+      )}
+      {result && result.repeat && (
+        <Alert tone="info">
+          已把同一則測試告警「{result.label}」（測試編號 {result.test_id}）再送一次。Alertmanager 視為重複告警，
+          {resultRoute?.repeat_interval ? `${resultRoute.repeat_interval} 內` : '重複告警間隔內'}不重送：{resultChannels}不會再收到。
+        </Alert>
+      )}
+    </form>
+  );
 }
 
 /** 招標十-4「選擇發送管道」：每一類告警目前送到哪些管道（讀 Alertmanager 設定，唯讀） */
@@ -137,6 +223,7 @@ function AlertRoutingCard() {
           </table>
         </div>
       )}
+      {routing.data && <TestAlertForm routes={routing.data.routes} />}
       <p className="text-muted sch-mon-routing__note">
         每一類告警的管道由 Alertmanager 設定的 receiver 決定：ops-email（Email）、ops-webhook（通訊軟體）、ops-email-webhook（兩者）。
         改管道請資訊室修改 Alertmanager 設定後重新套用；節點失聯時同節點的其他警告會被抑制。
@@ -159,18 +246,14 @@ function ClusterSnapshot() {
   if (!snap.data) return <p role="status">載入中…</p>;
   const { nodes, rows } = snap.data;
   const ready = nodes.filter((n) => n.ready).length;
-  const { allocated, total } = gpuShares(nodes, rows);
+  const s = gpuShareSummary(nodes, rows);
   return (
     <div className="sch-mon-tiles" aria-label="叢集狀態">
       <StatTile label="就緒節點" value={`${ready} / ${nodes.length}`} icon="server" tone={ready === nodes.length ? 'secondary' : 'error'} to="/admin/compute/nodes" />
-      <StatTile label="執行中 GPU 工作" value={rows.length} icon="pulse" to="/admin/compute/gpu" />
-      <StatTile
-        label="GPU 份數（已配置／總共）"
-        value={`${allocated} / ${total}`}
-        icon="grid"
-        tone="neutral"
-        hint={`尚可配置 ${Math.max(0, total - allocated)} 份；已配置含常駐服務（LLM、自動標註）`}
-      />
+      <StatTile label="GPU 總份數" value={s.total} icon="grid" tone="neutral" to="/admin/compute/gpu" />
+      <StatTile label="常駐服務占用" value={s.resident} icon="lock" tone="neutral" hint="LLM、自動標註，不經排程佇列" />
+      <StatTile label="排程工作使用中" value={s.jobs} icon="pulse" to="/admin/compute/gpu" />
+      <StatTile label="可用份數" value={s.free} icon="check" tone="neutral" />
     </div>
   );
 }

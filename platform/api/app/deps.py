@@ -1,4 +1,7 @@
+import ipaddress
+import os
 from collections.abc import Callable, Iterator
+from functools import lru_cache
 from dataclasses import dataclass
 
 from fastapi import Depends, HTTPException, Request
@@ -17,12 +20,51 @@ def get_session(request: Request) -> Iterator[Session]:
         yield session
 
 
+# 叢集內的代理（Traefik、APISIX、ServiceLB）所在網段：k3s 預設 Pod 10.42.0.0/16、Service 10.43.0.0/16，kind 的 Pod 10.244.0.0/16、
+# 本機。可用 TRUSTED_PROXY_CIDRS（逗號分隔）覆寫；設成空字串＝不信任任何代理（一律用直接連線位址）。
+DEFAULT_TRUSTED_PROXY_CIDRS = "10.42.0.0/16,10.43.0.0/16,10.244.0.0/16,127.0.0.0/8,::1/128"
+
+
+@lru_cache(maxsize=8)
+def _trusted_networks(spec: str) -> tuple:
+    nets = []
+    for part in spec.split(","):
+        part = part.strip()
+        if part:
+            try:
+                nets.append(ipaddress.ip_network(part, strict=False))
+            except ValueError:
+                continue
+    return tuple(nets)
+
+
+def _is_trusted_proxy(value: str | None) -> bool:
+    """直接連線位址不是 IP（測試用戶端、unix socket）時視為叢集內部。"""
+    if not value:
+        return True
+    try:
+        ip = ipaddress.ip_address(value.strip().strip("[]"))
+    except ValueError:
+        return True
+    nets = _trusted_networks(os.environ.get("TRUSTED_PROXY_CIDRS", DEFAULT_TRUSTED_PROXY_CIDRS))
+    return any(ip in net for net in nets if net.version == ip.version)
+
+
 def forwarded_client_ip(forwarded: str | None, peer: str | None) -> str | None:
-    """來源 IP 規則（REST 與 gRPC 共用）：Gateway／Traefik 會把它看到的來源附加在 X-Forwarded-For 最右邊；
-    左邊的值是用戶端自己帶的，不可信。沒有這個標頭時用直接連進來的位址。"""
-    if forwarded:
-        return forwarded.split(",")[-1].strip()
-    return peer
+    """來源 IP 規則（REST 與 gRPC 共用，稽核的 source_ip）：
+    - 只有直接連進來的是叢集內的代理（Traefik／APISIX）時才看 X-Forwarded-For；外部直接連入時用連線位址，
+      不採用對方自己帶的標頭。
+    - X-Forwarded-For 由右往左，跳過叢集內代理的位址，第一個不是代理的就是真實用戶端
+      （左邊更遠的值是用戶端自己帶的，不可信）。全部都是代理時取最左邊。"""
+    if not forwarded or not _is_trusted_proxy(peer):
+        return peer
+    hops = [h.strip() for h in forwarded.split(",") if h.strip()]
+    if not hops:
+        return peer
+    for hop in reversed(hops):
+        if not _is_trusted_proxy(hop):
+            return hop
+    return hops[0]
 
 
 def client_ip(request: Request) -> str | None:

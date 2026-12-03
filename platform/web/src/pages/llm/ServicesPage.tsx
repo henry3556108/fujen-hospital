@@ -172,7 +172,7 @@ export function ServicesPage() {
           </Card>
           {(services.data ?? []).length > 0 && (
             <Card title="RESTful API 呼叫方式">
-              <p className="text-muted">外部工具以授權帳號取得 Token 後呼叫下方端點；不在授權名單的帳號會被拒絕。</p>
+              <p className="text-muted">外部工具用授權帳號在「API 存取權杖」申請的權杖（沒有加入專案的帳號選「服務呼叫」）呼叫下方端點；不在授權名單的帳號會被拒絕。</p>
               <CodeBlock code={platformTokenSteps()} title="取得 Token" />
               <CodeBlock code={serviceCallExample(window.location.origin, services.data![0].endpoint)} title={`呼叫「${services.data![0].name}」`} />
             </Card>

@@ -9,6 +9,7 @@ from app.models import AuditLog
 from app.permissions import Role
 from app.training import config as cfg
 from app.training.models import TrainingSetting
+from app.training.service import split_groups
 from conftest_training import ok, run_container, setting_body, simulate_job, start
 
 
@@ -120,6 +121,26 @@ def test_runs_without_chart_data_return_null(client, pi, project, backend, table
     backend.advance(60)
     assert ok(client.get(f"{base(project.id)}/runs/{run['id']}", headers=pi))["status"] == "succeeded"
     assert ok(client.get(f"{base(project.id)}/runs/{run['id']}/charts", headers=pi))["charts"] is None
+
+
+def test_split_groups_counts_cases_per_split(client, pi, project, backend, table, tmp_path, monkeypatch):
+    """六-1：影像訓練以病例為單位切分。3 個病例、各 16 張切片時，三組各 1 個病例（16 張），沒有重疊；
+    charts API 回傳各組的病例數，畫面才能說明「各 16 張」不是同一批資料。"""
+    assert split_groups(None) is None and split_groups({"unit": "row", "train": [0]}) is None
+    assert split_groups({"groups": {"train": ["a", "b"], "validation": ["c"], "test": []}}) == \
+        {"train": 2, "validation": 1, "test": 0}
+    splits = {"unit": "sample", "groups": {"train": ["case_001"], "validation": ["case_002"], "test": ["case_003"]},
+              **{name: [f"{case}#{i}" for i in range(16)] for name, case in
+                 (("train", "case_001"), ("validation", "case_002"), ("test", "case_003"))}}
+    assert not set(splits["train"]) & set(splits["validation"]) and not set(splits["validation"]) & set(splits["test"])
+    from trainer import fake_trainer
+    monkeypatch.setattr(fake_trainer, "_splits", lambda *a: splits)
+    run = start(client, pi, project.id, setting_body("tabular_regression", dataset_id=table))   # fake-trainer
+    simulate_job(client, backend, run, tmp_path)
+    backend.advance(60)
+    assert ok(client.get(f"{base(project.id)}/runs/{run['id']}", headers=pi))["status"] == "succeeded"
+    out = ok(client.get(f"{base(project.id)}/runs/{run['id']}/charts", headers=pi))
+    assert out["split_groups"] == {"train": 1, "validation": 1, "test": 1}
 
 
 def test_charts_and_report_permissions(client, pi, member, project, backend, table, add_user):
