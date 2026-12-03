@@ -73,6 +73,13 @@ def test_fhir_is_only_reachable_through_the_project_route():
     assert meta["priority"] > routes["fhir-rest"].get("priority", 0) and meta["methods"] == ["GET", "HEAD"]
     assert meta["vars"] == [["uri", "~~", "^/fhir/projects/[0-9]+/metadata$"]]
     assert meta["plugins"]["proxy-rewrite"]["regex_uri"][1] == "/api/projects/$1/fhir/gateway-metadata"
+    # 招標十一-1：HAPI 的 _getpages 分頁快取不分租戶 → 搜尋改以 _offset 翻頁；表單本文帶 _getpages 直接拒絕
+    # （查詢字串帶 _getpages 的由 forward-auth 拒絕）
+    fn = routes["fhir-rest"]["plugins"]["serverless-post-function"]
+    assert fn["phase"] == "access"
+    code = fn["functions"][0]
+    assert "_offset=0" in code and "_total=accurate" in code and "upstream_uri" in code
+    assert "'_getpages'" in code and "exit(403" in code
     assert list(meta["upstream"]["nodes"]) == ["api.ai-platform.svc.cluster.local:8000"]
 
 

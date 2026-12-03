@@ -9,6 +9,7 @@ import os
 import re
 from dataclasses import dataclass
 from pathlib import Path
+from urllib.parse import unquote_plus
 
 import yaml
 from fastapi import HTTPException, Request, Response
@@ -53,11 +54,35 @@ class FhirTarget:
         return self.interaction == "write"
 
 
+# HAPI 的分頁快取（?_getpages=<搜尋 id>）不分租戶：實測 HAPI 8.12 用 A 專案搜尋產生的 id，
+# 換成 /fhir/{B 專案}?_getpages=… 也拿得到 A 專案的資料。所以 Gateway 一律不放行 _getpages，
+# 翻頁改用 _offset：Gateway 替沒有指定 _offset 的搜尋補上 _offset=0（apisix.yaml 的 fhir-rest），
+# HAPI 回應的 next／previous 連結就是 /fhir/projects/{pid}/{型別}?…&_offset=N，每一頁都在自己的專案路徑下
+# 重新查詢，照常經 forward-auth 驗權限、路由政策並計入流量與稽核。
+PAGING_DENIED = "不支援 _getpages 分頁（HAPI 的分頁快取不分專案）；請照回應中的 next 連結翻頁（_offset）"
+_PROJECT_PREFIX = re.compile(r"^/fhir/projects/(\d+)(?:/|$)")
+
+
+def requests_cached_page(uri: str) -> bool:
+    """查詢字串任何位置帶 _getpages（不分大小寫、含百分比編碼）都算。"""
+    query = uri.partition("?")[2]
+    return "_getpages" in unquote_plus(unquote_plus(query)).lower()
+
+
+def paging_target(uri: str) -> FhirTarget | None:
+    """帶 _getpages 的請求：只要路徑能認出專案，就照一般請求驗權限與路由政策、記稽核，最後一律拒絕。"""
+    normalized = _canonical(uri.partition("?")[0])
+    m = _PROJECT_PREFIX.match(normalized or "")
+    return FhirTarget(int(m[1]), "_getpages", "read") if m else None
+
+
 def match_fhir(uri: str, method: str) -> FhirTarget | None:
     """原始 URI 與方法 → 目標；不是允許的形式回 None（呼叫端預設拒絕）。"""
     path, _, query = uri.partition("?")
     normalized = _canonical(path)
     if normalized is None or any(c in query for c in ("\x00", "#", ";", "\\")):
+        return None
+    if requests_cached_page(uri):
         return None
     m = _FHIR.match(normalized)
     method = method.upper()
@@ -70,7 +95,9 @@ def match_fhir(uri: str, method: str) -> FhirTarget | None:
         return FhirTarget(int(m["pid"]), rest, "write") if method == "POST" else None
     if operation == "$everything" and m["type"] != "Patient":
         return None
-    if operation in ("_search", "$validate"):
+    if operation == "_search":   # POST 搜尋的 next 連結是 GET {型別}/_search?…&_offset=N
+        return FhirTarget(int(m["pid"]), rest, "read") if method in {"POST", *_READ_METHODS} else None
+    if operation == "$validate":
         return FhirTarget(int(m["pid"]), rest, "read") if method == "POST" else None
     if operation:    # _history、$everything 只能讀
         return FhirTarget(int(m["pid"]), rest, "read") if method in _READ_METHODS else None
@@ -200,11 +227,13 @@ def update_route(session: Session, route_id: str, *, actor: str, source_ip: str 
 def check_fhir(request: Request, uri: str, user: User, session: Session) -> Response:
     """每次判斷都寫稽核（允許與拒絕都寫）。路徑形式不合法時不知道是哪個專案，只回 403 不寫稽核。"""
     method = request.headers.get("x-forwarded-method", "GET").upper()
-    target = match_fhir(uri, method)
+    paging = requests_cached_page(uri)
+    target = paging_target(uri) if paging else match_fhir(uri, method)
     if target is None:
         raise HTTPException(403, "此路徑未開放")
     policy = ensure_policy(session)
-    reason = _deny_reason(session, user, target, method, policy)
+    # 依序：身分（current_user）→ 專案權限 → 路由政策 → 分頁快取一律拒絕
+    reason = _deny_reason(session, user, target, method, policy) or (PAGING_DENIED if paging else None)
     mailer = _mailer(request)
     if session.get(Project, target.project_id) is not None:
         traffic.record_access(session, actor=user.username, project_id=target.project_id, method=method,
@@ -225,14 +254,20 @@ def external_base(request: Request, project_id: int) -> str:
     return f"{proto}://{host}/fhir/projects/{project_id}"
 
 
+_TENANT_SEGMENT = re.compile(r"^/(?:\d+|DEFAULT)(?=/|$)")
+
+
 def _rebase(node, old: str, new: str):
-    """把 CapabilityStatement 內以 HAPI 內部位址開頭的網址換成對外位址（例：operation 的 definition）。"""
+    """把 CapabilityStatement 內以 HAPI 內部位址開頭的網址換成對外位址（例：operation 的 definition）。
+    HAPI 8 的 metadata 不分租戶又會快取：implementation.url 是 …/fhir，operation 的 definition 卻是
+    …/fhir/{第一個呼叫端的租戶}/OperationDefinition/…（可能是別的專案或 DEFAULT）。對外位址已含本專案編號，
+    所以內部位址後面若緊接租戶段（數字或 DEFAULT）要一併去掉，否則變成 /fhir/projects/29/29/…。"""
     if isinstance(node, dict):
         return {k: _rebase(v, old, new) for k, v in node.items()}
     if isinstance(node, list):
         return [_rebase(v, old, new) for v in node]
     if isinstance(node, str) and old and (node == old or node.startswith(old + "/")):
-        return new + node[len(old):]
+        return new + _TENANT_SEGMENT.sub("", node[len(old):], count=1)
     return node
 
 
@@ -256,6 +291,7 @@ def capability_statement(request: Request, project_id: int, user: User, session:
     body = client.capability_statement(project_id)
     base = external_base(request, project_id)
     internal = str((body.get("implementation") or {}).get("url") or "").rstrip("/")
+    internal = re.sub(r"/(?:\d+|DEFAULT)$", "", internal)   # 萬一快取的 implementation.url 本身帶租戶段
     body = _rebase(body, internal, base) if internal else body
     body["implementation"] = {**(body.get("implementation") or {}), "url": base}
     return body
