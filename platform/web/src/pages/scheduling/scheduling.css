@@ -121,6 +121,16 @@
   gap: var(--space-2);
 }
 
+/* flush 卡片（表格貼邊）裡的說明文字：與卡片標題同樣的左右留白 */
+.sch-card-note {
+  margin: 0;
+  padding: 0 var(--space-5) var(--space-3);
+}
+
+.sch-card-note:empty {
+  display: none;
+}
+
 .sch-note {
   margin: 0;
   font-size: var(--font-size-small);
