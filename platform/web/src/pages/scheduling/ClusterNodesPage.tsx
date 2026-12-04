@@ -135,12 +135,12 @@ function RoutingCheck() {
         </button>
       }
     >
-      <p className="text-muted">
+      <p className="text-muted sch-card-note">
         列出各類工作負載應去的池（定義上的 platform/pool）與實際所在節點；只讀，不改任何設定。單節點時，非本機池的工作負載會由導向政策改到主機的池，結果顯示「單節點導向」。
         「網頁功能」是使用者直接操作的網頁、API 與 Gateway；「平台基礎服務」是背後的資料庫、物件儲存、身分驗證、影像庫、FHIR、LLM 等服務。
         第 {checks} 次檢查{report.data ? `：${report.data.categories.map((c) => `${c.label} ${c.ok}／${c.total} 符合`).join('，')}` : ''}。
       </p>
-      <ApiErrorAlert error={report.error} />
+      <div className="sch-card-note"><ApiErrorAlert error={report.error} /></div>
       {report.data && (
         <div className="table-wrap">
           <table aria-label="工作負載路由檢查">

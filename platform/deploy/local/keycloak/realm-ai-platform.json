@@ -108,7 +108,8 @@
       "emailVerified": true,
       "firstName": "Admin",
       "lastName": "Dev",
-      "credentials": [{"type": "password", "value": "Admin01-dev!", "temporary": false}]
+      "credentials": [{"type": "password", "value": "Admin01-dev!", "temporary": false}],
+      "realmRoles": ["default-roles-ai-platform"]
     },
     {
       "username": "service-account-ai-platform-api",

@@ -122,6 +122,9 @@
           "value": "${KC_ADMIN01_PASSWORD}",
           "temporary": false
         }
+      ],
+      "realmRoles": [
+        "default-roles-ai-platform"
       ]
     },
     {
