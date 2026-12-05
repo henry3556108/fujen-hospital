@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { Navigate, useLocation } from 'react-router-dom';
 import { useSession } from '../auth/SessionContext';
 import { Alert, Icon, Stepper } from '../components/ui';
@@ -22,6 +22,18 @@ export function LoginPage() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const from = (location.state as { from?: string } | null)?.from ?? '/';
+  // 院內電腦啟動程式開 /login?auto=1：直接轉到本系統帳號登入頁（只自動一次；失敗時留在本頁可再按）
+  const auto = new URLSearchParams(location.search).get('auto') === '1' && auth.mode !== 'test';
+  const autoStarted = useRef(false);
+  useEffect(() => {
+    if (!auto || autoStarted.current || status !== 'anonymous' || expired) return;
+    autoStarted.current = true;
+    setBusy(true);
+    login({ returnTo: from }).catch(() => {
+      setError('無法連線到登入服務（Keycloak），請稍後再試。');
+      setBusy(false);
+    });
+  }, [auto, status, expired, login, from]);
 
   if (status === 'ready') return <Navigate to={from} replace />;
 
