@@ -1,0 +1,24 @@
+/* 使用手冊頁 */
+.manual-toc { padding: var(--space-4) var(--space-5); margin-bottom: var(--space-4); }
+.manual-toc ol { margin: 0; padding-left: 0; list-style: none; columns: 2; column-gap: var(--space-6); }
+.manual-toc li { padding: var(--space-1) 0; break-inside: avoid; }
+.manual-section { margin-bottom: var(--space-4); scroll-margin-top: var(--space-6); }
+.manual-steps, .manual-list { margin: 0 0 var(--space-3); padding-left: 1.4em; }
+.manual-steps li, .manual-list li { margin-bottom: var(--space-2); line-height: 1.7; }
+.manual-table-wrap { overflow-x: auto; margin-bottom: var(--space-3); }
+.manual-table { border-collapse: collapse; width: 100%; }
+.manual-table th, .manual-table td { border-bottom: 1px solid var(--color-border-default); padding: var(--space-2) var(--space-3); text-align: center; }
+.manual-table th[scope="row"], .manual-table thead th:first-child { text-align: left; }
+.manual-faq dt { font-weight: 600; margin-top: var(--space-3); }
+.manual-faq dd { margin: var(--space-1) 0 0; line-height: 1.7; }
+.manual-dl h3 { margin: var(--space-4) 0 var(--space-2); font-size: 1rem; }
+.manual-dl__list { list-style: none; margin: 0; padding: 0; }
+.manual-dl__item { display: flex; align-items: center; justify-content: space-between; gap: var(--space-4);
+  padding: var(--space-3) 0; border-bottom: 1px solid var(--color-border-default); }
+.manual-dl__text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.manual-dl__title { font-weight: 600; }
+.manual-dl__meta { font-size: 0.85em; overflow-wrap: anywhere; }
+.manual-dl__tag { margin-left: var(--space-2); font-size: 0.75em; font-weight: 500; padding: 1px 6px; border-radius: 4px;
+  background: var(--color-status-warning-bg); color: var(--color-status-warning-text); }
+.manual-dl__item .btn { flex-shrink: 0; }
+@media (max-width: 720px) { .manual-toc ol { columns: 1; } }

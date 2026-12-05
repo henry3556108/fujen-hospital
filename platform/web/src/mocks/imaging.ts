@@ -433,6 +433,12 @@ const THUMBNAIL_SVG =
 const MOCK_CA_SHA256 = 'D8:C0:86:27:18:18:F8:75:5D:09:79:7B:E8:75:A8:D2:F0:20:0A:38:0A:7C:B7:45:B3:69:99:C2:1D:B8:5D:0E';
 const MOCK_CA_PEM = '-----BEGIN CERTIFICATE-----\nTU9DSw==\n-----END CERTIFICATE-----\n';
 
+const MOCK_MANUAL = [
+  { id: 'manual-upper', title: '操作手冊（上冊）', description: '一～六節', group: '完整操作手冊', filename: 'manual-upper.pdf', size: 24_000_000, audience: 'all' },
+  { id: 'launcher-windows', title: 'Windows 啟動程式', description: '', group: '院內電腦啟動程式', filename: 'launcher-windows.zip', size: 12_000, audience: 'all' },
+  { id: 'ops-guide', title: '部署及還原說明', description: '', group: '系統管理', filename: 'ops.pdf', size: 300_000, audience: 'admin' },
+] as const;
+
 export const imagingHandlers = [
   // 下載批次匯入程式（API 映像建置時打包；見 platform/api/app/routers/tools.py）
   http.get(`${API}/tools/importer`, ({ request }) => {
@@ -445,6 +451,23 @@ export const imagingHandlers = [
     if (u instanceof Response) return u;
     return new HttpResponse(MOCK_IMPORTER_ZIP, {
       headers: { 'Content-Type': 'application/zip', 'Content-Disposition': `attachment; filename="${MOCK_IMPORTER.filename}"` },
+    });
+  }),
+
+  // 使用手冊下載清單（需登入；audience=admin 只給 Admin；platform/api/app/routers/tools.py）
+  http.get(`${API}/tools/manual`, ({ request }) => {
+    const u = authUser(request);
+    if (u instanceof Response) return u;
+    const items = MOCK_MANUAL.filter((i) => i.audience === 'all' || u.account_type === 'admin');
+    return json({ available: true, version: '20261206', items });
+  }),
+  http.get(`${API}/tools/manual/:id/download`, ({ request, params }) => {
+    const u = authUser(request);
+    if (u instanceof Response) return u;
+    const item = MOCK_MANUAL.find((i) => i.id === params.id && (i.audience === 'all' || u.account_type === 'admin'));
+    if (!item) return detail(404, '找不到這個檔案，或你的帳號不能下載');
+    return new HttpResponse('%PDF-1.7 mock', {
+      headers: { 'Content-Type': 'application/pdf', 'Content-Disposition': `attachment; filename="${item.filename}"` },
     });
   }),
 

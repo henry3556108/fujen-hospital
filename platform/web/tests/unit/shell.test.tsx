@@ -37,7 +37,7 @@ describe('login and session', () => {
     await user.click(screen.getByRole('button', { name: /前往登入/ }));
     expect(await screen.findByRole('button', { name: '登出' })).toBeInTheDocument();
     expect(screen.getByText('vw01')).toBeInTheDocument();
-    expect(await navLabels()).toEqual(['專案首頁', '數據管理', '模型部署與推論服務', '功能目錄']);
+    expect(await navLabels()).toEqual(['專案首頁', '數據管理', '模型部署與推論服務', '功能目錄', '使用手冊']);
     expect(await screen.findByRole('heading', { level: 1, name: '專案首頁' })).toBeInTheDocument();
   });
 
@@ -80,11 +80,11 @@ describe('app shell', () => {
 
   it('TC-A02-02 sidebar follows the five permissions', async () => {
     const cases: [string, string[]][] = [
-      ['vw01', ['專案首頁', '數據管理', '模型部署與推論服務', '功能目錄']],
-      ['md01', ['專案首頁', '數據管理', '影像標註', '模型部署與推論服務', '功能目錄']],
-      ['ca01', ['專案首頁', '數據管理', '建模管理', '模型部署與推論服務', '大型語言模型', '功能目錄']],
+      ['vw01', ['專案首頁', '數據管理', '模型部署與推論服務', '功能目錄', '使用手冊']],
+      ['md01', ['專案首頁', '數據管理', '影像標註', '模型部署與推論服務', '功能目錄', '使用手冊']],
+      ['ca01', ['專案首頁', '數據管理', '建模管理', '模型部署與推論服務', '大型語言模型', '功能目錄', '使用手冊']],
       // PI 另有「專案設定」（招標三-4：管理自己主持的專案）
-      ['pi01', ['專案首頁', '數據管理', '影像標註', '建模管理', '模型部署與推論服務', '大型語言模型', '專案設定', '功能目錄']],
+      ['pi01', ['專案首頁', '數據管理', '影像標註', '建模管理', '模型部署與推論服務', '大型語言模型', '專案設定', '功能目錄', '使用手冊']],
     ];
     for (const [username, labels] of cases) {
       const { unmount } = await renderApp('/', username);
@@ -109,6 +109,7 @@ describe('app shell', () => {
       '院方介接',
       '稽核與審核',
       '功能目錄',
+      '使用手冊',
     ]);
     expect(within(screen.getByRole('navigation', { name: '管理後台選單' })).getByRole('link', { name: '回研究區' })).toHaveAttribute('href', '/projects');
   });
@@ -205,9 +206,9 @@ describe('app shell', () => {
       ),
     );
     const { user } = await renderApp('/', 'vw01');
-    expect(await navLabels()).toEqual(['專案首頁', '數據管理', '模型部署與推論服務', '功能目錄']);
+    expect(await navLabels()).toEqual(['專案首頁', '數據管理', '模型部署與推論服務', '功能目錄', '使用手冊']);
     await user.selectOptions(screen.getByLabelText('目前專案'), 'P3-llm');
-    await waitFor(async () => expect(await navLabels()).toEqual(['專案首頁', '數據管理', '建模管理', '模型部署與推論服務', '大型語言模型', '功能目錄']));
+    await waitFor(async () => expect(await navLabels()).toEqual(['專案首頁', '數據管理', '建模管理', '模型部署與推論服務', '大型語言模型', '功能目錄', '使用手冊']));
     expect(screen.getByTestId('header-role')).toHaveTextContent('Coder Assistant');
   });
 
@@ -275,7 +276,7 @@ describe('app shell', () => {
     expect(await screen.findByRole('heading', { name: '你尚未加入任何專案' })).toBeInTheDocument();
     expect(screen.getByText(/請聯絡專案管理者，將你的帳號加入研究專案。/)).toBeInTheDocument();
     expect(screen.getAllByRole('button', { name: '登出' }).length).toBeGreaterThan(0);
-    expect(await navLabels()).toEqual(['功能目錄']);
+    expect(await navLabels()).toEqual(['功能目錄', '使用手冊']);
   });
 
   it('the account page shows my role in each project and a password link', async () => {

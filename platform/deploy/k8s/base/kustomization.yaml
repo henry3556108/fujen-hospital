@@ -84,6 +84,8 @@ configMapGenerator:
       - LLM_TIMEOUT_SECONDS=25
       - LLM_EMBED_TIMEOUT_SECONDS=120
       - LLM_MODEL_DIR=/data/objects/llm-models
+      # 首頁「使用手冊」的下載檔（manual.json＋PDF／zip）；見 platform/api/app/routers/tools.py
+      - MANUAL_DIR=/data/objects/manual
       - VECTOR_STORE=pgvector
       - WIKI_URL=http://wiki:3000
       - WIKI_ADMIN_EMAIL=wiki-svc@example.org

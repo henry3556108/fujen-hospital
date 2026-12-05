@@ -176,6 +176,9 @@ function ResearchNav({ items, pathname, isAdmin, canManage }: { items: NavArea[]
         <li>
           <SideLink to="/catalog" label="功能目錄" icon="grid" active={pathname === '/catalog'} />
         </li>
+        <li>
+          <SideLink to="/manual" label="使用手冊" icon="doc" active={pathname === '/manual'} />
+        </li>
         {isAdmin && (
           <li>
             <SideLink to={AREAS.admin.path} label={AREAS.admin.label} icon={AREAS.admin.icon} active={false} />
@@ -203,6 +206,9 @@ function AdminNav({ items, pathname }: { items: readonly AdminNavItem[]; pathnam
       <ul className="sidenav__bottom">
         <li>
           <SideLink to="/catalog" label="功能目錄" icon="grid" active={false} />
+        </li>
+        <li>
+          <SideLink to="/manual" label="使用手冊" icon="doc" active={false} />
         </li>
       </ul>
     </>

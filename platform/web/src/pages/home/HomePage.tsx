@@ -195,7 +195,15 @@ export function HomePage() {
 
   return (
     <>
-      <PageHeader title="專案首頁" subtitle={project!.name} />
+      <PageHeader
+        title="專案首頁"
+        subtitle={project!.name}
+        actions={
+          <Link to="/manual" className="btn btn--secondary">
+            <Icon name="doc" /> 使用手冊
+          </Link>
+        }
+      />
 
       {overview.loading && !ov && <p role="status">載入中…</p>}
       {overview.error != null && !ov && (

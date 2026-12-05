@@ -6,6 +6,10 @@ API 映像建置時把匯入程式打包成 zip（安裝檔、相依套件、REA
 /api/tools/ca-cert：院內 CA 憑證（公開檔案，不需登入）。批次匯入程式（SSL_CERT_FILE）、curl、grpcurl 連平台時
 要信任這張 CA。檔案由部署時的 ConfigMap ai-platform-ca 掛在 PLATFORM_CA_CERT_FILE（預設 /etc/ai-platform/ca/ca.crt）；
 沒有掛的環境回 available=false。只回檔案裡的 CERTIFICATE 區塊；檔案裡若出現私鑰，整個檔案都不提供。
+
+/api/tools/manual：首頁「使用手冊」頁的下載清單（完整操作手冊 PDF、院內電腦啟動程式等）。需登入；
+檔案放在 MANUAL_DIR（預設 /data/objects/manual，api-objects PVC 上；由管理者以 kubectl cp 放入），由 manual.json 列出可下載的檔案；
+沒列在 manual.json 的檔案一律不提供。項目標 audience: "admin" 者只列給、只讓 Admin 帳號下載。
 """
 import hashlib
 import json
@@ -142,3 +146,68 @@ def ca_cert_download() -> Response:
                     headers={"Content-Disposition": 'attachment; filename="ca.crt"',
                              "X-Certificate-SHA256": info["sha256"],
                              "Cache-Control": "no-cache"})
+
+
+# ---- 使用手冊下載（需登入）----
+
+MANUAL_DEFAULT_DIR = "/data/objects/manual"
+MANUAL_MANIFEST = "manual.json"
+_MANUAL_ID = re.compile(r"^[a-z0-9][a-z0-9-]{0,40}$")
+_MANUAL_TYPES = {".pdf": "application/pdf", ".zip": "application/zip",
+                 ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                 ".md": "text/markdown; charset=utf-8"}
+
+
+def manual_dir() -> Path:
+    return Path(os.environ.get("MANUAL_DIR", "").strip() or MANUAL_DEFAULT_DIR)
+
+
+def _manual_items(user: User) -> tuple[str, list[dict]] | None:
+    """讀 manual.json：回 (版本, 這個帳號可下載的項目)。檔名只能是資料夾內的一般檔案，不能帶路徑。"""
+    folder = manual_dir()
+    try:
+        data = json.loads((folder / MANUAL_MANIFEST).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    if not isinstance(data, dict) or not isinstance(data.get("items"), list):
+        return None
+    is_admin = user.account_type == "admin"
+    items = []
+    for raw in data["items"]:
+        if not isinstance(raw, dict):
+            continue
+        item_id, name = str(raw.get("id", "")), str(raw.get("filename", ""))
+        ext = Path(name).suffix.lower()
+        if not _MANUAL_ID.match(item_id) or not name or "/" in name or "\\" in name or name.startswith(".") \
+                or ext not in _MANUAL_TYPES:
+            continue
+        path = folder / name
+        if path.is_symlink() or not path.is_file():
+            continue
+        audience = "admin" if raw.get("audience") == "admin" else "all"
+        if audience == "admin" and not is_admin:
+            continue
+        items.append({"id": item_id, "title": str(raw.get("title", name)), "description": str(raw.get("description", "")),
+                      "group": str(raw.get("group", "")), "filename": name, "size": path.stat().st_size,
+                      "audience": audience, "_path": path, "_type": _MANUAL_TYPES[ext]})
+    return str(data.get("version", "")), items
+
+
+@router.get("/manual")
+def manual_info(user: User = Depends(current_user)) -> dict:
+    """登入的使用者：可下載的手冊檔案清單（Admin 另外看得到管理者專用項目）。"""
+    found = _manual_items(user)
+    if found is None:
+        return {"available": False, "items": []}
+    version, items = found
+    return {"available": True, "version": version,
+            "items": [{k: v for k, v in i.items() if not k.startswith("_")} for i in items]}
+
+
+@router.get("/manual/{item_id}/download")
+def manual_download(item_id: str, user: User = Depends(current_user)) -> FileResponse:
+    found = _manual_items(user)
+    item = next((i for i in (found[1] if found else []) if i["id"] == item_id), None)
+    if item is None:
+        raise HTTPException(404, "找不到這個檔案，或你的帳號不能下載")
+    return FileResponse(item["_path"], media_type=item["_type"], filename=item["filename"])
