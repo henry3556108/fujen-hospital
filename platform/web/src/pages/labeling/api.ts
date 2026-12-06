@@ -104,7 +104,12 @@ export interface LabelingApi {
   datasetVersions(id: number): Promise<LabelDatasetVersion[]>;
   models(): Promise<AutolabelModel[]>;
   runs(): Promise<AutolabelRun[]>;
-  autolabel(model: string, studyUid: string, sopUid: string): Promise<{ run: AutolabelRun; annotation: Annotation; replaced_annotation_ids?: number[] }>;
+  /** replace=false：同影像同模型已有的未修改草稿保留，另存一筆（預設取代） */
+  autolabel(model: string, studyUid: string, sopUid: string, replace?: boolean): Promise<{ run: AutolabelRun; annotation: Annotation; replaced_annotation_ids?: number[] }>;
+  /** 送出前提醒：這張影像已有的同模型、未修改的待確認草稿 */
+  autolabelDrafts(model: string, sopUid: string): Promise<Annotation[]>;
+  /** 已取代的草稿還原成待確認；other_draft_ids＝同影像同模型目前其他未修改的草稿 */
+  restore(id: number): Promise<Annotation & { other_draft_ids: number[] }>;
   train(request: TrainingRequest): Promise<TrainingJob>;
 }
 
@@ -174,8 +179,11 @@ export function createLabelingApi(
     remove: (id) => api.delete(`${root}/annotations/${id}`),
     models: () => api.get(`${root}/autolabel/models`),
     runs: () => api.get(`${root}/autolabel/runs`),
-    autolabel: (model, studyUid, sopUid) =>
-      api.post(`${root}/autolabel`, { model, study_instance_uid: studyUid, sop_instance_uid: sopUid }),
+    autolabel: (model, studyUid, sopUid, replace = true) =>
+      api.post(`${root}/autolabel`, { model, study_instance_uid: studyUid, sop_instance_uid: sopUid, replace }),
+    autolabelDrafts: (model, sopUid) =>
+      api.get(`${root}/autolabel/drafts?${new URLSearchParams({ sop_instance_uid: sopUid, model })}`),
+    restore: (id) => api.post(`${root}/annotations/${id}/restore`, {}),
     train: (request) => createTrainingJob(api, projectId, request),
     confirm: (id) => api.post(`${root}/annotations/${id}/confirm`, {}),
     datasets: () => api.get(`${root}/datasets`),

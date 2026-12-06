@@ -579,16 +579,44 @@ describe('auto labeling', () => {
     expect(screen.queryByText(/資料驗證失敗/)).not.toBeInTheDocument();
   });
 
-  it('re-running the same model on the same image replaces the untouched draft', async () => {
+  it('re-running warns first, supersedes the old draft (kept, not deleted), and it can be viewed and restored', async () => {
+    const { user } = await renderArea('/labeling/auto', 'md01');
+    await waitFor(() => expect(screen.getByLabelText('影像')).not.toBeDisabled());
+    await user.selectOptions(screen.getByLabelText('模型'), 'fake_detection');
+    expect(screen.queryByTestId('autolabel-existing')).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: '送出自動影像標注' }));
+    expect(await screen.findByTestId('autolabel-result')).toHaveTextContent('標註 #1');
+    // 送出前提醒：已有同模型的未修改草稿，預設「用這次結果取代」
+    const existing = await screen.findByTestId('autolabel-existing');
+    expect(existing).toHaveTextContent('這張影像已有 1 筆同模型的待確認草稿 #1');
+    expect(within(existing).getByRole('radio', { name: /用這次結果取代/ })).toBeChecked();
+    await user.click(screen.getByRole('button', { name: '送出自動影像標注' }));
+    await waitFor(() => expect(screen.getByTestId('autolabel-result')).toHaveTextContent('標註 #2'));
+    expect(screen.getByTestId('autolabel-result')).toHaveTextContent('先前還沒修改過的草稿 #1 已標成「已取代」');
+    expect(labelingMock().annotations.map((a) => [a.id, a.status, a.superseded_by])).toEqual([[1, 'superseded', 2], [2, 'draft', undefined]]);
+    // 執行紀錄：第 2 次的「取代」欄、第 1 次標成已取代
+    const runs = await screen.findByRole('table', { name: '自動影像標注執行紀錄' });
+    await waitFor(() => expect(within(runs).getByRole('button', { name: '查看被取代的草稿 #1' })).toBeInTheDocument());
+    expect(within(runs).getByRole('button', { name: '查看自動影像標注 #1 的結果' })).toBeInTheDocument();
+    await user.click(within(runs).getByRole('button', { name: '查看被取代的草稿 #1' }));
+    expect(await screen.findByLabelText('草稿 #1 的內容')).toHaveTextContent('已取代（由 #2 取代）');
+    await user.click(screen.getByRole('button', { name: '還原成待確認' }));
+    expect(await screen.findByText(/草稿 #1 已還原成待確認/)).toBeInTheDocument();
+    expect(screen.getByText(/另有待確認草稿 #2，兩筆都在待處理清單/)).toBeInTheDocument();
+    expect(labelingMock().annotations.map((a) => [a.id, a.status])).toEqual([[1, 'draft'], [2, 'draft']]);
+    await waitFor(() => expect(within(runs).queryByRole('button', { name: '查看被取代的草稿 #1' })).not.toBeInTheDocument());
+  });
+
+  it('choosing 保留舊草稿 keeps both drafts', async () => {
     const { user } = await renderArea('/labeling/auto', 'md01');
     await waitFor(() => expect(screen.getByLabelText('影像')).not.toBeDisabled());
     await user.selectOptions(screen.getByLabelText('模型'), 'fake_detection');
     await user.click(screen.getByRole('button', { name: '送出自動影像標注' }));
-    expect(await screen.findByTestId('autolabel-result')).toHaveTextContent('標註 #1');
+    await screen.findByTestId('autolabel-existing');
+    await user.click(screen.getByRole('radio', { name: /保留舊草稿，另存一筆/ }));
     await user.click(screen.getByRole('button', { name: '送出自動影像標注' }));
-    await waitFor(() => expect(screen.getByTestId('autolabel-result')).toHaveTextContent('標註 #2'));
-    expect(screen.getByTestId('autolabel-result')).toHaveTextContent('先前還沒修改過的草稿 #1 已由這次結果取代');
-    expect(labelingMock().annotations.map((a) => a.id)).toEqual([2]);
+    await waitFor(() => expect(screen.getByTestId('autolabel-result')).toHaveTextContent('舊草稿 #1 保留'));
+    expect(labelingMock().annotations.map((a) => [a.id, a.status])).toEqual([[1, 'draft'], [2, 'draft']]);
   });
 
   it('TC-B03-05 shows the service error and stores nothing when the service is offline', async () => {

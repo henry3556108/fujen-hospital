@@ -114,7 +114,7 @@ class AnnotationLabels:
         studies = {i.study_instance_uid for i in instances}
         rows = session.scalars(select(Annotation).where(
             Annotation.project_id == project_id, Annotation.kind == kind,
-            or_(Annotation.status.is_(None), Annotation.status != "draft"),   # 訓練只用已確認的標註
+            or_(Annotation.status.is_(None), Annotation.status == "confirmed"),   # 訓練只用已確認的標註（不含待確認、已取代）
             Annotation.study_instance_uid.in_(studies)).order_by(Annotation.updated_at, Annotation.id)).all()
         version_id = options.get("label_dataset_version_id")
         if version_id is not None:                              # 指定標註資料集版本：只用快照內的標註

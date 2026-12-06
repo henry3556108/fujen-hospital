@@ -315,21 +315,117 @@ def test_tc_b03_04_deviations_are_rejected(model_type, mutate):
         formats.to_payload(model_type, body, model=f"mem_{model_type}", image="1.2.3")
 
 
-def test_rerun_replaces_untouched_draft_only(client, lab, auto, session):
-    """2026-12-06：同一張影像同一個模型重跑，取代還沒人動過的草稿；改過的、別的模型的、別張影像的都保留。"""
+def test_rerun_supersedes_untouched_draft_only(client, lab, auto, session):
+    """同一張影像同一個模型重跑：還沒人動過的草稿標成「已取代」（不刪除）；改過的、別的模型的、別張影像的都保留。"""
     first = _submit(client, lab, "mem_detection").json()
     assert first["replaced_annotation_ids"] == []
     other_model = _submit(client, lab, "mem_segmentation").json()["annotation"]
     other_image = _submit(client, lab, "mem_detection", 1, 2).json()["annotation"]
     again = _submit(client, lab, "mem_detection").json()
-    assert again["replaced_annotation_ids"] == [first["annotation"]["id"]]
-    assert client.get(f"{lab.base}/annotations/{first['annotation']['id']}", headers=lab.doctor).status_code == 404
-    assert _counts(session) == (3, 4)                     # 執行紀錄全留
+    old_id, new_id = first["annotation"]["id"], again["annotation"]["id"]
+    assert again["replaced_annotation_ids"] == [old_id]
+    assert again["run"]["superseded_annotation_ids"] == [old_id]
+    old = client.get(f"{lab.base}/annotations/{old_id}", headers=lab.doctor).json()     # 還在，可以點開看
+    assert (old["status"], old["superseded_by"]) == ("superseded", new_id) and old["superseded_at"]
+    assert old["payload"] == first["annotation"]["payload"]
+    assert _counts(session) == (4, 4)                     # 標註與執行紀錄全留
+    listed = {r["id"] for r in client.get(f"{lab.base}/annotations", headers=lab.doctor).json()}
+    assert old_id not in listed                           # 預設清單（待處理、工作台）不含已取代
+    assert old_id in {r["id"] for r in client.get(f"{lab.base}/annotations?include_superseded=true",
+                                                  headers=lab.doctor).json()}
+    runs = {r["annotation_id"]: r for r in client.get(f"{lab.base}/autolabel/runs", headers=lab.doctor).json()}
+    assert runs[new_id]["superseded_annotation_ids"] == [old_id]
+    assert runs[old_id]["annotation_status"] == "superseded"
+    logs = session.scalars(select(AuditLog).where(AuditLog.action == "annotation.supersede")).all()
+    assert [(l.target, l.detail["superseded_by"]) for l in logs] == [(f"project:{lab.pid}/annotation:{old_id}", new_id)]
     # 有人改過（version 2）就不取代
-    a = again["annotation"]
-    edited = dict(a["payload"])
-    assert client.put(f"{lab.base}/annotations/{a['id']}", headers=lab.doctor, json={"payload": edited}).status_code == 200
+    edited = dict(again["annotation"]["payload"])
+    assert client.put(f"{lab.base}/annotations/{new_id}", headers=lab.doctor, json={"payload": edited}).status_code == 200
     third = _submit(client, lab, "mem_detection").json()
     assert third["replaced_annotation_ids"] == []
-    ids = {r["id"] for r in client.get(f"{lab.base}/annotations", headers=lab.doctor).json()}
-    assert {a["id"], other_model["id"], other_image["id"], third["annotation"]["id"]} <= ids
+    assert {new_id, other_model["id"], other_image["id"], third["annotation"]["id"]} <= {
+        r["id"] for r in client.get(f"{lab.base}/annotations", headers=lab.doctor).json()}
+
+
+def test_keep_old_draft_when_replace_is_false(client, lab, auto, session):
+    first = _submit(client, lab, "mem_detection").json()["annotation"]
+    r = client.post(f"{lab.base}/autolabel", headers=lab.doctor,
+                    json={"model": "mem_detection", "study_instance_uid": study_uid(1), "sop_instance_uid": sop_uid(1, 1),
+                          "replace": False})
+    assert r.status_code == 201 and r.json()["replaced_annotation_ids"] == []
+    rows = {a["id"]: a["status"] for a in client.get(f"{lab.base}/annotations", headers=lab.doctor).json()}
+    assert rows == {first["id"]: "draft", r.json()["annotation"]["id"]: "draft"}
+
+
+def test_existing_drafts_lookup_before_submit(client, lab, auto):
+    url = f"{lab.base}/autolabel/drafts?sop_instance_uid={sop_uid(1, 1)}&model=mem_detection"
+    assert client.get(url, headers=lab.doctor).json() == []
+    a = _submit(client, lab, "mem_detection").json()["annotation"]
+    _submit(client, lab, "mem_segmentation")                 # 別的模型不算
+    assert [d["id"] for d in client.get(url, headers=lab.doctor).json()] == [a["id"]]
+    # 權限與送出相同：沒有 Labeling 權限 403、沒登入 401、別的專案看不到
+    assert client.get(url, headers=lab.viewer).status_code == 403
+    assert client.get(url).status_code == 401
+    assert client.get(f"{lab.base}/autolabel/drafts?sop_instance_uid=1.2.3&model=mem_detection",
+                      headers=lab.doctor).json() == []
+    assert client.get(f"{lab.base}/autolabel/drafts?sop_instance_uid=abc&model=mem_detection",
+                      headers=lab.doctor).status_code == 422
+
+
+def test_superseded_cannot_be_edited_confirmed_or_rated_and_is_not_counted(client, lab, auto):
+    old = _submit(client, lab, "mem_detection").json()["annotation"]
+    _submit(client, lab, "mem_detection")
+    base = f"{lab.base}/annotations/{old['id']}"
+    assert client.put(base, headers=lab.doctor, json={"payload": old["payload"]}).status_code == 409
+    assert client.post(f"{base}/confirm", headers=lab.doctor).status_code == 409
+    assert client.put(f"{base}/rating", headers=lab.doctor, json={"rating": 3}).status_code == 409
+    summary = client.get(f"{lab.base}/summary", headers=lab.doctor).json()
+    assert summary["total"] == 1 and summary["by_source"]["autolabel"] == 1
+    assert client.delete(base, headers=lab.doctor).status_code == 204     # 刪除仍可以
+
+
+def test_restore_superseded_draft(client, lab, auto, session, member, add_user):
+    old = _submit(client, lab, "mem_detection").json()["annotation"]
+    new = _submit(client, lab, "mem_detection").json()["annotation"]
+    url = f"{lab.base}/annotations/{old['id']}/restore"
+    # 沒有 Labeling：403；有 Labeling 但不是 PI、Admin 或當初執行的人：403
+    assert client.post(url, headers=lab.viewer).status_code == 403
+    other = member("ra09", lab.project, ("project", "labeling"))
+    assert client.post(url, headers=other).status_code == 403
+    r = client.post(url, headers=lab.doctor)
+    assert r.status_code == 200
+    body = r.json()
+    assert (body["status"], body["superseded_by"], body["version"]) == ("draft", None, 1)
+    assert body["other_draft_ids"] == [new["id"]]          # 新草稿不動：兩筆都在待處理，由使用者擇一
+    assert {a["id"]: a["status"] for a in client.get(f"{lab.base}/annotations", headers=lab.doctor).json()} == {
+        old["id"]: "draft", new["id"]: "draft"}
+    assert client.post(url, headers=lab.doctor).status_code == 409        # 已經不是已取代
+    log = session.scalars(select(AuditLog).where(AuditLog.action == "annotation.restore")).one()
+    assert log.detail["superseded_by"] == new["id"] and log.detail["other_draft_ids"] == [new["id"]]
+    runs = {r["annotation_id"]: r for r in client.get(f"{lab.base}/autolabel/runs", headers=lab.doctor).json()}
+    assert runs[new["id"]]["superseded_annotation_ids"] == []             # 還原後不再列為被取代
+
+
+def test_pi_can_restore_someone_elses_superseded_draft(client, lab, auto, session, add_user):
+    from app.models import Membership
+    old = _submit(client, lab, "mem_detection").json()["annotation"]
+    _submit(client, lab, "mem_detection")
+    user, pi = add_user("pi09")
+    session.add(Membership(user_id=user.id, project_id=lab.pid, role="principal_investigator",
+                           permissions=["project", "labeling"]))
+    session.commit()
+    assert client.post(f"{lab.base}/annotations/{old['id']}/restore", headers=pi).status_code == 200
+
+
+def test_superseded_drafts_never_enter_dataset_versions_or_training(client, lab, auto, session):
+    from app.labeling import datasets as label_datasets
+    from app.labeling.models import LabelDataset
+    old = _submit(client, lab, "mem_detection").json()["annotation"]
+    new = _submit(client, lab, "mem_detection").json()["annotation"]
+    ds = session.scalars(select(LabelDataset).where(LabelDataset.project_id == lab.pid,
+                                                    LabelDataset.task == "detection")).first()
+    rows, _ = label_datasets.members(session, ds)
+    assert [a.id for a in rows] == [new["id"]]
+    cur = label_datasets.current(session, ds)
+    assert (cur["annotations"], cur["drafts_excluded"]) == (0, 1)
+    assert old["id"] not in {a.id for a in rows}
