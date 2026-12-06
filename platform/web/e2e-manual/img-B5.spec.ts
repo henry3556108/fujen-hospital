@@ -4,27 +4,27 @@ import { psql } from '../e2e-acceptance/ops';
 import { IMG_PROJECT, flat } from './img-common';
 import { startScenario } from './kit';
 
-// B5（md01）：對 ACC0001 第 3 張送出自動標註（本機是假的自動標註服務，結果只示範流程），在工作台開啟草稿、用筆刷修正後儲存。
+// B5（md01）：對 ACC0001 第 3 張送出自動影像標注（本機是假的自動影像標注服務，結果只示範流程），在工作台開啟草稿、用筆刷修正後儲存。
 const ACC = 'ACC0001';
 const maskCount = async (t: string) => Number(/已塗 (\d+) 個像素/.exec(t)?.[1] ?? 0);
 
 test('B5 讓 AI 先標、醫師再修', async ({ browser }) => {
-  const s = await startScenario(browser, { id: 'B5', title: '自動標註後再修正', role: 'md01', manual: '03-醫師', project: IMG_PROJECT });
+  const s = await startScenario(browser, { id: 'B5', title: '自動影像標注後再修正', role: 'md01', manual: '03-醫師', project: IMG_PROJECT });
   const p = s.page;
-  // 鏡頭外：重跑時先刪掉上次自動標註產生的分割標註
+  // 鏡頭外：重跑時先刪掉上次自動影像標注產生的分割標註
   psql(`DELETE FROM label_annotations WHERE kind='segmentation' AND source='autolabel' AND project_id=(SELECT id FROM projects WHERE name='${IMG_PROJECT}')`);
-  s.section('目的', '分割、偵測手動畫很慢。先讓自動標註模型產生草稿，醫師在工作台修改後存成正式標註。');
-  s.section('開始前準備', '專案裡已有影像，且系統管理者已接好自動標註服務（「模型」下拉選單有選項）。');
+  s.section('目的', '分割、偵測手動畫很慢。先讓自動影像標注模型產生草稿，醫師在工作台修改後存成正式標註。');
+  s.section('開始前準備', '專案裡已有影像，且系統管理者已接好自動影像標注服務（「模型」下拉選單有選項）。');
 
   await s.step('按左側選單的「影像標註」', sideNav(p).getByRole('link', { name: SIDE.labeling, exact: true }), 'click');
-  await s.step('點「自動標註」分頁', p.getByRole('navigation', { name: '影像標註分頁' }).getByRole('link', { name: '自動標註' }), 'click');
-  const form = p.getByRole('form', { name: '送出自動標註' });
+  await s.step('點「自動影像標注」分頁', p.getByRole('navigation', { name: '影像標註分頁' }).getByRole('link', { name: '自動影像標注' }), 'click');
+  const form = p.getByRole('form', { name: '送出自動影像標注' });
   const model = form.getByLabel('模型', { exact: true });
   await expect(model).toBeEnabled({ timeout: 30_000 });
   const models = await model.locator('option').allInnerTexts();
   console.log(`[B5] 可用模型：${models.join(' / ')}`);
   const pick = models.find((m) => m.includes('分割')) ?? models[0];
-  await s.step('在「模型」選自動標註模型', model, { select: { label: pick } }, {
+  await s.step('在「模型」選自動影像標注模型', model, { select: { label: pick } }, {
     detail: '括號內是模型種類（分割或偵測）與會標出的類別。',
   });
   const study = form.getByLabel('研究', { exact: true });
@@ -33,13 +33,13 @@ test('B5 讓 AI 先標、醫師再修', async ({ browser }) => {
   const image = form.getByLabel('影像', { exact: true });
   await expect(image).toBeEnabled({ timeout: 60_000 });
   await s.step('在「影像」選第 3 張', image, { select: { label: '第 3 張' } });
-  await s.step('按「送出自動標註」', form.getByRole('button', { name: '送出自動標註' }), 'click');
+  await s.step('按「送出自動影像標注」', form.getByRole('button', { name: '送出自動影像標注' }), 'click');
   const result = p.getByTestId('autolabel-result');
-  await s.wait('等待自動標註完成', () => expect(result).toContainText(/自動標註完成：已存為.*標註 #\d+/, { timeout: 120_000 }), { manual: false });
+  await s.wait('等待自動影像標注完成', () => expect(result).toContainText(/自動影像標注完成：已存為.*標註 #\d+/, { timeout: 120_000 }), { manual: false });
   const text = flat(await result.innerText());
   console.log(`[B5] ${text}`);
   const annotationId = Number(/標註 #(\d+)/.exec(text)![1]);
-  await s.step('顯示「自動標註完成」與標註編號', result, undefined);
+  await s.step('顯示「自動影像標注完成」與標註編號', result, undefined);
   await s.step('按「在標註工作台開啟編輯」', result.getByRole('link', { name: '在標註工作台開啟編輯' }), 'click');
 
   await expect(p.getByText(`正在編輯標註 #${annotationId}`)).toBeVisible({ timeout: 60_000 });
@@ -47,9 +47,9 @@ test('B5 讓 AI 先標、醫師再修', async ({ browser }) => {
   await s.wait('等待影像與草稿載入', () => expect(vp).toHaveAttribute('data-ready', '1', { timeout: 60_000 }), { manual: false });
   const status = p.getByTestId('workbench-status');
   console.log(`[B5] 開啟：${flat(await status.innerText())}`);
-  await s.step('影像上疊著自動標註的草稿', vp, undefined, { zoom: false });
+  await s.step('影像上疊著自動影像標注的草稿', vp, undefined, { zoom: false });
   await s.step('「標註狀態」顯示待確認', p.getByTestId('annotation-state'), undefined, {
-    detail: '自動標註的結果先存成「待確認」的草稿；醫師儲存或按「直接確認」後才會用在訓練。',
+    detail: '自動影像標注的結果先存成「待確認」的草稿；醫師儲存或按「直接確認」後才會用在訓練。',
   });
 
   const info = p.getByTestId('mask-info');
@@ -84,14 +84,14 @@ test('B5 讓 AI 先標、醫師再修', async ({ browser }) => {
   const list = p.getByRole('table', { name: '標註清單' });
   await expect(list).toBeVisible();
   console.log(`[B5] 標註清單：${flat(await list.innerText()).slice(0, 300)}`);
-  await s.step('來源「自動標註」、版本變成 2', list, undefined, { zoom: false });
+  await s.step('來源「自動影像標注」、版本變成 2', list, undefined, { zoom: false });
 
-  s.section('完成後的樣子', '「這個研究的標註」清單裡，這筆分割標註的狀態變成「已確認」，「來源」欄是「自動標註」，「版本」是 2（醫師改過一次）；「自動標註」分頁的「執行紀錄」可以再開回這筆結果。');
+  s.section('完成後的樣子', '「這個研究的標註」清單裡，這筆分割標註的狀態變成「已確認」，「來源」欄是「自動影像標注」，「版本」是 2（醫師改過一次）；「自動影像標注」分頁的「執行紀錄」可以再開回這筆結果。');
   s.section('常見問題', [
-    '- 「模型」下拉選單是空的、按鈕不能按：還沒有接好自動標註服務，請聯絡系統管理者。',
+    '- 「模型」下拉選單是空的、按鈕不能按：還沒有接好自動影像標注服務，請聯絡系統管理者。',
     '- 想換張修改卻被擋下：畫面顯示「目前影像有尚未儲存的標註，請先儲存或捨棄草稿再換張。」',
     '- 一次要送很多張：目前一次只能選一個研究的一張影像送出，要逐張送。',
-    '- 送出後顯示「自動標註服務拒絕這次請求（HTTP 422）：…」：冒號後是服務說的原因，例如「序列只有 5 張切面，至少要 8 張才能做 3D 推論」；3D 模型要選切面足夠的 CT／MR 序列。',
+    '- 送出後顯示「自動影像標注服務拒絕這次請求（HTTP 422）：…」：冒號後是服務說的原因，例如「序列只有 5 張切面，至少要 8 張才能做 3D 推論」；3D 模型要選切面足夠的 CT／MR 序列。',
   ].join('\n'));
   await s.finish();
 });

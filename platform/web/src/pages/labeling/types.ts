@@ -2,7 +2,7 @@
 
 export type AnnotationKind = 'classification' | 'segmentation' | 'detection';
 export type AnnotationSource = 'manual' | 'csv' | 'fhir' | 'autolabel';
-/** 標註狀態：自動標註先是草稿（待確認），人工與診斷表匯入直接是已確認 */
+/** 標註狀態：自動影像標注先是草稿（待確認），人工與診斷表匯入直接是已確認 */
 export type AnnotationStatus = 'draft' | 'confirmed';
 
 export interface ClassificationPayload {
@@ -214,7 +214,7 @@ export const SOURCE_LABELS: Record<AnnotationSource, string> = {
   manual: '手動',
   csv: 'CSV 匯入',
   fhir: 'FHIR 匯入',
-  autolabel: '自動標註',
+  autolabel: '自動影像標注',
 };
 
 export function isSegmentation(a: Annotation): a is Annotation & { payload: SegmentationPayload } {

@@ -6,7 +6,7 @@ import { expect, type Browser, type BrowserContext, type Locator, type Page } fr
 import { EVIDENCE_DIR, P1, clickMenu, login, note, useProject } from './helpers';
 import { adminTab } from './ops';
 
-// 新功能情境 B（LLM）與 C（MONAI 自動標註）共用：情境紀錄與截圖、API 呼叫、終端機指令、docker compose。
+// 新功能情境 B（LLM）與 C（MONAI 自動影像標注）共用：情境紀錄與截圖、API 呼叫、終端機指令、docker compose。
 // 在 platform/web 執行；GATEWAY、KEYCLOAK 預設為本機 compose 環境（9080、8080）。
 
 export const REPO = path.resolve(process.cwd(), '../..');

@@ -89,9 +89,11 @@ describe('叢集節點', () => {
     const gpu = row(table, '^ai-platform-worker4');
     expect(gpu).toHaveTextContent('gpu-shared');
     expect(gpu).toHaveTextContent('就緒');
-    // 實體 GPU、總份數、常駐服務、排程工作使用中、可用
+    // 實體 GPU、總份數、常駐服務、排程工作使用中、可用、CPU、記憶體
     await waitFor(() =>
-      expect(within(gpu).getAllByRole('cell').slice(-5).map((c) => c.textContent)).toEqual(['1', '4', '0', '0', '4']),
+      expect(within(gpu).getAllByRole('cell').slice(-7).map((c) => c.textContent)).toEqual(
+        ['1', '4', '0', '0', '4', '0.5／16 核', '2／64 GB'],
+      ),
     );
     const summary = screen.getByRole('list', { name: '叢集摘要' });
     expect(summary).toHaveTextContent('節點數5');
@@ -99,6 +101,14 @@ describe('叢集節點', () => {
     expect(summary).toHaveTextContent('GPU 總份數6');
     expect(summary).toHaveTextContent('常駐服務占用0');
     expect(summary).toHaveTextContent('可用份數6');
+    // 招標一-2：同一頁顯示 CPU 與記憶體（5 個節點各 16 核、64 GB）
+    expect(summary).toHaveTextContent('CPU 使用中／核心數2.5／80 核');
+    expect(summary).toHaveTextContent('記憶體使用中／總量10／320 GB');
+  });
+
+  it('shows the CPU queue quota and usage on the queue page', async () => {
+    await renderApp('/admin/compute/queues');
+    expect(await screen.findByLabelText('佇列 cpu-data 的配額用量')).toHaveTextContent('配額用量：CPU 0／16 核・記憶體 0／24 GB');
   });
 
   it('503 when the scheduler backend is not configured', async () => {
@@ -250,7 +260,7 @@ describe('GPU Dashboard', () => {
     expect(within(table).getByRole('columnheader', { name: '群組／佇列' })).toBeInTheDocument();
     expect(cells[0][8]).toBe('gpu-exclusive／gpu-exclusive');
     expect(board).toHaveTextContent('總份數 4：常駐服務 0・排程工作使用中 0・可用 4');
-    expect(screen.getByLabelText('GPU 份數')).toHaveTextContent('總份數 6：常駐服務 0（LLM、自動標註）・排程工作使用中 2・可用 4');
+    expect(screen.getByLabelText('GPU 份數')).toHaveTextContent('總份數 6：常駐服務 0（LLM、自動影像標注）・排程工作使用中 2・可用 4');
   });
 
   it('single node with the shared pool pinned to GPU 0: each card shows its own pool and slots, resident services first', async () => {
@@ -284,7 +294,7 @@ describe('GPU Dashboard', () => {
     ]);
     expect(cards[0]).toHaveTextContent('總份數 4：常駐服務 2・排程工作使用中 1・可用 1');
     expect(within(cards[0]).getByText('常駐服務：LLM')).toBeInTheDocument();
-    expect(within(cards[0]).getByText('常駐服務：自動標註')).toBeInTheDocument();
+    expect(within(cards[0]).getByText('常駐服務：自動影像標注')).toBeInTheDocument();
     expect(cards[0]).toHaveTextContent('排程工作 28（admin01）');
     expect(cards[1]).toHaveTextContent('總份數 1：常駐服務 0・排程工作使用中 1・可用 0');
     expect(cards[2]).toHaveTextContent('全部可用');
@@ -308,17 +318,17 @@ describe('GPU Dashboard', () => {
     const board = await screen.findByRole('list', { name: 'GPU Dashboard' });
     await waitFor(() => expect(board).toHaveTextContent('GPU 池 gpu-shared'));
     expect(within(board).getAllByRole('listitem').filter((li) => li.classList.contains('sch-slot')).map((li) => li.textContent)).toEqual([
-      '常駐服務：LLM', '常駐服務：自動標註', '排程工作 7（ra01）', '可用',
+      '常駐服務：LLM', '常駐服務：自動影像標注', '排程工作 7（ra01）', '可用',
     ]);
     expect(board).not.toHaveTextContent('閒置');
-    const line = '總份數 4：常駐服務 2（LLM、自動標註）・排程工作使用中 1・可用 1';
+    const line = '總份數 4：常駐服務 2（LLM、自動影像標注）・排程工作使用中 1・可用 1';
     expect(screen.getByLabelText('GPU 份數')).toHaveTextContent(line);
     dash.unmount();
 
     const nodes = await renderApp('/admin/compute/nodes', 'admin01');
     const table = await screen.findByRole('table', { name: '叢集節點列表' });
     const r = await within(table).findByRole('row', { name: /^maies/ });
-    await waitFor(() => expect(within(r).getAllByRole('cell').slice(-5).map((c) => c.textContent)).toEqual(['1', '4', '2', '1', '1']));
+    await waitFor(() => expect(within(r).getAllByRole('cell').slice(-7, -2).map((c) => c.textContent)).toEqual(['1', '4', '2', '1', '1']));
     const summary = screen.getByRole('list', { name: '叢集摘要' });
     expect(summary).toHaveTextContent('GPU 總份數4');
     expect(summary).toHaveTextContent('常駐服務占用2');

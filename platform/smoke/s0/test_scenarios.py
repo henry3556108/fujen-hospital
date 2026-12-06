@@ -134,7 +134,7 @@ def test_scenario_03_autolabel_contract(world):
 
 
 def test_scenario_03_annotate_on_platform(world):
-    """醫師標註、評分、CSV 自動分類、送自動標註並修正（B-02、B-03）。OHIF 與畫面操作由 Playwright 與經 Gateway 驗收涵蓋。"""
+    """醫師標註、評分、CSV 自動分類、送自動影像標注並修正（B-02、B-03）。OHIF 與畫面操作由 Playwright 與經 Gateway 驗收涵蓋。"""
     from app.labeling.autolabel import HttpAutolabel
     from fakes.autolabel import app as autolabel
 
@@ -170,7 +170,7 @@ def test_scenario_03_annotate_on_platform(world):
                        files={"file": ("dx.csv", csv, "text/csv")}), 201)
     assert result["matched"] == len(rows) and result["unmatched"] == 0
 
-    # 3. 送自動標註，結果回存，醫師開啟修正
+    # 3. 送自動影像標注，結果回存，醫師開啟修正
     run = ok(c.post(f"{base}/autolabel", headers=md, json={"model": "fake_detection", **target}), 201)
     auto = run["annotation"]
     assert auto["source"] == "autolabel"

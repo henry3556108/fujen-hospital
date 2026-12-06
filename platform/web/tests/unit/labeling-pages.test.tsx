@@ -178,7 +178,7 @@ describe('label datasets', () => {
     expect(screen.getByRole('progressbar', { name: '待確認' })).toHaveAttribute('aria-valuetext', '1 / 3');
     const items = await screen.findByRole('table', { name: '資料集內的標註' });
     expect(within(items).getAllByRole('row')).toHaveLength(4);
-    expect(within(items).getByRole('row', { name: /ACC0003.*自動標註.*abnormal.*待確認/ })).toBeInTheDocument();
+    expect(within(items).getByRole('row', { name: /ACC0003.*自動影像標注.*abnormal.*待確認/ })).toBeInTheDocument();
     // CSV 匯入的標註是已確認
     expect(within(items).getByRole('row', { name: /ACC0002.*CSV 匯入.*normal.*已確認/ })).toBeInTheDocument();
     // ra01 有 Training 權限
@@ -520,10 +520,10 @@ describe('auto labeling', () => {
     await screen.findByRole('heading', { level: 1, name: '影像標註' });
     await waitFor(() => expect(screen.getByLabelText('影像')).not.toBeDisabled());
     await user.selectOptions(screen.getByLabelText('模型'), 'fake_detection');
-    await user.click(screen.getByRole('button', { name: '送出自動標註' }));
+    await user.click(screen.getByRole('button', { name: '送出自動影像標注' }));
     const result = await screen.findByTestId('autolabel-result');
     expect(result).toHaveTextContent('已存為物件偵測標註 #1');
-    const runs = await screen.findByRole('table', { name: '自動標註執行紀錄' });
+    const runs = await screen.findByRole('table', { name: '自動影像標注執行紀錄' });
     expect(within(runs).getByRole('row', { name: /#1.*fake_detection.*物件偵測.*md01/ })).toBeInTheDocument();
     expect(runs).not.toHaveTextContent('UTC'); // 時間以台灣時間顯示（審查 3.8）
     expect(within(result).getByRole('link', { name: '在標註工作台開啟編輯' })).toHaveAttribute(
@@ -531,7 +531,7 @@ describe('auto labeling', () => {
 
     unmount();
     const opened = await openWorkbench('md01', `${workbench}?annotation=1`);
-    await status('編輯標註 #1（物件偵測，自動標註，待確認');
+    await status('編輯標註 #1（物件偵測，自動影像標注，待確認');
     const boxes = within(screen.getByRole('list', { name: '草稿中的框' })).getAllByRole('listitem');
     expect(boxes).toHaveLength(2);
     await opened.user.click(screen.getByRole('button', { name: '刪除第 2 個框' }));
@@ -568,13 +568,13 @@ describe('auto labeling', () => {
   it('a 422 from the service (nothing detected) is a warning, not 資料驗證失敗', async () => {
     server.use(
       http.post('*/api/projects/:pid/labels/autolabel', () =>
-        HttpResponse.json({ detail: '自動標註在這張影像沒有偵測到任何類別（全是背景），未建立標註；可換一張影像或換模型' }, { status: 422 }),
+        HttpResponse.json({ detail: '自動影像標注在這張影像沒有偵測到任何類別（全是背景），未建立標註；可換一張影像或換模型' }, { status: 422 }),
       ),
     );
     const { user } = await renderArea('/labeling/auto', 'md01');
     await waitFor(() => expect(screen.getByLabelText('影像')).not.toBeDisabled());
-    await user.click(screen.getByRole('button', { name: '送出自動標註' }));
-    expect(await screen.findByText(/這張影像沒有產生自動標註/)).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: '送出自動影像標注' }));
+    expect(await screen.findByText(/這張影像沒有產生自動影像標注/)).toBeInTheDocument();
     expect(screen.getByText(/沒有偵測到任何類別/)).toBeInTheDocument();
     expect(screen.queryByText(/資料驗證失敗/)).not.toBeInTheDocument();
   });
@@ -583,9 +583,9 @@ describe('auto labeling', () => {
     const { user } = await renderArea('/labeling/auto', 'md01');
     await waitFor(() => expect(screen.getByLabelText('影像')).not.toBeDisabled());
     await user.selectOptions(screen.getByLabelText('模型'), 'fake_detection');
-    await user.click(screen.getByRole('button', { name: '送出自動標註' }));
+    await user.click(screen.getByRole('button', { name: '送出自動影像標注' }));
     expect(await screen.findByTestId('autolabel-result')).toHaveTextContent('標註 #1');
-    await user.click(screen.getByRole('button', { name: '送出自動標註' }));
+    await user.click(screen.getByRole('button', { name: '送出自動影像標注' }));
     await waitFor(() => expect(screen.getByTestId('autolabel-result')).toHaveTextContent('標註 #2'));
     expect(screen.getByTestId('autolabel-result')).toHaveTextContent('先前還沒修改過的草稿 #1 已由這次結果取代');
     expect(labelingMock().annotations.map((a) => a.id)).toEqual([2]);
@@ -595,8 +595,8 @@ describe('auto labeling', () => {
     const { user } = await renderArea('/labeling/auto', 'md01');
     await waitFor(() => expect(screen.getByLabelText('影像')).not.toBeDisabled());
     labelingMock().autolabelOffline = true;
-    await user.click(screen.getByRole('button', { name: '送出自動標註' }));
-    expect(await screen.findByText('自動標註服務目前無法連線，請稍後再試')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: '送出自動影像標注' }));
+    expect(await screen.findByText('自動影像標注服務目前無法連線，請稍後再試')).toBeInTheDocument();
     expect(labelingMock().annotations).toHaveLength(0);
     expect(labelingMock().runs).toHaveLength(0);
   });
@@ -636,11 +636,11 @@ describe('workbench: pending flow', () => {
     studyLabel('nodule', STUDY, { source: 'autolabel', status: 'draft', confirmed_by: null, confirmed_at: null });
     const { user } = await openWorkbench('ra01');
     const table = await screen.findByRole('table', { name: '標註清單' });
-    expect(within(table).getByRole('row', { name: /#1.*自動標註.*待確認/ })).toBeInTheDocument();
-    expect(screen.getByTestId('annotation-state')).toHaveTextContent('自動標註・待確認');
+    expect(within(table).getByRole('row', { name: /#1.*自動影像標注.*待確認/ })).toBeInTheDocument();
+    expect(screen.getByTestId('annotation-state')).toHaveTextContent('自動影像標注・待確認');
     await user.click(screen.getByRole('button', { name: '確認標註 #1' }));
     await status('已確認標註 #1');
-    await waitFor(() => expect(screen.getByTestId('annotation-state')).toHaveTextContent('自動標註・已確認'));
+    await waitFor(() => expect(screen.getByTestId('annotation-state')).toHaveTextContent('自動影像標注・已確認'));
     expect(labelingMock().annotations[0]).toMatchObject({ status: 'confirmed', confirmed_by: 'ra01' });
     await waitFor(() => expect(screen.queryByRole('button', { name: '確認標註 #1' })).toBeNull());
   });

@@ -1,4 +1,4 @@
-// 自動影像分類標註（B-03）：把影像送給自動標註服務，結果回存後可到標註工作台開啟修正。
+// 自動影像分類標註（B-03）：把影像送給自動影像標注服務，結果回存後可到標註工作台開啟修正。
 import { useEffect, useState, type FormEvent } from 'react';
 import { Link } from 'react-router-dom';
 import { useResource } from '../../api/useResource';
@@ -97,14 +97,14 @@ function AutoLabel({ labeling }: { labeling: LabelingApi }) {
         </Alert>
       ) : null}
 
-      <form className="ui-card lb-auto-form section" aria-label="送出自動標註" onSubmit={submit}>
-        <h2 className="ui-card__title">送出自動標註</h2>
+      <form className="ui-card lb-auto-form section" aria-label="送出自動影像標注" onSubmit={submit}>
+        <h2 className="ui-card__title">送出自動影像標注</h2>
         <p className="text-muted">
-          把影像送給自動標註服務，結果以「待確認」的草稿存回平台，並列入待處理清單。草稿要有人在標註工作台確認或修正後，才會用在訓練。
+          把影像送給自動影像標注服務，結果以「待確認」的草稿存回平台，並列入待處理清單。草稿要有人在標註工作台確認或修正後，才會用在訓練。
         </p>
         {error instanceof ApiError && error.status === 422 ? (
           // 服務拒絕或沒有結果（全是背景、切面不足、不是 3D 影像）：不是使用者填錯資料，換影像或模型即可
-          <Alert tone="warning" title="這張影像沒有產生自動標註">
+          <Alert tone="warning" title="這張影像沒有產生自動影像標注">
             {error.message.replace(/^資料驗證失敗：/, '')}
           </Alert>
         ) : (
@@ -162,14 +162,14 @@ function AutoLabel({ labeling }: { labeling: LabelingApi }) {
           </div>
         </div>
         <button type="submit" className="btn btn--primary" disabled={busy || !chosenModel || !sop}>
-          {busy ? '標註中…' : '送出自動標註'}
+          {busy ? '標註中…' : '送出自動影像標注'}
         </button>
       </form>
 
       {last ? (
         <div data-testid="autolabel-result">
           <Alert tone="success">
-            自動標註完成：已存為{KIND_LABELS[last.annotation.kind]}標註 #{last.annotation.id}（耗時 {last.run.duration_ms} 毫秒）。
+            自動影像標注完成：已存為{KIND_LABELS[last.annotation.kind]}標註 #{last.annotation.id}（耗時 {last.run.duration_ms} 毫秒）。
             {last.replaced_annotation_ids?.length
               ? `同一張影像、同一個模型先前還沒修改過的草稿 #${last.replaced_annotation_ids.join('、#')} 已由這次結果取代。`
               : null}
@@ -181,10 +181,10 @@ function AutoLabel({ labeling }: { labeling: LabelingApi }) {
       <Card title="執行紀錄" flush className="lb-card-gap">
         <ApiErrorAlert error={runs.error} />
         {runs.data && runs.data.length === 0 ? (
-          <p className="text-muted lb-card-note">還沒有自動標註紀錄。</p>
+          <p className="text-muted lb-card-note">還沒有自動影像標注紀錄。</p>
         ) : runs.data ? (
           <div className="table-wrap">
-            <table aria-label="自動標註執行紀錄">
+            <table aria-label="自動影像標注執行紀錄">
               <thead>
                 <tr>
                   <th scope="col">編號</th>
@@ -209,7 +209,7 @@ function AutoLabel({ labeling }: { labeling: LabelingApi }) {
                       <Link
                         className="btn btn--secondary btn--small"
                         to={`/labeling/studies/${r.study_instance_uid}?annotation=${r.annotation_id}`}
-                        aria-label={`開啟自動標註 #${r.id} 的結果`}
+                        aria-label={`開啟自動影像標注 #${r.id} 的結果`}
                       >
                         開啟編輯
                       </Link>

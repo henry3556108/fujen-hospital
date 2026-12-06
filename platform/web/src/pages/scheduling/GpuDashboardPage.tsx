@@ -86,7 +86,7 @@ export function GpuDashboardPage() {
     >
       <p className="text-muted">
         每 5 秒自動更新。GPU 編號與時間片由工作標籤推得；沒有監測資料（DCGM）時不顯示實際使用率，已分配份數不等於使用率。
-        常駐服務（LLM、自動標註）不經排程佇列，一直占用共享池前面的份數。
+        常駐服務（LLM、自動影像標注）不經排程佇列，一直占用共享池前面的份數。
       </p>
       <ApiErrorAlert error={board.error} />
       {board.loading && !board.data && <p role="status">載入中…</p>}

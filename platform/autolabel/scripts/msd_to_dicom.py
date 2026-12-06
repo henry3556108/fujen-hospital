@@ -1,4 +1,4 @@
-"""把 Medical Segmentation Decathlon Task09_Spleen 的 CT（NIfTI）轉成未壓縮的 DICOM 序列，供 B-03 自動標註驗證。
+"""把 Medical Segmentation Decathlon Task09_Spleen 的 CT（NIfTI）轉成未壓縮的 DICOM 序列，供 B-03 自動影像標注驗證。
 
 資料來源：http://medicaldecathlon.com/（MONAI 鏡像 https://msd-for-monai.s3-us-west-2.amazonaws.com/Task09_Spleen.tar），
 授權 CC-BY-SA 4.0。輸出只放在 repo 外（例如 sample-data/M2/ct-spleen），不進版控。
@@ -36,7 +36,7 @@ SOURCE = "Medical Segmentation Decathlon Task09_Spleen（CC-BY-SA 4.0）"
 
 README = """# CT 腹部測試資料（MSD Spleen → DICOM）
 
-B-03 自動標註（MONAI Label 脾臟分割）的驗證資料。由 `platform/autolabel/scripts/msd_to_dicom.py` 產生，請勿手動修改。
+B-03 自動影像標注（MONAI Label 脾臟分割）的驗證資料。由 `platform/autolabel/scripts/msd_to_dicom.py` 產生，請勿手動修改。
 
 - 來源：Medical Segmentation Decathlon Task09_Spleen（http://medicaldecathlon.com/），
   下載位址 https://msd-for-monai.s3-us-west-2.amazonaws.com/Task09_Spleen.tar

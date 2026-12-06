@@ -1,7 +1,7 @@
 [project]
 name = "autolabel-adapter"
 version = "1.0.0"
-description = "MONAI Label 轉接服務：以自動標註規格 1.0（docs/specs/autolabel-io-format.md）提供 MONAI Label 的分割模型"
+description = "MONAI Label 轉接服務：以自動影像標注規格 1.0（docs/specs/autolabel-io-format.md）提供 MONAI Label 的分割模型"
 requires-python = ">=3.12"
 dependencies = [
     "fastapi>=0.115",

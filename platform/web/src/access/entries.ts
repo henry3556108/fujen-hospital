@@ -76,7 +76,7 @@ export const ENTRIES: readonly Entry[] = [
   entry({ key: 'admin', label: '帳號管理', path: '/admin', moduleCode: 'A-03', description: '管理研究成員帳號、專案、角色與權限。', area: 'admin', sub: '帳號管理、專案管理' }),
   entry({ key: 'data', label: '數據管理', path: '/data', moduleCode: 'B-01', description: '管理影像與結構化資料，查看匯入與處理狀態。', area: 'data' }),
   entry({ key: 'labeling', label: '影像標註', path: '/labeling', moduleCode: 'B-02', description: '進行影像標註、查看進度與品質。', area: 'labeling', sub: '待處理' }),
-  entry({ key: 'auto-labeling', label: '自動影像分類標註', path: '/auto-labeling', moduleCode: 'B-03', description: '使用已建立的模型進行影像自動分類與標註。', area: 'labeling', sub: '自動標註' }),
+  entry({ key: 'auto-labeling', label: '自動影像分類標註', path: '/auto-labeling', moduleCode: 'B-03', description: '使用已建立的模型進行影像自動分類與標註。', area: 'labeling', sub: '自動影像標注' }),
   entry({ key: 'training', label: '建模管理', path: '/training', moduleCode: 'B-05', description: '管理模型訓練、版本與評估結果，匯出模型。', area: 'training', sub: '訓練紀錄' }),
   entry({ key: 'deployment', label: 'AI 模型部署', path: '/deployment', moduleCode: 'B-06', description: '部署模型為推論服務，設定資源與版本。', area: 'models', sub: '模型部署' }),
   entry({ key: 'inference', label: '推論服務管理', path: '/inference', moduleCode: 'B-06', description: '管理推論服務的運行狀態、推論與歷史紀錄。', area: 'models', sub: '推論與歷史紀錄' }),

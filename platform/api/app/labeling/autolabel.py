@@ -1,4 +1,4 @@
-"""自動標註服務的介面。平台只經由 AutolabelClient 呼叫第三方工具。
+"""自動影像標注服務的介面。平台只經由 AutolabelClient 呼叫第三方工具。
 
 - HttpAutolabel：MONAI Label HTTP API 子集（開發機接 platform/fakes 的 fake-autolabel）。
 - InMemoryAutolabel：單元測試用，可模擬離線與不合規格的回應。
@@ -64,7 +64,7 @@ class HttpAutolabel:
         try:
             return response.json()
         except ValueError as exc:
-            raise formats.FormatError("自動標註服務的回應不是 JSON") from exc
+            raise formats.FormatError("自動影像標注服務的回應不是 JSON") from exc
 
     def info(self) -> dict:
         return self._call("GET", formats.INFO_PATH)
@@ -121,7 +121,7 @@ class InMemoryAutolabel:
 
 
 def autolabel_from_env(env: Mapping[str, str]) -> AutolabelClient | None:
-    """AUTOLABEL_URL 未設定時回 None（自動標註端點回 503）。"""
+    """AUTOLABEL_URL 未設定時回 None（自動影像標注端點回 503）。"""
     url = env.get("AUTOLABEL_URL", "").strip()
     if not url:
         return None

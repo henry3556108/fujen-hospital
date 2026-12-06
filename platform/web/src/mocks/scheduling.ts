@@ -177,6 +177,13 @@ function nodeOut(n: SimNode): ClusterNode {
     gpu_allocatable: n.capacity,
     gpu_physical: n.physical,
     gpu_reserved: 0,
+    // 與後端 FakeJobBackend 相同的假值：16 核、64 GiB；用量 0.5 核＋每件執行中工作 1 核
+    cpu_capacity: 16,
+    cpu_allocatable: 16,
+    memory_capacity: 64 * 1024 ** 3,
+    memory_allocatable: 64 * 1024 ** 3,
+    cpu_usage: 0.5,
+    memory_usage: 2 * 1024 ** 3,
   };
 }
 
@@ -246,6 +253,9 @@ function overview(s: State): QueueOverview[] {
       running: jobs.filter((j) => j.status === 'running').map((j) => row(j, null)),
       waiting: jobs.filter((j) => j.status === 'queued').sort(bySeq).map((j, i) => row(j, i + 1)),
       held: jobs.filter((j) => j.status === 'held').map((j) => row(j, null)),
+      usage: queue === 'cpu-data'
+        ? { cpu: { quota: 16, used: jobs.filter((x) => x.status === 'running').length }, memory: { quota: 24 * 1024 ** 3, used: 0 } }
+        : null,
     };
   });
 }

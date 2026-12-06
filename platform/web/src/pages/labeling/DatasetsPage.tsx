@@ -436,7 +436,7 @@ function Dataset({ labeling, id }: { labeling: LabelingApi; id: number }) {
               </Alert>
             ) : null}
             <ConfirmProgress confirmed={d.current.annotations} pending={d.current.drafts_excluded} totalLabel="筆標註" />
-            {d.current.drafts_excluded > 0 ? <p className="field__hint">待確認的是自動標註的草稿，確認後才會用在訓練。診斷表匯入的標註直接算已確認。</p> : null}
+            {d.current.drafts_excluded > 0 ? <p className="field__hint">待確認的是自動影像標注的草稿，確認後才會用在訓練。診斷表匯入的標註直接算已確認。</p> : null}
           </Card>
 
           <Card title={`明細（${total} 筆，含待確認）`} flush className="lb-ds-detail">

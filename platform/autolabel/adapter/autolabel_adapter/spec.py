@@ -1,4 +1,4 @@
-"""自動標註規格 1.0 的輸出（docs/specs/autolabel-io-format.md）：模型清單與分割結果。
+"""自動影像標注規格 1.0 的輸出（docs/specs/autolabel-io-format.md）：模型清單與分割結果。
 
 只輸出規格列出的欄位（TC-B03-04 比對欄位集合差異 0），規格以外的 MONAI Label 欄位一律不轉出。
 """
@@ -9,7 +9,7 @@ import numpy as np
 from autolabel_adapter import __version__
 
 RLE_ORDER = "row-major, [label_value, run_length] pairs"
-# MONAI Label 的模型種類中，平台規格 1.0 只用得到 segmentation（deepgrow、deepedit、scribbles 要使用者點選，不是自動標註）
+# MONAI Label 的模型種類中，平台規格 1.0 只用得到 segmentation（deepgrow、deepedit、scribbles 要使用者點選，不是自動影像標注）
 SUPPORTED_TYPES = ("segmentation",)
 
 

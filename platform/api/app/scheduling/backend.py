@@ -104,6 +104,14 @@ class NodeInfo:
     # 不經 Kueue 的常駐服務（Ollama、MONAI Label）在這個節點占用的份數（GPU_SHARED_RESERVED），已配置份數要算進去
     gpu_reserved: int = 0
     gpu_product: str | None = None   # 節點標籤 nvidia.com/gpu.product；沒有裝 GPU Feature Discovery 時為空
+    # CPU／記憶體（2026-12-06：招標一-2 要在網頁顯示 CPU 資源）。cores 為核心數；bytes 為位元組。
+    # usage 來自 metrics-server（metrics.k8s.io）；讀不到時為 None（畫面顯示「—」）
+    cpu_capacity: float = 0.0
+    cpu_allocatable: float = 0.0
+    memory_capacity: int = 0
+    memory_allocatable: int = 0
+    cpu_usage: float | None = None
+    memory_usage: int | None = None
 
 
 @dataclass(frozen=True)
@@ -143,6 +151,8 @@ class JobBackend(Protocol):
     def reorder(self, moves: list[tuple[str, str]]) -> None: ...
     def hold(self, name: str) -> dict: ...
     def restore(self, manifest: dict, name: str) -> None: ...
+    # --- 佇列配額與用量（ClusterQueue）：{"cpu": {"quota": 16.0, "used": 2.0}, "memory": {...位元組}, "gpu": {...}} ---
+    def queue_usage(self) -> dict[str, dict]: ...
 
 
 def backend_from_env() -> JobBackend | None:
@@ -182,6 +192,8 @@ class _FakeNode:
     capacity: int = 0          # GPU 份數；CPU 節點以 cpu_slots 限制併行
     cpu_slots: int = 8
     product: str | None = None
+    cpu_cores: float = 16.0
+    memory_bytes: int = 64 * 1024 ** 3
 
 
 class FakeJobBackend:
@@ -245,8 +257,29 @@ class FakeJobBackend:
 
     def nodes(self) -> list[NodeInfo]:
         return [NodeInfo(name=n.name, pool=n.pool or None, ready=True, gpu_capacity=n.capacity,
-                         gpu_allocatable=n.capacity, gpu_physical=n.physical, gpu_product=n.product)
+                         gpu_allocatable=n.capacity, gpu_physical=n.physical, gpu_product=n.product,
+                         cpu_capacity=n.cpu_cores, cpu_allocatable=n.cpu_cores, memory_capacity=n.memory_bytes,
+                         memory_allocatable=n.memory_bytes,
+                         cpu_usage=0.5 + self._running_on(n.name), memory_usage=(2 + self._running_on(n.name)) * 1024 ** 3)
                 for n in self._nodes]
+
+    def _running_on(self, node: str) -> int:
+        return sum(1 for j in self._jobs.values() if j.node == node and self._is_running(j))
+
+    @staticmethod
+    def _is_running(job: "_FakeJob") -> bool:
+        return job.state == JobStatus.RUNNING
+
+    FAKE_QUOTAS = {"cpu-data": {"cpu": 16.0, "memory": 24 * 1024 ** 3}, "cpu-web": {"cpu": 8.0, "memory": 16 * 1024 ** 3}}
+
+    def queue_usage(self) -> dict[str, dict]:
+        """假後端：CPU 池固定配額，每件執行中的工作算 1 核、1 GiB。"""
+        out = {}
+        for queue, quota in self.FAKE_QUOTAS.items():
+            running = sum(1 for j in self._jobs.values() if j.spec.queue == queue and self._is_running(j))
+            out[queue] = {"cpu": {"quota": quota["cpu"], "used": float(running)},
+                          "memory": {"quota": quota["memory"], "used": running * 1024 ** 3}}
+        return out
 
     def allocations(self) -> list[Allocation]:
         rows = []

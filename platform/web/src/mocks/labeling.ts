@@ -324,7 +324,7 @@ function instanceJson(s: MockStudy, index: number) {
   };
 }
 
-// ---------- 自動標註（結果只由模型與影像決定） ----------
+// ---------- 自動影像標注（結果只由模型與影像決定） ----------
 
 export const MOCK_MODELS: AutolabelModel[] = [
   { name: 'fake_detection', type: 'detection', labels: ['lung', 'nodule'], dimension: 2, description: '模擬偵測模型' },
@@ -798,7 +798,7 @@ const labelingHandlers = [
   http.get(`${LABELS}/autolabel/models`, ({ request, params }) => {
     const ctx = authorize(request, params.pid, 'project');
     if (ctx instanceof Response) return ctx;
-    if (load().autolabelOffline) return detail(503, '自動標註服務目前無法連線，請稍後再試');
+    if (load().autolabelOffline) return detail(503, '自動影像標注服務目前無法連線，請稍後再試');
     return json(MOCK_MODELS);
   }),
 
@@ -817,9 +817,9 @@ const labelingHandlers = [
     const sop = String(b.sop_instance_uid ?? '');
     if (!study.sop_instance_uids.includes(sop)) return detail(404, '找不到影像，或影像不屬於這個研究與序列');
     const s = load();
-    if (s.autolabelOffline) return detail(503, '自動標註服務目前無法連線，請稍後再試');
+    if (s.autolabelOffline) return detail(503, '自動影像標注服務目前無法連線，請稍後再試');
     const model = MOCK_MODELS.find((m) => m.name === b.model);
-    if (!model) return detail(404, `自動標註服務沒有模型 ${String(b.model)}`);
+    if (!model) return detail(404, `自動影像標注服務沒有模型 ${String(b.model)}`);
     const run: AutolabelRun = {
       id: s.nextRunId++,
       project_id: ctx.projectId,

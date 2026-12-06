@@ -1,4 +1,4 @@
-"""標註與自動標註執行紀錄。標註內容存 JSON；像素資料仍只在 Orthanc。
+"""標註與自動影像標注執行紀錄。標註內容存 JSON；像素資料仍只在 Orthanc。
 
 外鍵到 projects 一律 ON DELETE CASCADE：刪除專案（含 seed 重建）時一併清掉。
 標註以 UID 指向研究／序列／影像，不用外鍵：重新匯入影像（索引列重建）不會讓標註消失，
@@ -30,7 +30,7 @@ class Annotation(Base):
     updated_by: Mapped[str] = mapped_column(String(64))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
-    # 標註狀態：自動標註先是 draft（待確認），人工與診斷表匯入直接 confirmed。舊資料（補欄位前）一律 confirmed
+    # 標註狀態：自動影像標注先是 draft（待確認），人工與診斷表匯入直接 confirmed。舊資料（補欄位前）一律 confirmed
     status: Mapped[str] = mapped_column(String(16), default="confirmed", server_default="confirmed")
     confirmed_by: Mapped[str | None] = mapped_column(String(64), default=None)
     confirmed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
@@ -71,7 +71,7 @@ class LabelDatasetVersion(Base):
 
 
 class AutolabelRun(Base):
-    """成功回存的自動標註。失敗的送出不留紀錄（只有稽核），避免留下半筆結果。"""
+    """成功回存的自動影像標注。失敗的送出不留紀錄（只有稽核），避免留下半筆結果。"""
     __tablename__ = "label_autolabel_runs"
     id: Mapped[int] = mapped_column(primary_key=True)
     project_id: Mapped[int] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"), index=True)

@@ -1,4 +1,4 @@
-// 影像標註工作台與自動標註（模擬 API、合成影像）。
+// 影像標註工作台與自動影像標注（模擬 API、合成影像）。
 // TC-B02-01～04、06，TC-B03-03。次數與判準照 docs/test-cases/acceptance-test-cases.md。
 import type { Page } from '@playwright/test';
 import { expect, loginAs, snap, test } from './fixtures';
@@ -311,7 +311,7 @@ test('TC-B02-06 沒有 Training 權限時說明原因，不顯示建立按鈕', 
   await expect(page.getByRole('button', { name: '建立訓練任務' })).toHaveCount(0);
 });
 
-test('TC-B03-03 在標註平台開啟自動標註結果，修改後儲存 100%', async ({ page }, testInfo) => {
+test('TC-B03-03 在標註平台開啟自動影像標注結果，修改後儲存 100%', async ({ page }, testInfo) => {
   test.setTimeout(120_000);
   await loginAs(page, 'md01');
   const opened: number[] = [];
@@ -321,13 +321,13 @@ test('TC-B03-03 在標註平台開啟自動標註結果，修改後儲存 100%',
     await page.getByLabel('模型').selectOption(model);
     await page.getByLabel('研究').selectOption(studyUid(2));
     await expect(page.getByLabel('影像', { exact: true })).toBeEnabled();
-    await page.getByRole('button', { name: '送出自動標註' }).click();
-    await expect(page.getByTestId('autolabel-result')).toContainText('自動標註完成');
+    await page.getByRole('button', { name: '送出自動影像標注' }).click();
+    await expect(page.getByTestId('autolabel-result')).toContainText('自動影像標注完成');
 
     await page.getByRole('link', { name: '在標註工作台開啟編輯' }).click();
     await expect(page.getByRole('heading', { level: 1, name: '影像標註工作台' })).toBeVisible();
     await expect(viewport(page)).toHaveAttribute('data-ready', '1');
-    await expect(status(page)).toContainText(/編輯標註 #\d+（(偵測|分割)，自動標註）/);
+    await expect(status(page)).toContainText(/編輯標註 #\d+（(偵測|分割)，自動影像標注）/);
     const id = Number((await status(page).textContent())!.match(/#(\d+)/)![1]);
     opened.push(id);
 
@@ -365,7 +365,7 @@ test('TC-B03-03 在標註平台開啟自動標註結果，修改後儲存 100%',
   await snap(page, testInfo.project.name, 'labeling/autolabel-edited');
 
   await page.goto('/auto-labeling');
-  await expect(page.getByRole('table', { name: '自動標註執行紀錄' }).locator('tbody tr')).toHaveCount(2);
+  await expect(page.getByRole('table', { name: '自動影像標注執行紀錄' }).locator('tbody tr')).toHaveCount(2);
 });
 
 test('TC-B02-07 vw01 直接輸入標註頁網址 → 無權限頁與文字原因', async ({ page }) => {

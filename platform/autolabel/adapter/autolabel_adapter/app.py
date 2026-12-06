@@ -116,7 +116,7 @@ def create_app(settings: Settings | None = None, *, monai: MonaiLabel | None = N
     dicomweb = dicomweb or DicomwebClient(settings.dicomweb_url, username=settings.dicomweb_username,
                                           password=settings.dicomweb_password)
     app = FastAPI(title="autolabel-adapter", version=__version__,
-                  description="MONAI Label 轉接服務（自動標註規格 1.0）")
+                  description="MONAI Label 轉接服務（自動影像標注規格 1.0）")
     models_cache: dict[str, tuple[float, dict]] = {}
 
     def monai_models(*, fresh: bool = False) -> tuple[dict, dict]:

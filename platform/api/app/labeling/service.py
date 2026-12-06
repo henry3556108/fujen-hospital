@@ -1,4 +1,4 @@
-"""標註服務：CRUD、評分、摘要、CSV 自動分類、自動標註。寫入與 dataset 稽核同一個交易。"""
+"""標註服務：CRUD、評分、摘要、CSV 自動分類、自動影像標注。寫入與 dataset 稽核同一個交易。"""
 import time
 from datetime import datetime, timezone
 
@@ -431,10 +431,10 @@ def classify_from_fhir(session: Session, fhir, *, project_id: int, actor: str, s
                           reasons=reasons)
 
 
-# ---------- 自動標註 ----------
+# ---------- 自動影像標注 ----------
 
 class AutolabelFailed(Exception):
-    """自動標註沒有完成；status 決定回給用戶端的狀態碼。"""
+    """自動影像標注沒有完成；status 決定回給用戶端的狀態碼。"""
 
     def __init__(self, status: int, message: str, reason: str):
         super().__init__(message)
@@ -445,9 +445,9 @@ def autolabel_models(client: AutolabelClient) -> list[dict]:
     try:
         models = formats.validate_info(client.info())
     except (AutolabelUnavailable, AutolabelRejected):
-        raise AutolabelFailed(503, "自動標註服務目前無法連線，請稍後再試", "unavailable")
+        raise AutolabelFailed(503, "自動影像標注服務目前無法連線，請稍後再試", "unavailable")
     except formats.FormatError as exc:
-        raise AutolabelFailed(502, f"自動標註服務的回應不合規格：{exc}", "bad_format")
+        raise AutolabelFailed(502, f"自動影像標注服務的回應不合規格：{exc}", "bad_format")
     return [{"name": name, "type": m["type"], "labels": m["labels"], "dimension": m["dimension"],
              "description": m.get("description", "")} for name, m in sorted(models.items())]
 
@@ -476,22 +476,22 @@ def submit_autolabel(session: Session, client: AutolabelClient, *, project_id: i
     try:
         models = {m["name"]: m for m in autolabel_models(client)}
         if model not in models:
-            raise AutolabelFailed(404, f"自動標註服務沒有模型 {model}", "unknown_model")
+            raise AutolabelFailed(404, f"自動影像標注服務沒有模型 {model}", "unknown_model")
         model_type = models[model]["type"]
         try:
             body = client.infer(model, sop_uid)
         except AutolabelUnavailable:
-            raise AutolabelFailed(503, "自動標註服務目前無法連線，請稍後再試", "unavailable")
+            raise AutolabelFailed(503, "自動影像標注服務目前無法連線，請稍後再試", "unavailable")
         except AutolabelRejected as exc:
             reason = f"：{exc.reason}" if exc.reason else ""
             # 服務拒絕（例如切面不足、無法組成 3D 體積）是這張影像不適用，不是服務故障：回 422，畫面不顯示「服務暫時無法使用」
-            raise AutolabelFailed(422, f"自動標註服務拒絕這次請求（{exc.status}）{reason}", "rejected")
+            raise AutolabelFailed(422, f"自動影像標注服務拒絕這次請求（{exc.status}）{reason}", "rejected")
         try:
             payload = formats.to_payload(model_type, body, model=model, image=sop_uid)
         except formats.FormatError as exc:
-            raise AutolabelFailed(502, f"自動標註服務的回應不合規格：{exc}", "bad_format")
+            raise AutolabelFailed(502, f"自動影像標注服務的回應不合規格：{exc}", "bad_format")
         if payload is None:
-            raise AutolabelFailed(422, "自動標註在這張影像沒有偵測到任何類別（全是背景），未建立標註；可換一張影像或換模型", "empty")
+            raise AutolabelFailed(422, "自動影像標注在這張影像沒有偵測到任何類別（全是背景），未建立標註；可換一張影像或換模型", "empty")
     except AutolabelFailed as failure:
         session.rollback()
         audit.record(session, actor=actor, category=AuditCategory.DATASET, action="autolabel.submit", target=target,

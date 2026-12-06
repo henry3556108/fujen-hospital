@@ -34,7 +34,7 @@ def _classify(client, lab, no, label, headers=None):
 
 
 def _draft(session, lab, no, label="nodule") -> int:
-    """直接寫一筆待確認的分類標註（模擬自動標註）。"""
+    """直接寫一筆待確認的分類標註（模擬自動影像標注）。"""
     a = Annotation(project_id=lab.pid, study_instance_uid=study_uid(no), kind="classification",
                    payload={"label": label}, source="autolabel", status="draft", created_by="robot", updated_by="robot")
     session.add(a)

@@ -179,6 +179,11 @@
   color: var(--color-text-secondary);
 }
 
+.sch-queue__quota {
+  margin: 0 0 var(--space-2);
+  font-size: var(--font-size-small);
+}
+
 .sch-queue__empty,
 .sch-queue__pending {
   margin: 0;

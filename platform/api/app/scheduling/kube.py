@@ -250,6 +250,17 @@ def _qty(value) -> int:
         return 0
 
 
+def _quantity(value) -> float:
+    """Kubernetes 數量字串（"64"、"500m"、"263842344Ki"、"24Gi"）→ 數值；讀不懂回 0。"""
+    if value is None:
+        return 0.0
+    try:
+        from kubernetes.utils import parse_quantity
+        return float(parse_quantity(str(value)))
+    except (ImportError, ValueError, TypeError):
+        return 0.0
+
+
 def node_info(node, shared_resource: str | None = None) -> NodeInfo:
     labels = node.metadata.labels or {}
     ready = any(c.type == "Ready" and c.status == "True" for c in (node.status.conditions or []))
@@ -262,7 +273,10 @@ def node_info(node, shared_resource: str | None = None) -> NodeInfo:
                     gpu_allocatable=_qty(allocatable.get(GPU)) + shared_alloc,
                     gpu_physical=_qty(labels.get(LABEL_GPU_PHYSICAL)),
                     real_gpu=labels.get(LABEL_GPU_SOURCE) == "device-plugin", shared_capacity=shared,
-                    gpu_product=labels.get(LABEL_GPU_PRODUCT) or None)
+                    gpu_product=labels.get(LABEL_GPU_PRODUCT) or None,
+                    cpu_capacity=_quantity(capacity.get("cpu")), cpu_allocatable=_quantity(allocatable.get("cpu")),
+                    memory_capacity=int(_quantity(capacity.get("memory"))),
+                    memory_allocatable=int(_quantity(allocatable.get("memory"))))
 
 
 def _pod_gpus(pod, resource: str = GPU) -> int:
@@ -355,9 +369,24 @@ class KubernetesJobBackend:
             if exc.status != 404:
                 raise
 
+    def _node_usage(self) -> dict[str, tuple[float, int]]:
+        """metrics-server 的節點即時用量（CPU 核心數、記憶體位元組）；沒有 metrics-server 或沒權限時回空。"""
+        try:
+            body = self.custom.list_cluster_custom_object("metrics.k8s.io", "v1beta1", "nodes")
+        except Exception:      # noqa: BLE001 —— 用量只是顯示用，讀不到不影響節點清單
+            return {}
+        out = {}
+        for item in body.get("items", []):
+            usage = item.get("usage") or {}
+            out[item["metadata"]["name"]] = (_quantity(usage.get("cpu")), int(_quantity(usage.get("memory"))))
+        return out
+
     def nodes(self) -> list[NodeInfo]:
         resource = self.pinned.resource if self.pinned else None
+        usage = self._node_usage()
         infos = [node_info(n, resource) for n in self.core.list_node().items]
+        infos = [replace(i, cpu_usage=usage[i.name][0], memory_usage=usage[i.name][1]) if i.name in usage else i
+                 for i in infos]
         if self.pinned:
             return [self._with_layout(i) for i in infos]
         # 常駐服務的份數依節點名稱順序算在有真 GPU 的節點上（單節點部署就是那一台）
@@ -385,6 +414,27 @@ class KubernetesJobBackend:
         for k in range(max(0, info.gpu_physical - shared_cards)):
             cards.append(GpuCard(index=shared_cards + k, pool="gpu-exclusive", slots=1))
         return replace(info, gpus=tuple(cards), gpu_reserved=sum(c.reserved for c in cards))
+
+    def queue_usage(self) -> dict[str, dict]:
+        """各 ClusterQueue 的配額（spec nominalQuota）與已放行工作的用量（status.flavorsUsage）。只讀。"""
+        names = {"cpu": "cpu", "memory": "memory", GPU: "gpu"}
+        out: dict[str, dict] = {}
+        body = self.custom.list_cluster_custom_object(KUEUE_GROUP, KUEUE_VERSION, "clusterqueues")
+        for cq in body.get("items", []):
+            row: dict[str, dict] = {}
+            for group in (cq.get("spec") or {}).get("resourceGroups") or []:
+                for flavor in group.get("flavors") or []:
+                    for r in flavor.get("resources") or []:
+                        key = names.get(r.get("name"))
+                        if key:
+                            row.setdefault(key, {"quota": 0.0, "used": 0.0})["quota"] += _quantity(r.get("nominalQuota"))
+            for flavor in (cq.get("status") or {}).get("flavorsUsage") or []:
+                for r in flavor.get("resources") or []:
+                    key = names.get(r.get("name"))
+                    if key:
+                        row.setdefault(key, {"quota": 0.0, "used": 0.0})["used"] += _quantity(r.get("total"))
+            out[cq["metadata"]["name"]] = row
+        return out
 
     def placements(self) -> list[Placement]:
         """路由檢查：平台服務（PLATFORM_NAMESPACE，預設 ai-platform）的 Deployment／StatefulSet 與工作命名空間的 Job，

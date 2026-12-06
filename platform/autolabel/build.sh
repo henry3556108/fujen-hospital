@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 建置自動標註工具的兩個映像（名稱與標籤來自 deploy/k8s/components/images，與 manifest 一致）：
+# 建置自動影像標注工具的兩個映像（名稱與標籤來自 deploy/k8s/components/images，與 manifest 一致）：
 #   platform-autolabel   轉接服務
 #   platform-monailabel  MONAI Label＋預訓練權重（第一次要下載 PyTorch 基底與權重）
 #   ./build.sh

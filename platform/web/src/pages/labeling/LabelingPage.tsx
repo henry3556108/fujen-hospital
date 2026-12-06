@@ -98,7 +98,7 @@ function Labeling({ labeling }: { labeling: LabelingApi }) {
           </div>
           <p className="text-muted lb-progress-card__totals" data-testid="label-totals">
             專案「{project?.name}」共 {data.studies.length} 個研究、{data.total} 筆標註（分類 {data.by_kind.classification}、分割{' '}
-            {data.by_kind.segmentation}、偵測 {data.by_kind.detection}），已評分 {data.rated} 筆。待處理包括還沒標的影像，以及自動標註後等你確認的草稿。
+            {data.by_kind.segmentation}、偵測 {data.by_kind.detection}），已評分 {data.rated} 筆。待處理包括還沒標的影像，以及自動影像標注後等你確認的草稿。
           </p>
         </Card>
       ) : null}

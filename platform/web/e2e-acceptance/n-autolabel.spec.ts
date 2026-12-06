@@ -3,8 +3,8 @@ import path from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
 import { CT_DIR, Scenario, api, clickMenu, dc, oneLine, projectId, selectContaining, sh } from './n-bc-common';
 
-// 新功能情境 C1–C2（docs/05-新增功能使用情境.md）：真實自動標註工具 MONAI Label。
-// C1：md01（P1-lung-ct 的 Labeling 權限）對腹部 CT（MSD Spleen，AUTOLABEL_CT_DIR）用 segmentation_spleen 自動標註，
+// 新功能情境 C1–C2（docs/05-新增功能使用情境.md）：真實自動影像標注工具 MONAI Label。
+// C1：md01（P1-lung-ct 的 Labeling 權限）對腹部 CT（MSD Spleen，AUTOLABEL_CT_DIR）用 segmentation_spleen 自動影像標注，
 //     到工作台以筆刷修正並儲存，再從「執行紀錄」開回來。結束時刪除這筆分割標註（執行紀錄會留著）。
 // C2：以完整 compose 組合加減 compose.monai.yaml 切換 MONAI／假服務；結束時一定換回 MONAI。
 // 前提：compose 環境以 compose.monai.yaml 啟動（scratchpad/testall-monai.sh 的組合），影像已建好（platform-*:dev）。
@@ -51,10 +51,10 @@ async function ensureCt(s: Scenario) {
 const maskCount = async (page: Page) => Number(/已塗 (\d+) 個像素/.exec(await page.getByTestId('mask-info').innerText())?.[1] ?? 0);
 
 async function autolabelPage(page: Page) {
-  // 功能目錄點契約入口「自動影像分類標註」→ 影像標註 › 自動標註（/labeling/auto）
+  // 功能目錄點契約入口「自動影像分類標註」→ 影像標註 › 自動影像標注（/labeling/auto）
   await clickMenu(page, '自動影像分類標註');
   await expect(page).toHaveURL(/\/labeling\/auto/);
-  await expect(page.getByRole('heading', { level: 1, name: /^(自動影像分類標註|自動標註|影像標註)$/ })).toBeVisible();
+  await expect(page.getByRole('heading', { level: 1, name: /^(自動影像分類標註|自動影像標注|影像標註)$/ })).toBeVisible();
   await page.waitForLoadState('networkidle');
 }
 
@@ -69,12 +69,12 @@ test('C1 用 MONAI Label 自動標出器官再由醫師修正', async ({ browser
       pid = ct.pid;
       const md = await s.open(browser, 'md01');
 
-      // 第 1 步：功能目錄「自動影像分類標註」（影像標註 › 自動標註）
+      // 第 1 步：功能目錄「自動影像分類標註」（影像標註 › 自動影像標注）
       await autolabelPage(md);
-      await s.step(md, '步驟 1', '功能目錄進入-自動標註頁');
+      await s.step(md, '步驟 1', '功能目錄進入-自動影像標注頁');
 
       // 第 2 步：模型 segmentation_spleen、研究（依 Accession）、影像「第 N 張」
-      const form = md.getByRole('form', { name: '送出自動標註' });
+      const form = md.getByRole('form', { name: '送出自動影像標注' });
       await form.getByLabel('模型', { exact: true }).selectOption({ label: 'segmentation_spleen（分割：spleen）' });
       await selectContaining(form.getByLabel('研究', { exact: true }), ct.study.accession_number);
       const image = form.getByLabel('影像', { exact: true });
@@ -84,18 +84,18 @@ test('C1 用 MONAI Label 自動標出器官再由醫師修正', async ({ browser
       const chosen = `模型 ${await form.getByLabel('模型', { exact: true }).locator('option:checked').innerText()}｜研究 ${oneLine(await form.getByLabel('研究', { exact: true }).locator('option:checked').innerText())}｜影像 第 ${ct.position} 張`;
       await s.step(md, '步驟 2', '選擇模型研究影像', { line: chosen, focus: form });
 
-      // 第 3 步：按「送出自動標註」，按鈕顯示「標註中…」
-      await form.getByRole('button', { name: '送出自動標註' }).click();
+      // 第 3 步：按「送出自動影像標注」，按鈕顯示「標註中…」
+      await form.getByRole('button', { name: '送出自動影像標注' }).click();
       const busy = form.getByRole('button', { name: '標註中…' });
       if (await busy.isVisible().catch(() => false)) await s.step(md, '步驟 3', '標註中', { focus: form });
       else s.log('步驟 3｜按鈕「標註中…」出現時間太短（同序列已有快取），未能截到');
 
-      // 第 4 步：「自動標註完成：已存為分割標註 #N（耗時 X 毫秒）。」→「在標註工作台開啟編輯」
+      // 第 4 步：「自動影像標注完成：已存為分割標註 #N（耗時 X 毫秒）。」→「在標註工作台開啟編輯」
       const result = md.getByTestId('autolabel-result');
-      await expect(result).toContainText(/自動標註完成：已存為.*分割標註 #\d+（耗時 \d+ 毫秒）/, { timeout: 120_000 });
+      await expect(result).toContainText(/自動影像標注完成：已存為.*分割標註 #\d+（耗時 \d+ 毫秒）/, { timeout: 120_000 });
       const text = oneLine(await result.innerText());
       annotationId = Number(/標註 #(\d+)/.exec(text)![1]);
-      await s.step(md, '步驟 4', '自動標註完成', { line: text, focus: result });
+      await s.step(md, '步驟 4', '自動影像標注完成', { line: text, focus: result });
       await result.getByRole('link', { name: '在標註工作台開啟編輯' }).click();
 
       // 第 5 步：「影像標註工作台」提示「正在編輯標註 #N」；用筆刷修正遮罩
@@ -104,11 +104,11 @@ test('C1 用 MONAI Label 自動標出器官再由醫師修正', async ({ browser
       const vp = md.getByTestId('viewport').first();
       await expect(vp).toHaveAttribute('data-ready', '1', { timeout: 60_000 });
       const before = await maskCount(md);
-      await s.step(md, '步驟 5', '工作台開啟自動標註結果', {
+      await s.step(md, '步驟 5', '工作台開啟自動影像標注結果', {
         line: `${oneLine(await md.getByTestId('workbench-status').innerText())}；${oneLine(await md.getByTestId('mask-info').innerText())}`,
         focus: vp,
       });
-      await s.soft('自動標註結果有脾臟遮罩（已塗像素 > 0）', () => expect(before).toBeGreaterThan(0));
+      await s.soft('自動影像標注結果有脾臟遮罩（已塗像素 > 0）', () => expect(before).toBeGreaterThan(0));
       await expect(md.getByRole('button', { name: '筆刷', exact: true })).toHaveAttribute('aria-pressed', 'true');
       await md.getByLabel('標籤', { exact: true }).fill('spleen');
       await md.getByLabel('筆刷半徑（像素）', { exact: true }).fill('8');
@@ -131,12 +131,12 @@ test('C1 用 MONAI Label 自動標出器官再由醫師修正', async ({ browser
       await expect(status).toContainText(new RegExp(`已儲存分割標註 #${annotationId}（.*，版本 \\d+）`), { timeout: 30_000 });
       await s.step(md, '步驟 6', '已儲存分割標註', { line: oneLine(await status.innerText()), focus: status });
 
-      // 第 7 步：功能目錄「自動影像分類標註」（影像標註 › 自動標註）下方「執行紀錄」點「開啟編輯」
+      // 第 7 步：功能目錄「自動影像分類標註」（影像標註 › 自動影像標注）下方「執行紀錄」點「開啟編輯」
       await autolabelPage(md);
-      const runs = md.getByRole('table', { name: '自動標註執行紀錄' });
+      const runs = md.getByRole('table', { name: '自動影像標注執行紀錄' });
       // has: 要用相對於列的定位（不能用從 runs 起算的 locator，否則會找「列裡面的表格」）
       const runRow = runs.locator('tbody tr').filter({ has: md.locator(`a[href*="annotation=${annotationId}"]`) }).first();
-      const link = runRow.getByRole('link', { name: /開啟自動標註 #\d+ 的結果/ });
+      const link = runRow.getByRole('link', { name: /開啟自動影像標注 #\d+ 的結果/ });
       await expect(link).toBeVisible();
       await s.step(md, '步驟 7', '執行紀錄', { line: oneLine(await runRow.innerText()), focus: runRow });
       await link.click();
@@ -147,20 +147,20 @@ test('C1 用 MONAI Label 自動標出器官再由醫師修正', async ({ browser
         focus: md.getByTestId('viewport').first(),
       });
       await s.soft('開回來的遮罩包含筆刷修正（像素數與儲存時相同）', async () => expect(await maskCount(md)).toBe(after));
-      return `segmentation_spleen 對第 ${ct.position} 張自動標註成功（${text.match(/耗時 \d+ 毫秒/)?.[0]}），筆刷修正後儲存，執行紀錄可開回`;
+      return `segmentation_spleen 對第 ${ct.position} 張自動影像標注成功（${text.match(/耗時 \d+ 毫秒/)?.[0]}），筆刷修正後儲存，執行紀錄可開回`;
     },
     async () => {
       if (annotationId) {
         const r = await api('md01', 'DELETE', `/api/projects/${pid}/labels/annotations/${annotationId}`);
-        s.log(`清理：刪除分割標註 #${annotationId} → HTTP ${r.status}（自動標註執行紀錄保留）`);
+        s.log(`清理：刪除分割標註 #${annotationId} → HTTP ${r.status}（自動影像標注執行紀錄保留）`);
       }
     },
   );
 });
 
-test('C2 切換自動標註工具', async ({ browser }) => {
+test('C2 切換自動影像標注工具', async ({ browser }) => {
   test.setTimeout(30 * 60_000);
-  const s = new Scenario('C2', '切換自動標註工具');
+  const s = new Scenario('C2', '切換自動影像標注工具');
   const pid = await projectId();
   const modelNames = async () => ((await api('md01', 'GET', `/api/projects/${pid}/labels/autolabel/models`)).json ?? []).map((m: { name: string }) => m.name) as string[];
   /** 等 autolabel 模型清單符合預期（服務重建後要幾秒才接得上） */

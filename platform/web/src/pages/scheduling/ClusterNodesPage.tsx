@@ -7,7 +7,10 @@ import { SchedulingPage } from './SchedulingRoutes';
 import {
   NODE_POOLS,
   NODE_PURPOSES,
+  formatCores,
+  formatGb,
   gpuShareSummary,
+  usageText,
   type ClusterNode,
   type GpuAllocation,
   type NodeSetting,
@@ -199,6 +202,12 @@ export function ClusterNodesPage() {
   const allocations = useResource(() => api.get<GpuAllocation[]>('/api/admin/cluster/gpu-dashboard').catch(() => null));
   const rows = allocations.data ?? null;
   const shares = gpuShareSummary(list, rows);
+  // CPU／記憶體（招標一-2：同一頁顯示 CPU 與 GPU 資源）
+  const cpuTotal = list.reduce((a, n) => a + (n.cpu_capacity ?? 0), 0);
+  const memTotal = list.reduce((a, n) => a + (n.memory_capacity ?? 0), 0);
+  const known = list.length > 0 && list.every((n) => n.cpu_usage != null);
+  const cpuUsed = known ? list.reduce((a, n) => a + (n.cpu_usage ?? 0), 0) : null;
+  const memUsed = known ? list.reduce((a, n) => a + (n.memory_usage ?? 0), 0) : null;
   const jobsOn = (name: string) => (rows ? rows.filter((r) => r.node === name).length : null);
   const settings = useResource(() => api.get<NodeSetting[]>(SETTINGS));
   const byName = new Map((settings.data ?? []).map((x) => [x.node_name, x]));
@@ -241,6 +250,8 @@ export function ClusterNodesPage() {
           <Tile label="常駐服務占用" value={shares.resident} icon="lock" />
           <Tile label="排程工作使用中" value={rows ? shares.jobs : '—'} icon="pulse" />
           <Tile label="可用份數" value={rows ? shares.free : '—'} icon="check" />
+          <Tile label="CPU 使用中／核心數" value={usageText(cpuUsed, cpuTotal, formatCores, '核')} icon="chart" />
+          <Tile label="記憶體使用中／總量" value={usageText(memUsed, memTotal, formatGb, 'GB')} icon="database" />
         </ul>
       )}
       <Card title="叢集節點" flush extra={<span className="text-muted">節點清單直接讀取叢集，不需另外設定</span>}>
@@ -267,12 +278,18 @@ export function ClusterNodesPage() {
                 <th scope="col" className="num">
                   可用
                 </th>
+                <th scope="col" className="num">
+                  CPU（使用中／核心）
+                </th>
+                <th scope="col" className="num">
+                  記憶體（使用中／總量）
+                </th>
               </tr>
             </thead>
             <tbody>
               {nodes.loading && !nodes.data && (
                 <tr>
-                  <td colSpan={9} role="status">
+                  <td colSpan={11} role="status">
                     載入中…
                   </td>
                 </tr>
@@ -294,11 +311,13 @@ export function ClusterNodesPage() {
                       ? '—'
                       : Math.max(0, n.gpu_allocatable - (n.gpu_reserved ?? 0) - (jobsOn(n.name) ?? 0))}
                   </td>
+                  <td className="num">{n.cpu_capacity ? usageText(n.cpu_usage, n.cpu_capacity, formatCores, '核') : '—'}</td>
+                  <td className="num">{n.memory_capacity ? usageText(n.memory_usage, n.memory_capacity, formatGb, 'GB') : '—'}</td>
                 </tr>
               ))}
               {nodes.data?.length === 0 && (
                 <tr>
-                  <td colSpan={9}>叢集沒有節點</td>
+                  <td colSpan={11}>叢集沒有節點</td>
                 </tr>
               )}
             </tbody>

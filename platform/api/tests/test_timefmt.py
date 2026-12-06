@@ -1,4 +1,4 @@
-"""給人看的時間一律以台灣時間顯示（招標審查 3.8：自動標註紀錄、訓練報表、告警時間不能是 UTC）。"""
+"""給人看的時間一律以台灣時間顯示（招標審查 3.8：自動影像標注紀錄、訓練報表、告警時間不能是 UTC）。"""
 from datetime import datetime, timedelta, timezone
 
 from app.timefmt import taipei_time

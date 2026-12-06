@@ -12,7 +12,7 @@
 | WP2 | 影像匯入：Orthanc ×2、MinIO、匯入 CLI、DICOMweb 經 Gateway | 完成 | `2026-09-28-wp2-imaging.md` |
 | WP3 | 結構式資料：CSV 驗證、統計、66 種前處理 | 完成 | `2026-09-28-wp3-tabular-api.md` |
 | WP4 | 排程與監控：kind、假 GPU、Kueue、GPU Dashboard、告警；compose 的 API 可接 kind | 完成 | `2026-09-28-wp4-scheduling.md` |
-| WP5a | 影像標註與自動標註：標註 API、OHIF、自動標註介面（MONAI Label 相容） | 完成 | `2026-09-29-wp5a-labeling.md` |
+| WP5a | 影像標註與自動影像標注：標註 API、OHIF、自動影像標注介面（MONAI Label 相容） | 完成 | `2026-09-29-wp5a-labeling.md` |
 | WP5b | 自動訓練、模型匯出、部署與推論：資料版本凍結、5 種範本、MLflow、推論服務 | 完成 | `2026-09-29-wp5b-training.md` |
 | WP6 | HL7 FHIR 資料交換：HAPI FHIR、4 種來源 ETL、對應規則、排程、多租戶 | 完成 | `2026-09-29-wp6-fhir.md` |
 | WP7 | LLM、RAG、LangGraph、Wiki、模型白名單 | 完成 | `2026-09-29-wp7-llm.md` |
@@ -84,7 +84,7 @@ kind 叢集先以 `platform/deploy/kind/up.sh` 建立，並產生 `kubeconfig.ki
   - [ ] `length_penalty` 只在 beam search 有作用，Ollama（llama.cpp）沒有對應，真模型下只儲存不生效（其他 5 個參數與 System Prompt 都實際送到模型）
   - [x] 授權清單與映像漏洞報告重新產生，納入 `ollama/ollama` 與 MONAI 的映像（2026-10-12）：授權清單 47 個對象、10221 列；映像內 Python 套件 14 個映像、1506 個；
     漏洞（只報告）36 個映像，CRITICAL 194、HIGH 3994，新增的大宗是 CUDA 基底的 GPU 映像（訓練 GPU 映像 CRITICAL 34、MONAI Label 28）
-- [x] B-03 真實自動標註（2026-10-12）：MONAI Label 0.8.5 在 GPU 上，經轉接服務維持規格 1.0；疊加 `compose.monai.yaml`（`platform/autolabel/README.md`）。
+- [x] B-03 真實自動影像標注（2026-10-12）：MONAI Label 0.8.5 在 GPU 上，經轉接服務維持規格 1.0；疊加 `compose.monai.yaml`（`platform/autolabel/README.md`）。
   經平台 API 推論 2.3–4.8 秒、與 MSD 標準答案 Dice 0.981；B-03 驗收真實與假服務各 3 過。正式環境在 GPU 共享池，`GPU_SHARED_RESERVED=2` 把 Ollama 與 MONAI 占的份數從 Kueue 配額扣掉；
   k8s 正式 overlay 只經合規測試檢查，未在真叢集部署。是否算「Clara 等級」見第 2 節
 - [ ] 甲方環境部署（見第四節）
@@ -124,7 +124,7 @@ kind 叢集先以 `platform/deploy/kind/up.sh` 建立，並產生 `kubeconfig.ki
 
 2026-09-29 開發時採用的預設與裁定（細節見各計畫檔的「裁定」段落）：
 
-- [ ] 標註：自動標註工具採 MONAI Label 介面，換工具只改 `AUTOLABEL_URL`；格式規格 1.0 只涵蓋 2D 單張影像（`docs/specs/autolabel-io-format.md`，需甲方書面簽認）；標註只存平台，不寫回 Orthanc
+- [ ] 標註：自動影像標注工具採 MONAI Label 介面，換工具只改 `AUTOLABEL_URL`；格式規格 1.0 只涵蓋 2D 單張影像（`docs/specs/autolabel-io-format.md`，需甲方書面簽認）；標註只存平台，不寫回 Orthanc
 - [ ] 標註：CSV 自動分類時同一鍵出現兩種診斷就不寫入；重新上傳 CSV 會更新先前的 CSV 標註
 - [ ] 訓練：匯出與修改原始碼需 Coding 權限，執行修改後的原始碼另需 Training；排隊中的訓練在來源被刪時仍用凍結資料完成
 - [ ] 部署：線上服務只依部署的使用者清單授權，不看專案角色；查無部署與無權限都回 403
@@ -172,7 +172,7 @@ kind 叢集先以 `platform/deploy/kind/up.sh` 建立，並產生 `kubeconfig.ki
 - [ ] A-01：OS、驅動、CUDA、cuDNN、PyTorch、TensorFlow、GPU 偵測 3 次
 - [ ] 真實 GPU 分配、DCGM 指標、獨占卡上無其他工作、時間片效能
 - [ ] LLM 4-bit 與 8-bit 量化在甲方 GPU 上重跑（開發機已以 Ollama 驗證：Q4_K_M、Q8_0 皆在 GPU 載入）
-- [ ] 時間與效能指標：權限 10 秒生效、DICOM 查詢 30 秒、自動標註 30 秒、Playground 10 秒、首屏時間、FHIR 壓測延遲
+- [ ] 時間與效能指標：權限 10 秒生效、DICOM 查詢 30 秒、自動影像標注 30 秒、Playground 10 秒、首屏時間、FHIR 壓測延遲
 - [ ] GPU 上的訓練速度與重現性、真實模型品質；LLM 真模型的回應時間
 - [ ] 真實 PACS、HIS、生理監視器、Email 或通訊軟體
 - [x] Edge 瀏覽器相容（TC-A02-08）：Linux 開發機裝 Edge 154 後 Playwright 40 項全過（2026-09-28）；甲方 Windows 環境可再抽測

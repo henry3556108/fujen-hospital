@@ -1,9 +1,9 @@
-# 真實自動標註工具（MONAI Label，B-03）
+# 真實自動影像標注工具（MONAI Label，B-03）
 
-契約 B-03「整合第三方自動標註工具 1 式，須達 NVIDIA Clara 等級或同等」。採 **MONAI Label**（NVIDIA 與 MONAI 社群開發，
+契約 B-03「整合第三方自動影像標注工具 1 式，須達 NVIDIA Clara 等級或同等」。採 **MONAI Label**（NVIDIA 與 MONAI 社群開發，
 NVIDIA Clara 影像標註的開源後繼；Apache-2.0）。是否認定為「Clara 等級或同等」**仍待甲方書面確認**（`docs/TODO.md`）。
 
-平台程式不需修改：平台只認自動標註規格 1.0（`docs/specs/autolabel-io-format.md`），由轉接服務把 MONAI Label 包成這個介面。
+平台程式不需修改：平台只認自動影像標注規格 1.0（`docs/specs/autolabel-io-format.md`），由轉接服務把 MONAI Label 包成這個介面。
 
 ```
 平台 API ──AUTOLABEL_URL──▶ 轉接服務 autolabel:8102 ──上傳 NIfTI──▶ MONAI Label :8000（GPU）

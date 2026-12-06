@@ -507,7 +507,7 @@ def test_nodes_report_resident_service_slots_as_reserved():
 
 
 def test_unpinned_allocations_start_after_resident_service_slots():
-    """未固定共享卡（正式機 GPU_SHARED_RESERVED=2）：前 2 份是常駐服務（LLM、自動標註），排程工作從第 3 份開始，
+    """未固定共享卡（正式機 GPU_SHARED_RESERVED=2）：前 2 份是常駐服務（LLM、自動影像標注），排程工作從第 3 份開始，
     GPU Dashboard 才不會把常駐服務的格子畫成工作或「可用」。"""
     from datetime import datetime, timedelta
     t0 = datetime(2026, 12, 3)
@@ -516,3 +516,37 @@ def test_unpinned_allocations_start_after_resident_service_slots():
     b = make_backend(core=FakeCore(nodes, pods))
     b.shared_reserved = 2
     assert [(r.gpu_index, r.slot, r.job_name) for r in b.allocations()] == [(0, 2, "a"), (0, 3, "b")]
+
+
+def test_node_cpu_memory_capacity_and_metrics_usage():
+    """招標一-2：節點頁顯示 CPU、記憶體總量（節點 status）與即時用量（metrics-server）。"""
+    n = node("maies", "gpu-shared")
+    n.status.capacity = n.status.allocatable = {"cpu": "28", "memory": "263680232Ki"}
+    custom = FakeCustom()
+    custom.list_cluster_custom_object = lambda group, version, plural: {"items": [
+        {"metadata": {"name": "maies"}, "usage": {"cpu": "582067321n", "memory": "31678384Ki"}}]}
+    info = make_backend(core=FakeCore([n]), custom=custom).nodes()[0]
+    assert (info.cpu_capacity, info.memory_capacity) == (28.0, 263680232 * 1024)
+    assert round(info.cpu_usage, 2) == 0.58 and info.memory_usage == 31678384 * 1024
+
+
+def test_node_usage_is_none_without_metrics_server():
+    def boom(*a):
+        raise ApiException(status=404)
+    custom = FakeCustom()
+    custom.list_cluster_custom_object = boom
+    info = make_backend(core=FakeCore([node("maies", "gpu-shared")]), custom=custom).nodes()[0]
+    assert info.cpu_usage is None and info.memory_usage is None
+
+
+def test_queue_usage_reads_quota_and_flavors_usage():
+    custom = FakeCustom()
+    custom.list_cluster_custom_object = lambda group, version, plural: {"items": [
+        {"metadata": {"name": "cpu-data"},
+         "spec": {"resourceGroups": [{"flavors": [{"name": "cpu-data", "resources": [
+             {"name": "cpu", "nominalQuota": "16"}, {"name": "memory", "nominalQuota": "24Gi"}]}]}]},
+         "status": {"flavorsUsage": [{"name": "cpu-data", "resources": [
+             {"name": "cpu", "total": "1500m"}, {"name": "memory", "total": "2Gi"}]}]}}]}
+    usage = make_backend(custom=custom).queue_usage()
+    assert usage == {"cpu-data": {"cpu": {"quota": 16.0, "used": 1.5},
+                                  "memory": {"quota": 24.0 * 1024 ** 3, "used": 2.0 * 1024 ** 3}}}

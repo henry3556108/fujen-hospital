@@ -1,6 +1,6 @@
 """MONAI Label 轉接服務（B-03）。
 
-平台以自動標註規格 1.0（docs/specs/autolabel-io-format.md）呼叫這個服務：
+平台以自動影像標注規格 1.0（docs/specs/autolabel-io-format.md）呼叫這個服務：
   GET  /info/                              → 由 MONAI Label 的 /info/ 轉成規格欄位
   POST /infer/{model}?image=<SOP Instance UID>
        → 向平台 DICOM 節點（DICOMweb）找出這張影像所屬的序列、組成 3D 體積、送 MONAI Label 推論，

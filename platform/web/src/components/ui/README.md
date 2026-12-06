@@ -27,7 +27,7 @@
 | `Pagination` | 「顯示第 1–10 筆，共 N 筆」＋頁碼＋每頁筆數 | `page`（1 起算）`, pageSize, total, onPageChange, onPageSizeChange?, pageSizeOptions?` | A02、A04 表格下方 |
 | `Toggle` | 開關（role=switch） | `checked, onChange, label, disabled?, hideLabel?` | A03「顯示標註範圍」 |
 | `SegmentedTabs` | 頁內分頁（不換網址），底線式 | `items: {key,label}[], value, onChange, label, idPrefix?`；內容區用 `tabPanelId()` | A02 影像／表格、A03 分類／圈位置／塗範圍 |
-| `Tabs`（既有） | 每頁一個網址的分頁，外觀已改成底線式 | `label, items: {to,label,end?}[]` | A04 待處理影像／標註資料集／自動標註、A07 |
+| `Tabs`（既有） | 每頁一個網址的分頁，外觀已改成底線式 | `label, items: {to,label,end?}[]` | A04 待處理影像／標註資料集／自動影像標注、A07 |
 | `Badge` | 淡底文字徽章（無圖示） | `tone: success\|warning\|error\|info\|neutral, children` | A02／A04「已確認」「待確認」「正常／異常」 |
 | `StatusDot` | 圓點＋文字 | `tone, children` | B17「● 運作正常」「● 進行中」 |
 | `StatusBadge`（既有） | 圖示＋文字徽章，需要強調時 | `tone, children` | — |

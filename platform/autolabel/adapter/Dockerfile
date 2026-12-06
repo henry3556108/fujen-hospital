@@ -1,4 +1,4 @@
-# platform-autolabel：MONAI Label 轉接服務（自動標註規格 1.0）。平台 API 的 AUTOLABEL_URL 指向它。
+# platform-autolabel：MONAI Label 轉接服務（自動影像標注規格 1.0）。平台 API 的 AUTOLABEL_URL 指向它。
 #   docker build -t platform-autolabel:dev platform/autolabel/adapter
 #
 # 兩階段（與 platform/api 相同）：uv 安裝鎖定的套件；最終映像只有 Python、.venv 與程式，

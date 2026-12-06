@@ -1,4 +1,4 @@
-# platform-monailabel：MONAI Label 伺服器（radiology app），B-03 的第三方自動標註工具。
+# platform-monailabel：MONAI Label 伺服器（radiology app），B-03 的第三方自動影像標注工具。
 # 平台不直接呼叫它，而是經轉接服務（platform/autolabel/adapter，規格 docs/specs/autolabel-io-format.md 1.0）。
 #   docker build -f Dockerfile.monailabel -t platform-monailabel:dev platform/autolabel
 #

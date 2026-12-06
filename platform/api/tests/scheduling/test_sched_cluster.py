@@ -13,7 +13,8 @@ def test_tc_c01_01_node_list_matches_backend(client, backend, admin):
     gpu = next(r for r in rows if r["name"] == "gpu-exclusive-1")
     assert gpu == {"name": "gpu-exclusive-1", "pool": "gpu-exclusive", "ready": True, "gpu_capacity": 2,
                    "gpu_allocatable": 2, "gpu_physical": 2, "gpu_reserved": 0, "gpu_product": None,
-                   "gpus": []}
+                   "gpus": [], "cpu_capacity": 16.0, "cpu_allocatable": 16.0, "memory_capacity": 64 * 1024 ** 3,
+                   "memory_allocatable": 64 * 1024 ** 3, "cpu_usage": 0.5, "memory_usage": 2 * 1024 ** 3}
 
 
 def test_node_list_reports_gpu_product_for_card_titles(client, backend, admin):

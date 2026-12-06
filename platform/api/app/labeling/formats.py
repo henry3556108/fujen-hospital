@@ -1,4 +1,4 @@
-"""自動標註輸入輸出格式規格（程式可讀）。文件：docs/specs/autolabel-io-format.md，兩者必須一致（TC-B03-04）。"""
+"""自動影像標注輸入輸出格式規格（程式可讀）。文件：docs/specs/autolabel-io-format.md，兩者必須一致（TC-B03-04）。"""
 from app.labeling.payloads import InvalidPayload, normalize
 
 SPEC_VERSION = "1.0"
@@ -33,7 +33,7 @@ STORED_FIELDS = {"segmentation": ("shape", "encoding", "rle", "label_names"),
 
 
 class FormatError(ValueError):
-    """自動標註服務的回應不合規格。"""
+    """自動影像標注服務的回應不合規格。"""
 
 
 def _is_int(v) -> bool:
@@ -83,12 +83,12 @@ def _all_background(rle) -> bool:
 
 
 def to_payload(model_type: str, body, *, model: str, image: str) -> dict | None:
-    """驗證自動標註結果並轉成平台標註內容；偵測模型沒有框時回 None。"""
+    """驗證自動影像標注結果並轉成平台標註內容；偵測模型沒有框時回 None。"""
     if model_type not in MODEL_TYPES:
         raise FormatError(f"不支援的模型種類 {model_type}")
-    check_fields(body, RESULT_FIELDS[model_type], "自動標註結果")
+    check_fields(body, RESULT_FIELDS[model_type], "自動影像標注結果")
     if body["model"] != model or body["image"] != image:
-        raise FormatError("自動標註結果的 model 或 image 與送出的不一致")
+        raise FormatError("自動影像標注結果的 model 或 image 與送出的不一致")
     if model_type == "detection" and not body["boxes"]:
         return None
     if model_type == "segmentation" and _all_background(body.get("rle")):
@@ -96,4 +96,4 @@ def to_payload(model_type: str, body, *, model: str, image: str) -> dict | None:
     try:
         return normalize(model_type, {k: body[k] for k in STORED_FIELDS[model_type]})
     except InvalidPayload as exc:
-        raise FormatError(f"自動標註結果不合規格：{exc}")
+        raise FormatError(f"自動影像標注結果不合規格：{exc}")

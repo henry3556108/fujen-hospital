@@ -55,12 +55,35 @@ export interface ClusterNode {
   gpu_capacity: number;
   gpu_allocatable: number;
   gpu_physical: number;
-  /** 不經 Kueue 的常駐服務（LLM、自動標註）在這個節點占用的份數；舊版 API 沒有這個欄位 */
+  /** 不經 Kueue 的常駐服務（LLM、自動影像標注）在這個節點占用的份數；舊版 API 沒有這個欄位 */
   gpu_reserved?: number;
   /** 每張卡的配置（共享池固定在指定卡時才有）；沒有時前端以份數平均推算 */
   gpus?: GpuCard[];
   /** 節點標籤 nvidia.com/gpu.product（例如 NVIDIA-RTX-PRO-6000-Blackwell-Server-Edition）；沒有 GPU Feature Discovery 時為 null */
   gpu_product?: string | null;
+  /** CPU 核心數與記憶體位元組（節點 status）；用量來自 metrics-server，讀不到時為 null。舊版 API 沒有這些欄位 */
+  cpu_capacity?: number;
+  cpu_allocatable?: number;
+  memory_capacity?: number;
+  memory_allocatable?: number;
+  cpu_usage?: number | null;
+  memory_usage?: number | null;
+}
+
+/** 0.58 → 「0.6」；12.3 → 「12」 */
+export function formatCores(cores: number): string {
+  return cores < 10 ? cores.toFixed(1).replace(/\.0$/, '') : String(Math.round(cores));
+}
+
+/** 位元組 → GB（GiB），10 以下留一位小數 */
+export function formatGb(bytes: number): string {
+  const gb = bytes / 1024 ** 3;
+  return gb < 10 ? gb.toFixed(1).replace(/\.0$/, '') : String(Math.round(gb));
+}
+
+/** 「已用／總量 單位」；用量讀不到時「—／總量 單位」 */
+export function usageText(used: number | null | undefined, total: number, fmt: (v: number) => string, unit: string): string {
+  return `${used == null ? '—' : fmt(used)}／${fmt(total)} ${unit}`;
 }
 
 export interface GpuCard {
@@ -152,6 +175,8 @@ export interface QueueOverview {
   running: QueueJob[];
   waiting: QueueJob[];
   held: QueueJob[];
+  /** 佇列配額與已放行工作的用量（memory 為位元組、gpu 為份數）；讀不到或舊版 API 為 null／沒有 */
+  usage?: Partial<Record<'cpu' | 'memory' | 'gpu', { quota: number; used: number }>> | null;
 }
 
 /** GET /api/admin/monitoring/alert-routing（app/scheduling/alert_routing.py） */
@@ -235,7 +260,7 @@ export interface RoutingReport {
 /**
  * GPU 份數的統一說法（GPU Dashboard、節點頁、系統監控、管理後台 Dashboard 共用）：
  * - 總份數：各節點可分配的 GPU 份數（實體張數 × 時間片份數）
- * - 常駐服務：不經排程佇列、一直占用的份數（LLM＝Ollama、自動標註＝MONAI Label；GPU_SHARED_RESERVED）
+ * - 常駐服務：不經排程佇列、一直占用的份數（LLM＝Ollama、自動影像標注＝MONAI Label；GPU_SHARED_RESERVED）
  * - 排程工作使用中：執行中的訓練／推論工作占用的份數
  * - 可用：總份數 − 常駐服務 − 排程工作使用中
  */
@@ -253,14 +278,14 @@ export function gpuShareSummary(nodes: ClusterNode[], rows: GpuAllocation[] | nu
   return { total, resident, jobs, free: Math.max(0, total - resident - jobs) };
 }
 
-/** 例：「總份數 4：常駐服務 2（LLM、自動標註）・排程工作使用中 1・可用 1」 */
+/** 例：「總份數 4：常駐服務 2（LLM、自動影像標注）・排程工作使用中 1・可用 1」 */
 export function gpuShareText(s: GpuShareSummary): string {
-  return `總份數 ${s.total}：常駐服務 ${s.resident}（LLM、自動標註）・排程工作使用中 ${s.jobs}・可用 ${s.free}`;
+  return `總份數 ${s.total}：常駐服務 ${s.resident}（LLM、自動影像標注）・排程工作使用中 ${s.jobs}・可用 ${s.free}`;
 }
 
-/** 常駐服務依序占前面幾份：第 1 份 LLM（Ollama）、第 2 份自動標註（MONAI Label） */
-const RESIDENT_NAMES = ['常駐服務：LLM', '常駐服務：自動標註'];
+/** 常駐服務依序占前面幾份：第 1 份 LLM（Ollama）、第 2 份自動影像標注（MONAI Label） */
+const RESIDENT_NAMES = ['常駐服務：LLM', '常駐服務：自動影像標注'];
 export function residentLabel(k: number, reserved: number): string {
-  if (reserved === 1) return '常駐服務：LLM／自動標註';
+  if (reserved === 1) return '常駐服務：LLM／自動影像標注';
   return RESIDENT_NAMES[k] ?? '常駐服務';
 }

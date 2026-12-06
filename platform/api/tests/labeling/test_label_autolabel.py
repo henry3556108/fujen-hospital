@@ -1,4 +1,4 @@
-"""自動標註：送出、回存、開啟編輯、離線、格式規格（TC-B03-01、03、04、05）。"""
+"""自動影像標注：送出、回存、開啟編輯、離線、格式規格（TC-B03-01、03、04、05）。"""
 import re
 import sys
 from pathlib import Path
@@ -116,7 +116,7 @@ def test_permission_and_target_checks(client, lab, auto, session):
     assert client.post(f"{lab.base}/autolabel", headers=lab.doctor,
                        json={"model": "../x", "study_instance_uid": study_uid(1), "sop_instance_uid": sop_uid(1, 1)}
                        ).status_code == 422
-    assert auto.calls == []             # 以上都沒有打到自動標註服務
+    assert auto.calls == []             # 以上都沒有打到自動影像標注服務
     assert _counts(session) == (0, 0)
 
 
@@ -138,7 +138,7 @@ def test_tc_b03_05_service_offline_clear_error_and_nothing_stored(client, lab, a
     for _ in range(3):
         r = _submit(client, lab, "mem_segmentation", 2, 1)
         assert r.status_code == 503
-        assert r.json()["detail"] == "自動標註服務目前無法連線，請稍後再試"
+        assert r.json()["detail"] == "自動影像標注服務目前無法連線，請稍後再試"
     assert client.get(f"{lab.base}/autolabel/models", headers=lab.doctor).status_code == 503
     assert _counts(session) == before
     failures = session.scalars(select(AuditLog).where(AuditLog.action == "autolabel.submit",
@@ -234,7 +234,7 @@ def test_rejection_reason_reaches_api_error(client, lab, app, session):
         base_url="http://x", transport=httpx.MockTransport(handler)))
     r = _submit(client, lab, "seg3d")
     assert r.status_code == 422
-    assert r.json()["detail"] == f"自動標註服務拒絕這次請求（HTTP 422）：{reason}"
+    assert r.json()["detail"] == f"自動影像標注服務拒絕這次請求（HTTP 422）：{reason}"
     assert _counts(session) == (0, 0)
 
 

@@ -251,7 +251,7 @@ function ClusterSnapshot() {
     <div className="sch-mon-tiles" aria-label="叢集狀態">
       <StatTile label="就緒節點" value={`${ready} / ${nodes.length}`} icon="server" tone={ready === nodes.length ? 'secondary' : 'error'} to="/admin/compute/nodes" />
       <StatTile label="GPU 總份數" value={s.total} icon="grid" tone="neutral" to="/admin/compute/gpu" />
-      <StatTile label="常駐服務占用" value={s.resident} icon="lock" tone="neutral" hint="LLM、自動標註，不經排程佇列" />
+      <StatTile label="常駐服務占用" value={s.resident} icon="lock" tone="neutral" hint="LLM、自動影像標注，不經排程佇列" />
       <StatTile label="排程工作使用中" value={s.jobs} icon="pulse" to="/admin/compute/gpu" />
       <StatTile label="可用份數" value={s.free} icon="check" tone="neutral" />
     </div>

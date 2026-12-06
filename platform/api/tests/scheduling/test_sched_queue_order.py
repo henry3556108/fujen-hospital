@@ -228,3 +228,16 @@ def test_held_transitions():
                      (JobStatus.HELD, JobStatus.FAILED), (JobStatus.SUCCEEDED, JobStatus.HELD)]:
         with pytest.raises(InvalidTransition):
             check_transition(src, dst)
+
+
+def test_overview_includes_queue_quota_and_usage(client, backend, admin):
+    """佇列排程頁顯示各佇列的配額與用量（CPU 池：核心數、記憶體）。"""
+    data = {q["queue"]: q for q in client.get(QUEUES, headers=admin).json()}
+    assert data["cpu-data"]["usage"] == {"cpu": {"quota": 16.0, "used": 0.0},
+                                         "memory": {"quota": 24 * 1024 ** 3, "used": 0}}
+    assert data["gpu-shared"]["usage"] is None
+
+
+def test_overview_survives_queue_usage_failure(client, backend, admin, monkeypatch):
+    monkeypatch.setattr(backend, "queue_usage", lambda: (_ for _ in ()).throw(RuntimeError("no kueue")))
+    assert client.get(QUEUES, headers=admin).status_code == 200

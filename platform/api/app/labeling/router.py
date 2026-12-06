@@ -1,4 +1,4 @@
-"""/api/projects/{project_id}/labels/*：標註、評分、CSV 自動分類、自動標註。"""
+"""/api/projects/{project_id}/labels/*：標註、評分、CSV 自動分類、自動影像標注。"""
 import os
 from contextlib import contextmanager
 from typing import Any, Literal
@@ -265,14 +265,14 @@ def create_version(dataset_id: int, request: Request, response: Response,
     return label_datasets.version_out(version) | {"created": created}
 
 
-# ---------- 自動標註 ----------
+# ---------- 自動影像標注 ----------
 
 def get_autolabel(request: Request) -> AutolabelClient:
     client = getattr(request.app.state, "autolabel", None)
     if client is None:
         client = autolabel_from_env(os.environ)
         if client is None:
-            raise HTTPException(503, "自動標註服務尚未設定（AUTOLABEL_URL）")
+            raise HTTPException(503, "自動影像標注服務尚未設定（AUTOLABEL_URL）")
         request.app.state.autolabel = client
     return client
 

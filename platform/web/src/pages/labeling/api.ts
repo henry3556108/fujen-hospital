@@ -93,7 +93,7 @@ export interface LabelingApi {
   classifyCsv(file: File, key: CsvKey, keyColumn?: string, labelColumn?: string, target?: CsvDatasetTarget): Promise<CsvResult>;
   /** 從平台整合的 FHIR Server 依病歷號取得診斷（Condition／DiagnosticReport），做研究層級分類標註 */
   classifyFhir(target?: CsvDatasetTarget, resourceTypes?: FhirDiagnosisType[]): Promise<CsvResult>;
-  /** 把自動標註的草稿標成已確認 */
+  /** 把自動影像標注的草稿標成已確認 */
   confirm(id: number): Promise<Annotation>;
   datasets(): Promise<LabelDataset[]>;
   dataset(id: number): Promise<LabelDataset>;

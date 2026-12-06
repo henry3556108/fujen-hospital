@@ -46,6 +46,13 @@ rules:
     resources: ["clusterqueues"]
     resourceNames: ["gpu-shared"]
     verbs: ["get", "patch"]
+  # 「佇列排程」顯示各佇列的配額與用量（只讀）；「節點」頁的 CPU／記憶體即時用量（metrics-server）
+  - apiGroups: ["kueue.x-k8s.io"]
+    resources: ["clusterqueues"]
+    verbs: ["get", "list"]
+  - apiGroups: ["metrics.k8s.io"]
+    resources: ["nodes"]
+    verbs: ["get", "list"]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRoleBinding

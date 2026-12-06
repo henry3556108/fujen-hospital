@@ -252,14 +252,17 @@ def node_out(n) -> dict:
     return {"name": n.name, "pool": n.pool, "ready": n.ready, "gpu_capacity": n.gpu_capacity,
             "gpu_allocatable": n.gpu_allocatable, "gpu_physical": n.gpu_physical, "gpu_reserved": n.gpu_reserved,
             "gpu_product": getattr(n, "gpu_product", None),
-            "gpus": [{"index": g.index, "pool": g.pool, "slots": g.slots, "reserved": g.reserved} for g in n.gpus]}
+            "gpus": [{"index": g.index, "pool": g.pool, "slots": g.slots, "reserved": g.reserved} for g in n.gpus],
+            "cpu_capacity": getattr(n, "cpu_capacity", 0.0), "cpu_allocatable": getattr(n, "cpu_allocatable", 0.0),
+            "memory_capacity": getattr(n, "memory_capacity", 0), "memory_allocatable": getattr(n, "memory_allocatable", 0),
+            "cpu_usage": getattr(n, "cpu_usage", None), "memory_usage": getattr(n, "memory_usage", None)}
 
 
 ROUTING_CATEGORIES = (("web", "網頁功能"), ("platform", "平台基礎服務"), ("data", "資料清洗"),
                       ("gpu", "GPU 訓練／推論"))
 ROUTING_JOB_LIMIT = 30   # 每類最多列出最近幾件工作
 # 「網頁功能」只算使用者經由瀏覽器／API 直接用到的服務；其餘常駐服務（資料庫、物件儲存、身分驗證、
-# 病毒掃描、MLflow、影像庫、FHIR 伺服器與介接、LLM、自動標註）歸「平台基礎服務」（B9）
+# 病毒掃描、MLflow、影像庫、FHIR 伺服器與介接、LLM、自動影像標注）歸「平台基礎服務」（B9）
 WEB_WORKLOADS = frozenset({"api", "web", "apisix", "ohif", "wiki", "inference"})
 
 
@@ -695,6 +698,10 @@ def queue_overview(session: Session, backend: JobBackend) -> list[dict]:
     holds = {h.job_id: h for h in session.scalars(select(JobHold))}
     names = queue_names(session)
     names += sorted({j.queue for j in active} - set(names))
+    try:
+        usage = backend.queue_usage()
+    except Exception:      # noqa: BLE001 —— 配額只是顯示用，讀不到不影響佇列清單
+        usage = {}
     out = []
     for queue in names:
         jobs = [j for j in active if j.queue == queue]
@@ -714,6 +721,7 @@ def queue_overview(session: Session, backend: JobBackend) -> list[dict]:
             "running": [row(j, position=None, admitted=j.status == JobStatus.QUEUED.value) for j in started],
             "waiting": [row(j, position=i + 1) for i, j in enumerate(waiting)],
             "held": [row(j, position=None, hold=holds.get(j.id)) for j in held],
+            "usage": usage.get(queue),      # {"cpu": {"quota", "used"}, "memory": {...位元組}, "gpu": {...}}；讀不到為 None
         })
     return out
 

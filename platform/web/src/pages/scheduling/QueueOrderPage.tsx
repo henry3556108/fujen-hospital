@@ -7,6 +7,8 @@ import { SchedulingPage } from './SchedulingRoutes';
 import { SHARED_PATH, SharedSettingsForm } from './SharedSchedulingPage';
 import {
   JOB_STATUS_LABELS,
+  formatCores,
+  formatGb,
   JOB_STATUS_TONE,
   QUEUE_KIND_LABELS,
   type QueueJob,
@@ -138,6 +140,18 @@ export function QueueOrderPage() {
                   {q.held.length > 0 && `・已暫存 ${q.held.length}`}
                 </span>
               </div>
+              {q.usage && (q.usage.cpu || q.usage.memory || q.usage.gpu) && (
+                <p className="sch-queue__quota text-muted" aria-label={`佇列 ${q.queue} 的配額用量`}>
+                  配額用量：
+                  {[
+                    q.usage.gpu && `GPU ${q.usage.gpu.used}／${q.usage.gpu.quota} 份`,
+                    q.usage.cpu && `CPU ${formatCores(q.usage.cpu.used)}／${formatCores(q.usage.cpu.quota)} 核`,
+                    q.usage.memory && `記憶體 ${formatGb(q.usage.memory.used)}／${formatGb(q.usage.memory.quota)} GB`,
+                  ]
+                    .filter(Boolean)
+                    .join('・')}
+                </p>
+              )}
               {empty ? (
                 <p className="text-muted sch-queue__empty">這個佇列沒有進行中的工作。</p>
               ) : (

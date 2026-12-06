@@ -422,7 +422,7 @@ function Workbench({
     };
   }, [dirty]);
 
-  // 從自動標註頁帶 ?annotation=<id> 進來時，資料載入後直接開啟編輯
+  // 從自動影像標注頁帶 ?annotation=<id> 進來時，資料載入後直接開啟編輯
   useEffect(() => {
     if (opened || !openAnnotation || list.length === 0 || !annotations.data) return;
     setOpened(true);

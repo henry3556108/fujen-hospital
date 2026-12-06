@@ -118,7 +118,7 @@ test.describe('TC-D02-03 教育訓練示範流程', () => {
     await expect(page.getByText(/^已儲存：Target 欄位 diagnosis；Feature 欄位 3 個欄位（sex 自動拆成 2 欄）；有缺值的病人：補值後使用；前處理 1 個步驟（One Hot Encoding：sex）$/)).toBeVisible();
   });
 
-  test('段落 3：影像標註、自動標註、修改後儲存', async ({ page }) => {
+  test('段落 3：影像標註、自動影像標注、修改後儲存', async ({ page }) => {
     test.setTimeout(90_000);
     await loginAs(page, 'ra01');
     await page.goto('/');
@@ -142,15 +142,15 @@ test.describe('TC-D02-03 教育訓練示範流程', () => {
     await expect(status).toContainText(/已儲存偵測標註 #\d+（1 個框/);
     await expect(page.getByRole('table', { name: '標註清單' }).locator('tbody tr')).toHaveCount(2);
 
-    // 自動標註 → 在工作台開啟 → 刪一個框、補畫一個框 → 儲存為新版本
+    // 自動影像標注 → 在工作台開啟 → 刪一個框、補畫一個框 → 儲存為新版本
     await openEntry(page, '自動影像分類標註');
     await expect(page.getByLabel('影像', { exact: true })).toBeEnabled();
     await page.getByLabel('模型').selectOption('fake_detection');
-    await page.getByRole('button', { name: '送出自動標註' }).click();
-    await expect(page.getByTestId('autolabel-result')).toContainText('自動標註完成');
+    await page.getByRole('button', { name: '送出自動影像標注' }).click();
+    await expect(page.getByTestId('autolabel-result')).toContainText('自動影像標注完成');
     await page.getByRole('link', { name: '在標註工作台開啟編輯' }).click();
     await expect(page.getByTestId('viewport').first()).toHaveAttribute('data-ready', '1');
-    await expect(status).toContainText(/編輯標註 #\d+（偵測，自動標註）/);
+    await expect(status).toContainText(/編輯標註 #\d+（偵測，自動影像標注）/);
     const id = Number((await status.textContent())!.match(/#(\d+)/)![1]);
     const draft = page.getByRole('list', { name: '草稿中的框' });
     await expect(draft.getByRole('listitem')).toHaveCount(2);
