@@ -1,9 +1,9 @@
-"""B-03 自動標註：經 Gateway 的驗收測試。同一份測試適用兩種自動標註服務，依 /autolabel/models 判斷：
+"""B-03 自動影像標注：經 Gateway 的驗收測試。同一份測試適用兩種自動影像標注服務，依 /autolabel/models 判斷：
 - fake-autolabel（compose.labeling.yaml、kind 的預設）：模型 fake_segmentation、fake_detection，影像用合成的 20 個研究。
 - 真實工具（compose.monai.yaml 疊加檔的 MONAI Label、正式環境）：分割模型（優先 segmentation_spleen），影像用腹部 CT
   （platform/autolabel/scripts/msd_to_dicom.py 的輸出，路徑由 AUTOLABEL_CT_DIR 指定；未設定時略過）。
   取 5 張不同、標準答案有脾臟的切面，結果遮罩都必須含前景（標籤值非 0）。
-TC-B03-05 需要 COMPOSE_PROJECT 或 K8S_NAMESPACE（停止自動標註服務）；未設定時略過。"""
+TC-B03-05 需要 COMPOSE_PROJECT 或 K8S_NAMESPACE（停止自動影像標注服務）；未設定時略過。"""
 import json
 import os
 import time
@@ -50,7 +50,7 @@ def env(tmp_path_factory):
                      studies[i % len(studies)]["sop_instance_uids"][i // len(studies)]) for i in range(5)]
         else:
             if not CT_DIR:
-                pytest.skip("真實自動標註工具要用腹部 CT：設定 AUTOLABEL_CT_DIR（msd_to_dicom.py 的輸出資料夾）")
+                pytest.skip("真實自動影像標注工具要用腹部 CT：設定 AUTOLABEL_CT_DIR（msd_to_dicom.py 的輸出資料夾）")
             seg = sorted(n for n, t in models.items() if t == "segmentation")
             model = "segmentation_spleen" if "segmentation_spleen" in seg else seg[0]
             plan = [(model, study, sop) for study, sop in _ensure_ct(c, pid, Path(CT_DIR))]
@@ -113,7 +113,7 @@ def test_tc_b03_05_service_stopped_clear_error_and_nothing_stored(env):
     try:
         r = _submit(c, pid, model, study, sop)
         assert r.status_code == 503
-        assert r.json()["detail"] == "自動標註服務目前無法連線，請稍後再試"
+        assert r.json()["detail"] == "自動影像標注服務目前無法連線，請稍後再試"
         assert len(c.get(f"{base}/annotations", headers=headers("md01")).json()) == before
         assert len(c.get(f"{base}/autolabel/runs", headers=headers("md01")).json()) == runs_before
     finally:
