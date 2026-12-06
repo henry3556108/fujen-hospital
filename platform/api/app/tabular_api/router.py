@@ -74,9 +74,21 @@ def _big5_warnings(encodings: dict[str, str]) -> list[dict]:
             for name, enc in encodings.items() if enc != "utf-8"]
 
 
-def _batch(request: Request, ctx: ProjectContext, upload_id: str, files: str | None, source_column: bool) -> tuple[list[dict], dict]:
+def _staged_size(request: Request, ctx: ProjectContext, upload_id: str, files: str | None) -> int:
+    """排隊用：只讀暫存的說明檔算這組的大小，不載入檔案本身。"""
+    return batch.staged_size(ctx, request.app.state.store, upload_id, files)
+
+
+def _batch(request: Request, ctx: ProjectContext, upload_id: str, files: str | None, source_column: bool,
+           with_parts: bool = False) -> tuple[list[dict], dict]:
     loaded = batch.load(ctx, request.app.state.store, upload_id, files)
-    return loaded, batch.combine(loaded, source_column)
+    # 合併成同一個資料集的檔案，合計大小與單一檔案同一個上限（合併後是一份檔案在處理）
+    limit = service.max_upload_bytes(request.app.state)
+    total = sum(len(f["raw"]) for f in loaded)
+    if len(loaded) > 1 and total > limit:
+        raise HTTPException(413, f"合併成同一個資料集的檔案合計不能超過 {limit // (1024 * 1024)} MB"
+                                 f"（這組 {total / (1024 * 1024):.0f} MB），請分成幾個資料集建立")
+    return loaded, batch.combine(loaded, source_column, with_parts=with_parts)
 
 
 @router.post("/uploads", status_code=201)
@@ -103,9 +115,11 @@ def infer_schema(request: Request, file: UploadFile | None = File(None), missing
     _source_text(file, upload_id)
     if file is not None:
         raw, _ = _read_upload(request, file)
-        return service.infer(raw, missing_values)
-    loaded, merged = _batch(request, ctx, upload_id, files, source_column)
-    result = service.infer(merged["raw"], missing_values)
+        with service.heavy_slot(len(raw)):
+            return service.infer(raw, missing_values)
+    with service.heavy_slot(_staged_size(request, ctx, upload_id, files)):
+        loaded, merged = _batch(request, ctx, upload_id, files, source_column)
+        result = service.infer(merged["raw"], missing_values)
     result["report"]["warnings"] = [*_big5_warnings(merged["encodings"]), *result["report"]["warnings"]]
     result["encoding"] = "cp950" if any(e != "utf-8" for e in merged["encodings"].values()) else "utf-8"
     result["source_column"] = merged["source_column"]
@@ -129,15 +143,17 @@ def check_schema(request: Request, file: UploadFile | None = File(None), schema_
     _source_text(file, upload_id)
     if file is not None:
         raw, _ = _read_upload(request, file)
-        return {"report": service.check(raw, schema_text)}
-    loaded, merged = _batch(request, ctx, upload_id, files, source_column)
-    report = service.check(merged["raw"], schema_text)
-    report["warnings"] = [*_big5_warnings(merged["encodings"]), *report["warnings"]]
-    out = {"report": report,
-           "files": [{"filename": p["filename"], "report": _brief(service.check(p["raw"], schema_text))}
-                     for p in merged["parts"]]}
-    if id_column:
-        out["duplicates"] = batch.duplicates_across(merged["parts"], id_column)
+        with service.heavy_slot(len(raw)):
+            return {"report": service.check(raw, schema_text)}
+    with service.heavy_slot(_staged_size(request, ctx, upload_id, files)):
+        loaded, merged = _batch(request, ctx, upload_id, files, source_column, with_parts=True)
+        report = service.check(merged["raw"], schema_text)
+        report["warnings"] = [*_big5_warnings(merged["encodings"]), *report["warnings"]]
+        out = {"report": report,
+               "files": [{"filename": p["filename"], "report": _brief(service.check(p["raw"], schema_text))}
+                         for p in merged["parts"]]}
+        if id_column:
+            out["duplicates"] = batch.duplicates_across(merged["parts"], id_column)
     return out
 
 
@@ -148,19 +164,21 @@ def upload_dataset(request: Request, file: UploadFile | None = File(None), schem
     _source_text(file, upload_id)
     if file is not None:
         raw, filename = _read_upload(request, file)
-        ds, report = service.create_dataset(ctx, request.app.state.store, raw=raw, schema_text=schema_text,
-                                            name=(name or "").strip() or _bare_name(filename), filename=filename,
-                                            source_ip=client_ip(request))
+        with service.heavy_slot(len(raw)):
+            ds, report = service.create_dataset(ctx, request.app.state.store, raw=raw, schema_text=schema_text,
+                                                name=(name or "").strip() or _bare_name(filename), filename=filename,
+                                                source_ip=client_ip(request))
         return {"dataset": service.dataset_out(ds), "report": report}
-    loaded, merged = _batch(request, ctx, upload_id, files, source_column)
-    first = loaded[0]["filename"]
-    filename = first if len(loaded) == 1 else f"{first} 等 {len(loaded)} 個檔案"
-    ds, report = service.create_dataset(
-        ctx, request.app.state.store, raw=merged["raw"], schema_text=schema_text,
-        name=(name or "").strip() or first, filename=filename, source_ip=client_ip(request),
-        sources=[{"filename": f["filename"], "sha256": f["sha256"]} for f in loaded],
-        originals=[(f["filename"], f["raw"]) for f in loaded] if len(loaded) > 1 else None,
-        warnings=_big5_warnings(merged["encodings"]))
+    with service.heavy_slot(_staged_size(request, ctx, upload_id, files)):
+        loaded, merged = _batch(request, ctx, upload_id, files, source_column)
+        first = loaded[0]["filename"]
+        filename = first if len(loaded) == 1 else f"{first} 等 {len(loaded)} 個檔案"
+        ds, report = service.create_dataset(
+            ctx, request.app.state.store, raw=merged["raw"], schema_text=schema_text,
+            name=(name or "").strip() or first, filename=filename, source_ip=client_ip(request),
+            sources=[{"filename": f["filename"], "sha256": f["sha256"]} for f in loaded],
+            originals=[(f["filename"], f["raw"]) for f in loaded] if len(loaded) > 1 else None,
+            warnings=_big5_warnings(merged["encodings"]))
     return {"dataset": service.dataset_out(ds), "report": report}
 
 

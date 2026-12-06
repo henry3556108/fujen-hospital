@@ -10,7 +10,7 @@ import { MultiUploadPanel } from './MultiUploadPanel';
 
 const MAX_FILES = 20;
 /** 與後端預設一致（TABULAR_MAX_UPLOAD_MB／TABULAR_MAX_BATCH_MB）：選檔當下先擋，不必等上傳完才被拒絕 */
-const MAX_FILE_MB = 50;
+const MAX_FILE_MB = 200;
 const MAX_BATCH_MB = 500;
 const MB = 1024 * 1024;
 

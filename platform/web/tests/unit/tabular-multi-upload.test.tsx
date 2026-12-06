@@ -99,11 +99,11 @@ describe('CSV 大小上限（選檔當下就擋）', () => {
     return f;
   };
 
-  it('rejects a file over 50 MB and a batch over 500 MB before uploading', async () => {
+  it('rejects a file over 200 MB and a batch over 500 MB before uploading', async () => {
     const { user } = await renderApp('/data/tabular', 'pi01');
     const form = await screen.findByRole('form', { name: '上傳 CSV' });
-    await user.upload(within(form).getByLabelText(/^CSV 檔案/), [sized('大檔.csv', 60)]);
-    expect(await within(form).findByRole('alert')).toHaveTextContent('單一檔案上限 50 MB：「大檔.csv」60 MB');
+    await user.upload(within(form).getByLabelText(/^CSV 檔案/), [sized('大檔.csv', 210)]);
+    expect(await within(form).findByRole('alert')).toHaveTextContent('單一檔案上限 200 MB：「大檔.csv」210 MB');
     await user.upload(within(form).getByLabelText(/^CSV 檔案/), Array.from({ length: 11 }, (_, i) => sized(`f${i}.csv`, 49)));
     expect(await within(form).findByRole('alert')).toHaveTextContent('一次上傳合計上限 500 MB，目前 539 MB');
     expect(within(form).queryByRole('list', { name: '已選的 CSV 檔案' })).not.toBeInTheDocument();

@@ -165,3 +165,46 @@ def test_single_file_dataset_records_its_source(client, member):
                     files={"file": ("單檔.csv", A1, "text/csv")}, data={"schema": schema})
     assert r.status_code == 201, r.text
     assert [s["filename"] for s in r.json()["dataset"]["sources"]] == ["單檔.csv"]
+
+
+def test_merged_group_over_single_file_limit_is_413(client, member, app):
+    """合併成一個資料集的檔案合計與單檔同一個上限（合併後是一份檔案在處理）；分開建立不受影響。"""
+    pid, headers = member("pi01")
+    app.state.tabular_max_upload_bytes = len(A1) + len(A2) - 1
+    up = _stage(client, pid, headers, [("檢驗_01.csv", A1), ("檢驗_02.csv", A2)]).json()
+    r = client.post(f"/api/projects/{pid}/tabular/schema/infer", headers=headers,
+                    data={"upload_id": up["upload_id"], "files": "[0, 1]"})
+    assert r.status_code == 413
+    assert "合併成同一個資料集的檔案合計不能超過" in r.json()["detail"]
+    assert _schema(client, pid, headers, up["upload_id"], [0])["row_count"] == 2
+
+
+def test_heavy_csv_work_runs_one_at_a_time(monkeypatch):
+    """大檔一次只處理一個；等不到回 503。小檔不排隊。"""
+    import pytest
+    from fastapi import HTTPException
+
+    from app.tabular_api import service
+
+    monkeypatch.setattr(service, "HEAVY_WAIT_SECONDS", 0.05)
+    big = service.HEAVY_BYTES + 1
+    with service.heavy_slot(big):
+        with service.heavy_slot(10):     # 小檔照常
+            pass
+        with pytest.raises(HTTPException) as exc:
+            with service.heavy_slot(big):
+                pass
+        assert exc.value.status_code == 503
+    with service.heavy_slot(big):        # 釋放後可再進
+        pass
+
+
+def test_staged_size_respects_owner(client, member, store):
+    from types import SimpleNamespace
+
+    pid, headers = member("pi01")
+    up = _stage(client, pid, headers, [("a.csv", A1), ("b.csv", A2)]).json()
+    ctx = SimpleNamespace(project=SimpleNamespace(id=pid), user=SimpleNamespace(username="pi01"))
+    assert batch.staged_size(ctx, store, up["upload_id"], "[0, 1]") == len(A1) + len(A2)
+    other = SimpleNamespace(project=SimpleNamespace(id=pid), user=SimpleNamespace(username="ra01"))
+    assert batch.staged_size(other, store, up["upload_id"], "[0, 1]") == 0

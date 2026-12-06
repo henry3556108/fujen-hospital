@@ -17,7 +17,7 @@ from datetime import datetime, timedelta, timezone
 
 from fastapi import HTTPException
 from tabular.errors import TabularError
-from tabular.validate import read_rows, read_text
+from tabular.validate import read_text
 
 from app.deps import ProjectContext
 from app.storage import ObjectStore
@@ -68,10 +68,15 @@ def check_total(total: int, limit: int) -> None:
 def header_of(raw: bytes) -> tuple[list[str], str]:
     """（欄名, 編碼）；讀不出來時丟 TabularError。與推斷／驗證用同一套編碼判斷（UTF-8，失敗再 Big5）。"""
     text, encoding = read_text(io.BytesIO(raw))
-    rows = read_rows(text)
-    if not rows:
+    first = next(_rows(text), None)
+    if first is None:
         raise TabularError("檔案是空的，沒有任何欄位或資料", code="empty_file")
-    return [h.strip() for h in rows[0]], encoding
+    return [h.strip() for h in first], encoding
+
+
+def _rows(text: str):
+    """逐列讀（略過空白列），不把整份檔案拆成清單：大檔合併時記憶體才不會翻好幾倍。"""
+    return (row for row in csv.reader(io.StringIO(text)) if any(cell.strip() for cell in row))
 
 
 def group_files(files: list[dict]) -> list[dict]:
@@ -166,17 +171,8 @@ def _parse_indices(text: str | None, count: int) -> list[int]:
 
 def load(ctx: ProjectContext, store: ObjectStore, upload_id: str, indices_text: str | None) -> list[dict]:
     """取回暫存的檔案（本人、本專案、未過期）；回傳 [{filename, sha256, raw}]，順序依 indices。"""
-    if not _UPLOAD_ID.match(upload_id or ""):
-        raise HTTPException(404, "找不到這批上傳的檔案，請重新選擇檔案")
+    meta = _meta(ctx, store, upload_id)
     project_id = ctx.project.id
-    try:
-        meta = json.loads(store.get(_meta_key(project_id, upload_id)))
-    except Exception:
-        raise HTTPException(404, "找不到這批上傳的檔案，請重新選擇檔案") from None
-    if meta.get("owner") != ctx.user.username or meta.get("project_id") != project_id:
-        raise HTTPException(404, "找不到這批上傳的檔案，請重新選擇檔案")
-    if _now() - datetime.fromisoformat(meta["created_at"]) > ttl():
-        raise HTTPException(410, "這批上傳的檔案已逾時，請重新選擇檔案")
     files = meta["files"]
     out = []
     for i in _parse_indices(indices_text, len(files)):
@@ -188,6 +184,30 @@ def load(ctx: ProjectContext, store: ObjectStore, upload_id: str, indices_text: 
     return out
 
 
+def staged_size(ctx: ProjectContext, store: ObjectStore, upload_id: str, indices_text: str | None) -> int:
+    """這組暫存檔的大小合計（只讀說明檔）；權限與 load 相同，不符時回 0，交給 load 回錯誤。"""
+    try:
+        files = _meta(ctx, store, upload_id)["files"]
+        return sum(int(files[i].get("size", 0)) for i in _parse_indices(indices_text, len(files)))
+    except (HTTPException, TabularError):
+        return 0
+
+
+def _meta(ctx: ProjectContext, store: ObjectStore, upload_id: str) -> dict:
+    if not _UPLOAD_ID.match(upload_id or ""):
+        raise HTTPException(404, "找不到這批上傳的檔案，請重新選擇檔案")
+    project_id = ctx.project.id
+    try:
+        meta = json.loads(store.get(_meta_key(project_id, upload_id)))
+    except Exception:
+        raise HTTPException(404, "找不到這批上傳的檔案，請重新選擇檔案") from None
+    if meta.get("owner") != ctx.user.username or meta.get("project_id") != project_id:
+        raise HTTPException(404, "找不到這批上傳的檔案，請重新選擇檔案")
+    if _now() - datetime.fromisoformat(meta["created_at"]) > ttl():
+        raise HTTPException(410, "這批上傳的檔案已逾時，請重新選擇檔案")
+    return meta
+
+
 def source_column_name(columns: list[str]) -> str:
     name, n = SOURCE_COLUMN, 2
     while name in columns:
@@ -195,60 +215,70 @@ def source_column_name(columns: list[str]) -> str:
     return name
 
 
-def _csv(rows: list[list[str]]) -> bytes:
-    buf = io.StringIO()
-    csv.writer(buf, lineterminator="\n").writerows(rows)
-    return buf.getvalue().encode("utf-8")
-
-
-def combine(files: list[dict], add_source: bool) -> dict:
+def combine(files: list[dict], add_source: bool, with_parts: bool = False) -> dict:
     """把同一組的檔案合併成一份 UTF-8 CSV。欄名須與第一個檔完全相同（順序可不同）。
 
-    回傳 {raw, parts: [{filename, raw}], columns, source_column, encodings}；parts 是各檔對齊後的 CSV（逐檔預檢用）。
+    回傳 {raw, parts: [{filename, raw}], columns, source_column, encodings}；parts 是各檔對齊後的 CSV（逐檔預檢用，
+    with_parts=False 時是空清單，省記憶體）。
+    先只讀每個檔的標題列比對，再逐檔逐列寫出，不同時保留所有列。
     """
-    parsed = []
+    headers, encodings = [], {}
     for f in files:
-        text, encoding = read_text(io.BytesIO(f["raw"]))
-        rows = read_rows(text)
-        if not rows:
-            raise TabularError(f"{f['filename']}：檔案是空的，沒有任何欄位或資料", code="empty_file")
-        parsed.append((f, [h.strip() for h in rows[0]], rows[1:], encoding))
-    columns = parsed[0][1]
-    for f, header, _, _ in parsed[1:]:
+        header, encoding = header_of(f["raw"])
+        headers.append(header)
+        encodings[f["filename"]] = encoding
+    columns = headers[0]
+    for f, header in zip(files[1:], headers[1:]):
         if set(header) != set(columns) or len(header) != len(columns):
             missing = [c for c in columns if c not in header]
             extra = [c for c in header if c not in columns]
             parts = ([f"少了 {'、'.join(missing)}"] if missing else []) + ([f"多了 {'、'.join(extra)}"] if extra else [])
             raise TabularError(
-                f"「{f['filename']}」的欄位與「{parsed[0][0]['filename']}」不同（{'；'.join(parts) or '欄名重複'}），"
+                f"「{f['filename']}」的欄位與「{files[0]['filename']}」不同（{'；'.join(parts) or '欄名重複'}），"
                 "不能合併成一個資料集，請改成分別建立",
                 code="header_mismatch", detail={"filename": f["filename"], "missing": missing, "extra": extra})
     source = source_column_name(columns) if add_source else None
     out_header = columns + ([source] if source else [])
-    all_rows: list[list[str]] = [out_header]
+    merged = io.StringIO()
+    merged_writer = csv.writer(merged, lineterminator="\n")
+    merged_writer.writerow(out_header)
     parts = []
-    for f, header, body, _ in parsed:
+    for f, header in zip(files, headers):
         order = [header.index(c) for c in columns]
-        mine = []
-        for row in body:
+        part = io.StringIO() if with_parts else None
+        part_writer = csv.writer(part, lineterminator="\n") if part is not None else None
+        if part_writer is not None:
+            part_writer.writerow(out_header)
+        text, _ = read_text(io.BytesIO(f["raw"]))
+        rows = _rows(text)
+        next(rows, None)  # 標題列
+        for row in rows:
             # 欄位數不符的列原樣保留（多一格來源檔名也仍然不符），驗證時照常拒絕並列出原因
             aligned = [row[k] for k in order] if len(row) == len(header) else list(row)
-            mine.append(aligned + ([f["filename"]] if source else []))
-        all_rows.extend(mine)
-        parts.append({"filename": f["filename"], "raw": _csv([out_header] + mine)})
-    return {"raw": _csv(all_rows), "parts": parts, "columns": out_header, "source_column": source,
-            "encodings": {f["filename"]: enc for f, _, _, enc in parsed}}
+            if source:
+                aligned.append(f["filename"])
+            merged_writer.writerow(aligned)
+            if part_writer is not None:
+                part_writer.writerow(aligned)
+        del text, rows
+        if part is not None:
+            parts.append({"filename": f["filename"], "raw": part.getvalue().encode("utf-8")})
+            part.close()
+    raw = merged.getvalue().encode("utf-8")
+    merged.close()
+    return {"raw": raw, "parts": parts, "columns": out_header, "source_column": source, "encodings": encodings}
 
 
 def duplicates_across(parts: list[dict], column: str) -> dict:
     """識別欄在不同檔案中重複出現的值（只提醒，不刪）。"""
     seen: dict[str, set[str]] = {}
     for p in parts:
-        rows = read_rows(p["raw"].decode("utf-8"))
-        if not rows or column not in rows[0]:
+        rows = _rows(p["raw"].decode("utf-8"))
+        first = next(rows, None)
+        if first is None or column not in first:
             continue
-        k = rows[0].index(column)
-        for row in rows[1:]:
+        k = first.index(column)
+        for row in rows:
             if len(row) > k and row[k].strip():
                 seen.setdefault(row[k].strip(), set()).add(p["filename"])
     dup = {v: sorted(fs) for v, fs in seen.items() if len(fs) > 1}

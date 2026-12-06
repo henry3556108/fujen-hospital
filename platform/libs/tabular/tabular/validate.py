@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import csv
 import io
+import itertools
 import math
 import re
 from datetime import date, datetime
@@ -126,10 +127,10 @@ def _empty_report(columns: list[str], total: int = 0) -> dict[str, Any]:
     }
 
 
-def _to_frame(schema: Schema, used: list[ColumnSpec], records: list[dict[str, Any]]) -> pd.DataFrame:
+def _to_frame(schema: Schema, used: list[ColumnSpec], columns: dict[str, list[Any]], count: int) -> pd.DataFrame:
     data: dict[str, Any] = {}
     for spec in used:
-        values = [r[spec.name] for r in records]
+        values = columns.pop(spec.name)  # 轉完一欄就放掉那欄的 Python 物件，降低尖峰記憶體
         if spec.type == "int":
             data[spec.name] = pd.array(values, dtype="Int64")
         elif spec.type == "float":
@@ -143,21 +144,26 @@ def _to_frame(schema: Schema, used: list[ColumnSpec], records: list[dict[str, An
             data[spec.name] = pd.Categorical(values, categories=cats)
         else:
             data[spec.name] = pd.Series(values, dtype="object")
-    return pd.DataFrame(data, index=pd.RangeIndex(len(records)))
+        del values
+    return pd.DataFrame(data, index=pd.RangeIndex(count))
 
 
-def validate_and_load(src: Source, schema: Schema) -> tuple[dict[str, Any], pd.DataFrame]:
-    """Validate a CSV and return ``(report, clean_frame)``. Never raises on bad rows."""
+def validate_and_load(src: Source, schema: Schema, *, keep_frame: bool = True) -> tuple[dict[str, Any], pd.DataFrame]:
+    """Validate a CSV and return ``(report, clean_frame)``. Never raises on bad rows.
+
+    逐列讀取、通過的值依欄位存成清單（不先把整份檔案拆成列、也不每列建一個 dict），大檔的記憶體約減半；
+    ``keep_frame=False``（只要報告，例如預檢）時不保留任何值，回傳空的 DataFrame。"""
     text, encoding = read_text(src)
-    lines = read_rows(text)
-    if not lines:
+    reader = (row for row in csv.reader(io.StringIO(text)) if any(cell.strip() for cell in row))
+    first = next(reader, None)
+    if first is None:
         report = _empty_report([])
         report["errors"].append({"code": "empty_file", "message": "檔案是空的，沒有任何欄位或資料"})
         return report, pd.DataFrame()
 
-    header = [h.strip() for h in lines[0]]
-    body = lines[1:]
-    report = _empty_report(header, total=len(body))
+    header = [h.strip() for h in first]
+    peek = next(reader, None)
+    report = _empty_report(header)
     if encoding != "utf-8":
         report["warnings"].append(dict(BIG5_WARNING))
 
@@ -173,9 +179,10 @@ def validate_and_load(src: Source, schema: Schema) -> tuple[dict[str, Any], pd.D
             "code": "missing_required_columns",
             "message": f"缺少必要欄位：{'、'.join(missing)}",
         })
-    if not body and not report["errors"]:
+    if peek is None and not report["errors"]:
         report["errors"].append({"code": "empty_file", "message": "檔案只有標題列，沒有任何資料列"})
     if report["errors"]:
+        report["total_rows"] = (0 if peek is None else 1) + sum(1 for _ in reader)
         return report, pd.DataFrame()
 
     unknown = [h for h in header if h not in schema.names]
@@ -190,9 +197,12 @@ def validate_and_load(src: Source, schema: Schema) -> tuple[dict[str, Any], pd.D
     seen: dict[str, dict[Any, int]] = {c.name: {} for c in used if c.unique}
     tokens = {c.name: c.missing_tokens() for c in used}
     rejected: list[dict[str, Any]] = []
-    records: list[dict[str, Any]] = []
+    columns: dict[str, list[Any]] = {c.name: [] for c in used}
+    valid = 0
+    total = 0
 
-    for i, row in enumerate(body):
+    for i, row in enumerate(itertools.chain([peek], reader)):
+        total += 1
         if len(row) != len(header):
             rejected.append({
                 "row": i,
@@ -230,17 +240,24 @@ def validate_and_load(src: Source, schema: Schema) -> tuple[dict[str, Any], pd.D
         for name, index in seen.items():
             if record[name] is not None:
                 index[record[name]] = i
-        records.append(record)
+        valid += 1
+        if keep_frame:
+            for name, value in record.items():
+                columns[name].append(value)
 
+    del text
+    report["total_rows"] = total
     report["rejected"] = rejected
     report["rejected_row_count"] = len({r["row"] for r in rejected})
-    report["valid_rows"] = len(records)
-    return report, _to_frame(schema, used, records)
+    report["valid_rows"] = valid
+    if not keep_frame:
+        return report, pd.DataFrame()
+    return report, _to_frame(schema, used, columns, valid)
 
 
 def validate_csv(src: Source, schema: Schema) -> dict[str, Any]:
     """Validate a CSV file/buffer and return a JSON-serialisable report."""
-    return validate_and_load(src, schema)[0]
+    return validate_and_load(src, schema, keep_frame=False)[0]
 
 
 def load_clean_csv(src: Source, schema: Schema) -> pd.DataFrame:

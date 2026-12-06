@@ -91,7 +91,7 @@ spec:
             failureThreshold: 6
           resources:
             requests: {cpu: 100m, memory: 512Mi}
-            limits: {cpu: 750m, memory: 1536Mi}
+            limits: {cpu: 750m, memory: 4Gi}   # 2026-12-06：CSV 單檔上限 200 MB，處理時尖峰約 2.5 GB
           securityContext: {allowPrivilegeEscalation: false, capabilities: {drop: [ALL]}}
           volumeMounts:
             - {name: objects, mountPath: /data/objects}

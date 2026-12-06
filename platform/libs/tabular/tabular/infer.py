@@ -29,6 +29,7 @@ Rules, in order, for each column (cells are stripped; blank and ``missing_values
 
 from __future__ import annotations
 
+import csv
 import io
 import math
 import re
@@ -38,7 +39,7 @@ from typing import Any
 
 from tabular.errors import TabularError
 from tabular.schema import Schema
-from tabular.validate import BIG5_WARNING, Source, read_rows, read_text, validate_and_load
+from tabular.validate import BIG5_WARNING, Source, read_text, validate_and_load
 
 THRESHOLD = 0.9
 DEFAULT_MISSING_VALUES = ["NA", "N/A", "null", "NaN", "none", "-"]
@@ -48,6 +49,9 @@ RARE_MIN_COUNT = 3  # 出現少於 3 次（且少於 0.5%）的類別值視為�
 RARE_SHARE = 0.005
 IDENTIFIER_DISTINCT = 0.9
 EXAMPLES = 3
+# 大檔只用前面這麼多列推斷型態（全部列逐一存成字串很吃記憶體：50 MB 約 1.7 GB）；
+# 缺值與總列數仍掃過整份檔案，整份檔案也仍全部驗證
+SAMPLE_ROWS = 100_000
 
 TYPE_ZH = {"int": "整數", "float": "小數", "category": "類別", "str": "文字", "date": "日期", "bool": "是否"}
 
@@ -311,10 +315,11 @@ def infer_schema(src: Source, missing_values: list[str] | None = None) -> dict[s
     tokens = frozenset(v.casefold() for v in missing_values)
 
     text, encoding = read_text(src)
-    rows = read_rows(text)
-    if not rows:
+    reader = (row for row in csv.reader(io.StringIO(text)) if any(cell.strip() for cell in row))
+    first = next(reader, None)
+    if first is None:
         raise TabularError("檔案是空的，沒有任何欄位或資料", code="empty_file")
-    header = [h.strip() for h in rows[0]]
+    header = [h.strip() for h in first]
     blank = [str(i + 1) for i, h in enumerate(header) if not h]
     if blank:
         raise TabularError(f"第 {'、'.join(blank)} 欄沒有欄名，請在檔案第一列補上欄名後再上傳",
@@ -324,15 +329,38 @@ def infer_schema(src: Source, missing_values: list[str] | None = None) -> dict[s
         where = "；".join(f"{h}（第 {'、'.join(str(i + 1) for i, x in enumerate(header) if x == h)} 欄）" for h in dupes)
         raise TabularError(f"欄名重複：{where}，請改成不同名稱後再上傳", code="duplicate_columns",
                            detail={"columns": dupes})
-    body = [r for r in rows[1:] if len(r) == len(header)]
-    if len(rows) == 1:
+    # 一次掃完：前 SAMPLE_ROWS 列留下來推斷型態；其餘只記總列數與每欄是否出現缺值
+    body: list[list[str]] = []
+    data_rows = 0
+    width = len(header)
+    has_missing = [False] * width
+    for r in reader:
+        data_rows += 1
+        if len(r) != width:
+            continue
+        if len(body) < SAMPLE_ROWS:
+            body.append(r)
+        else:
+            for j, cell in enumerate(r):
+                if not has_missing[j]:
+                    v = cell.strip()
+                    if v == "" or v.casefold() in tokens:
+                        has_missing[j] = True
+    del reader
+    if data_rows == 0:
         raise TabularError("檔案只有標題列，沒有任何資料列", code="empty_file")
+    sampled = len(body) >= SAMPLE_ROWS and data_rows > len(body)
 
     specs, summaries = [], []
     for j, name in enumerate(header):
         values = [r[j].strip() for r in body]
         spec, summary = _infer_column(name, values, tokens, missing_values)
         _int_identifier(name, [v for v in values if v.casefold() not in tokens], spec, summary)
+        if has_missing[j] and spec["required"]:
+            # 前段沒有缺值、後段有：設為選填，避免整批被拒絕
+            spec["required"] = False
+            summary["notes"].append(f"前 {SAMPLE_ROWS:,} 列沒有缺值，但後面的列有空白或缺值，設為選填；"
+                                    "如果這欄不該空白，請勾選「必填」")
         summary.update({"type": spec["type"], "required": spec["required"]})
         specs.append(spec)
         summaries.append(summary)
@@ -343,12 +371,19 @@ def infer_schema(src: Source, missing_values: list[str] | None = None) -> dict[s
         for spec, summary in zip(specs, summaries):
             summary.update({"type": spec["type"], "required": spec["required"]})
 
+    del body
     schema = Schema.from_dict({"columns": specs})
-    report, _ = validate_and_load(io.StringIO(text), schema)
+    report, _ = validate_and_load(io.StringIO(text), schema, keep_frame=False)
+    if sampled:
+        report["warnings"].insert(0, {
+            "code": "sampled_inference",
+            "message": f"檔案有 {data_rows:,} 列，欄位型態依前 {SAMPLE_ROWS:,} 列判斷；整份檔案仍全部驗證，"
+                       "不符合的列會列在下方，必要時可修改欄位型態後重新預檢",
+        })
     if encoding != "utf-8":
         report["warnings"].insert(0, dict(BIG5_WARNING))
     return {
-        "row_count": len(rows) - 1,
+        "row_count": data_rows,
         "encoding": encoding,
         "missing_values": missing_values,
         "schema": schema.to_dict(),

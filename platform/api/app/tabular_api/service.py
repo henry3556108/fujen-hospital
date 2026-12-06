@@ -4,7 +4,8 @@ import io
 import json
 import os
 from collections import OrderedDict
-from threading import Lock
+from contextlib import contextmanager
+from threading import BoundedSemaphore, Lock
 
 import pandas as pd
 from fastapi import HTTPException
@@ -24,15 +25,34 @@ from app.storage import ObjectStore
 from app.models import utcnow
 from app.tabular_api.models import TabularColumnView, TabularDataset, TabularRecipe, TabularTargetFeature
 
-DEFAULT_MAX_UPLOAD_MB = 50
+DEFAULT_MAX_UPLOAD_MB = 200
+# 大檔（推斷、預檢、建立）同一時間只處理一個：200 MB 的檔案處理時尖峰約 2.5 GB，API 記憶體上限 4 GB，
+# 兩個同時跑會被系統強制重啟。小檔不排隊。
+HEAVY_BYTES = 20 * 1024 * 1024
+HEAVY_WAIT_SECONDS = float(os.environ.get("TABULAR_HEAVY_WAIT_SECONDS", "240"))
+_heavy = BoundedSemaphore(1)
 
 
 def max_upload_bytes(state) -> int:
-    """app.state.tabular_max_upload_bytes > 環境變數 TABULAR_MAX_UPLOAD_MB > 50 MB。"""
+    """app.state.tabular_max_upload_bytes > 環境變數 TABULAR_MAX_UPLOAD_MB > 200 MB。"""
     configured = getattr(state, "tabular_max_upload_bytes", None)
     if configured:
         return int(configured)
     return int(float(os.environ.get("TABULAR_MAX_UPLOAD_MB", DEFAULT_MAX_UPLOAD_MB)) * 1024 * 1024)
+
+
+@contextmanager
+def heavy_slot(size: int):
+    """size 超過 HEAVY_BYTES 時排隊（一次一個）；等太久回 503 請使用者稍後再試。"""
+    if size <= HEAVY_BYTES:
+        yield
+        return
+    if not _heavy.acquire(timeout=HEAVY_WAIT_SECONDS):
+        raise HTTPException(503, "目前有其他大型 CSV 正在處理，請過幾分鐘再試一次")
+    try:
+        yield
+    finally:
+        _heavy.release()
 
 
 def too_large(limit: int) -> HTTPException:

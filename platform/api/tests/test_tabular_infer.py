@@ -198,3 +198,27 @@ def test_tc_d01_06_infer_and_check_are_scanned(app, client, member, synth, sessi
     assert len(rows) == 2 and all(r.category == "dataset" for r in rows)
     assert infer(client, pid, headers, (synth / "cohort_01.csv").read_bytes(), filename="ok.csv").status_code == 200
     assert "ok.csv" in scanner.scanned
+
+
+def test_large_file_infers_types_from_a_sample_but_scans_every_row_for_missing(monkeypatch):
+    """大檔只用前 SAMPLE_ROWS 列推斷型態；後段出現缺值時該欄改成選填，整份檔案仍全部驗證。"""
+    from tabular import infer as infer_mod
+
+    monkeypatch.setattr(infer_mod, "SAMPLE_ROWS", 50)
+    lines = ["病歷號,數值,備註"] + [f"P{i:04d},{i},ok" for i in range(80)] + ["P9998,,ok", "P9999,abc,ok"]
+    result = infer_mod.infer_schema(io.BytesIO("\n".join(lines).encode()))
+    cols = {c["name"]: c for c in result["schema"]["columns"]}
+    assert result["row_count"] == 82
+    assert cols["數值"]["type"] == "int"
+    assert cols["數值"]["required"] is False  # 前 50 列沒有缺值，但後段有
+    assert result["report"]["total_rows"] == 82
+    assert result["report"]["rejected_row_count"] == 1  # 「abc」不是整數，整份檔案仍驗證到
+    assert result["report"]["warnings"][0]["code"] == "sampled_inference"
+    assert "前 50 列" in result["report"]["warnings"][0]["message"]
+
+
+def test_small_file_has_no_sampling_warning():
+    from tabular import infer as infer_mod
+
+    result = infer_mod.infer_schema(io.BytesIO("a,b\n1,x\n2,y\n".encode()))
+    assert all(w["code"] != "sampled_inference" for w in result["report"]["warnings"])
