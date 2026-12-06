@@ -72,6 +72,15 @@ describe('上傳免寫 JSON', () => {
     expect(result).toHaveTextContent('共 100 列，通過 100 列，拒絕 0 列');
   });
 
+  it('a blank dataset name uses the file name without .csv', async () => {
+    const { user } = await renderApp('/data/tabular', 'pi01');
+    const form = await screen.findByRole('form', { name: '上傳 CSV' });
+    await user.upload(within(form).getByLabelText(/^CSV 檔案/), fixtureFile('tabular/cohort_01.csv'));
+    await within(form).findByRole('table', { name: '欄位確認' });
+    await user.click(within(form).getByRole('button', { name: '上傳並驗證' }));
+    expect(await screen.findByRole('region', { name: '「cohort_01」的上傳結果' })).toBeInTheDocument();
+  });
+
   it('TC-B01-10 bad.csv: the inferred table rejects 8 rows; ticking 必填 for sbp rejects exactly the 10 bad rows', async () => {
     const { user } = await renderApp('/data/tabular', 'pi01');
     const { form, table } = await choose(user, 'bad.csv', 'bad-auto');

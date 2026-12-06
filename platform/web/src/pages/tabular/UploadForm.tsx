@@ -74,7 +74,7 @@ export function UploadForm({
   const [error, setError] = useState<unknown>(null);
   const [busy, setBusy] = useState<string | null>(null);
 
-  const finalName = name.trim() || file?.name || '';
+  const finalName = name.trim() || (file?.name ?? '').replace(/\.csv$/i, '') || file?.name || '';
   const existing = datasets.find((d) => d.name === finalName) ?? null;
 
   function form(f: File, extra: Record<string, string>) {
