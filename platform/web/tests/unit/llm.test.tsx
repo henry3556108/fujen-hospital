@@ -12,10 +12,10 @@ async function send(user: ReturnType<typeof import('@testing-library/user-event'
   await user.click(within(form).getByRole('button', { name: '送出' }));
 }
 
-describe('LLM No-code 開發', () => {
+describe('LLM No-code 開發與應用', () => {
   it('/llm opens the 對話 tab for a coder', async () => {
     await renderApp('/llm', 'ca01');
-    // 各分頁的大標題就是分頁名稱（不再全部叫「LLM No-code 開發」）
+    // 各分頁的大標題就是分頁名稱（不再全部叫「LLM No-code 開發與應用」）
     expect(await screen.findByRole('heading', { level: 1, name: 'LLM Playground' })).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'LLM Playground' })).toHaveAttribute('aria-current', 'page');
     // Free Chat／Chat with Knowledge Base 兩個頁內分頁，預設 Free Chat
@@ -31,7 +31,7 @@ describe('LLM No-code 開發', () => {
   ])('%s is titled with its tab name %s', async (path, title) => {
     await renderApp(path, 'ca01');
     expect(await screen.findByRole('heading', { level: 1, name: title })).toBeInTheDocument();
-    expect(screen.queryByRole('heading', { level: 1, name: 'LLM No-code 開發' })).toBeNull();
+    expect(screen.queryByRole('heading', { level: 1, name: 'LLM No-code 開發與應用' })).toBeNull();
   });
 
   it('playground can switch to another loaded chat model; switching starts a new conversation', async () => {

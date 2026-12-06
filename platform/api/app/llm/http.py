@@ -9,7 +9,7 @@ from app.llm.client import LlmError
 from app.llm.errors import LlmServiceError
 from app.permissions import AccountType, Permission
 
-# 「LLM No-code 開發」入口的規則：目前專案的 coding 權限
+# 「LLM No-code 開發與應用」入口的規則：目前專案的 coding 權限
 coding = require_project_permission(Permission.CODING)
 
 

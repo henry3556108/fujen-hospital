@@ -47,7 +47,7 @@ export const ENTRY_LABELS = [
   '建模管理',
   'AI 模型部署',
   '推論服務管理',
-  'LLM No-code 開發',
+  'LLM No-code 開發與應用',
 ];
 
 export async function navLabels(page: Page): Promise<string[]> {

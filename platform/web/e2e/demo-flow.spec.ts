@@ -306,7 +306,7 @@ test.describe('TC-D02-03 教育訓練示範流程', () => {
   test('段落 6：LLM Playground、知識庫、發布 API', async ({ page }) => {
     await loginAs(page, 'ca01');
     await page.goto('/');
-    await openEntry(page, 'LLM No-code 開發');
+    await openEntry(page, 'LLM No-code 開發與應用');
     const tabs = page.getByRole('navigation', { name: 'LLM 功能分頁' });
 
     // Playground：Free Chat

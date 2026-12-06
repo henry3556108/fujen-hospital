@@ -12,7 +12,7 @@ const ENTRIES: { name: string; url: RegExp; h1: string }[] = [
   { name: '建模管理', url: /\/training$/, h1: '建模管理' },
   { name: 'AI 模型部署', url: /\/models\?entry=deployment$/, h1: '模型部署與推論服務' },
   { name: '推論服務管理', url: /\/models\?entry=inference$/, h1: '模型部署與推論服務' },
-  { name: 'LLM No-code 開發', url: /\/llm\/chat$/, h1: 'LLM Playground' }, // 改版後 /llm/chat；各分頁標題是分頁名稱（入口名稱仍是契約 A-02-1 的「LLM No-code 開發」）
+  { name: 'LLM No-code 開發與應用', url: /\/llm\/chat$/, h1: 'LLM Playground' }, // 改版後 /llm/chat；各分頁標題是分頁名稱（入口名稱仍是契約 A-02-1 的「LLM No-code 開發與應用」）
 ];
 
 test('5-1 admin01 從 8 個入口都能進入（TC-A02-01）', async ({ page }) => {
@@ -39,7 +39,7 @@ test('5-1 admin01 從 8 個入口都能進入（TC-A02-01）', async ({ page }) 
 const BY_ROLE: Record<string, string[]> = {
   vw01: ['數據管理', 'AI 模型部署', '推論服務管理'],
   md01: ['數據管理', '影像標註', '自動影像分類標註', 'AI 模型部署', '推論服務管理'],
-  ca01: ['數據管理', '建模管理', 'AI 模型部署', '推論服務管理', 'LLM No-code 開發'],
+  ca01: ['數據管理', '建模管理', 'AI 模型部署', '推論服務管理', 'LLM No-code 開發與應用'],
 };
 
 for (const [user, expected] of Object.entries(BY_ROLE)) {

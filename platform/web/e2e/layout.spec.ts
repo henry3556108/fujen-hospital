@@ -18,7 +18,7 @@ const ADMIN_PAGES: { name: string; path: string; heading: string }[] = [
   { name: 'training', path: '/training', heading: '建模管理' },
   { name: 'deployment', path: '/deployment', heading: 'AI 模型部署' },
   { name: 'inference', path: '/inference', heading: '推論服務管理' },
-  { name: 'llm', path: '/llm', heading: 'LLM No-code 開發' },
+  { name: 'llm', path: '/llm', heading: 'LLM No-code 開發與應用' },
 ];
 
 for (const vp of VIEWPORTS) {

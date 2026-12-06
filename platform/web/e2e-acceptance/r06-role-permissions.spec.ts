@@ -20,9 +20,9 @@ const ENTRY_OF: Record<string, string[]> = {
   Labeling: ['影像標註', '自動影像分類標註'],
   Training: ['建模管理'],
   Prediction: ['AI 模型部署', '推論服務管理'],
-  Coding: ['LLM No-code 開發'],
+  Coding: ['LLM No-code 開發與應用'],
 };
-const MENU_ORDER = ['數據管理', '影像標註', '自動影像分類標註', '建模管理', 'AI 模型部署', '推論服務管理', 'LLM No-code 開發'];
+const MENU_ORDER = ['數據管理', '影像標註', '自動影像分類標註', '建模管理', 'AI 模型部署', '推論服務管理', 'LLM No-code 開發與應用'];
 const menuFor = (perms: string[]) => MENU_ORDER.filter((m) => perms.some((p) => ENTRY_OF[p].includes(m)));
 
 test('M1 補拍 06 角色與權限一致（TC-A03-04）', async ({ browser }) => {

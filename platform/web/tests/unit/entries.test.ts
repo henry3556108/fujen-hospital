@@ -15,9 +15,9 @@ describe('entry visibility rule (需與甲方確認)', () => {
       '建模管理',
       'AI 模型部署',
       '推論服務管理',
-      '大型語言模型 No-code 開發',
+      '大型語言模型 No-code 開發與應用',
     ]);
-    expect(ENTRIES.find((e) => e.key === 'llm')!.aliases).toEqual(['LLM No-code 開發']);
+    expect(ENTRIES.find((e) => e.key === 'llm')!.aliases).toEqual(['LLM No-code 開發與應用']);
   });
 
   it('every contract entry names its new location in the research or admin area', () => {
@@ -29,7 +29,7 @@ describe('entry visibility rule (需與甲方確認)', () => {
       建模管理: '建模管理／訓練紀錄',
       'AI 模型部署': '模型部署與推論服務／模型部署',
       推論服務管理: '模型部署與推論服務／推論與歷史紀錄',
-      '大型語言模型 No-code 開發': '大型語言模型',
+      '大型語言模型 No-code 開發與應用': '大型語言模型',
     });
   });
 
@@ -63,7 +63,7 @@ describe('entry visibility rule (需與甲方確認)', () => {
       '建模管理',
       'AI 模型部署',
       '推論服務管理',
-      '大型語言模型 No-code 開發',
+      '大型語言模型 No-code 開發與應用',
     ]);
   });
 

@@ -158,10 +158,10 @@ const LLM_NAV = /LLM 功能分頁|大型語言模型/;
 
 /**
  * 大型語言模型的頁內分頁（沿用舊分頁名稱呼叫；新舊名稱都認得）。
- * 不在 /llm 時先從「功能目錄」點契約入口「LLM No-code 開發」進入。
+ * 不在 /llm 時先從「功能目錄」點契約入口「LLM No-code 開發與應用」進入。
  */
 export async function llmTab(page: Page, tab: string) {
-  if (!/\/llm(\/|$)/.test(new URL(page.url()).pathname)) await clickMenu(page, 'LLM No-code 開發');
+  if (!/\/llm(\/|$)/.test(new URL(page.url()).pathname)) await clickMenu(page, 'LLM No-code 開發與應用');
   await expect(page).toHaveURL(/\/llm(\/|$)/);
   const name = new RegExp(`^\\s*(${esc(LLM_TAB_NEW[tab] ?? tab)}|${esc(tab)})\\s*$`);
   const nav = page.getByRole('navigation', { name: LLM_NAV });

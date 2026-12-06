@@ -33,7 +33,7 @@ export const CONTRACT_ENTRIES = [
   '建模管理',
   'AI 模型部署',
   '推論服務管理',
-  'LLM No-code 開發',
+  'LLM No-code 開發與應用',
 ] as const;
 export type ContractEntry = (typeof CONTRACT_ENTRIES)[number];
 const isContract = (name: string): name is ContractEntry => (CONTRACT_ENTRIES as readonly string[]).includes(name);
@@ -73,7 +73,7 @@ export function sideNav(page: Page): Locator {
 
 /** 契約入口在功能目錄上可能用的名稱（LLM 入口改用全名，原名列為別名） */
 const ENTRY_ALIASES: Record<string, string[]> = {
-  'LLM No-code 開發': ['LLM No-code 開發', '大型語言模型 No-code 開發'],
+  'LLM No-code 開發與應用': ['LLM No-code 開發與應用', '大型語言模型 No-code 開發與應用'],
 };
 const entryPattern = (name: string) => new RegExp(`^\\s*(${(ENTRY_ALIASES[name] ?? [name]).map(esc).join('|')})`);
 
@@ -130,7 +130,7 @@ export function catalogList(page: Page): Locator {
 
 /**
  * 功能目錄上看得到的契約入口原名稱（依權限產生的「選單」）。會開到功能目錄頁。
- * 別名列（LLM No-code 開發）與全名併成一項，回傳原名稱。沒有任何入口時回傳空陣列。
+ * 別名列（LLM No-code 開發與應用）與全名併成一項，回傳原名稱。沒有任何入口時回傳空陣列。
  */
 export async function menuLabels(page: Page) {
   await openCatalog(page);

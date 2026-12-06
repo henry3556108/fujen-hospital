@@ -131,7 +131,7 @@ describe('app shell', () => {
     const { user } = await renderApp('/catalog', 'admin01');
     const table = await screen.findByRole('table', { name: '功能目錄' });
     const names = catalogNames(table);
-    expect(names).toEqual([...ENTRIES.map((e) => e.label), 'LLM No-code 開發']);
+    expect(names).toEqual([...ENTRIES.map((e) => e.label), 'LLM No-code 開發與應用']);
     expect(within(table).getByRole('row', { name: /推論服務管理/ })).toHaveTextContent('模型部署與推論服務／推論與歷史紀錄');
     for (const name of names) {
       const nav = screen.getByRole('navigation', { name: /選單/ });

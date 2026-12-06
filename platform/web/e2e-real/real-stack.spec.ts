@@ -21,7 +21,7 @@ async function entryLabels(page: Page) {
 test('TC-A02-01 admin01 經 Keycloak 登入，看到全部 8 個入口', async ({ page }) => {
   await login(page, 'admin01');
   const labels = await entryLabels(page);
-  for (const name of ['帳號管理', '數據管理', '影像標註', '自動影像分類標註', '建模管理', 'AI 模型部署', '推論服務管理', 'LLM No-code 開發']) {
+  for (const name of ['帳號管理', '數據管理', '影像標註', '自動影像分類標註', '建模管理', 'AI 模型部署', '推論服務管理', 'LLM No-code 開發與應用']) {
     expect(labels.some((l) => l.includes(name)), name).toBe(true);
   }
 });
@@ -30,7 +30,7 @@ test('TC-A02-02 vw01（Viewer）只看到 project 與 prediction 對應的入口
   await login(page, 'vw01');
   const labels = await entryLabels(page);
   for (const shown of ['數據管理', 'AI 模型部署', '推論服務管理']) expect(labels.some((l) => l.includes(shown)), shown).toBe(true);
-  for (const hidden of ['帳號管理', '影像標註', '建模管理', 'LLM No-code 開發']) expect(labels.some((l) => l.includes(hidden)), hidden).toBe(false);
+  for (const hidden of ['帳號管理', '影像標註', '建模管理', 'LLM No-code 開發與應用']) expect(labels.some((l) => l.includes(hidden)), hidden).toBe(false);
 });
 
 test('TC-A03-05 vw01 直接輸入網址進建模管理，看到文字說明的拒絕頁', async ({ page }) => {

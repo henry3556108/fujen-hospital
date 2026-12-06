@@ -1,4 +1,4 @@
-// WP7「LLM No-code 開發」的 API 型別與呼叫。回應形狀與 platform/api/app/llm 相同。
+// WP7「LLM No-code 開發與應用」的 API 型別與呼叫。回應形狀與 platform/api/app/llm 相同。
 import { ApiError, apiErrorFromResponse, networkError, type ApiClient } from '../../api/client';
 import type { AuthAdapter } from '../../auth/adapter';
 

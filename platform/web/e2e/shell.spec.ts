@@ -38,7 +38,7 @@ test.describe('功能入口', () => {
   const expected: Record<string, string[]> = {
     vw01: ['數據管理', 'AI 模型部署', '推論服務管理'],
     md01: ['數據管理', '影像標註', '自動影像分類標註', 'AI 模型部署', '推論服務管理'],
-    ca01: ['數據管理', '建模管理', 'AI 模型部署', '推論服務管理', 'LLM No-code 開發'],
+    ca01: ['數據管理', '建模管理', 'AI 模型部署', '推論服務管理', 'LLM No-code 開發與應用'],
     admin01: ENTRY_LABELS,
   };
   for (const [username, labels] of Object.entries(expected)) {

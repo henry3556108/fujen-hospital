@@ -82,8 +82,8 @@ export const ENTRIES: readonly Entry[] = [
   entry({ key: 'inference', label: '推論服務管理', path: '/inference', moduleCode: 'B-06', description: '管理推論服務的運行狀態、推論與歷史紀錄。', area: 'models', sub: '推論與歷史紀錄' }),
   entry({
     key: 'llm',
-    label: '大型語言模型 No-code 開發',
-    aliases: ['LLM No-code 開發'],
+    label: '大型語言模型 No-code 開發與應用',
+    aliases: ['LLM No-code 開發與應用'],
     path: '/llm',
     moduleCode: 'B-07／B-08',
     description: '設定知識來源與問答應用（LLM、RAG、LangGraph 工作流），進行測試與發布。',
