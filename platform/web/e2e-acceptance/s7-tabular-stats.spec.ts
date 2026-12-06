@@ -19,7 +19,8 @@ let page: Page;
 /** 下拉選單依「選項文字包含」選取（選項文字常帶說明，例如「age（數值）」） */
 async function pick(sel: Locator, text: string) {
   // 先找文字完全相同的選項（避免 event 選到 time_to_event），找不到才用「包含」
-  const exact = sel.locator('option', { hasText: new RegExp(`^\\s*${text}\\s*$`) });
+  // 選項文字可能帶欄位種類，例如「event（0／1）」
+  const exact = sel.locator('option', { hasText: new RegExp(`^\\s*${text}(（[^）]*）)?\\s*$`) });
   const option = (await exact.count()) ? exact.first() : sel.locator('option', { hasText: text }).first();
   const value = await option.getAttribute('value');
   await sel.selectOption(value ?? text);
@@ -28,7 +29,7 @@ async function pick(sel: Locator, text: string) {
 async function only(group: Locator, want: string[]) {
   for (const c of COLS.concat('note')) {
     const box = group.getByRole('checkbox', { name: c, exact: true });
-    if (await box.count()) await box.setChecked(want.includes(c));
+    if ((await box.count()) && (await box.isEnabled())) await box.setChecked(want.includes(c));
   }
 }
 /** 舊分頁名稱 → 新版資料集分頁（資料視覺化／資料清洗／醫學統計分析）與頁內段落 */
@@ -250,9 +251,14 @@ test('TC-B04-07 四種醫學統計', async () => {
 test('TC-B04-08 文字欄與全空欄給清楚錯誤', async () => {
   const tc = 'TC-B04-08';
   await openDataset('cohort_01.csv', '醫學統計分析');
-  await runStats('Linear Regression', async () => { await pick(page.locator('#stats-target'), 'sbp'); await only(feats(), ['age', 'smoker']); });
-  await expect(page.getByText('欄位「smoker」不是數值欄位，無法進行數值分析').first()).toBeVisible();
-  await shot(page, tc, '01-文字欄位smoker-錯誤訊息');
+  // 文字／類別欄位在選單就不能勾，旁邊註明要先 One-Hot（不會送出後才報錯）
+  await go('醫學統計分析');
+  await pick(page.locator('#stats-model'), 'Linear Regression');
+  await pick(page.locator('#stats-target'), 'sbp');
+  const smoker = feats().getByRole('checkbox', { name: 'smoker', exact: true });
+  await expect(smoker).toBeDisabled();
+  await expect(smoker).toHaveAccessibleDescription(/要先做 One-Hot/);
+  await shot(page, tc, '01-文字欄位smoker-不能勾選');
 
   await page.goto('/data/tabular');
   await page.locator('#csv-file').setInputFiles(path.join(KIT, 'data/tabular/cohort_01_empty_note.csv'));
@@ -268,10 +274,14 @@ test('TC-B04-08 文字欄與全空欄給清楚錯誤', async () => {
   await pick(page.locator('#dist-column'), 'note');
   await expect(page.getByText('缺值 100 筆，共 0 個類別').first()).toBeVisible();
   await shot(page, tc, '03-全空欄位note-分布');
-  await runStats('Linear Regression', async () => { await pick(page.locator('#stats-target'), 'sbp'); await only(feats(), ['age', 'note']); });
+  await go('醫學統計分析');
+  await pick(page.locator('#stats-model'), 'Linear Regression');
+  await pick(page.locator('#stats-target'), 'sbp');
+  const note = feats().getByRole('checkbox', { name: 'note', exact: true });
+  await expect(note).toBeDisabled();
+  await expect(note).toHaveAccessibleDescription(/全部空值/);
+  await shot(page, tc, '04-全空欄位note-不能勾選');
   const msg = page.getByText('欄位「note」全部是空值，無法進行分析').first();
-  await expect(msg).toBeVisible();
-  await shot(page, tc, '04-全空欄位note-統計錯誤訊息');
   await go('Correlation Matrix 與 Scatter Chart');
   await pick(page.locator('#scatter-x'), 'age');
   await pick(page.locator('#scatter-y'), 'note');

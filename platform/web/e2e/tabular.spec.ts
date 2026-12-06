@@ -222,10 +222,10 @@ test.describe('統計與圖表', () => {
     ok++;
     expect(ok).toBe(4);
 
-    // TC-B04-08：文字欄位回清楚的錯誤
-    await form.getByRole('checkbox', { name: 'smoker', exact: true }).check();
-    await form.getByRole('button', { name: '執行分析' }).click();
-    await expect(page.getByRole('alert')).toContainText('欄位「smoker」不是數值欄位，無法進行數值分析');
+    // TC-B04-08：文字欄位不能勾，旁邊註明要先 One-Hot
+    const smoker = form.getByRole('checkbox', { name: 'smoker', exact: true });
+    await expect(smoker).toBeDisabled();
+    await expect(smoker).toHaveAccessibleDescription(/要先做 One-Hot/);
   });
 
   test('TC-B04-04 前處理：補值與 One Hot Encoding 後預覽', async ({ page }) => {

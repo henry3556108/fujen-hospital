@@ -103,7 +103,7 @@ def test_tc_b04_08_text_and_empty_columns_give_clear_422(client, member, synth, 
     did = upload(client, pid, headers, ("\n".join(blanked) + "\n").encode(), schema_text,
                  name="no-bmi").json()["dataset"]["id"]
     text = _get(client, pid, did, "histogram", headers, column="patient_id")
-    assert text.status_code == 422 and text.json()["detail"]["message"] == "欄位「patient_id」不是數值欄位，無法進行數值分析"
+    assert text.status_code == 422 and text.json()["detail"]["message"] .startswith("欄位「patient_id」不是數值欄位，無法進行數值分析")
     empty = _get(client, pid, did, "histogram", headers, column="bmi")
     assert empty.status_code == 422 and empty.json()["detail"]["code"] == "column_all_empty"
     scatter = _get(client, pid, did, "scatter", headers, x="sex", y="age")
@@ -131,3 +131,26 @@ def test_frame_loaded_from_clean_file_matches_upload_types(client, dataset):
     body = client.get(f"/api/projects/{pid}/tabular/datasets/{did}", headers=headers).json()
     kinds = {c["name"]: c["kind"] for c in body["columns"]}
     assert kinds["age"] == "numeric" and kinds["smoker"] == "categorical" and kinds["patient_id"] == "categorical"
+
+
+def test_stats_fields_lists_each_column_role_kind_and_follows_preprocessing(client, dataset, member, add_user):
+    """統計分頁用：每欄的種類（數值、0／1、類別、文字），套用前處理步驟後回傳新欄位；需專案讀取權限。"""
+    pid, headers, did = dataset
+    url = f"/api/projects/{pid}/tabular/datasets/{did}/stats/fields"
+    body = client.post(url, headers=headers, json={}).json()
+    kinds = {f["name"]: f for f in body["fields"]}
+    assert body["max_groups"] == 20
+    assert kinds["age"]["kind"] == "numeric" and kinds["age"]["nonnegative"] is True
+    assert kinds["diagnosis"]["kind"] == kinds["event"]["kind"] == "binary"
+    assert (kinds["sex"]["kind"], kinds["sex"]["levels"]) == ("category", 2)
+    assert (kinds["smoker"]["kind"], kinds["smoker"]["levels"]) == ("category", 3)
+    assert kinds["patient_id"]["kind"] == "text"
+    steps = [{"id": "onehot", "columns": ["smoker"]}]
+    after = {f["name"]: f["kind"] for f in client.post(url, headers=headers, json={"steps": steps}).json()["fields"]}
+    assert "smoker" not in after and {k: v for k, v in after.items() if k.startswith("smoker_")}
+    assert all(v == "binary" for k, v in after.items() if k.startswith("smoker_"))
+    _, viewer = member("vw01", PROJECT_ONLY)
+    assert client.post(url, headers=viewer, json={}).status_code == 200
+    _, outsider = add_user("user01")
+    assert client.post(url, headers=outsider, json={}).status_code == 403
+    assert client.post(url, json={}).status_code == 401

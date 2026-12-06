@@ -43,7 +43,7 @@ def numeric_series(df: pd.DataFrame, column: str, allow_bool: bool = True) -> pd
     series = df[column]
     if series.notna().sum() == 0:
         raise TabularError(
-            f"欄位「{column}」全部是空值，無法進行分析",
+            f"欄位「{column}」全部是空值，無法進行分析。請改選其他欄位",
             code="column_all_empty",
             detail={"column": column},
         )
@@ -52,7 +52,8 @@ def numeric_series(df: pd.DataFrame, column: str, allow_bool: bool = True) -> pd
         series = series.astype("float64")
     elif kind != "numeric" or (kind == "boolean" and not allow_bool):
         raise TabularError(
-            f"欄位「{column}」不是數值欄位，無法進行數值分析",
+            f"欄位「{column}」不是數值欄位，無法進行數值分析。"
+            "文字或類別欄位請先到「資料清洗」做 One-Hot（或轉換資料型別），再改選產生的新欄位",
             code="column_not_numeric",
             detail={"column": column},
         )

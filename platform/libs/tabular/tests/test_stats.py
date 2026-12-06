@@ -247,3 +247,23 @@ def test_all_results_are_strict_json(patients_df):
         cox(patients_df, "time", "event", ["age", "smoker"]),
     ]:
         json.dumps(obj, allow_nan=False)
+
+
+def test_field_kinds_tell_which_role_each_column_can_fill():
+    from tabular.stats import field_kinds
+
+    df = pd.DataFrame({
+        "age": [30, 40, 50, None], "flag": [0, 1, 1, 0], "ok": pd.array([True, False, True, None], dtype="boolean"),
+        "sex": ["M", "F", "M", "F"], "id": ["a", "b", "c", "d"], "blank": [None] * 4,
+        "delta": [-1.0, 2.0, 3.0, 4.0], "when": pd.to_datetime(["2026-01-01"] * 4),
+    })
+    df["id"] = [f"P{i}" for i in range(4)]
+    kinds = {f["name"]: f for f in field_kinds(df)}
+    assert kinds["age"]["kind"] == "numeric" and kinds["age"]["nonnegative"] is True and kinds["age"]["levels"] == 3
+    assert kinds["flag"]["kind"] == "binary" and kinds["ok"]["kind"] == "binary"
+    assert (kinds["sex"]["kind"], kinds["sex"]["levels"]) == ("category", 2)
+    assert kinds["blank"]["kind"] == "empty" and kinds["when"]["kind"] == "date"
+    assert kinds["delta"]["nonnegative"] is False
+    many = pd.DataFrame({"code": [f"C{i}" for i in range(25)]})
+    assert field_kinds(many)[0]["kind"] == "text"
+    _strict_json(field_kinds(df))

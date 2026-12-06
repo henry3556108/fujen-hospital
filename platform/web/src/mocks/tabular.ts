@@ -250,7 +250,7 @@ function column(frame: Frame, name: string): Cell[] {
 function numeric(frame: Frame, name: string): (number | null)[] {
   const values = column(frame, name);
   if (frame.kinds[name] !== 'numeric') {
-    throw new MockError('column_not_numeric', `欄位「${name}」不是數值欄位，無法進行數值分析`, { column: name });
+    throw new MockError('column_not_numeric', `欄位「${name}」不是數值欄位，無法進行數值分析。文字或類別欄位請先到「資料清洗」做 One-Hot（或轉換資料型別），再改選產生的新欄位`, { column: name });
   }
   return values as (number | null)[];
 }
@@ -1142,6 +1142,30 @@ export const tabularHandlers = [
         updated_at: isoNow(),
       };
       return r.d.targetFeature;
+    });
+  }),
+
+  http.post(`${DS}/stats/fields`, async ({ request, params }) => {
+    const r = dataset(request, params);
+    if (r instanceof Response) return r;
+    const b = await jsonBody(request);
+    return guarded(() => {
+      const frame = applyPipeline(r.d.frame, b.steps ?? []);
+      const fields = frame.columns.map((name) => {
+        const present = column(frame, name).filter((v) => v !== null && v !== '');
+        const levels = new Set(present.map(String)).size;
+        const k = frame.kinds[name];
+        if (present.length === 0) return { name, kind: 'empty', levels, nonnegative: null };
+        if (k === 'boolean') return { name, kind: 'binary', levels, nonnegative: null };
+        if (k === 'numeric') {
+          const nums = present as number[];
+          const binary = nums.every((v) => v === 0 || v === 1);
+          return { name, kind: binary ? 'binary' : 'numeric', levels, nonnegative: Math.min(...nums) >= 0 };
+        }
+        if (k === 'datetime') return { name, kind: 'date', levels, nonnegative: null };
+        return { name, kind: levels <= 20 ? 'category' : 'text', levels, nonnegative: null };
+      });
+      return { fields, max_groups: 20 };
     });
   }),
 

@@ -373,21 +373,58 @@ describe('醫學統計分析', () => {
     expect(await coefficients()).toEqual(['截距（const）', 'age']);
   });
 
-  it('TC-B04-08 text and empty columns give a clear message instead of a server error', async () => {
+  it('TC-B04-08 field types are shown; columns that cannot fill a role are disabled with the reason', async () => {
+    const { user } = await renderApp('/data/tabular/2/stats', 'vw01');
+    const form = await screen.findByRole('form', { name: '醫學統計分析' });
+    // Logistic：結果只列 0／1 欄位，其他欄位不能選並註明原因
+    const target = within(form).getByLabelText('結果欄位');
+    expect(await within(target).findByRole('option', { name: 'diagnosis（0／1）' })).toBeEnabled();
+    expect(within(target).getByRole('option', { name: 'sbp（數值）— Logistic 的結果要只有 0／1' })).toBeDisabled();
+    expect(within(target).getByRole('option', { name: 'sex（類別，2 種）— 文字的兩類，請先到「資料清洗」轉成 0／1' })).toBeDisabled();
+    // Feature：文字或類別欄位不能勾，旁邊註明要先 One-Hot，並附資料清洗連結
+    const smoker = within(form).getByRole('checkbox', { name: 'smoker' });
+    expect(smoker).toBeDisabled();
+    expect(smoker).toHaveAccessibleDescription('類別，3 種，要先做 One-Hot');
+    expect(within(form).getByRole('checkbox', { name: 'age' })).toHaveAccessibleDescription('數值');
+    expect(within(form).getByRole('link', { name: '資料清洗' })).toHaveAttribute('href', '/data/tabular/2/prepare');
+    // Linear：數值欄位可當結果；選了 0／1 的欄位會建議改用 Logistic
+    await user.selectOptions(within(form).getByLabelText('模型'), 'Linear Regression');
+    await user.selectOptions(within(form).getByLabelText('結果欄位'), 'diagnosis');
+    expect(within(form).getByRole('status')).toHaveTextContent('「diagnosis」只有 0 和 1 兩種值，比較適合用 Logistic Regression');
+    await user.click(within(form).getByRole('button', { name: '改用 Logistic Regression' }));
+    expect(within(form).getByLabelText('模型')).toHaveValue('logistic');
+    expect(within(form).getByLabelText('結果欄位')).toHaveValue('diagnosis');
+    // 存活分析：時間只能選數值，事件只能選 0／1
+    await user.selectOptions(within(form).getByLabelText('模型'), 'Survival Analysis（Kaplan-Meier）');
+    expect(within(within(form).getByLabelText('存活時間欄位')).getByRole('option', { name: /^event（0／1）/ })).toBeDisabled();
+    expect(within(within(form).getByLabelText('事件欄位（0／1）')).getByRole('option', { name: /^age（數值）/ })).toBeDisabled();
+    expect(within(within(form).getByLabelText('分組欄位')).getByRole('option', { name: 'sex（類別，2 種）' })).toBeEnabled();
+  });
+
+  it('switching model clears a choice that is no longer valid; missing choices are caught before calling the API', async () => {
+    const { user } = await renderApp('/data/tabular/2/stats', 'vw01');
+    const form = await screen.findByRole('form', { name: '醫學統計分析' });
+    await user.selectOptions(within(form).getByLabelText('模型'), 'Linear Regression');
+    await within(within(form).getByLabelText('結果欄位')).findByRole('option', { name: 'sbp（數值）' });
+    await user.selectOptions(within(form).getByLabelText('結果欄位'), 'sbp');
+    await user.selectOptions(within(form).getByLabelText('模型'), 'Logistic Regression');
+    expect(within(form).getByLabelText('結果欄位')).toHaveValue('');
+    await user.click(within(form).getByRole('button', { name: '執行分析' }));
+    const alert = within(form).getByRole('alert');
+    expect(alert).toHaveTextContent('還不能執行');
+    expect(alert).toHaveTextContent('請選擇結果欄位；請至少勾選一個 Feature 欄位');
+    expect(screen.queryByRole('region', { name: '分析結果' })).toBeNull();
+  });
+
+  it('a name typed in 其他欄位 that is a text column is caught before calling the API', async () => {
     const { user } = await renderApp('/data/tabular/2/stats', 'vw01');
     const form = await run(user, 'Linear Regression', async (f) => {
+      await within(within(f).getByLabelText('結果欄位')).findByRole('option', { name: 'sbp（數值）' });
       await user.selectOptions(within(f).getByLabelText('結果欄位'), 'sbp');
-      await user.click(within(f).getByRole('checkbox', { name: 'smoker' }));
+      await user.type(within(f).getByLabelText('其他欄位（前處理產生的新欄位，以逗號分隔）'), 'smoker');
     });
-    const alert = await screen.findByRole('alert');
-    expect(alert).toHaveTextContent('資料驗證失敗');
-    expect(alert).toHaveTextContent('欄位「smoker」不是數值欄位，無法進行數值分析');
+    expect(within(form).getByRole('alert')).toHaveTextContent('「smoker」要先做 One-Hot');
     expect(screen.queryByRole('region', { name: '分析結果' })).toBeNull();
-
-    await user.click(within(form).getByRole('checkbox', { name: 'smoker' }));
-    await user.click(within(form).getByRole('checkbox', { name: 'age' }));
-    await user.selectOptions(within(form).getByLabelText('模型'), 'Logistic Regression');
-    await user.click(within(form).getByRole('button', { name: '執行分析' }));
-    expect(await screen.findByRole('alert')).toHaveTextContent('結果欄位「sbp」必須只包含 0 與 1');
   });
+
 });

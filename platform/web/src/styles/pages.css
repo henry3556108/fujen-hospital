@@ -208,6 +208,17 @@
   gap: 0.25rem 1rem;
 }
 
+/* 醫學統計：每個欄位的勾選框下方註明種類（不能選時註明原因） */
+.stats-field {
+  display: inline-flex;
+  flex-direction: column;
+  min-width: 8rem;
+}
+
+.stats-field .field__hint {
+  margin-left: 1.5rem;
+}
+
 .step-list {
   padding-left: 1.25rem;
   margin: 0;

@@ -20,12 +20,40 @@ from lifelines.statistics import multivariate_logrank_test
 from sklearn.metrics import roc_auc_score, roc_curve
 from statsmodels.tools.sm_exceptions import PerfectSeparationError, PerfectSeparationWarning
 
-from tabular.columns import numeric_series, require_columns
+from tabular.columns import column_kind, numeric_series, require_columns
 from tabular.errors import TabularError
 from tabular.jsonutil import to_jsonable
 
 MAX_GROUPS = 20
 MAX_POINTS = 5000
+
+
+def field_kinds(df: pd.DataFrame) -> list[dict[str, Any]]:
+    """每欄在統計分析裡的用途：kind 為 numeric（數值）、binary（只有 0／1 或是／否）、category（類別，
+    不重複值不超過 MAX_GROUPS）、text（文字）、date（日期）、empty（全部空值）。
+    levels：不重複值個數（排除缺值）；nonnegative：數值欄位是否沒有負值（存活時間要用）。"""
+    out = []
+    for name in df.columns:
+        series = df[name]
+        present = series.dropna()
+        levels = int(present.nunique())
+        info: dict[str, Any] = {"name": str(name), "levels": levels, "nonnegative": None}
+        if len(present) == 0:
+            info["kind"] = "empty"
+        else:
+            kind = column_kind(series)
+            if kind == "boolean":
+                info["kind"] = "binary"
+            elif kind == "numeric":
+                values = set(np.unique(present.astype("float64").to_numpy()))
+                info["kind"] = "binary" if values <= {0.0, 1.0} else "numeric"
+                info["nonnegative"] = bool(min(values) >= 0)
+            elif kind == "datetime":
+                info["kind"] = "date"
+            else:
+                info["kind"] = "category" if levels <= MAX_GROUPS else "text"
+        out.append(info)
+    return out
 
 
 def _check_roles(outcome: list[str], predictors: Any, label: str) -> list[str]:
@@ -45,7 +73,8 @@ def _model_frame(df: pd.DataFrame, columns: list[str], n_params: int) -> tuple[p
     clean = frame.dropna()
     if len(clean) <= n_params:
         raise TabularError(
-            f"排除缺值後僅剩 {len(clean)} 筆資料，不足以估計 {n_params} 個參數",
+            f"排除缺值後僅剩 {len(clean)} 筆資料，不足以估計 {n_params} 個參數。"
+            "請減少選用的欄位，或先在「資料清洗」補值",
             code="insufficient_data",
         )
     return clean, int(len(frame) - len(clean))
@@ -54,9 +83,11 @@ def _model_frame(df: pd.DataFrame, columns: list[str], n_params: int) -> tuple[p
 def _binary(series: pd.Series, column: str, role: str) -> None:
     values = set(np.unique(series.to_numpy()))
     if not values <= {0.0, 1.0}:
-        raise TabularError(f"{role}欄位「{column}」必須只包含 0 與 1", code="not_binary", detail={"column": column})
+        raise TabularError(f"{role}欄位「{column}」必須只包含 0 與 1。請改選只有 0／1（或是／否）的欄位；"
+                           "若是文字的兩類（例如 M／F），先到「資料清洗」用「轉換資料型別」或 One-Hot 轉成 0／1",
+                           code="not_binary", detail={"column": column})
     if role == "結果" and len(values) < 2:
-        raise TabularError(f"結果欄位「{column}」只有單一類別，無法建立模型", code="not_binary")
+        raise TabularError(f"結果欄位「{column}」只有單一類別，無法建立模型。請確認資料裡 0 和 1 都有", code="not_binary")
 
 
 def _check_finite(values: pd.Series | np.ndarray, what: str) -> None:
@@ -86,7 +117,8 @@ def logistic(df: pd.DataFrame, target: str, features: list[str]) -> dict[str, An
             warnings.simplefilter("error", PerfectSeparationWarning)
             model = sm.Logit(y, X).fit(disp=0)
     except (PerfectSeparationError, PerfectSeparationWarning):
-        raise TabularError("資料出現完全分離（特徵可完美預測結果），無法估計邏輯斯迴歸係數",
+        raise TabularError("資料出現完全分離（特徵可完美預測結果），無法估計邏輯斯迴歸係數。"
+                           "請拿掉能直接決定結果的欄位，或增加樣本",
                            code="perfect_separation") from None
     except (np.linalg.LinAlgError, ValueError) as exc:
         raise TabularError(f"邏輯斯迴歸無法估計：{exc}", code="model_failed") from None

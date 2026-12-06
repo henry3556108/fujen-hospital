@@ -388,6 +388,17 @@ def get_target_feature(ds: TabularDataset = Depends(_dataset), ctx: ProjectConte
 # ------------------------------------------------------------------ 醫學統計（TC-B04-07、08）
 # steps 選填：先在資料副本上套用前處理（例如以 onehot 編碼類別欄位）再建模。
 
+class StatsFieldsIn(BaseModel):
+    steps: list[dict] = []
+
+
+@router.post("/datasets/{dataset_id}/stats/fields")
+def stats_fields(body: StatsFieldsIn, df: pd.DataFrame = Depends(_frame)) -> dict:
+    """統計分頁用：每欄（套用前處理步驟後）的種類，讓畫面只讓使用者選得到合法的欄位。"""
+    out = preprocess.apply_pipeline(df, body.steps) if body.steps else df
+    return {"fields": stats.field_kinds(out), "max_groups": stats.MAX_GROUPS}
+
+
 class RegressionIn(BaseModel):
     target: str
     features: list[str]
