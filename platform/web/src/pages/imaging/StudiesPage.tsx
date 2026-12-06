@@ -10,6 +10,7 @@ import { Badge, DicomThumb, Pagination, SlideOver, type BadgeTone } from '../../
 import { useProjectAccess } from '../data/access';
 import { ImagingNav } from './ImagingNav';
 import { AddDataPanel, sourceOf } from './ImportPage';
+import { confirmLeave } from './importPlan';
 import { ScopeSelect, useScopes } from './ScopeSelect';
 import { EMPTY_FILTERS, SEX_LABELS, type Scope, type ScopeFilters, type Study, type StudyFilters } from './types';
 
@@ -469,7 +470,7 @@ export function StudiesPage({ adding = false }: { adding?: boolean }) {
         )}
       </div>
 
-      <SlideOver open={adding} title="匯入資料" width="44rem" closeOnBackdrop={false} onClose={() => navigate(`/data/imaging${listQuery()}`)}>
+      <SlideOver open={adding} title="匯入資料" width="44rem" closeOnBackdrop={false} onClose={() => confirmLeave() && navigate(`/data/imaging${listQuery()}`)}>
         <AddDataPanel
           source={sourceOf(params.get('source'))}
           onSource={(next) => {

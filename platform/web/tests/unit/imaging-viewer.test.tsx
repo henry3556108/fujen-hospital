@@ -7,9 +7,9 @@ import { renderData as renderApp } from './imaging-render';
 const STUDY1 = [1, 2, 3].map((s) => `imaging/study_0001/series_001/IM000${s}.dcm`);
 
 async function importBundle(user: Awaited<ReturnType<typeof renderApp>>['user'], files: File[]) {
-  const form = await screen.findByRole('form', { name: '匯入影像與標註檔' });
-  await user.upload(within(form).getByLabelText(/^選擇檔案/), files);
-  await user.click(within(form).getByRole('button', { name: /^上傳到/ }));
+  const form = await screen.findByRole('form', { name: '從電腦上傳' });
+  await user.upload(within(form).getByLabelText(/^加入檔案/), files);
+  await user.click(await within(form).findByRole('button', { name: /^開始上傳（/ }));
   await within(form).findByRole('table', { name: '影像與標註檔匯入結果逐檔結果' });
   await user.click(within(form).getByRole('link', { name: '看檔案與配對' }));
   return screen.findByRole('table', { name: '檔案列表' });
@@ -52,12 +52,12 @@ describe('招標四-2／四-3 檔案與配對 → 檢視', () => {
     const form0 = await screen.findByRole('form', { name: '從電腦上傳' });
     // makesense 靠來源路徑配對：帶資料夾路徑匯入 DICOM
     await user.upload(
-      within(form0).getByLabelText(/^選擇檔案/),
+      within(form0).getByLabelText(/^加入檔案/),
       STUDY1.map((p) => Object.defineProperty(fixtureFile(p), 'webkitRelativePath', { value: p.replace('imaging/', '') })),
     );
-    await user.click(within(form0).getByRole('button', { name: /^上傳到/ }));
+    await user.click(await within(form0).findByRole('button', { name: /^開始上傳（/ }));
     await within(form0).findByRole('table', { name: 'DICOM 匯入結果逐檔結果' });
-    await user.click(screen.getByRole('button', { name: /^匯入影像與標註檔/ }));
+    await user.click(screen.getByRole('button', { name: '再上傳一批' }));
     const files = await importBundle(user, [fixtureFile('imaging/study1_makesense.json')]);
     await user.click(await within(files).findByRole('link', { name: '檢視 study1_makesense.json' }));
 

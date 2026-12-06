@@ -5,6 +5,7 @@ import posixpath
 import re
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
+from datetime import timedelta, timezone
 
 from fastapi import HTTPException
 from sqlalchemy import delete, func, select
@@ -18,6 +19,7 @@ from app.imaging.formats import InvalidFile, parse_file
 from app.imaging.models import (AccessionAllowlist, ImagingFile, ImagingInstance, ImagingInstanceSource,
                                 ImagingSeries, ImagingStudy, ImportFileResult, ImportJob)
 from app.imaging.orthanc import QUERY_KEYS, OrthancClient, OrthancError
+from app.models import utcnow
 from app.storage import ObjectStore
 
 DICOM_EXTENSIONS = ("", ".dcm", ".dicom", ".ima")
@@ -84,11 +86,16 @@ def _client_extra(client: str | None) -> dict | None:
 
 def _finish_job(session: Session, job: ImportJob, results: list[ImportFileResult], *, actor: str,
                 source_ip: str | None, extra: dict | None = None, commit: bool = True) -> ImportJob:
-    counts = {"imported": 0, "duplicate": 0, "failed": 0}
+    """把這一批的結果加到匯入工作（新工作或接續的工作），counts 與狀態依工作的全部檔案重算。"""
+    appended = job.id is not None and bool(job.files)
+    batch = {"imported": 0, "duplicate": 0, "failed": 0}
     for r in results:
+        batch[r.status] = batch.get(r.status, 0) + 1
+    job.files.extend(results)
+    counts = {"imported": 0, "duplicate": 0, "failed": 0}
+    for r in job.files:
         counts[r.status] = counts.get(r.status, 0) + 1     # pending（清單外、送審）只在有的時候才出現
     job.counts = counts
-    job.files = results
     if counts["failed"] == 0:
         job.status = "succeeded"
     elif counts["imported"] + counts["duplicate"] + counts.get("pending", 0) == 0:
@@ -96,11 +103,38 @@ def _finish_job(session: Session, job: ImportJob, results: list[ImportFileResult
     else:
         job.status = "partial"
     session.flush()
+    detail = {"job_id": job.id, "counts": counts, **(extra or {})}
+    if appended:    # 網頁分批上傳：同一次上傳的後續批次接在同一筆匯入工作，稽核另記這一批的筆數
+        detail.update(appended=True, batch=batch)
     record(session, actor=actor, category=AuditCategory.DATASET, action=f"imaging.import_{job.kind}",
            target=f"project:{job.project_id}", result="success" if job.status == "succeeded" else job.status,
-           source_ip=source_ip, detail={"job_id": job.id, "counts": counts, **(extra or {})})
+           source_ip=source_ip, detail=detail)
     if commit:
         session.commit()
+    return job
+
+
+# 網頁分批上傳：後續批次帶 job_id 接在第一批建立的匯入工作；只限同專案、同建立者、同類型，且在建立後一段時間內
+APPEND_WINDOW = timedelta(hours=12)
+
+
+def open_job(session: Session, *, project_id: int, kind: str, actor: str, client: str | None,
+             job_id: int | None = None) -> ImportJob:
+    if job_id is None:
+        job = ImportJob(project_id=project_id, kind=kind, status="running", created_by=actor,
+                        source=source_of(client))
+        session.add(job)
+        return job
+    job = session.get(ImportJob, job_id)
+    if job is None or job.project_id != project_id:
+        raise HTTPException(404, f"找不到匯入工作 {job_id}")
+    if job.created_by != actor:
+        raise HTTPException(403, "只能接續自己建立的匯入工作")
+    if job.kind != kind:
+        raise HTTPException(409, f"匯入工作 {job_id} 不是這種檔案的匯入（{job.kind}），請不要帶 job_id 重新上傳")
+    created = job.created_at if job.created_at.tzinfo else job.created_at.replace(tzinfo=timezone.utc)
+    if utcnow() - created > APPEND_WINDOW:
+        raise HTTPException(409, f"匯入工作 {job_id} 建立已超過 12 小時，不能再接續；請重新上傳（不帶 job_id）")
     return job
 
 
@@ -232,11 +266,10 @@ def _import_one_dicom(session: Session, orthanc: OrthancClient, project_id: int,
 
 def import_dicom(session: Session, orthanc: OrthancClient, *, project_id: int, actor: str,
                  files: Sequence[FileItem], source_ip: str | None = None, client: str | None = None,
-                 kind: str = "dicom") -> ImportJob:
-    """kind：dicom（網頁上傳／批次匯入程式）或 stow（DICOMweb STOW-RS）；都先存平台節點再登記到專案。"""
-    job = ImportJob(project_id=project_id, kind=kind, status="running", created_by=actor,
-                    source=source_of(client))
-    session.add(job)
+                 kind: str = "dicom", job_id: int | None = None) -> ImportJob:
+    """kind：dicom（網頁上傳／批次匯入程式）或 stow（DICOMweb STOW-RS）；都先存平台節點再登記到專案。
+    job_id：網頁分批上傳的後續批次，接在同一筆匯入工作。"""
+    job = open_job(session, project_id=project_id, kind=kind, actor=actor, client=client, job_id=job_id)
     results = [_import_one_dicom(session, orthanc, project_id, clean_name(n), d, actor=actor, source_ip=source_ip)
                for n, d in files]
     resolve_pairings(session, project_id)
@@ -471,10 +504,9 @@ def _import_one_file(session: Session, store: ObjectStore, project_id: int, name
 
 def import_files(session: Session, store: ObjectStore, *, project_id: int, actor: str,
                  files: Sequence[FileItem], source_ip: str | None = None,
-                 max_decompressed: int | None = None, client: str | None = None) -> ImportJob:
-    job = ImportJob(project_id=project_id, kind="files", status="running", created_by=actor,
-                    source=source_of(client))
-    session.add(job)
+                 max_decompressed: int | None = None, client: str | None = None,
+                 job_id: int | None = None) -> ImportJob:
+    job = open_job(session, project_id=project_id, kind="files", actor=actor, client=client, job_id=job_id)
     results = [_import_one_file(session, store, project_id, clean_name(n), d, max_decompressed) for n, d in files]
     resolve_pairings(session, project_id)
     return _finish_job(session, job, results, actor=actor, source_ip=source_ip, extra=_client_extra(client))

@@ -63,9 +63,8 @@ export async function prepareProject(
   await useProject(u.page, name);
   await u.page.goto('/data/imaging/import');
   const dicom = u.page.getByRole('form', { name: '從電腦上傳' });
-  await dicom.getByRole('checkbox', { name: '選擇整個資料夾（保留資料夾路徑）' }).check();
-  await dicom.locator('input[type=file]').setInputFiles(data.dicom);
-  await dicom.getByRole('button', { name: /^上傳到「/ }).click();
+  await dicom.locator('#upload-folder').setInputFiles(data.dicom);
+  await dicom.getByRole('button', { name: /^開始上傳（/ }).click({ timeout: 5 * 60_000 });
   await expect(dicom.getByRole('region', { name: 'DICOM 匯入結果' })).toContainText(/新增 \d+、重複 \d+、失敗 \d+/, { timeout: 5 * 60_000 });
   if (data.csv) {
     await u.page.goto('/labeling/datasets');

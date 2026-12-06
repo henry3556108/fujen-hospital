@@ -1,14 +1,17 @@
 """/api/projects/{project_id}/imaging/*：影像匯入、查詢、Accession 清單、PACS 查詢取像。"""
+import json
 from typing import Any
 
-from fastapi import APIRouter, Depends, File, HTTPException, Query, Request, Response, UploadFile
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, UploadFile
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse
+from starlette.datastructures import UploadFile as StarletteUpload
+from starlette.exceptions import HTTPException as StarletteHTTPException
 from pydantic import BaseModel
 
 from app import integration_tokens, scanning
 from app.deps import ProjectContext, client_ip, require_project_permission
-from app.imaging import dicomweb, reviews, scopes, service, viewer
+from app.imaging import dicomweb, preflight, reviews, scopes, service, viewer
 from app.imaging.orthanc import OrthancClient
 from app.permissions import AccountType, Permission
 
@@ -38,28 +41,85 @@ def _read_all(files: list[UploadFile], limit: int, request: Request) -> list[ser
     return items
 
 
+# 每次上傳最多幾個檔案：網頁每批約 50 個；批次匯入程式預設 20 個。超過時回中文錯誤（Starlette 預設訊息是英文）
+UPLOAD_MAX_FILES = 1000
+
+
+async def _form_files(request: Request, max_files: int, what: str = "上傳") -> tuple[Any, list[StarletteUpload]]:
+    try:
+        form = await request.form(max_files=max_files, max_fields=max_files + 50)
+    except StarletteHTTPException as exc:
+        if exc.status_code == 400 and "Too many" in str(exc.detail):
+            raise HTTPException(413, f"一次{what}最多 {max_files} 個檔案，請分批（網頁「從電腦上傳」會自動分批）")
+        raise
+    files = [v for v in form.getlist("files") if isinstance(v, StarletteUpload)]
+    if not files:
+        await form.close()
+        raise HTTPException(422, "請選擇檔案")
+    return form, files
+
+
 @router.post("/dicom", status_code=201)
-def upload_dicom(request: Request, files: list[UploadFile] = File(...),
-                 ctx: ProjectContext = Depends(can_import),
-                 orthanc: OrthancClient = Depends(get_orthanc)) -> dict:
-    items = _read_all(files, service.upload_limits(request.app.state)[0], request)
-    job = service.import_dicom(ctx.session, orthanc, project_id=ctx.project.id, actor=ctx.user.username,
-                               files=items, source_ip=client_ip(request),
-                               client=request.headers.get(service.IMPORT_CLIENT_HEADER))
-    return service.job_to_dict(job)
+async def upload_dicom(request: Request, job_id: int | None = Query(None, description="網頁分批上傳：接在這筆匯入工作"),
+                       ctx: ProjectContext = Depends(can_import),
+                       orthanc: OrthancClient = Depends(get_orthanc)) -> dict:
+    form, files = await _form_files(request, UPLOAD_MAX_FILES)
+    try:
+        def work() -> dict:
+            items = _read_all(files, service.upload_limits(request.app.state)[0], request)
+            job = service.import_dicom(ctx.session, orthanc, project_id=ctx.project.id, actor=ctx.user.username,
+                                       files=items, source_ip=client_ip(request),
+                                       client=request.headers.get(service.IMPORT_CLIENT_HEADER), job_id=job_id)
+            return service.job_to_dict(job)
+        return await run_in_threadpool(work)
+    finally:
+        await form.close()
 
 
 @router.post("/files", status_code=201)
-def upload_files(request: Request, files: list[UploadFile] = File(...),
-                 ctx: ProjectContext = Depends(can_import)) -> dict:
+async def upload_files(request: Request, job_id: int | None = Query(None, description="網頁分批上傳：接在這筆匯入工作"),
+                       ctx: ProjectContext = Depends(can_import)) -> dict:
     """NIfTI（.nii/.nii.gz）、ITK（.mha、.nrrd）、makesense（COCO .json）；存物件儲存並配對。"""
-    max_file, max_decompressed = service.upload_limits(request.app.state)
-    items = _read_all(files, max_file, request)
-    job = service.import_files(ctx.session, request.app.state.store, project_id=ctx.project.id,
-                               actor=ctx.user.username, files=items, source_ip=client_ip(request),
-                               max_decompressed=max_decompressed,
-                               client=request.headers.get(service.IMPORT_CLIENT_HEADER))
-    return service.job_to_dict(job)
+    form, files = await _form_files(request, UPLOAD_MAX_FILES)
+    try:
+        def work() -> dict:
+            max_file, max_decompressed = service.upload_limits(request.app.state)
+            items = _read_all(files, max_file, request)
+            job = service.import_files(ctx.session, request.app.state.store, project_id=ctx.project.id,
+                                       actor=ctx.user.username, files=items, source_ip=client_ip(request),
+                                       max_decompressed=max_decompressed,
+                                       client=request.headers.get(service.IMPORT_CLIENT_HEADER), job_id=job_id)
+            return service.job_to_dict(job)
+        return await run_in_threadpool(work)
+    finally:
+        await form.close()
+
+
+@router.post("/import/preflight")
+async def import_preflight(request: Request, ctx: ProjectContext = Depends(can_import)) -> dict:
+    """上傳前預檢：每個 part 是一個檔案的開頭（最多 64 KB，檔名＝相對路徑）；可另帶 sizes（JSON 陣列，依序為原始大小）。
+    只讀不存：回傳格式、病人／檢查／序列、是否已在專案、是否會送審，網頁據此顯示確認畫面。"""
+    form, files = await _form_files(request, preflight.MAX_FILES, "預檢")
+    try:
+        sizes: list = []
+        raw = form.get("sizes")
+        if isinstance(raw, str) and raw:
+            try:
+                sizes = json.loads(raw)
+            except ValueError:
+                raise HTTPException(422, "sizes 需為 JSON 陣列")
+            if not isinstance(sizes, list):
+                raise HTTPException(422, "sizes 需為 JSON 陣列")
+
+        def work() -> dict:
+            items = []
+            for i, f in enumerate(files):
+                size = sizes[i] if i < len(sizes) and isinstance(sizes[i], int) else None
+                items.append((f.filename or "", f.file.read(preflight.HEAD_BYTES), size))
+            return preflight.preflight(ctx.session, ctx.project.id, items)
+        return await run_in_threadpool(work)
+    finally:
+        await form.close()
 
 
 @router.get("/files")

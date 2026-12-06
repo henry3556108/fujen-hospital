@@ -13,8 +13,8 @@ async function uploadOutside() {
   setMockAllowlist(1, ['ACC9999']);
   const { user } = await renderData('/data/imaging/import', 'ra01');
   const form = await screen.findByRole('form', { name: '從電腦上傳' });
-  await user.upload(within(form).getByLabelText(/^選擇檔案/), STUDY1.map((p) => fixtureFile(p)));
-  await user.click(within(form).getByRole('button', { name: /^上傳到/ }));
+  await user.upload(within(form).getByLabelText(/^加入檔案/), STUDY1.map((p) => fixtureFile(p)));
+  await user.click(await within(form).findByRole('button', { name: /^開始上傳（/ }));
   const table = await within(form).findByRole('table', { name: 'DICOM 匯入結果逐檔結果' });
   return table;
 }

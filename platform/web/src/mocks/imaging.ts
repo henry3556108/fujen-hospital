@@ -1,6 +1,7 @@
 // 模擬 platform/api 的影像 API（app/imaging）。上傳的 DICOM 會真的解析標頭（Explicit VR Little Endian）。
 import { http, HttpResponse } from 'msw';
 import type { AccessionReview, ImagingFile, ImportFileResult, ImportJob, ImportKind, PacsAnswer, PairedStudy, ReviewStatus, Scope, ScopeFilters, Study } from '../pages/imaging/types';
+import { endpointOfName, skipReason, type PreflightFile, type PreflightResponse } from '../pages/imaging/importPlan';
 import { mockDb } from './handlers';
 import { API, authUser, detail, isoNow, json, jsonBody, moduleState, requireProject, validation } from './support';
 
@@ -298,17 +299,35 @@ function sourceOf(request: Request): 'web' | 'importer' {
   return /^importer\/[0-9A-Za-z.+-]{1,32}$/.test((request.headers.get('x-import-client') ?? '').trim()) ? 'importer' : 'web';
 }
 
-function finishJob(s: State, pid: number, kind: ImportKind, user: string, results: ImportFileResult[], source: 'web' | 'importer' = 'web'): ImportJob {
+function finishJob(s: State, pid: number, kind: ImportKind, user: string, results: ImportFileResult[], source: 'web' | 'importer' = 'web', jobId?: number | null): ImportJob {
+  const existing = jobId ? s.jobs.find((j) => j.id === jobId) : undefined;
+  const all = existing ? [...existing.files, ...results] : results;
   const counts: ImportJob['counts'] = { imported: 0, duplicate: 0, failed: 0 };
-  for (const r of results) {
+  for (const r of all) {
     if (r.status === 'pending') counts.pending = (counts.pending ?? 0) + 1;
     else counts[r.status]++;
   }
   const status = counts.failed === 0 ? 'succeeded' : counts.imported + counts.duplicate + (counts.pending ?? 0) === 0 ? 'failed' : 'partial';
+  if (existing) {
+    Object.assign(existing, { files: all, counts, status });
+    resolvePairings(s, pid);
+    return jobOut(existing, true);
+  }
   const job = { id: s.nextJobId++, kind, source, status, created_by: user, created_at: isoNow(), counts, files: results, projectId: pid } as State['jobs'][number];
   s.jobs.push(job);
   resolvePairings(s, pid);
   return jobOut(job, true);
+}
+
+/** 與 API 相同：網頁分批上傳的後續批次帶 ?job_id= 接在同一筆匯入工作（同專案、同建立者、同類型） */
+function appendTarget(s: State, request: Request, pid: number, kind: ImportKind, user: string): number | null | Response {
+  const raw = new URL(request.url).searchParams.get('job_id');
+  if (!raw) return null;
+  const job = s.jobs.find((j) => j.id === Number(raw));
+  if (!job || job.projectId !== pid) return json({ detail: `找不到匯入工作 ${raw}` }, 404);
+  if (job.created_by !== user) return json({ detail: '只能接續自己建立的匯入工作' }, 403);
+  if (job.kind !== kind) return json({ detail: `匯入工作 ${raw} 不是這種檔案的匯入（${job.kind}），請不要帶 job_id 重新上傳` }, 409);
+  return job.id;
 }
 
 function jobOut(job: State['jobs'][number], withFiles: boolean): ImportJob {
@@ -533,12 +552,77 @@ export const imagingHandlers = [
     }),
   ),
 
+  // 上傳前預檢（只讀檔頭、不存資料）：platform/api/app/imaging/preflight.py
+  http.post(`${BASE}/import/preflight`, async ({ request, params }) => {
+    const ctx = requireProject(request, params.pid, 'labeling');
+    if (ctx instanceof Response) return ctx;
+    const form = await request.formData();
+    const parts = form.getAll('files').filter((f): f is File => typeof f !== 'string');
+    const sizes = JSON.parse(String(form.get('sizes') ?? '[]')) as (number | null)[];
+    const s = state();
+    const list = allowed(s, ctx.project.id);
+    const files: PreflightFile[] = [];
+    for (const [i, f] of parts.entries()) {
+      const name = f.name;
+      const bytes = new Uint8Array(await f.arrayBuffer());
+      const skip = skipReason(name);
+      if (skip) {
+        files.push({ name, size: sizes[i] ?? null, kind: 'skip', status: 'skip', reason: skip });
+        continue;
+      }
+      if (endpointOfName(name) === 'dicom') {
+        try {
+          const d = parseDicom(bytes);
+          const base: PreflightFile = {
+            name, size: sizes[i] ?? null, kind: 'dicom', status: 'new', patient_id: d.patientId, accession_number: d.accession,
+            study_instance_uid: d.study, series_instance_uid: d.series, sop_instance_uid: d.sop, modality: d.modality,
+            study_date: d.date, study_description: d.studyDescription, series_description: d.seriesDescription,
+          };
+          if (s.instances.some((x) => x.projectId === ctx.project.id && x.sop === d.sop)) {
+            Object.assign(base, { status: 'duplicate', reason: '這張影像（SOP Instance UID）已在專案裡，預設不再上傳' });
+          } else if (list.size && !d.accession.trim()) {
+            Object.assign(base, { status: 'invalid_accession', reason: '本專案設有 Accession Number 清單，這張影像沒有 Accession Number，上傳會列為失敗' });
+          } else if (list.size && !list.has(d.accession.trim())) {
+            Object.assign(base, { status: 'pending_review', reason: `Accession Number ${d.accession} 不在本專案清單內，上傳後要等計畫主持人或系統管理者審核` });
+          }
+          files.push(base);
+        } catch {
+          files.push({ name, size: sizes[i] ?? null, kind: 'dicom', status: 'unreadable', reason: '讀不到 DICOM 檔頭（不是 DICOM 或檔案損壞），上傳會列為失敗' });
+        }
+        continue;
+      }
+      try {
+        const parsed = parseOther(name, bytes);
+        const base = name.split('/').pop()!;
+        const entry: PreflightFile = { name, size: sizes[i] ?? null, kind: parsed.format as PreflightFile['kind'], status: 'new', role: parsed.role as 'image' | 'label', case: parsed.case };
+        if (s.files.some((x) => x.projectId === ctx.project.id && x.filename === base)) {
+          Object.assign(entry, { status: 'duplicate', reason: '專案裡已有同名檔案；內容相同會略過，不同會列為失敗' });
+        }
+        if (parsed.format === 'makesense') {
+          const names = (parsed.meta as { file_names: string[] }).file_names;
+          const paths = s.instances.filter((x) => x.projectId === ctx.project.id).map((x) => x.sourcePath);
+          entry.file_names = names;
+          entry.matched_in_project = names.filter((fn) => paths.some((p) => p === fn || p.endsWith(`/${fn}`)));
+        } else if (parsed.role === 'label') {
+          entry.image_in_project = s.files.some((x) => x.projectId === ctx.project.id && x.role === 'image' && x.format === parsed.format && x.case === parsed.case);
+        }
+        files.push(entry);
+      } catch (e) {
+        files.push({ name, size: sizes[i] ?? null, kind: 'makesense', status: 'unreadable', reason: e instanceof Error ? e.message : String(e) });
+      }
+    }
+    const out: PreflightResponse = { files, accession_list: list.size > 0 };
+    return json(out);
+  }),
+
   http.post(`${BASE}/dicom`, async ({ request, params }) => {
     const ctx = requireProject(request, params.pid, 'labeling');
     if (ctx instanceof Response) return ctx;
     const items = await uploaded(request);
     if (items instanceof Response) return items;
     const s = state();
+    const target = appendTarget(s, request, ctx.project.id, 'dicom', ctx.user.username);
+    if (target instanceof Response) return target;
     const results = items.map(({ name, bytes }): ImportFileResult => {
       const ext = /\.[^./]+$/.exec(name.toLowerCase())?.[0] ?? '';
       if (!['', '.dcm', '.dicom', '.ima'].includes(ext)) {
@@ -550,7 +634,7 @@ export const imagingHandlers = [
         return { filename: name, status: 'failed', reason: e instanceof Error ? e.message : String(e) };
       }
     });
-    return json(finishJob(s, ctx.project.id, 'dicom', ctx.user.username, results, sourceOf(request)), 201);
+    return json(finishJob(s, ctx.project.id, 'dicom', ctx.user.username, results, sourceOf(request), target), 201);
   }),
 
   http.post(`${BASE}/files`, async ({ request, params }) => {
@@ -559,6 +643,8 @@ export const imagingHandlers = [
     const items = await uploaded(request);
     if (items instanceof Response) return items;
     const s = state();
+    const target = appendTarget(s, request, ctx.project.id, 'files', ctx.user.username);
+    if (target instanceof Response) return target;
     const results: ImportFileResult[] = [];
     for (const { name, bytes } of items) {
       try {
@@ -585,7 +671,7 @@ export const imagingHandlers = [
         results.push({ filename: name, status: 'failed', reason: e instanceof Error ? e.message : String(e) });
       }
     }
-    return json(finishJob(s, ctx.project.id, 'files', ctx.user.username, results, sourceOf(request)), 201);
+    return json(finishJob(s, ctx.project.id, 'files', ctx.user.username, results, sourceOf(request), target), 201);
   }),
 
   http.get(`${BASE}/files`, ({ request, params }) => {
