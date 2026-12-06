@@ -184,7 +184,14 @@ def test_malformed_result_is_502_and_nothing_stored(client, lab, auto, session):
 def test_empty_detection_creates_no_annotation(client, lab, auto, session):
     auto.empty_detection = True
     r = _submit(client, lab, "mem_detection")
-    assert r.status_code == 422 and "沒有偵測到物件" in r.json()["detail"]
+    assert r.status_code == 422 and "沒有偵測到" in r.json()["detail"]
+    assert _counts(session) == (0, 0)
+
+
+def test_empty_segmentation_creates_no_annotation(client, lab, auto, session):
+    auto.empty_segmentation = True
+    r = _submit(client, lab, "mem_segmentation")
+    assert r.status_code == 422 and "沒有偵測到" in r.json()["detail"]
     assert _counts(session) == (0, 0)
 
 
@@ -226,7 +233,7 @@ def test_rejection_reason_reaches_api_error(client, lab, app, session):
     app.state.autolabel = HttpAutolabel("http://x", client=httpx.Client(
         base_url="http://x", transport=httpx.MockTransport(handler)))
     r = _submit(client, lab, "seg3d")
-    assert r.status_code == 502
+    assert r.status_code == 422
     assert r.json()["detail"] == f"自動標註服務拒絕這次請求（HTTP 422）：{reason}"
     assert _counts(session) == (0, 0)
 

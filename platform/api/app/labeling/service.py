@@ -484,13 +484,14 @@ def submit_autolabel(session: Session, client: AutolabelClient, *, project_id: i
             raise AutolabelFailed(503, "自動標註服務目前無法連線，請稍後再試", "unavailable")
         except AutolabelRejected as exc:
             reason = f"：{exc.reason}" if exc.reason else ""
-            raise AutolabelFailed(502, f"自動標註服務拒絕這次請求（{exc.status}）{reason}", "rejected")
+            # 服務拒絕（例如切面不足、無法組成 3D 體積）是這張影像不適用，不是服務故障：回 422，畫面不顯示「服務暫時無法使用」
+            raise AutolabelFailed(422, f"自動標註服務拒絕這次請求（{exc.status}）{reason}", "rejected")
         try:
             payload = formats.to_payload(model_type, body, model=model, image=sop_uid)
         except formats.FormatError as exc:
             raise AutolabelFailed(502, f"自動標註服務的回應不合規格：{exc}", "bad_format")
         if payload is None:
-            raise AutolabelFailed(422, "自動標註沒有偵測到物件，未建立標註", "empty")
+            raise AutolabelFailed(422, "自動標註在這張影像沒有偵測到任何類別（全是背景），未建立標註；可換一張影像或換模型", "empty")
     except AutolabelFailed as failure:
         session.rollback()
         audit.record(session, actor=actor, category=AuditCategory.DATASET, action="autolabel.submit", target=target,

@@ -32,5 +32,7 @@ class MonaiLabel:
         response = self._request(
             "POST", f"/infer/{model}", params={"output": "image"},
             files={"file": ("image.nii", nifti, "application/octet-stream")},
-            data={"params": "{}"})
+            # restore_label_idx：輸出還原成模型設定的標籤值（例如 25 器官模型的 esophagus＝42）；
+            # 不帶時 MONAI Label 回連續的通道編號 1～N，和 /info/ 的 labels 對不上（2026-12-06 正式機實測 502）
+            data={"params": '{"restore_label_idx": true}'})
         return response.content

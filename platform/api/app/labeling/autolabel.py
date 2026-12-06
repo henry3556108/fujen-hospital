@@ -87,6 +87,7 @@ class InMemoryAutolabel:
         self.offline = False
         self.corrupt = False        # 回傳不合規格的結果
         self.empty_detection = False
+        self.empty_segmentation = False     # 分割結果全是背景
         self.calls: list[tuple[str, str]] = []
 
     def info(self) -> dict:
@@ -107,6 +108,8 @@ class InMemoryAutolabel:
         if self.MODELS[model]["type"] == "segmentation":
             lung = 1 + seed[0] % (n * n - 2)
             rle = [[0, n * n - lung - 1], [1, lung], [2, 1]]
+            if self.empty_segmentation:
+                rle = [[0, n * n]]
             if self.corrupt:
                 rle = rle[:-1]      # 長度總和不對
             return {**base, "encoding": "rle", "rle": rle, "label_names": {"background": 0, "lung": 1, "nodule": 2}}

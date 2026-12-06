@@ -80,9 +80,12 @@ def test_infer_returns_the_requested_slice_and_caches_the_series(world):
         assert r.status_code == 200, r.text
         body = r.json()
         payload = formats.to_payload("segmentation", body, model="segmentation_spleen", image=uids[k])
-        mask = np.array(payloads.mask_from_rle(payload["rle"])).reshape(payload["shape"])
         expected = np.ones((6, 5), dtype=int) * (100 + k > 104)
         expected[0, 0] = 0                                   # 空氣
+        if not expected.any():                               # 全是背景：平台不建立標註（2026-12-06）
+            assert payload is None
+            continue
+        mask = np.array(payloads.mask_from_rle(payload["rle"])).reshape(payload["shape"])
         assert np.array_equal(mask, expected)
     assert monai.calls == 1 and dicomweb.fetches == 1        # 同一序列只推論一次
     client.post("/infer/segmentation", params={"image": uids[0]})
@@ -189,3 +192,18 @@ def test_dicomweb_down_or_unauthorised_is_unavailable():
 def test_split_multipart_keeps_binary_content():
     parts = [b"\x00\r\n\x01binary", b"second"]
     assert split_multipart(_multipart(parts), 'multipart/related; boundary="b0undary"') == parts
+
+
+def test_infer_asks_monai_label_to_restore_configured_label_values():
+    """25 器官模型的標籤值不連續（esophagus＝42…）：要帶 restore_label_idx，MONAI Label 才回設定的值。"""
+    import httpx
+    from autolabel_adapter.monai import MonaiLabel
+    seen = {}
+
+    def handler(request):
+        seen["body"] = request.content
+        return httpx.Response(200, content=b"nifti")
+
+    m = MonaiLabel("http://monai", client=httpx.Client(base_url="http://monai", transport=httpx.MockTransport(handler)))
+    m.infer_volume("segmentation", b"x")
+    assert b'"restore_label_idx": true' in seen["body"]

@@ -1,6 +1,8 @@
 // 影像標註頁面（元件層級，模擬 API）。畫布上的操作由 Playwright 測（e2e/labeling.spec.ts）。
 // 兩區路由直接渲染（area-render），不經過 App 外框；權限守門那一則仍走整個 App。
 import { describe, expect, it, vi } from 'vitest';
+import { http, HttpResponse } from 'msw';
+import { server } from '../../src/mocks/server';
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { HOTKEYS } from '../../src/pages/labeling/WorkbenchPage';
 import { createTrainingJob, trainingSetting } from '../../src/pages/labeling/api';
@@ -536,6 +538,31 @@ describe('auto labeling', () => {
     await opened.user.click(screen.getByRole('button', { name: '只儲存' }));
     await status('已儲存偵測標註 #1（1 個框，版本 2）');
     expect(labelingMock().annotations[0]).toMatchObject({ source: 'autolabel', version: 2, autolabel_run_id: 1, status: 'confirmed', confirmed_by: 'md01' });
+  });
+
+  it('lists every series of the study and defaults to the one with the most images', async () => {
+    const v = (x: string) => ({ vr: 'CS', Value: [x] });
+    const inst = (series: string, n: number) =>
+      Array.from({ length: n }, (_, i) => ({ '00080018': v(`${series}.${i + 1}`), '0020000E': v(series), '00200013': { vr: 'IS', Value: [i + 1] } }));
+    server.use(
+      http.get('*/dicomweb/projects/:pid/studies/:study/series', () =>
+        HttpResponse.json([
+          { '0020000E': v('1.9.1'), '00080060': v('CT'), '0008103E': v('LOCALIZER') },
+          { '0020000E': v('1.9.2'), '00080060': v('CT'), '0008103E': v('AXIAL') },
+        ]),
+      ),
+      http.get('*/dicomweb/projects/:pid/studies/:study/series/:series/metadata', ({ params }) =>
+        HttpResponse.json(params.series === '1.9.1' ? inst('1.9.1', 1) : inst('1.9.2', 12)),
+      ),
+    );
+    const { user } = await renderArea('/labeling/auto', 'md01');
+    await waitFor(() => expect(screen.getByLabelText('影像')).not.toBeDisabled());
+    const series = screen.getByLabelText('序列') as HTMLSelectElement;
+    expect(within(series).getAllByRole('option').map((o) => o.textContent)).toEqual(['CT LOCALIZER（1 張）', 'CT AXIAL（12 張）']);
+    expect(series.value).toBe('1.9.2');
+    expect(within(screen.getByLabelText('影像')).getAllByRole('option')).toHaveLength(12);
+    await user.selectOptions(series, '1.9.1');
+    expect(within(screen.getByLabelText('影像')).getAllByRole('option')).toHaveLength(1);
   });
 
   it('TC-B03-05 shows the service error and stores nothing when the service is offline', async () => {

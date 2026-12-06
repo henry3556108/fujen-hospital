@@ -5,7 +5,7 @@ import { useResource } from '../../api/useResource';
 import { Alert, ApiErrorAlert } from '../../components/Alert';
 import { Card, PageHeader } from '../../components/ui';
 import { useLabelingApi, type LabelingApi } from './api';
-import type { InstanceInfo } from './dicomweb';
+import type { InstanceInfo, SeriesInfo } from './dicomweb';
 import { formatDate } from './parts';
 import { formatTime } from '../../components/format';
 import { KIND_LABELS, type Annotation, type AutolabelRun } from './types';
@@ -31,7 +31,8 @@ function AutoLabel({ labeling }: { labeling: LabelingApi }) {
   const runs = useResource(() => labeling.runs(), [labeling]);
   const [model, setModel] = useState('');
   const [studyUid, setStudyUid] = useState('');
-  const [images, setImages] = useState<InstanceInfo[]>([]);
+  const [seriesList, setSeriesList] = useState<{ info: SeriesInfo; images: InstanceInfo[] }[]>([]);
+  const [seriesUid, setSeriesUid] = useState('');
   const [sop, setSop] = useState('');
   const [imageError, setImageError] = useState<unknown>(null);
   const [busy, setBusy] = useState(false);
@@ -39,20 +40,27 @@ function AutoLabel({ labeling }: { labeling: LabelingApi }) {
   const [last, setLast] = useState<{ run: AutolabelRun; annotation: Annotation } | null>(null);
 
   const study = studyUid || summary.data?.studies[0]?.study_instance_uid || '';
+  const images = seriesList.find((x) => x.info.seriesInstanceUid === seriesUid)?.images ?? [];
   const chosenModel = model || models.data?.[0]?.name || '';
 
   useEffect(() => {
     if (!study) return;
     let cancelled = false;
-    setImages([]);
+    setSeriesList([]);
+    setSeriesUid('');
     setSop('');
     setImageError(null);
     (async () => {
+      // 研究可能有多個序列（例如定位片＋軸切）：全部列出，預設張數最多的序列（3D 推論需要整個序列）
       const series = await labeling.dicomweb.series(study);
-      const list = series[0] ? await labeling.dicomweb.instances(study, series[0].seriesInstanceUid) : [];
+      const all = await Promise.all(
+        series.map(async (info) => ({ info, images: await labeling.dicomweb.instances(study, info.seriesInstanceUid) })),
+      );
       if (!cancelled) {
-        setImages(list);
-        setSop(list[0]?.sopInstanceUid ?? '');
+        const best = all.reduce<(typeof all)[number] | undefined>((a, b) => (!a || b.images.length > a.images.length ? b : a), undefined);
+        setSeriesList(all);
+        setSeriesUid(best?.info.seriesInstanceUid ?? '');
+        setSop(best?.images[0]?.sopInstanceUid ?? '');
       }
     })().catch((e: unknown) => !cancelled && setImageError(e));
     return () => {
@@ -111,6 +119,25 @@ function AutoLabel({ labeling }: { labeling: LabelingApi }) {
               {(summary.data?.studies ?? []).map((s) => (
                 <option key={s.study_instance_uid} value={s.study_instance_uid}>
                   {s.accession_number || s.study_instance_uid}　{formatDate(s.study_date)}　{s.study_description}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div className="field">
+            <label htmlFor="auto-series">序列</label>
+            <select
+              id="auto-series"
+              className="select"
+              value={seriesUid}
+              disabled={seriesList.length < 2}
+              onChange={(e) => {
+                setSeriesUid(e.target.value);
+                setSop(seriesList.find((x) => x.info.seriesInstanceUid === e.target.value)?.images[0]?.sopInstanceUid ?? '');
+              }}
+            >
+              {seriesList.map(({ info, images: list }) => (
+                <option key={info.seriesInstanceUid} value={info.seriesInstanceUid}>
+                  {[info.modality, info.description].filter(Boolean).join(' ') || info.seriesInstanceUid}（{list.length} 張）
                 </option>
               ))}
             </select>

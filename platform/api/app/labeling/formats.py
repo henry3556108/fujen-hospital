@@ -74,6 +74,14 @@ def validate_info(body) -> dict[str, dict]:
     return body["models"]
 
 
+def _all_background(rle) -> bool:
+    """分割結果的 RLE 全是 0（背景）＝沒有偵測到任何類別。格式不對時交給 normalize 報錯。"""
+    try:
+        return bool(rle) and all(int(run[0]) == 0 for run in rle)
+    except (TypeError, ValueError, IndexError):
+        return False
+
+
 def to_payload(model_type: str, body, *, model: str, image: str) -> dict | None:
     """驗證自動標註結果並轉成平台標註內容；偵測模型沒有框時回 None。"""
     if model_type not in MODEL_TYPES:
@@ -82,6 +90,8 @@ def to_payload(model_type: str, body, *, model: str, image: str) -> dict | None:
     if body["model"] != model or body["image"] != image:
         raise FormatError("自動標註結果的 model 或 image 與送出的不一致")
     if model_type == "detection" and not body["boxes"]:
+        return None
+    if model_type == "segmentation" and _all_background(body.get("rle")):
         return None
     try:
         return normalize(model_type, {k: body[k] for k in STORED_FIELDS[model_type]})
