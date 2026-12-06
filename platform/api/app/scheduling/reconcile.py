@@ -1,9 +1,11 @@
 """背景同步排程工作狀態（jobs 表）。
 
 工作狀態原本只在有人打開工作清單、佇列頁或訓練頁時才向叢集查詢；沒人看的專案，工作在叢集已結束
-或被刪除，資料庫仍一直是 queued／running（例如 GPU 測試工作）。這裡每 JOB_SYNC_SECONDS 秒（預設 60，0＝關閉）
+或被刪除，資料庫仍一直是 queued／running（例如 GPU 測試工作）。這裡每 JOB_SYNC_SECONDS 秒（預設 30，0＝關閉）
 把所有 queued／running 的工作同步一次：叢集已結束的照實記為完成／失敗；叢集找不到 Job、且建立已超過
 JOB_MISSING_GRACE_SECONDS（預設 120 秒）的記為失敗並寫原因。一筆失敗不影響其他筆。
+接著同步訓練紀錄（training_runs）：工作結束（含記憶體不足被 OOMKilled）就把訓練記為完成／失敗、登記模型，
+不必等有人打開訓練頁；多副本 API 以列鎖（SKIP LOCKED）避免重複處理。
 """
 import logging
 import os
@@ -17,7 +19,7 @@ from app.scheduling.states import JobStatus
 
 log = logging.getLogger(__name__)
 
-DEFAULT_SYNC_SECONDS = 60
+DEFAULT_SYNC_SECONDS = 30
 
 
 def sync_seconds(env=None) -> float:
@@ -53,6 +55,12 @@ def sync_active_jobs(session, backend) -> dict[str, int]:
     return out
 
 
+def sync_active_runs(session, state, backend) -> dict[str, int]:
+    from app.training import service as training
+
+    return training.sync_active_runs(session, state, backend)
+
+
 def start(app, env=None) -> threading.Thread | None:
     """啟動背景同步執行緒；JOB_SYNC_SECONDS=0 或沒有設定排程後端（JOB_BACKEND）時不啟動。"""
     from app import project_cleanup
@@ -71,6 +79,8 @@ def start(app, env=None) -> threading.Thread | None:
                     continue
                 with app.state.sessionmaker() as session:
                     sync_active_jobs(session, backend)
+                with app.state.sessionmaker() as session:
+                    sync_active_runs(session, app.state, backend)
             except Exception as exc:  # noqa: BLE001  資料庫或叢集暫時連不上不應讓執行緒結束
                 log.warning("排程工作背景同步失敗（%s 秒後再試）：%s", interval, exc)
 

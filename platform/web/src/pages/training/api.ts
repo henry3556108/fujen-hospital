@@ -120,7 +120,8 @@ export interface TrainingSetting {
   locked_stages?: StageId[];
 }
 
-export type RunStatus = 'queued' | 'running' | 'succeeded' | 'failed' | 'cancelled' | 'held';
+/** preparing：已送出、正在背景準備資料（打包訓練影像），完成後自動排進佇列 */
+export type RunStatus = 'preparing' | 'queued' | 'running' | 'succeeded' | 'failed' | 'cancelled' | 'held';
 
 export interface TrainingRun {
   id: number;
@@ -133,7 +134,8 @@ export interface TrainingRun {
   message: string;
   seed: number;
   config: TrainingConfig;
-  dataset_version_id: number;
+  /** 準備資料中時還沒有資料版本 */
+  dataset_version_id: number | null;
   job_id: number | null;
   parent_run_id: number | null;
   metrics: Record<string, unknown>;

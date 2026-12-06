@@ -40,6 +40,15 @@ class JobIO:
         response.raise_for_status()
         return response.content
 
+    def bundle_to(self, path: Path) -> None:
+        """資料包串流寫到磁碟（/work 是 emptyDir），不整包放在記憶體：上千張影像的資料包可達數百 MB，
+        訓練又在同一個 Pod 的子程序，整包常駐會吃掉訓練可用的記憶體。"""
+        with self.http.stream("GET", f"{self.url}/bundle", headers=self.headers) as response:
+            response.raise_for_status()
+            with open(path, "wb") as fh:
+                for chunk in response.iter_bytes(1 << 20):
+                    fh.write(chunk)
+
     def upload(self, name: str, data: bytes) -> None:
         self.http.put(f"{self.url}/artifacts/{name}", headers=self.headers, content=data).raise_for_status()
 
@@ -56,9 +65,27 @@ def clean_env(workdir: Path) -> dict[str, str]:
     return env
 
 
-def extract(data: bytes, workdir: Path) -> None:
+def extract(data: bytes | Path, workdir: Path) -> None:
+    """解開資料包（bytes 或磁碟上的 tar 檔）。"""
+    if isinstance(data, Path):
+        with tarfile.open(data) as archive:
+            archive.extractall(workdir, filter="data")     # 拒絕絕對路徑、跳出目錄、裝置檔、連結
+        return
     with tarfile.open(fileobj=io.BytesIO(data)) as archive:
-        archive.extractall(workdir, filter="data")     # 拒絕絕對路徑、跳出目錄、裝置檔、連結
+        archive.extractall(workdir, filter="data")
+
+
+def fetch_bundle(io_, workdir: Path) -> None:
+    """下載並解開資料包。支援串流的（JobIO.bundle_to）先寫到磁碟、解開後刪除；否則（測試替身）用 bytes。"""
+    if not hasattr(io_, "bundle_to"):
+        extract(io_.bundle(), workdir)
+        return
+    path = workdir / ".bundle.tar"
+    try:
+        io_.bundle_to(path)
+        extract(path, workdir)
+    finally:
+        path.unlink(missing_ok=True)
 
 
 def entrypoint(config: dict, workdir: Path, templates: Path = TEMPLATES) -> tuple[Path, Path]:
@@ -108,6 +135,8 @@ def failure_message(code: int, log: str) -> str:
             break
     if code == 124:
         reason = reason or "訓練超過時限，請減少資料量、樹的數量或訓練回合數後再試"
+    if code == -9:          # SIGKILL：多半是超過容器記憶體上限，被系統結束
+        reason = reason or "記憶體不足（訓練程式被系統強制結束），請調低影像尺寸或批次大小"
     reason = reason or "訓練程式發生錯誤，請展開技術細節或檢視訓練輸出"
     return f"{reason}{DETAILS}訓練程式以 {code} 結束：\n{_tail(log)}"
 
@@ -133,7 +162,7 @@ def run_job(io_: JobIO, workdir: Path, *, python: str = sys.executable, template
     workdir.mkdir(parents=True, exist_ok=True)
     log = ""
     try:
-        extract(io_.bundle(), workdir)
+        fetch_bundle(io_, workdir)
         config = json.loads((workdir / "config.json").read_text(encoding="utf-8"))
         script, cwd = entrypoint(config, workdir, templates)
         out = workdir / "out"

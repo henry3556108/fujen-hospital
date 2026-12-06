@@ -76,6 +76,8 @@ function outdated(s: TrainingSetting, saved: Record<number, TargetFeature | null
 /** 剛送出的訓練：訊息跟著狀態更新，不會在完成後還寫「目前等待中」。 */
 export function submittedNotice(id: number, name: string, status: RunStatus): { text: string; tone: 'success' | 'info' | 'error' } {
   switch (status) {
+    case 'preparing':
+      return { text: `已送出訓練 #${id}（${name}），正在準備資料（打包訓練影像，資料量大時需要幾分鐘），完成後自動排進佇列。`, tone: 'info' };
     case 'running':
       return { text: `訓練 #${id}（${name}）訓練中，完成後會顯示結果。`, tone: 'info' };
     case 'succeeded':

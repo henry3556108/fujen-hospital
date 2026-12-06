@@ -32,10 +32,10 @@ from app.training.inference import InferenceError
 from app.training.models import DatasetVersion, InferenceBatch, InferenceRecord, TrainedModel, TrainingRun
 from app.training.service import (SUBSETS, Conflict, Invalid, NotFound, TrainingError, Unauthorized, Unavailable,
                                   _artifact, _read_csv, _splits, _store_result, _tabular_result, _write_csv,
-                                  job_image, positive_label)
+                                  job_image, memory_limits, positive_label)
 
 DONE = {s.value for s in TERMINAL}
-MEMORY_MB = {"image": 2048, "tabular": 1024}
+MEMORY_MB = memory_limits("INFERENCE_BATCH_MEMORY_MB", {"image": 4096, "tabular": 2048})
 MAX_ANSWER_BYTES = int(os.environ.get("INFERENCE_MAX_ANSWER_MB", "256")) * 1024 * 1024
 
 

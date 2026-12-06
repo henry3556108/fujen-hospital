@@ -49,7 +49,9 @@ class TrainingRun(Base):
     project_id: Mapped[int] = mapped_column(ForeignKey("projects.id", **_PROJECT), index=True)
     setting_id: Mapped[int | None] = mapped_column(ForeignKey("training_settings.id", ondelete="SET NULL"),
                                                    default=None)
-    dataset_version_id: Mapped[int] = mapped_column(ForeignKey("training_dataset_versions.id", ondelete="CASCADE"))
+    # 準備資料中（背景凍結尚未完成）時為 NULL；既有資料庫由 db_init 放寬成可為 NULL
+    dataset_version_id: Mapped[int | None] = mapped_column(
+        ForeignKey("training_dataset_versions.id", ondelete="CASCADE"), default=None)
     job_id: Mapped[int | None] = mapped_column(ForeignKey("jobs.id", ondelete="SET NULL"), default=None)
     parent_run_id: Mapped[int | None] = mapped_column(Integer, default=None)   # 重現或改原始碼再跑的來源
     name: Mapped[str] = mapped_column(String(128), default="")

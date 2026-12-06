@@ -92,4 +92,4 @@ def test_terminal_and_held_jobs_are_not_touched(client, backend, session, make_p
 def test_start_respects_settings(app):
     assert reconcile.start(app, {"JOB_SYNC_SECONDS": "0", "JOB_BACKEND": "kubernetes"}) is None
     assert reconcile.start(app, {"JOB_SYNC_SECONDS": "60"}) is None           # 沒有排程後端
-    assert reconcile.sync_seconds({}) == 60 and reconcile.sync_seconds({"JOB_SYNC_SECONDS": "x"}) == 60
+    assert reconcile.sync_seconds({}) == 30 and reconcile.sync_seconds({"JOB_SYNC_SECONDS": "x"}) == 30

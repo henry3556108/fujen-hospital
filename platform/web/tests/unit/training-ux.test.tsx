@@ -7,7 +7,9 @@ import { trainingMock, trainingMockOptions } from '../../src/mocks/training';
 import type { TrainingConfig, TrainingKind, TrainingRun } from '../../src/pages/training/api';
 import { splitFailure, warnings } from '../../src/pages/training/metrics';
 import { planApplyDataset, suggestKind } from '../../src/pages/training/settingForm';
-import { stepsOf } from '../../src/pages/training/RunSteps';
+import { STATUS_TEXT, stepsOf } from '../../src/pages/training/RunSteps';
+import { submittedNotice } from '../../src/pages/training/TrainingPage';
+import { dataVersionText } from '../../src/pages/models/keyMetrics';
 import { createApiClient } from '../../src/api/client';
 import { renderApp } from '../render';
 
@@ -158,6 +160,8 @@ describe('B4 結果、B5 步驟條、B6 部署此模型', () => {
     expect(stepsOf('queued').map((s) => `${s.label}:${s.state}`)).toEqual(['已送出:done', '等待中:current', '訓練中:todo', '完成:todo']);
     expect(stepsOf('running').map((s) => s.state)).toEqual(['done', 'done', 'current', 'todo']);
     expect(stepsOf('failed').at(-1)).toEqual({ label: '失敗', state: 'failed' });
+    // 送出後在背景準備資料（打包訓練影像）：第二步寫「準備資料中」
+    expect(stepsOf('preparing').map((s) => `${s.label}:${s.state}`)).toEqual(['已送出:done', '準備資料中:current', '訓練中:todo', '完成:todo']);
   });
 
   it('a finished K-fold classification shows plain metrics, baseline, warnings, charts and a report', async () => {
@@ -362,5 +366,16 @@ describe('metric helpers', () => {
     expect(notes.join('\n')).toMatch(/模型可能只記住了訓練集/);
     expect(notes.join('\n')).toMatch(/沒有明顯高於「全部都猜最常見類別」/);
     expect(notes.join('\n')).not.toMatch(/測試集只有/);
+  });
+});
+
+describe('準備資料中（背景打包訓練影像）', () => {
+  it('a preparing run has its own wording in the notice, the step bar and the data version', () => {
+    expect(STATUS_TEXT.preparing).toContain('準備資料中');
+    const notice = submittedNotice(7, '胸片', 'preparing');
+    expect(notice.tone).toBe('info');
+    expect(notice.text).toContain('正在準備資料');
+    expect(dataVersionText({ dataset_version_id: null, label_dataset: null })).toContain('準備資料中');
+    expect(dataVersionText({ dataset_version_id: 5, label_dataset: null })).toBe('#5');
   });
 });

@@ -10,7 +10,10 @@ import logging
 import os
 import re
 import secrets
+import threading
+from concurrent.futures import ThreadPoolExecutor
 from datetime import timezone
+from types import SimpleNamespace
 from typing import Any
 
 from sqlalchemy import delete, func, select
@@ -39,7 +42,25 @@ MAX_ARTIFACT_BYTES = int(os.environ.get("TRAINING_MAX_ARTIFACT_MB", "512")) * 10
 MAX_INFERENCE_BYTES = int(os.environ.get("INFERENCE_MAX_UPLOAD_MB", "50")) * 1024 * 1024
 MAX_ONLINE_ROWS = 1000
 SUBSETS = ("train", "validation", "test", "all")
-MEMORY_MB = {"image": 2048, "tabular": 1024, "fake": 512}
+
+
+def memory_limits(prefix: str, defaults: dict[str, int], env=None) -> dict[str, int]:
+    """Job 容器的記憶體上限（MB）。環境變數 {prefix}_{種類大寫}（例如 TRAINING_MEMORY_MB_IMAGE）可覆寫；
+    讀不懂或小於 256 時用預設值。"""
+    env = os.environ if env is None else env
+    out = {}
+    for kind, default in defaults.items():
+        try:
+            value = int(env.get(f"{prefix}_{kind.upper()}", default))
+        except (TypeError, ValueError):
+            value = default
+        out[kind] = value if value >= 256 else default
+    return out
+
+
+# 影像訓練：DenseNet121 等預訓練骨幹加上 1,000 張以上 224×224 的影像（含資料增強複本）在 2 GB 會被
+# OOMKilled，預設 8 GB；結構式資料最大 200 MB CSV，預設 4 GB。Pod 的 request 是上限的一半。
+MEMORY_MB = memory_limits("TRAINING_MEMORY_MB", {"image": 8192, "tabular": 4096, "fake": 512})
 FORMATS = {".dcm": "dicom", ".dicom": "dicom", ".nii": "nifti", ".nii.gz": "nifti", ".mha": "itk", ".png": "png",
            ".npy": "npy"}
 _NAME = re.compile(r"^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$")
@@ -388,8 +409,179 @@ def check_tabular_frame(frame, setting: dict[str, Any]) -> None:
         raise Invalid(f"目標欄位「{spec['target']}」不是數值，無法訓練迴歸模型；請改用「結構式分類」")
 
 
+PREPARING = "preparing"       # 已送出、正在凍結資料（例如從影像節點打包 DICOM），還沒進排程佇列
+PREPARING_MESSAGE = "準備資料中：正在從影像節點打包訓練影像，資料量大時需要幾分鐘"
+PREPARE_WAIT_SECONDS = float(os.environ.get("TRAINING_PREPARE_WAIT_SECONDS", "10"))
+PREPARE_STALE_SECONDS = float(os.environ.get("TRAINING_PREPARE_STALE_SECONDS", "3600"))
+
+
+class _Prep:
+    """一次資料凍結（背景執行緒）。等待中的訓練在完成時接著送出；同一份資料同時送出只打包一次。"""
+
+    def __init__(self) -> None:
+        self.lock, self.done = threading.Lock(), threading.Event()
+        self.version_id: int | None = None
+        self.manifest: dict | None = None
+        self.error: BaseException | None = None
+        self.waiting: list[tuple[int, dict, JobBackend]] = []
+
+
+_PREPS: dict[str, _Prep] = {}
+_PREPS_LOCK = threading.Lock()
+_PREP_POOL = ThreadPoolExecutor(max_workers=int(os.environ.get("TRAINING_PREPARE_WORKERS", "2")),
+                                thread_name_prefix="training-prepare")
+
+
+def _prepare_pool(state):
+    return getattr(state, "training_prepare_pool", None) or _PREP_POOL
+
+
+def _prepare_wait(state) -> float:
+    value = getattr(state, "training_prepare_wait", None)
+    return PREPARE_WAIT_SECONDS if value is None else float(value)
+
+
+def _prep_key(state, project_id: int, frozen_config: dict) -> str:
+    body = {"kind": frozen_config.get("kind"), "source": frozen_config.get("source"),
+            "labels": (frozen_config.get("image") or {}).get("labels")}
+    digest = hashlib.sha256(json.dumps(body, sort_keys=True, ensure_ascii=False, default=str).encode()).hexdigest()
+    return f"{id(state)}:{project_id}:{digest}"
+
+
+def _prepare(state, project_id: int, frozen_config: dict, actor: str) -> _Prep:
+    """開始（或加入進行中的）資料凍結。呼叫前要先 commit，背景的 session 才看得到標註資料集版本等。"""
+    key = _prep_key(state, project_id, frozen_config)
+    with _PREPS_LOCK:
+        prep = _PREPS.get(key)
+        if prep is not None:
+            return prep
+        prep = _PREPS[key] = _Prep()
+    _prepare_pool(state).submit(_prepare_worker, state, key, prep, project_id, json.loads(json.dumps(frozen_config)),
+                                actor)
+    return prep
+
+
+def _prepare_worker(state, key: str, prep: _Prep, project_id: int, frozen_config: dict, actor: str) -> None:
+    version_id = manifest = error = None
+    try:
+        with state.sessionmaker() as session:
+            version, manifest = snapshot.freeze(session, state.store, orthanc=getattr(state, "orthanc", None),
+                                                state=state, project_id=project_id, setting=frozen_config,
+                                                actor=actor)
+            version_id = version.id
+            session.commit()
+    except BaseException as exc:  # noqa: BLE001  錯誤交給送出的請求或等待中的訓練處理
+        error = exc
+        if not isinstance(exc, (cfg.ConfigError, snapshot.SnapshotError)):
+            log.warning("凍結訓練資料失敗（專案 %s）：%s", project_id, exc, exc_info=True)
+    with _PREPS_LOCK:
+        if _PREPS.get(key) is prep:
+            del _PREPS[key]
+    with prep.lock:
+        prep.version_id, prep.manifest, prep.error = version_id, manifest, error
+        prep.done.set()
+        waiting = list(prep.waiting)
+    for run_id, plan, backend in waiting:
+        _continue_prepared(state, backend, run_id, plan, prep)
+
+
+def _prep_error(exc: BaseException) -> TrainingError:
+    if isinstance(exc, (cfg.ConfigError, snapshot.SnapshotError)):
+        return _translate(exc)
+    return Unavailable(f"準備訓練資料失敗：{exc}")
+
+
+def _launch(ctx, state, backend: JobBackend, plan: dict, version: DatasetVersion, manifest: dict, *,
+            source_ip: str | None, run: TrainingRun | None = None, action: str = "training.submit") -> TrainingRun:
+    """資料凍結完成後：檢查、建立（或接續準備中的）訓練、送進排程佇列。"""
+    session = ctx.session
+    if plan["check_tabular"]:
+        check_tabular(state.store, plan["project_id"], manifest, plan["setting_config"])
+    executor = plan["executor"]
+    config = cfg.job_config(plan["setting_config"], executor=executor, label_names=manifest["label_names"])
+    if run is None:
+        run = TrainingRun(project_id=plan["project_id"], setting_id=plan["setting_id"], name=plan["name"],
+                          kind=plan["kind"], created_by=plan["actor"])
+    run.dataset_version_id, run.executor, run.config, run.seed = version.id, executor, config, config["seed"]
+    run.status, run.message = JobStatus.QUEUED.value, ""
+    detail: dict[str, Any] = {"setting_id": plan["setting_id"], "items": version.item_count}
+    if plan["label"] is not None:
+        run.label_dataset_id, run.label_dataset_version = plan["label"]
+        detail |= {"label_dataset_id": plan["label"][0], "label_dataset_version": plan["label"][1]}
+    used = plan["used"]
+    if used:
+        session.add(run)
+        session.flush()
+        if session.scalar(select(RunStages).where(RunStages.run_id == run.id)) is None:
+            session.add(RunStages(run_id=run.id, project_id=run.project_id, stages=used))
+        detail["stages"] = {name: entry["sha256"] for name, entry in used.items()}
+    if executor == "source":
+        session.add(run)
+        session.flush()
+        run.source_key = run_prefix(run) + "source.zip"
+        state.store.put(run.source_key, plan["source"])
+        detail["source_sha256"] = hashlib.sha256(plan["source"]).hexdigest()
+    try:
+        out = _start(ctx, state, backend, run=run, version=version, action=action, source_ip=source_ip,
+                     detail=detail, timeout=IMPORTED_CODE_TIMEOUT if executor == "source" else None)
+    except TrainingError:
+        if run.source_key:
+            state.store.delete(run.source_key)
+        raise
+    session.expire(out, ["imported"])
+    return out
+
+
+def _fail_preparing(session: Session, run_id: int, message: str) -> None:
+    run = session.get(TrainingRun, run_id, with_for_update=True)
+    if run is None or run.status != PREPARING:
+        return
+    run.status, run.message = JobStatus.FAILED.value, message[:1000]
+    run.finished_at, run.io_closed = utcnow(), True
+    record(session, actor=run.created_by, category=AuditCategory.TRAINING, action="training.finish",
+           target=f"training_run:{run.id}", result="failed",
+           detail={"project_id": run.project_id, "status": run.status, "message": run.message})
+    session.commit()
+
+
+def _continue_prepared(state, backend: JobBackend, run_id: int, plan: dict, prep: _Prep) -> None:
+    """背景：資料凍結完成後，把準備中的訓練送進排程佇列；失敗時把訓練記為失敗並寫明原因。"""
+    try:
+        with state.sessionmaker() as session:
+            run = session.get(TrainingRun, run_id, with_for_update=True)
+            if run is None or run.status != PREPARING:       # 準備中被取消或刪除
+                session.commit()
+                return
+            if prep.error is not None:
+                session.rollback()
+                _fail_preparing(session, run_id, str(_prep_error(prep.error)))
+                return
+            project = session.get(Project, run.project_id)
+            user = session.scalar(select(User).where(User.username == plan["actor"]))
+            ctx = SimpleNamespace(session=session, project=project,
+                                  user=user if user is not None else SimpleNamespace(username=plan["actor"]))
+            version = session.get(DatasetVersion, prep.version_id)
+            try:
+                _launch(ctx, state, backend, plan, version, prep.manifest, source_ip=plan["source_ip"], run=run,
+                        action="training.prepared")
+                session.commit()
+            except TrainingError as exc:
+                session.rollback()
+                _fail_preparing(session, run_id, str(exc))
+    except Exception as exc:  # noqa: BLE001  背景執行緒：任何錯誤都要寫回訓練，否則會一直停在準備中
+        log.warning("送出準備完成的訓練 %s 失敗：%s", run_id, exc, exc_info=True)
+        try:
+            with state.sessionmaker() as session:
+                _fail_preparing(session, run_id, f"送出訓練失敗：{exc}")
+        except Exception:  # noqa: BLE001
+            log.warning("無法把訓練 %s 記為失敗", run_id, exc_info=True)
+
+
 def submit_run(ctx: ProjectContext, state, backend: JobBackend, *, setting: TrainingSetting, executor: Any,
                source_ip: str | None) -> TrainingRun:
+    """送出訓練。身分、權限與專案邊界已由呼叫端（路由的相依）在請求內驗證；這裡在請求內完成設定檢查，
+    資料凍結（影像要從影像節點打包，可能很久）交給背景執行緒：TRAINING_PREPARE_WAIT_SECONDS 秒內完成就直接
+    送進佇列（錯誤照常回 4xx）；沒完成就先建立「準備資料中」的訓練並回應，凍結完成後在背景送出。"""
     executor = _executor(executor)
     scheduling.ensure_defaults(ctx.session)
     try:
@@ -397,13 +589,6 @@ def submit_run(ctx: ProjectContext, state, backend: JobBackend, *, setting: Trai
     except TrainingError:
         ctx.session.rollback()
         raise
-    try:
-        version, manifest = snapshot.freeze(ctx.session, state.store, orthanc=getattr(state, "orthanc", None),
-                                            state=state, project_id=ctx.project.id, setting=frozen_config,
-                                            actor=ctx.user.username)
-    except (cfg.ConfigError, snapshot.SnapshotError) as exc:
-        ctx.session.rollback()
-        raise _translate(exc) from exc
     # 流程程式碼：匯入控制的環節。整份設定要通過檢核；有改過程式的環節時組成原始碼 zip，以 executor=source 執行
     from app.training import stages
 
@@ -412,47 +597,50 @@ def submit_run(ctx: ProjectContext, state, backend: JobBackend, *, setting: Trai
         ctx.session.rollback()
         raise Conflict(f"匯入控制的環節需要處理，處理完才能送出訓練：{problem}")
     custom = stages.custom_stages(ctx.session, setting.id)
-    # 標註或前處理用了自訂程式時，欄位可能由程式產生，留到訓練時檢查
-    if setting.kind in cfg.TABULAR_KINDS and not (custom.get("labels") or custom.get("preprocess")):
-        try:
-            check_tabular(state.store, ctx.project.id, manifest, setting.config)
-        except Invalid:
-            ctx.session.rollback()
-            raise
     source, used = stages.compose_source(ctx.session, state.store, setting)
     if source is not None and executor == "template":
         executor = "source"
-    config = cfg.job_config(setting.config, executor=executor, label_names=manifest["label_names"])
-    run = TrainingRun(project_id=ctx.project.id, setting_id=setting.id, dataset_version_id=version.id,
-                      name=setting.name, kind=setting.kind, executor=executor, config=config, seed=config["seed"],
-                      created_by=ctx.user.username)
-    detail: dict[str, Any] = {"setting_id": setting.id, "items": version.item_count}
-    if label_version is not None:
-        run.label_dataset_id, run.label_dataset_version = label_version.dataset_id, label_version.version
-        detail |= {"label_dataset_id": label_version.dataset_id, "label_dataset_version": label_version.version}
-    if used:
-        ctx.session.add(run)
-        ctx.session.flush()
-        ctx.session.add(RunStages(run_id=run.id, project_id=run.project_id, stages=used))
-        detail["stages"] = {name: entry["sha256"] for name, entry in used.items()}
-    if executor == "source":
-        run.source_key = run_prefix(run) + "source.zip"
-        state.store.put(run.source_key, source)
-        detail["source_sha256"] = hashlib.sha256(source).hexdigest()
+    plan = {"project_id": ctx.project.id, "setting_id": setting.id, "name": setting.name, "kind": setting.kind,
+            "setting_config": json.loads(json.dumps(setting.config)), "executor": executor, "source": source,
+            "used": used, "actor": ctx.user.username, "source_ip": source_ip,
+            # 標註或前處理用了自訂程式時，欄位可能由程式產生，留到訓練時檢查
+            "check_tabular": setting.kind in cfg.TABULAR_KINDS and not (custom.get("labels") or custom.get("preprocess")),
+            "label": ((label_version.dataset_id, label_version.version) if label_version is not None else None)}
+    ctx.session.commit()
+    prep = _prepare(state, ctx.project.id, frozen_config, ctx.user.username)
+    prep.done.wait(_prepare_wait(state))
+    with prep.lock:
+        if not prep.done.is_set():
+            run = TrainingRun(project_id=ctx.project.id, setting_id=setting.id, name=setting.name, kind=setting.kind,
+                              executor=executor, config=cfg.job_config(setting.config, executor=executor),
+                              seed=int(setting.config.get("seed") or 0), status=PREPARING,
+                              message=PREPARING_MESSAGE, created_by=ctx.user.username)
+            if label_version is not None:
+                run.label_dataset_id, run.label_dataset_version = plan["label"]
+            ctx.session.add(run)
+            ctx.session.flush()
+            record(ctx.session, actor=ctx.user.username, category=AuditCategory.TRAINING, action="training.submit",
+                   target=f"training_run:{run.id}", source_ip=source_ip,
+                   detail={"project_id": run.project_id, "kind": run.kind, "executor": executor,
+                           "setting_id": setting.id, "status": PREPARING, "label_dataset": plan["label"]})
+            ctx.session.commit()
+            prep.waiting.append((run.id, plan, backend))
+            return run
+    if prep.error is not None:
+        raise _prep_error(prep.error) from prep.error
+    version = ctx.session.get(DatasetVersion, prep.version_id)
     try:
-        out = _start(ctx, state, backend, run=run, version=version, action="training.submit", source_ip=source_ip,
-                     detail=detail, timeout=IMPORTED_CODE_TIMEOUT if executor == "source" else None)
+        return _launch(ctx, state, backend, plan, version, prep.manifest, source_ip=source_ip)
     except TrainingError:
-        if run.source_key:
-            state.store.delete(run.source_key)
+        ctx.session.rollback()
         raise
-    ctx.session.expire(out, ["imported"])
-    return out
 
 
 def rerun(ctx: ProjectContext, state, backend: JobBackend, *, run: TrainingRun,
           source_ip: str | None) -> TrainingRun:
     """重現：同一個資料版本、同一份設定、同一個亂數種子。"""
+    if run.dataset_version_id is None:
+        raise Conflict(f"訓練 {run.id} 沒有凍結的資料版本（準備資料中或準備失敗），請重新送出訓練")
     scheduling.ensure_defaults(ctx.session)
     version = ctx.session.get(DatasetVersion, run.dataset_version_id)
     clone = TrainingRun(project_id=run.project_id, setting_id=run.setting_id, dataset_version_id=version.id,
@@ -467,6 +655,8 @@ def rerun(ctx: ProjectContext, state, backend: JobBackend, *, run: TrainingRun,
 def run_with_source(ctx: ProjectContext, state, backend: JobBackend, *, run: TrainingRun, data: bytes,
                     source_ip: str | None) -> TrainingRun:
     """以使用者修改後的原始碼執行。資料沿用原訓練凍結的版本；zip 內若有 config.json 則採用（種類不可改）。"""
+    if run.dataset_version_id is None:
+        raise Conflict(f"訓練 {run.id} 沒有凍結的資料版本（準備資料中或準備失敗），請重新送出訓練")
     scheduling.ensure_defaults(ctx.session)
     try:
         files = bundle.read_source(data)
@@ -551,8 +741,25 @@ def _finalise(session: Session, state, run: TrainingRun) -> None:
                              size=entry["size"], card=card, created_by=run.created_by))
 
 
+def _aware(value):
+    return value if value is None or value.tzinfo else value.replace(tzinfo=timezone.utc)
+
+
 def sync_run(session: Session, state, backend: JobBackend, run: TrainingRun) -> None:
     if run.status in {s.value for s in TERMINAL}:
+        return
+    # 多副本 API、背景同步、使用者開頁面可能同時同步同一筆：鎖住這一列到 commit，結束只處理一次（模型只登記一次）
+    session.refresh(run, with_for_update=True)
+    if run.status in {s.value for s in TERMINAL}:
+        return
+    if run.status == PREPARING:
+        created = _aware(run.created_at)
+        if created is not None and (utcnow() - created).total_seconds() > PREPARE_STALE_SECONDS:
+            run.status, run.message = JobStatus.FAILED.value, "準備資料沒有完成（服務可能重新啟動過），請重新送出訓練"
+            run.finished_at, run.io_closed = utcnow(), True
+            record(session, actor=run.created_by, category=AuditCategory.TRAINING, action="training.finish",
+                   target=f"training_run:{run.id}", result="failed",
+                   detail={"project_id": run.project_id, "status": run.status, "message": run.message})
         return
     job = session.get(Job, run.job_id) if run.job_id else None
     if job is None:
@@ -596,7 +803,41 @@ def refresh_run(session: Session, state, backend: JobBackend, project_id: int, r
     run = get_run(session, project_id, run_id)
     sync_run(session, state, backend, run)
     session.commit()
-    return run_out(run, session.get(DatasetVersion, run.dataset_version_id), _model_of(session, run))
+    version = session.get(DatasetVersion, run.dataset_version_id) if run.dataset_version_id else None
+    return run_out(run, version, _model_of(session, run))
+
+
+ACTIVE_STATUSES = (PREPARING, JobStatus.QUEUED.value, JobStatus.RUNNING.value)
+
+
+def sync_active_runs(session: Session, state, backend: JobBackend) -> dict[str, int]:
+    """背景同步：所有準備中／等待中／執行中的訓練各同步一次、各自 commit。多副本 API 同時跑時，
+    別人正在處理的那一筆跳過（SKIP LOCKED），下一輪再看。回傳 {checked, changed, errors}。"""
+    ids = session.scalars(select(TrainingRun.id).where(TrainingRun.status.in_(ACTIVE_STATUSES))
+                          .order_by(TrainingRun.id)).all()
+    session.rollback()
+    out = {"checked": 0, "changed": 0, "errors": 0}
+    for run_id in ids:
+        try:
+            run = session.scalar(select(TrainingRun).where(TrainingRun.id == run_id,
+                                                           TrainingRun.status.in_(ACTIVE_STATUSES))
+                                 .with_for_update(skip_locked=True))
+            if run is None:
+                session.rollback()
+                continue
+            before = run.status
+            sync_run(session, state, backend, run)
+            session.commit()
+        except Exception as exc:  # noqa: BLE001  一筆失敗不影響其他筆，下一輪再試
+            session.rollback()
+            out["errors"] += 1
+            log.warning("同步訓練 %s 狀態失敗（下一輪再試）：%s", run_id, exc)
+            continue
+        out["checked"] += 1
+        if run.status != before:
+            out["changed"] += 1
+            log.info("訓練 %s 狀態 %s → %s：%s", run_id, before, run.status, run.message)
+    return out
 
 
 def list_runs(session: Session, state, backend: JobBackend, project_id: int) -> list[dict]:
@@ -629,6 +870,13 @@ def cancel_run(ctx: ProjectContext, state, backend: JobBackend, run_id: int, *, 
     if run.status in {s.value for s in TERMINAL}:
         ctx.session.commit()
         raise Conflict(f"訓練 {run_id} 已結束（{run.status}），無法取消")
+    if run.status == PREPARING:       # 還沒進佇列：直接記為取消，背景準備完成時看到狀態已變就不送出
+        run.status, run.io_closed, run.finished_at = JobStatus.CANCELLED.value, True, utcnow()
+        run.message = f"由 {ctx.user.username} 取消（準備資料中）"
+        record(ctx.session, actor=ctx.user.username, category=AuditCategory.TRAINING, action="training.cancel",
+               target=f"training_run:{run.id}", source_ip=source_ip, detail={"project_id": run.project_id})
+        ctx.session.commit()
+        return run_out(run)
     try:
         scheduling.cancel_job(ctx.session, backend, project_id=ctx.project.id, job_id=run.job_id,
                               actor=ctx.user.username, source_ip=source_ip)
@@ -650,6 +898,9 @@ def _queue_action(ctx: ProjectContext, state, backend: JobBackend, run_id: int, 
                   source_ip: str | None) -> dict:
     run = get_run(ctx.session, ctx.project.id, run_id)
     sync_run(ctx.session, state, backend, run)
+    if run.status == PREPARING:
+        ctx.session.commit()
+        raise Conflict(f"訓練 {run_id} 正在準備資料，還沒進入佇列")
     job = ctx.session.get(Job, run.job_id) if run.job_id else None
     if run.status in {s.value for s in TERMINAL} or job is None:
         ctx.session.commit()
@@ -685,6 +936,8 @@ def save_run_as_setting(ctx: ProjectContext, run_id: int, *, name: Any, source_i
     """把訓練用的設定另存成新的訓練設定：Job 設定去掉執行方式，加回資料版本記下的資料來源。
     資料來源指向目前的資料（不是當時凍結的版本），之後送出會重新凍結。"""
     run = get_run(ctx.session, ctx.project.id, run_id)
+    if run.dataset_version_id is None:
+        raise Conflict(f"訓練 {run_id} 還在準備資料（或準備失敗），沒有可另存的資料來源")
     version = ctx.session.get(DatasetVersion, run.dataset_version_id)
     config = {k: v for k, v in run.config.items() if k != "executor"}
     try:
@@ -720,7 +973,7 @@ def run_report(ctx: ProjectContext, state, backend: JobBackend, run: TrainingRun
                source_ip: str | None) -> bytes:
     """可列印的 HTML 報表。只有完成的訓練才有；下載寫 training 稽核。"""
     sync_run(ctx.session, state, backend, run)
-    if run.status in (JobStatus.QUEUED.value, JobStatus.RUNNING.value, JobStatus.HELD.value):
+    if run.status in (PREPARING, JobStatus.QUEUED.value, JobStatus.RUNNING.value, JobStatus.HELD.value):
         ctx.session.commit()
         raise Conflict(f"訓練 {run.id} 尚未完成，完成後才能下載報表")
     if run.status != JobStatus.SUCCEEDED.value:
@@ -851,7 +1104,7 @@ def download_model(ctx: ProjectContext, store: ObjectStore, model: TrainedModel,
 
 
 _BUSY_INFERENCE = ("queued", "running", "held")
-_ACTIVE_RUN = {"queued": "等待中", "running": "執行中", "held": "已暫存"}
+_ACTIVE_RUN = {"preparing": "準備資料中", "queued": "等待中", "running": "執行中", "held": "已暫存"}
 
 
 def _check_model_deletable(session: Session, model: TrainedModel, *, via_run: bool = False) -> None:

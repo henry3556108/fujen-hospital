@@ -243,6 +243,21 @@ def job_state(job) -> tuple[JobStatus, str]:
     return JobStatus.QUEUED, ""
 
 
+OOM_MESSAGE = "記憶體不足（OOMKilled），請調低影像尺寸或批次大小"
+
+
+def oom_killed(pods) -> bool:
+    """任何一個 Pod 的容器因超過記憶體上限被系統結束（OOMKilled）。"""
+    for pod in pods or []:
+        statuses = (pod.status.container_statuses or []) if pod.status else []
+        for cs in statuses:
+            for st in (cs.state, cs.last_state):
+                terminated = getattr(st, "terminated", None) if st is not None else None
+                if terminated is not None and terminated.reason == "OOMKilled":
+                    return True
+    return False
+
+
 def _qty(value) -> int:
     try:
         return int(str(value))
@@ -355,6 +370,8 @@ class KubernetesJobBackend:
             raise
         state, message = job_state(job)
         pods = self.core.list_namespaced_pod(self.namespace, label_selector=f"job-name={name}").items
+        if state == JobStatus.FAILED and oom_killed(pods):
+            message = OOM_MESSAGE
         node = next((p.spec.node_name for p in pods if p.spec and p.spec.node_name), None)
         started, finished = job_times(job, pods)
         return BackendJob(state=state, node=node, message=message, started_at=started, finished_at=finished,

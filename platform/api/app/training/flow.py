@@ -311,7 +311,7 @@ def export_package(ctx: ProjectContext, state, setting: TrainingSetting, *, incl
     files["requirements.txt"] = _requirements(session, setting)
 
     run = latest_run(session, setting)
-    version = session.get(DatasetVersion, run.dataset_version_id) if run else None
+    version = session.get(DatasetVersion, run.dataset_version_id) if run and run.dataset_version_id else None
     has_manifest = False
     if version is not None:
         try:

@@ -550,3 +550,24 @@ def test_queue_usage_reads_quota_and_flavors_usage():
     usage = make_backend(custom=custom).queue_usage()
     assert usage == {"cpu-data": {"cpu": {"quota": 16.0, "used": 1.5},
                                   "memory": {"quota": 24.0 * 1024 ** 3, "used": 2.0 * 1024 ** 3}}}
+
+
+def test_oom_killed_job_reports_memory_message():
+    """容器超過記憶體上限被系統結束（OOMKilled）：失敗原因寫明記憶體不足與怎麼辦，不只是 BackoffLimitExceeded。"""
+    from kubernetes.client import V1ContainerState, V1ContainerStateTerminated, V1ContainerStatus
+
+    from app.scheduling.kube import OOM_MESSAGE, oom_killed
+    batch = FakeBatch()
+    batch.jobs["j4"] = job(conditions=[("Failed", "BackoffLimitExceeded", "x")])
+    p = pod("j4", "w3", None)
+    p.status.container_statuses = [V1ContainerStatus(
+        name="job", image="i", image_id="", ready=False, restart_count=0,
+        state=V1ContainerState(terminated=V1ContainerStateTerminated(exit_code=137, reason="OOMKilled")))]
+    got = make_backend(core=FakeCore(pods=[p]), batch=batch).get("j4")
+    assert got.state == JobStatus.FAILED and got.message == OOM_MESSAGE
+    assert "記憶體不足" in OOM_MESSAGE and "調低影像尺寸" in OOM_MESSAGE
+    assert oom_killed([]) is False and oom_killed([pod("j5", "w3", None)]) is False
+
+    batch.jobs["j6"] = job(conditions=[("Failed", "BackoffLimitExceeded", "x")])
+    got = make_backend(core=FakeCore(pods=[pod("j6", "w3", None)]), batch=batch).get("j6")
+    assert got.message == "工作失敗：BackoffLimitExceeded", "不是記憶體不足時維持原本的原因"

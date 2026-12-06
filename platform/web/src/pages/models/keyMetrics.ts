@@ -93,5 +93,6 @@ export function sameTestData(a: TrainingRun, b: TrainingRun): boolean {
 /** 資料版本的一句話：一律「#編號」，有標註資料集時括號補充，例如「#5（標註資料集「胸部」第 1 版）」。 */
 export function dataVersionText(run: Pick<TrainingRun, 'label_dataset' | 'dataset_version_id'>): string {
   const ds = run.label_dataset;
+  if (run.dataset_version_id == null) return '準備資料中（尚未建立資料版本）';
   return `#${run.dataset_version_id}${ds ? `（標註資料集「${ds.name ?? `#${ds.id}`}」第 ${ds.version} 版）` : ''}`;
 }

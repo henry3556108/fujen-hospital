@@ -117,6 +117,8 @@ ADDED_COLUMNS = (
 NULLABLE_COLUMNS = (
     # 「服務呼叫」API 權杖（scope=invoke）不綁專案
     ("api_tokens", "project_id"),
+    # 訓練送出後先「準備資料中」（背景凍結資料），完成前還沒有資料版本
+    ("training_runs", "dataset_version_id"),
 )
 
 

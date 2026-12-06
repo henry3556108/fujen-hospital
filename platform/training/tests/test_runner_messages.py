@@ -26,3 +26,38 @@ def test_long_messages_keep_the_reason():
     message = failure_message(1, "x\n" * 2000 + "ValueError: 訓練資料的目標欄位只有一種類別")
     clipped = clip(message)
     assert len(clipped) <= 1000 and clipped.startswith("訓練資料的目標欄位只有一種類別" + DETAILS)
+
+
+def test_killed_by_the_system_explains_memory():
+    """訓練程式被 SIGKILL（多半是超過記憶體上限）：原因寫明記憶體不足與怎麼辦。"""
+    assert failure_message(-9, "Epoch 1/20").startswith("記憶體不足")
+
+
+def test_bundle_is_streamed_to_disk_and_removed(tmp_path):
+    """資料包先串流寫到磁碟再解開，解開後刪除暫存檔；沒有串流的替身仍用 bytes。"""
+    import io
+    import tarfile
+
+    from trainer.runner import fetch_bundle
+
+    buffer = io.BytesIO()
+    with tarfile.open(fileobj=buffer, mode="w") as archive:
+        data = b'{"kind": "fake"}'
+        info = tarfile.TarInfo("config.json")
+        info.size = len(data)
+        archive.addfile(info, io.BytesIO(data))
+    payload = buffer.getvalue()
+
+    class Streaming:
+        def bundle_to(self, path):
+            path.write_bytes(payload)
+
+    class Plain:
+        def bundle(self):
+            return payload
+
+    for io_, name in ((Streaming(), "s"), (Plain(), "p")):
+        work = tmp_path / name
+        work.mkdir()
+        fetch_bundle(io_, work)
+        assert (work / "config.json").read_bytes() == data and not (work / ".bundle.tar").exists()

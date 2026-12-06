@@ -22,9 +22,9 @@ export const POLL_MS = 1500;
 /** 訓練紀錄每頁筆數 */
 export const RUN_PAGE = 20;
 
-const TONE: Record<RunStatus, BadgeTone> = { queued: 'info', running: 'warning', succeeded: 'success', failed: 'error', cancelled: 'neutral', held: 'neutral' };
-const LABELS: Record<RunStatus, string> = { ...JOB_STATUS_LABELS, running: '訓練中' };
-const active = (s: RunStatus) => s === 'queued' || s === 'running';
+const TONE: Record<RunStatus, BadgeTone> = { preparing: 'info', queued: 'info', running: 'warning', succeeded: 'success', failed: 'error', cancelled: 'neutral', held: 'neutral' };
+const LABELS: Record<RunStatus, string> = { ...JOB_STATUS_LABELS, preparing: '準備資料中', running: '訓練中' };
+const active = (s: RunStatus) => s === 'preparing' || s === 'queued' || s === 'running';
 /** 還沒結束、可以取消（含暫存） */
 export const unfinished = (s: RunStatus) => active(s) || s === 'held';
 const EXECUTORS: Record<string, string> = { fake: '快速測試', source: '修改後的原始程式碼' };
@@ -172,6 +172,7 @@ export function Runs({ api, extra }: { api: TrainingApi; extra?: ReactNode }) {
           <label htmlFor="runs-status">狀態</label>
           <select id="runs-status" className="select" value={filter.status} onChange={(e) => set('status', e.target.value as RunFilter['status'])}>
             <option value="">全部</option>
+            <option value="preparing">準備資料中</option>
             <option value="queued">等待中</option>
             <option value="running">訓練中</option>
             <option value="succeeded">已完成</option>
