@@ -35,6 +35,8 @@ spec:
     spec:
       nodeSelector: {platform/pool: cpu-web}
       serviceAccountName: platform-api
+      # 自動擴縮縮回時刪 Pod：等進行中的請求做完（200 MB CSV 建立約 1 分鐘；uvicorn 收到 SIGTERM 會先做完再結束）
+      terminationGracePeriodSeconds: 150
       enableServiceLinks: false
       securityContext: {runAsNonRoot: true, runAsUser: 10001, fsGroup: 10001}
       containers:
