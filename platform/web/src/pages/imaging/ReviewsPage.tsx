@@ -117,7 +117,7 @@ export function ReviewsPage() {
               ))}
               {data.items.length === 0 && (
                 <tr>
-                  <td colSpan={canReview ? 6 : 5}>沒有{filter === 'all' ? '' : REVIEW_STATUS_LABELS[filter]}的紀錄</td>
+                  <td colSpan={canReview ? 6 : 5}>{filter === 'all' ? '沒有紀錄' : `沒有${REVIEW_STATUS_LABELS[filter]}的紀錄`}</td>
                 </tr>
               )}
             </tbody>
