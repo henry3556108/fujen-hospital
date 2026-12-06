@@ -8,7 +8,7 @@ from pydantic import BaseModel
 
 from app import integration_tokens, scanning
 from app.deps import ProjectContext, client_ip, require_project_permission
-from app.imaging import dicomweb, scopes, service, viewer
+from app.imaging import dicomweb, reviews, scopes, service, viewer
 from app.imaging.orthanc import OrthancClient
 from app.permissions import AccountType, Permission
 
@@ -174,6 +174,31 @@ def put_allowlist(body: AllowlistBody, request: Request, ctx: ProjectContext = D
     accessions = service.set_allowlist(ctx.session, project_id=ctx.project.id, actor=ctx.user.username,
                                        accessions=body.accession_numbers, source_ip=client_ip(request))
     return {"accession_numbers": accessions}
+
+
+# ---------- Accession 審核（清單外的研究：計畫主持人或 Admin 通過／駁回） ----------
+
+class RejectBody(BaseModel):
+    note: str = ""
+
+
+@router.get("/accession-reviews")
+def list_accession_reviews(status: str | None = None, ctx: ProjectContext = Depends(can_read)) -> dict:
+    """計畫主持人與 Admin 看全部；其他成員只看自己送審的（狀態與原因，不含影像）。"""
+    return reviews.list_reviews(ctx.session, project_id=ctx.project.id, user=ctx.user, status=status)
+
+
+@router.post("/accession-reviews/{review_id}/approve")
+def approve_accession_review(review_id: int, request: Request, ctx: ProjectContext = Depends(can_read)) -> dict:
+    return reviews.approve(ctx.session, project_id=ctx.project.id, review_id=review_id, user=ctx.user,
+                           source_ip=client_ip(request))
+
+
+@router.post("/accession-reviews/{review_id}/reject")
+def reject_accession_review(review_id: int, body: RejectBody, request: Request,
+                            ctx: ProjectContext = Depends(can_read)) -> dict:
+    return reviews.reject(ctx.session, getattr(request.app.state, "orthanc", None), project_id=ctx.project.id,
+                          review_id=review_id, user=ctx.user, note=body.note, source_ip=client_ip(request))
 
 
 @router.post("/pacs/query")

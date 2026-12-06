@@ -263,9 +263,13 @@ def cmd_upload(args, cfg: Config, http: httpx.Client, out: TextIO, err: TextIO, 
     print(f"{'檔案'.ljust(width)}  結果       原因", file=out)
     for x in results:
         print(f"{x['filename'].ljust(width)}  {x['status'].ljust(9)}  {x.get('reason', '')}", file=out)
-    counts = {s: sum(1 for x in results if x["status"] == s) for s in ("imported", "duplicate", "failed")}
-    print(f"匯入 {counts['imported']}、重複 {counts['duplicate']}、失敗 {counts['failed']}", file=out)
-    return 1 if counts["failed"] else 0
+    counts = {s: sum(1 for x in results if x["status"] == s) for s in ("imported", "pending", "duplicate", "failed")}
+    pending = f"、待審核 {counts['pending']}" if counts["pending"] else ""
+    print(f"匯入 {counts['imported']}{pending}、重複 {counts['duplicate']}、失敗 {counts['failed']}", file=out)
+    if counts["pending"]:
+        print(f"有 {counts['pending']} 個檔案的 Accession Number 不在專案清單內：已存進平台，"
+              "計畫主持人或系統管理者審核通過後才會出現在影像清單（網頁「數據管理 → 醫療影像 → 待審核」）", file=out)
+    return 1 if counts["failed"] else 0     # 待審核不算失敗
 
 
 def build_parser() -> argparse.ArgumentParser:

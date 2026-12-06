@@ -204,9 +204,11 @@ def _job(session: Session, project_id: int, results: list[tuple[ImportFileResult
     return job
 
 
-def _register(session: Session, node, rec: DicomReceivedInstance, data: bytes, project_id: int) -> ImportFileResult:
+def _register(session: Session, node, rec: DicomReceivedInstance, data: bytes, project_id: int,
+              actor: str | None = None) -> ImportFileResult:
     result = _import_one_dicom(session, node, project_id, f"dimse/{rec.remote_aet or '-'}/{rec.sop_instance_uid}.dcm",
-                               data, store_in_orthanc=False, orthanc_id=rec.orthanc_id)
+                               data, store_in_orthanc=False, orthanc_id=rec.orthanc_id,
+                               actor=actor or f"dicom:{rec.remote_aet or '-'}")
     rec.status, rec.project_id = ("failed", None) if result.status == "failed" else ("assigned", project_id)
     rec.reason = result.reason or ""
     return result
@@ -357,7 +359,7 @@ def _handle_resend(session: Session, node, orthanc_id: str, routes: dict[str, Di
     project_id = route.project_id
     name = _project_name(session, project_id)
     result = _import_one_dicom(session, node, project_id, f"dimse/{aet or '-'}/{rec.sop_instance_uid}.dcm",
-                               data, store_in_orthanc=False, orthanc_id=orthanc_id)
+                               data, store_in_orthanc=False, orthanc_id=orthanc_id, actor=f"dicom:{aet or '-'}")
     rec.handled_by, rec.handled_at = f"dicom:{aet}", utcnow()
     if result.status == "duplicate":
         rec.status, rec.project_id, rec.reason = "existing", project_id, f"已存在，專案 {name} 已有此影像"[:512]
@@ -418,7 +420,7 @@ def assign(session: Session, node, *, study_uids: Sequence[str], project_id: int
                                                                      f"{rec.sop_instance_uid}.dcm",
                                                             status="failed", reason=rec.reason), rec))
             continue
-        groups[rec.remote_aet].append((_register(session, node, rec, data, project_id), rec))
+        groups[rec.remote_aet].append((_register(session, node, rec, data, project_id, actor), rec))
         rec.handled_by, rec.handled_at = actor, utcnow()
     jobs = [_job(session, project_id, results, remote_aet=aet, actor=actor, source_ip=source_ip, assigned_by=actor)
             for aet, results in groups.items()]

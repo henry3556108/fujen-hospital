@@ -19,7 +19,8 @@ export interface Study {
   instances: number;
 }
 
-export type FileStatus = 'imported' | 'duplicate' | 'failed';
+/** pending：專案設有 Accession Number 清單、單號不在清單內，已存進來但送計畫主持人／管理者審核 */
+export type FileStatus = 'imported' | 'pending' | 'duplicate' | 'failed';
 export type ImportStatus = 'succeeded' | 'partial' | 'failed';
 export type ImportKind = 'dicom' | 'files' | 'pacs' | 'dimse' | 'stow';
 /** 送出匯入的程式：網頁或批次匯入程式（platform/tools/importer，請求帶 X-Import-Client） */
@@ -39,7 +40,8 @@ export interface ImportJob {
   status: ImportStatus;
   created_by: string;
   created_at: string;
-  counts: Record<FileStatus, number>;
+  /** pending 只在有送審的檔案時才出現 */
+  counts: Record<Exclude<FileStatus, 'pending'>, number> & { pending?: number };
   files?: ImportFileResult[];
 }
 
@@ -152,7 +154,7 @@ export const EMPTY_FILTERS: StudyFilters = {
   accession_number: '',
 };
 
-export const FILE_STATUS_LABELS: Record<FileStatus, string> = { imported: '新增', duplicate: '重複', failed: '失敗' };
+export const FILE_STATUS_LABELS: Record<FileStatus, string> = { imported: '新增', pending: '待審核', duplicate: '重複', failed: '失敗' };
 export const IMPORT_STATUS_LABELS: Record<ImportStatus, string> = { succeeded: '全部成功', partial: '部分失敗', failed: '全部失敗' };
 export const IMPORT_KIND_LABELS: Record<ImportKind, string> = { dicom: '從電腦上傳（DICOM）', files: '影像與標註檔（NIfTI／ITK／makesense）', pacs: '影像儲傳系統（PACS）', dimse: 'DICOM 接收（設備送入）', stow: 'DICOMweb 存入（STOW-RS）' };
 const IMPORTER_KIND_LABELS: Partial<Record<ImportKind, string>> = { dicom: '批次匯入程式（DICOM）', files: '批次匯入程式（NIfTI／ITK／makesense）' };
@@ -177,4 +179,40 @@ export interface Scope {
   study_count: number;
   created_by: string;
   created_at: string;
+}
+
+// ---------- Accession 審核（platform/api/app/imaging/reviews.py 的 review_out、list_reviews） ----------
+
+export type ReviewStatus = 'pending' | 'approved' | 'rejected';
+
+export const REVIEW_STATUS_LABELS: Record<ReviewStatus, string> = { pending: '審核中', approved: '審核通過', rejected: '已駁回' };
+
+export interface ReviewStudy {
+  study_instance_uid: string;
+  patient_id: string;
+  study_date: string;
+  study_description: string;
+  modalities: string[];
+  instances: number;
+}
+
+export interface AccessionReview {
+  id: number;
+  accession_number: string;
+  status: ReviewStatus;
+  status_label: string;
+  requested_by: string;
+  requested_at: string;
+  reviewed_by: string | null;
+  reviewed_at: string | null;
+  /** 駁回原因 */
+  note: string;
+  studies: ReviewStudy[];
+  instances: number;
+}
+
+export interface AccessionReviewList {
+  /** 本專案的計畫主持人或系統管理者：看全部、可以審核；其他成員只看到自己送審的 */
+  can_review: boolean;
+  items: AccessionReview[];
 }

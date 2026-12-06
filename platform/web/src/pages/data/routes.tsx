@@ -4,6 +4,7 @@ import { Alert } from '../../components/Alert';
 import { Tabs } from '../../components/Tabs';
 import { PageHeader } from '../../components/ui';
 import { AllowlistPage } from '../imaging/AllowlistPage';
+import { ReviewsPage } from '../imaging/ReviewsPage';
 import { FileViewerPage } from '../imaging/FileViewerPage';
 import { FilesPage } from '../imaging/FilesPage';
 import { ImportJobsPage } from '../imaging/ImportJobsPage';
@@ -58,6 +59,7 @@ export function dataRoutes() {
       <Route path="imaging/jobs" element={<ImportJobsPage />} />
       <Route path="imaging/jobs/:jobId" element={<ImportJobsPage />} />
       <Route path="imaging/allowlist" element={<AllowlistPage />} />
+      <Route path="imaging/reviews" element={<ReviewsPage />} />
       <Route path="imaging/pacs" element={<PacsPage />} />
       <Route path="imaging/files" element={<FilesPage />} />
       <Route path="imaging/files/:fileId" element={<FileViewerPage />} />

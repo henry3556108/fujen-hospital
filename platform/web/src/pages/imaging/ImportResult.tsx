@@ -7,11 +7,12 @@ import { StatusBadge, type BadgeTone } from '../../components/StatusBadge';
 import { Badge } from '../../components/ui';
 import { FILE_STATUS_LABELS, IMPORT_STATUS_LABELS, importSourceLabel, type FileStatus, type ImportJob, type ImportKind, type ImportStatus } from './types';
 
-export const FILE_TONE: Record<FileStatus, BadgeTone> = { imported: 'success', duplicate: 'info', failed: 'error' };
+export const FILE_TONE: Record<FileStatus, BadgeTone> = { imported: 'success', pending: 'warning', duplicate: 'info', failed: 'error' };
 export const IMPORT_TONE: Record<ImportStatus, BadgeTone> = { succeeded: 'success', partial: 'warning', failed: 'error' };
 
 export function countsText(job: ImportJob): string {
-  return `新增 ${job.counts.imported}、重複 ${job.counts.duplicate}、失敗 ${job.counts.failed}`;
+  const pending = job.counts.pending ?? 0;
+  return `新增 ${job.counts.imported}${pending ? `、待審核 ${pending}` : ''}、重複 ${job.counts.duplicate}、失敗 ${job.counts.failed}`;
 }
 
 /** 重新上傳時開哪一種匯入資料來源 */
@@ -60,13 +61,15 @@ export function ImportResult({
   const { project } = useSession();
   const files = job.files ?? [];
   const [show, setShow] = useState<Show>('all');
-  const total = job.counts.imported + job.counts.duplicate + job.counts.failed;
+  const pending = job.counts.pending ?? 0;
+  const total = job.counts.imported + pending + job.counts.duplicate + job.counts.failed;
   const listed = show === 'all' ? files : files.filter((f) => f.status === show);
   const failed = job.counts.failed;
   const filters: [Show, string, number][] = [
     ['all', '全部', total],
     ['failed', '失敗', failed],
     ['duplicate', '重複', job.counts.duplicate],
+    ...(pending ? ([['pending', '待審核', pending]] as [Show, string, number][]) : []),
   ];
   return (
     <section className="rd-import" aria-label={title}>
@@ -107,6 +110,15 @@ export function ImportResult({
               <small>筆</small>
             </dd>
           </div>
+          {pending > 0 && (
+            <div>
+              <dt>待審核</dt>
+              <dd className="rd-num--warning">
+                {pending}
+                <small>筆</small>
+              </dd>
+            </div>
+          )}
           <div>
             <dt>重複已有</dt>
             <dd>
@@ -127,6 +139,12 @@ export function ImportResult({
           {job.counts.duplicate > 0 && '重複的影像已經在專案裡，略過、沒有再存一份。'}
           {failed > 0 && '失敗的檔案不影響其他檔案，原因見下表。'}
         </p>
+        {pending > 0 && (
+          <p className="rd-import__note" role="note">
+            有 {pending} 個檔案的 Accession Number 不在本專案清單內：影像已存進平台，但要等計畫主持人或系統管理者審核通過，才會出現在影像清單。
+            審核進度見 <Link to="/data/imaging/reviews">待審核</Link>。
+          </p>
+        )}
       </div>
 
       <div className="rd-import__files">
