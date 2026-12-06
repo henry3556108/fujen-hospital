@@ -14,6 +14,8 @@ import {
   endpointOfName,
   formatBytes,
   HEAD_BYTES,
+  MAX_HEAD_BYTES,
+  RETRY_CHUNK,
   itemKey,
   LEAVE_MESSAGE,
   makeBatches,
@@ -123,6 +125,20 @@ function UploadForm() {
           if (run.current !== id) return;
           part.forEach((it, i) => found.set(it.key, res.files[i]));
           setChecking({ done: Math.min(at + part.length, remote.length) + (todo.length - remote.length), total: todo.length });
+        }
+        // 檔頭超過 64 KB 的檔案：多送一些重讀（最多 4 MB）
+        const more = remote.filter((it) => found.get(it.key)?.status === 'need_more');
+        for (let at = 0; at < more.length; at += RETRY_CHUNK) {
+          const part = more.slice(at, at + RETRY_CHUNK);
+          const form = new FormData();
+          for (const it of part) form.append('files', it.file.slice(0, MAX_HEAD_BYTES), it.path);
+          form.append('sizes', JSON.stringify(part.map((it) => it.file.size)));
+          const res = await api.postForm<PreflightResponse>(`${base}/import/preflight`, form);
+          if (run.current !== id) return;
+          part.forEach((it, i) => {
+            const f = res.files[i];
+            found.set(it.key, f.status === 'need_more' ? { ...f, status: 'unreadable', reason: '預檢讀不完檔頭；仍會上傳，結果以匯入紀錄為準' } : f);
+          });
         }
         if (run.current !== id) return;
         setChecked((cur) => new Map([...cur, ...found]));

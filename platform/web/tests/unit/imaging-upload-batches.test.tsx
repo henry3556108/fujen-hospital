@@ -113,6 +113,26 @@ describe('從電腦上傳（分批）', () => {
     expect(within(form).getByText(/沒有上傳的檔案（1）/)).toBeInTheDocument();
   });
 
+  it('re-reads DICOM whose header is larger than 64 KB when the API answers need_more', async () => {
+    let calls = 0;
+    server.use(
+      http.post('/api/projects/:pid/imaging/import/preflight', () => {
+        calls += 1;
+        if (calls === 1) {
+          return HttpResponse.json({ files: [{ name: 'IM0001.dcm', kind: 'dicom', status: 'need_more' }], accession_list: false });
+        }
+        return undefined;
+      }),
+    );
+    const { user } = await renderApp('/data/imaging/import', 'ra01');
+    const form = await screen.findByRole('form', { name: '從電腦上傳' });
+    await user.upload(within(form).getByLabelText(/^加入檔案/), [fixtureFile(STUDY1[0])]);
+    const preflight = await within(form).findByRole('region', { name: '預檢結果' });
+    expect(calls).toBe(2);
+    expect(preflight).toHaveTextContent('DICOM：1 位病人、1 個檢查、1 個序列、1 張');
+    expect(preflight).not.toHaveTextContent('讀不到內容');
+  });
+
   it('sends later batches with job_id so one upload is one import record, and shows progress', async () => {
     const urls: string[] = [];
     server.events.on('request:start', ({ request }) => {

@@ -130,6 +130,11 @@ export function defaultGroupName(names: string[]): string {
     while (k < prefix.length && k < n.length && prefix[k] === n[k]) k++;
     prefix = prefix.slice(0, k);
   }
+  // 不要切在數字或英文字的中間（例：2026-01、2026-02 → 「2026」而不是「2026-0」）
+  const word = /[0-9A-Za-z]/;
+  if (prefix && word.test(prefix[prefix.length - 1]) && bare.some((n) => n.length > prefix.length && word.test(n[prefix.length]))) {
+    prefix = prefix.replace(/[0-9A-Za-z]+$/, '');
+  }
   prefix = prefix.replace(/[\s_\-－—–（(]+$/, '');
   return prefix.length >= 2 ? `${prefix}（合併 ${names.length} 個檔案）` : `${bare[0]} 等 ${names.length} 個檔案`;
 }

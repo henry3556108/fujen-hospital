@@ -191,3 +191,25 @@ def test_too_many_files_returns_chinese_error(client, orthanc, project, member, 
     monkeypatch.setattr(imaging_router, "UPLOAD_MAX_FILES", 2)
     r = upload(client, h, p1.id, study_files(1))
     assert r.status_code == 413 and "最多 2 個檔案" in r.json()["detail"]
+
+
+def test_preflight_large_dicom_header_asks_for_more(client, orthanc, project, member):
+    """檔頭超過 64 KB（大型私有標籤）的 DICOM：先回 need_more，網頁再送最多 4 MB 就能讀到病人／檢查。"""
+    import io
+
+    import pydicom
+    p1 = project()
+    h = member("ra01", p1)
+    ds = pydicom.dcmread(io.BytesIO(make_dicom(1, 1)))
+    ds.add_new((0x0009, 0x0010), "LO", "ZZPAD")
+    ds.add_new((0x0009, 0x1010), "OB", b"\0" * 300_000)
+    buf = io.BytesIO()
+    ds.save_as(buf)
+    big = buf.getvalue()
+    r = client.post(f"/api/projects/{p1.id}/imaging/import/preflight", headers=h, data={"sizes": json.dumps([len(big)])},
+                    files=[("files", ("big/IM0001.dcm", big[:HEAD]))])
+    assert r.json()["files"][0]["status"] == "need_more"
+    r = client.post(f"/api/projects/{p1.id}/imaging/import/preflight", headers=h, data={"sizes": json.dumps([len(big)])},
+                    files=[("files", ("big/IM0001.dcm", big))])
+    f = r.json()["files"][0]
+    assert f["status"] == "new" and f["accession_number"] == accession(1)

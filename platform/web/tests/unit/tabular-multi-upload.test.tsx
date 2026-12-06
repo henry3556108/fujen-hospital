@@ -25,7 +25,8 @@ describe('CSV 標題列與分組（前端）', () => {
   });
 
   it('names merged groups after the common prefix and replaces a re-picked file with the same name', () => {
-    expect(defaultGroupName(['檢驗_2026-01.csv', '檢驗_2026-02.csv'])).toBe('檢驗_2026-0（合併 2 個檔案）');
+    expect(defaultGroupName(['檢驗_2026-01.csv', '檢驗_2026-02.csv'])).toBe('檢驗_2026（合併 2 個檔案）');
+    expect(defaultGroupName(['血糖_01.csv', '血糖_02.csv', '血糖_11.csv'])).toBe('血糖（合併 3 個檔案）');
     expect(defaultGroupName(['a.csv', 'b.csv'])).toBe('a 等 2 個檔案');
     const again = csv('檢驗_01.csv', 'x\n1\n');
     expect(addFiles([A1, B], [again]).map((f) => f.size)).toEqual([again.size, B.size]);

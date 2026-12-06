@@ -18,6 +18,7 @@ from app.imaging.models import ImagingFile, ImagingInstance, ImagingInstanceSour
 from app.imaging.service import DICOM_EXTENSIONS, allowlist, clean_name
 
 HEAD_BYTES = 64 * 1024
+MAX_HEAD_BYTES = 4 * 1024 * 1024    # 檔頭超過 64 KB（大型私有標籤、內嵌縮圖）時，網頁會再送最多 4 MB 重讀
 MAX_FILES = 2000                    # 每次預檢最多幾個檔案（網頁每段送 200 個）
 JUNK_NAMES = {"thumbs.db", "desktop.ini", ".ds_store"}
 _FILE_EXTENSIONS = tuple(ext for ext, _ in formats._EXTENSIONS)
@@ -42,15 +43,21 @@ def _text(ds, name: str) -> str:
     return "" if value is None else str(value).strip()
 
 
-def _dicom(name: str, head: bytes) -> dict:
+def _dicom(name: str, head: bytes, size: int | None = None) -> dict:
     ext = posixpath.splitext(name.lower())[1]
+    truncated = size is not None and size > len(head)
     if ext == "" and head[128:132] != b"DICM":
         return {"kind": "skip", "status": "skip", "reason": "沒有副檔名，也不是 DICOM 檔案，略過"}
     try:
         ds = pydicom.dcmread(io.BytesIO(head), stop_before_pixels=True)
-    except (InvalidDicomError, EOFError, ValueError, TypeError, KeyError, OSError):
-        return {"kind": "dicom", "status": "unreadable", "reason": "讀不到 DICOM 檔頭（不是 DICOM 或檔案損壞），上傳會列為失敗"}
     except Exception as exc:  # pydicom 對壞檔可能丟出各種例外
+        if truncated and head[128:132] == b"DICM":
+            if len(head) < MAX_HEAD_BYTES:
+                return {"kind": "dicom", "status": "need_more", "reason": "檔頭超過已讀取的長度，需要再多讀一些"}
+            return {"kind": "dicom", "status": "unreadable",
+                    "reason": "DICOM 檔頭超過 4 MB，預檢讀不完；仍會上傳，結果以匯入紀錄為準"}
+        if isinstance(exc, (InvalidDicomError, EOFError, ValueError, TypeError, KeyError, OSError)):
+            return {"kind": "dicom", "status": "unreadable", "reason": "讀不到 DICOM 檔頭（不是 DICOM 或檔案損壞），上傳會列為失敗"}
         return {"kind": "dicom", "status": "unreadable", "reason": f"DICOM 檔頭無法解析：{type(exc).__name__}"}
     info = {"patient_id": _text(ds, "PatientID"), "accession_number": _text(ds, "AccessionNumber"),
             "study_instance_uid": _text(ds, "StudyInstanceUID"), "series_instance_uid": _text(ds, "SeriesInstanceUID"),
@@ -58,6 +65,8 @@ def _dicom(name: str, head: bytes) -> dict:
             "study_date": _text(ds, "StudyDate"), "study_description": _text(ds, "StudyDescription"),
             "series_description": _text(ds, "SeriesDescription")}
     missing = [k for k in ("study_instance_uid", "series_instance_uid", "sop_instance_uid") if not info[k]]
+    if missing and truncated and len(head) < MAX_HEAD_BYTES:   # 截斷在標籤之間：後面的 UID 還沒讀到
+        return {"kind": "dicom", "status": "need_more", "reason": "檔頭超過已讀取的長度，需要再多讀一些"}
     if missing:
         return {"kind": "dicom", "status": "unreadable", **info,
                 "reason": "DICOM 缺少 Study／Series／SOP Instance UID，上傳會列為失敗"}
@@ -97,7 +106,7 @@ def preflight(session: Session, project_id: int, items: Sequence[tuple[str, byte
             out.append({"name": name, "size": size, "kind": "skip", "status": "skip", "reason": reason})
             continue
         ext = posixpath.splitext(name.lower())[1]
-        entry = _dicom(name, head) if ext in DICOM_EXTENSIONS and not name.lower().endswith(_FILE_EXTENSIONS) \
+        entry = _dicom(name, head, size) if ext in DICOM_EXTENSIONS and not name.lower().endswith(_FILE_EXTENSIONS) \
             else _other(name, head, size)
         out.append({"name": name, "size": size, **entry})
 

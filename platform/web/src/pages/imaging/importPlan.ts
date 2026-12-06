@@ -2,7 +2,7 @@
 // 預檢由 API 讀每個檔案的開頭（POST /imaging/import/preflight）；跨段的彙總在這裡算。
 
 export type PreflightKind = 'dicom' | 'nifti' | 'itk' | 'makesense' | 'skip';
-export type PreflightStatus = 'new' | 'duplicate' | 'pending_review' | 'invalid_accession' | 'skip' | 'unreadable';
+export type PreflightStatus = 'new' | 'duplicate' | 'pending_review' | 'invalid_accession' | 'skip' | 'unreadable' | 'need_more';
 
 export interface PreflightFile {
   name: string;
@@ -38,6 +38,9 @@ export function sourcePath(file: File): string {
 
 export const HEAD_BYTES = 64 * 1024;
 export const PREFLIGHT_CHUNK = 200;
+/** 檔頭超過 64 KB 的 DICOM（大型私有標籤、內嵌縮圖）：API 回 need_more，再送最多 4 MB 重讀，每次 4 個檔案 */
+export const MAX_HEAD_BYTES = 4 * 1024 * 1024;
+export const RETRY_CHUNK = 4;
 /** 每批上限（約 50 個檔案或 50 MB）；可調整的物件，測試用小數字驗證分批 */
 export const BATCH_LIMITS = { files: 50, bytes: 50 * 1024 * 1024 };
 

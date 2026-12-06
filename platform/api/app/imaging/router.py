@@ -97,7 +97,7 @@ async def upload_files(request: Request, job_id: int | None = Query(None, descri
 
 @router.post("/import/preflight")
 async def import_preflight(request: Request, ctx: ProjectContext = Depends(can_import)) -> dict:
-    """上傳前預檢：每個 part 是一個檔案的開頭（最多 64 KB，檔名＝相對路徑）；可另帶 sizes（JSON 陣列，依序為原始大小）。
+    """上傳前預檢：每個 part 是一個檔案的開頭（一般 64 KB；回 need_more 的檔案網頁會再送最多 4 MB；檔名＝相對路徑）；可另帶 sizes（JSON 陣列，依序為原始大小）。
     只讀不存：回傳格式、病人／檢查／序列、是否已在專案、是否會送審，網頁據此顯示確認畫面。"""
     form, files = await _form_files(request, preflight.MAX_FILES, "預檢")
     try:
@@ -115,7 +115,7 @@ async def import_preflight(request: Request, ctx: ProjectContext = Depends(can_i
             items = []
             for i, f in enumerate(files):
                 size = sizes[i] if i < len(sizes) and isinstance(sizes[i], int) else None
-                items.append((f.filename or "", f.file.read(preflight.HEAD_BYTES), size))
+                items.append((f.filename or "", f.file.read(preflight.MAX_HEAD_BYTES), size))
             return preflight.preflight(ctx.session, ctx.project.id, items)
         return await run_in_threadpool(work)
     finally:
