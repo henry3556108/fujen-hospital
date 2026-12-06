@@ -2,7 +2,7 @@ from collections.abc import Callable
 from typing import Literal
 
 import pandas as pd
-from fastapi import APIRouter, Body, Depends, File, Form, Query, Request, Response, UploadFile
+from fastapi import APIRouter, Body, Depends, File, Form, HTTPException, Query, Request, Response, UploadFile
 from fastapi.responses import JSONResponse
 from fastapi.routing import APIRoute
 from pydantic import BaseModel
@@ -12,7 +12,7 @@ from tabular.errors import TabularError
 from app import scanning
 from app.deps import ProjectContext, client_ip, require_project_permission
 from app.permissions import Permission
-from app.tabular_api import service
+from app.tabular_api import batch, service
 from app.tabular_api.models import TabularDataset
 
 
@@ -57,29 +57,104 @@ def _read_upload(request: Request, file: UploadFile) -> tuple[bytes, str]:
     return raw, filename
 
 
+def _source_text(file: UploadFile | None, upload_id: str | None) -> None:
+    if (file is None) == (upload_id is None):
+        raise HTTPException(422, "請提供 file（單一檔案）或 upload_id（多檔上傳）其中一個")
+
+
+def _big5_warnings(encodings: dict[str, str]) -> list[dict]:
+    return [{"code": "big5_encoding",
+             "message": f"「{name}」不是 UTF-8 編碼，已以 Big5（Excel 繁體中文預設）讀取；若中文顯示異常，請另存為「CSV UTF-8」"}
+            for name, enc in encodings.items() if enc != "utf-8"]
+
+
+def _batch(request: Request, ctx: ProjectContext, upload_id: str, files: str | None, source_column: bool) -> tuple[list[dict], dict]:
+    loaded = batch.load(ctx, request.app.state.store, upload_id, files)
+    return loaded, batch.combine(loaded, source_column)
+
+
+@router.post("/uploads", status_code=201)
+def stage_uploads(request: Request, files: list[UploadFile] = File(...),
+                  ctx: ProjectContext = Depends(training_access)) -> dict:
+    """多檔上傳：一次送出所有 CSV 暫存（只送這一次），回傳 upload_id、每個檔的欄名與依欄名的分組建議。
+    之後的推斷、預檢、建立都用 upload_id 指定檔案。一次最多 20 個檔、合計 500 MB。"""
+    batch.check_count(len(files))
+    items, total, limit = [], 0, batch.max_batch_bytes(request.app.state)
+    for f in files:
+        raw, filename = _read_upload(request, f)
+        total += len(raw)
+        batch.check_total(total, limit)
+        items.append((filename, raw))
+    return batch.stage(ctx, request.app.state.store, items)
+
+
 @router.post("/schema/infer")
-def infer_schema(request: Request, file: UploadFile = File(...), missing_values: str | None = Form(None),
-                 ctx: ProjectContext = Depends(read_access)) -> dict:
-    """上傳免寫 JSON：推斷欄位結構、每欄摘要，並以推斷結構預檢（不建立資料集、不寫稽核）。"""
-    raw, _ = _read_upload(request, file)
-    return service.infer(raw, missing_values)
+def infer_schema(request: Request, file: UploadFile | None = File(None), missing_values: str | None = Form(None),
+                 upload_id: str | None = Form(None), files: str | None = Form(None),
+                 source_column: bool = Form(False), ctx: ProjectContext = Depends(read_access)) -> dict:
+    """上傳免寫 JSON：推斷欄位結構、每欄摘要，並以推斷結構預檢（不建立資料集、不寫稽核）。
+    多檔：upload_id＋files（序號 JSON 陣列），同一組合併後一起推斷；source_column＝加「來源檔名」欄。"""
+    _source_text(file, upload_id)
+    if file is not None:
+        raw, _ = _read_upload(request, file)
+        return service.infer(raw, missing_values)
+    loaded, merged = _batch(request, ctx, upload_id, files, source_column)
+    result = service.infer(merged["raw"], missing_values)
+    result["report"]["warnings"] = [*_big5_warnings(merged["encodings"]), *result["report"]["warnings"]]
+    result["encoding"] = "cp950" if any(e != "utf-8" for e in merged["encodings"].values()) else "utf-8"
+    result["source_column"] = merged["source_column"]
+    result["files"] = [{"index": f["index"], "filename": f["filename"]} for f in loaded]
+    return result
+
+
+def _brief(report: dict) -> dict:
+    return {"total_rows": report["total_rows"], "valid_rows": report["valid_rows"],
+            "rejected_row_count": report["rejected_row_count"], "errors": report["errors"],
+            "rejected": report["rejected"][:5]}
 
 
 @router.post("/schema/check")
-def check_schema(request: Request, file: UploadFile = File(...), schema_text: str = Form(..., alias="schema"),
+def check_schema(request: Request, file: UploadFile | None = File(None), schema_text: str = Form(..., alias="schema"),
+                 upload_id: str | None = Form(None), files: str | None = Form(None),
+                 source_column: bool = Form(False), id_column: str | None = Form(None),
                  ctx: ProjectContext = Depends(read_access)) -> dict:
-    """以畫面上修改過的結構預檢；不建立資料集、不寫稽核。"""
-    raw, _ = _read_upload(request, file)
-    return {"report": service.check(raw, schema_text)}
+    """以畫面上修改過的結構預檢；不建立資料集、不寫稽核。
+    多檔：另回傳逐檔結果（files）；指定 id_column 時列出在不同檔案重複出現的值（只提醒，不刪）。"""
+    _source_text(file, upload_id)
+    if file is not None:
+        raw, _ = _read_upload(request, file)
+        return {"report": service.check(raw, schema_text)}
+    loaded, merged = _batch(request, ctx, upload_id, files, source_column)
+    report = service.check(merged["raw"], schema_text)
+    report["warnings"] = [*_big5_warnings(merged["encodings"]), *report["warnings"]]
+    out = {"report": report,
+           "files": [{"filename": p["filename"], "report": _brief(service.check(p["raw"], schema_text))}
+                     for p in merged["parts"]]}
+    if id_column:
+        out["duplicates"] = batch.duplicates_across(merged["parts"], id_column)
+    return out
 
 
 @router.post("/datasets", status_code=201)
-def upload_dataset(request: Request, file: UploadFile = File(...), schema_text: str = Form(..., alias="schema"),
-                   name: str | None = Form(None), ctx: ProjectContext = Depends(training_access)) -> dict:
-    raw, filename = _read_upload(request, file)
-    ds, report = service.create_dataset(ctx, request.app.state.store, raw=raw, schema_text=schema_text,
-                                        name=(name or "").strip() or filename, filename=filename,
-                                        source_ip=client_ip(request))
+def upload_dataset(request: Request, file: UploadFile | None = File(None), schema_text: str = Form(..., alias="schema"),
+                   name: str | None = Form(None), upload_id: str | None = Form(None), files: str | None = Form(None),
+                   source_column: bool = Form(False), ctx: ProjectContext = Depends(training_access)) -> dict:
+    _source_text(file, upload_id)
+    if file is not None:
+        raw, filename = _read_upload(request, file)
+        ds, report = service.create_dataset(ctx, request.app.state.store, raw=raw, schema_text=schema_text,
+                                            name=(name or "").strip() or filename, filename=filename,
+                                            source_ip=client_ip(request))
+        return {"dataset": service.dataset_out(ds), "report": report}
+    loaded, merged = _batch(request, ctx, upload_id, files, source_column)
+    first = loaded[0]["filename"]
+    filename = first if len(loaded) == 1 else f"{first} 等 {len(loaded)} 個檔案"
+    ds, report = service.create_dataset(
+        ctx, request.app.state.store, raw=merged["raw"], schema_text=schema_text,
+        name=(name or "").strip() or first, filename=filename, source_ip=client_ip(request),
+        sources=[{"filename": f["filename"], "sha256": f["sha256"]} for f in loaded],
+        originals=[(f["filename"], f["raw"]) for f in loaded] if len(loaded) > 1 else None,
+        warnings=_big5_warnings(merged["encodings"]))
     return {"dataset": service.dataset_out(ds), "report": report}
 
 

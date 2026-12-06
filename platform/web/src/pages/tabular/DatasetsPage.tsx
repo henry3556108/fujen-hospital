@@ -160,6 +160,10 @@ export function DatasetsPage() {
             setNotice(replaced ? `已取代資料集「${r.dataset.name}」` : `已建立資料集「${r.dataset.name}」`);
             datasets.reload();
           }}
+          onBatchCreated={(r) => {
+            setNotice(`已建立資料集「${r.dataset.name}」`);
+            datasets.reload();
+          }}
         />
       )}
       {(datasets.data?.length ?? 0) > 0 && (
