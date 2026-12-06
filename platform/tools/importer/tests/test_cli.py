@@ -41,8 +41,10 @@ class Recorder:
             self.uploads.append((kind, names))
             if self.status_for_upload != 201:
                 return httpx.Response(self.status_for_upload, json={"detail": "你沒有 labeling 權限"})
-            files = [{"filename": n, "status": "failed" if "bad" in n else "imported",
-                      "reason": "DICOM 被截斷" if "bad" in n else ""} for n in names]
+            files = [{"filename": n, "status": "failed" if "bad" in n else "pending" if "outside" in n else "imported",
+                      "reason": "DICOM 被截斷" if "bad" in n else
+                      "Accession Number ACC9 不在本專案清單內，已送計畫主持人／管理者審核" if "outside" in n else ""}
+                     for n in names]
             return httpx.Response(201, json={"id": len(self.uploads), "files": files})
         return httpx.Response(404)
 
@@ -130,6 +132,16 @@ def test_all_ok_exit_zero(env, tmp_path):
     _login(rec)
     code, out, _ = run(["upload", "--project", "1", str(_folder(tmp_path, ["IM1.dcm", "IM2.dcm"]))], rec)
     assert code == 0 and "失敗 0" in out
+
+
+def test_pending_review_is_not_failure(env, tmp_path):
+    """清單外的影像：送審（pending）不算失敗，結束碼 0；合計行列出待審核數並說明去哪裡看。"""
+    rec = Recorder()
+    _login(rec)
+    code, out, _ = run(["upload", "--project", "1", str(_folder(tmp_path, ["IM1.dcm", "outside/IM2.dcm"]))], rec)
+    assert code == 0
+    assert "匯入 1、待審核 1、重複 0、失敗 0" in out
+    assert "pending" in out and "不在本專案清單內" in out and "待審核" in out
 
 
 def test_server_file_failure_nonzero_with_reason(env, tmp_path):

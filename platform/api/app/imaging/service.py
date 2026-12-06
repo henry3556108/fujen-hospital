@@ -12,6 +12,7 @@ from sqlalchemy.orm import Session, selectinload
 
 from app.audit import AuditCategory, record
 from app.authz import DicomwebTarget
+from app.imaging import reviews
 from app.imaging.dicom import DicomInfo, InvalidDicom, parse_dicom
 from app.imaging.formats import InvalidFile, parse_file
 from app.imaging.models import (AccessionAllowlist, ImagingFile, ImagingInstance, ImagingInstanceSource,
@@ -85,12 +86,12 @@ def _finish_job(session: Session, job: ImportJob, results: list[ImportFileResult
                 source_ip: str | None, extra: dict | None = None, commit: bool = True) -> ImportJob:
     counts = {"imported": 0, "duplicate": 0, "failed": 0}
     for r in results:
-        counts[r.status] += 1
+        counts[r.status] = counts.get(r.status, 0) + 1     # pending（清單外、送審）只在有的時候才出現
     job.counts = counts
     job.files = results
     if counts["failed"] == 0:
         job.status = "succeeded"
-    elif counts["imported"] + counts["duplicate"] == 0:
+    elif counts["imported"] + counts["duplicate"] + counts.get("pending", 0) == 0:
         job.status = "failed"
     else:
         job.status = "partial"
@@ -190,7 +191,8 @@ def _study_conflict(session: Session, orthanc: OrthancClient, project_id: int, i
 
 
 def _import_one_dicom(session: Session, orthanc: OrthancClient, project_id: int, name: str, data: bytes,
-                      *, store_in_orthanc: bool = True, orthanc_id: str = "") -> ImportFileResult:
+                      *, store_in_orthanc: bool = True, orthanc_id: str = "", actor: str = "system",
+                      source_ip: str | None = None) -> ImportFileResult:
     if isinstance(data, (Oversize, Rejected)):
         return ImportFileResult(filename=name, status="failed", reason=data.reason)
     ext = posixpath.splitext(name.lower())[1]
@@ -210,12 +212,21 @@ def _import_one_dicom(session: Session, orthanc: OrthancClient, project_id: int,
     conflict = _study_conflict(session, orthanc, project_id, info)
     if conflict:
         return ImportFileResult(filename=name, status="failed", reason=conflict)
+    allowed = allowlist(session, project_id)
+    accession = info.accession_number.strip()
+    outside = bool(allowed) and accession not in allowed
+    if outside and not accession:
+        return ImportFileResult(filename=name, status="failed", reason=reviews.BLANK_REASON)
     if store_in_orthanc:
         try:
             orthanc_id = orthanc.store(data)
         except OrthancError as exc:
             return ImportFileResult(filename=name, status="failed", reason=str(exc))
     _index(session, project_id, info, source_path=name, orthanc_id=orthanc_id)
+    if outside:     # 清單外：照存，列入待審核區（計畫主持人或 Admin 通過後才看得到）
+        reviews.ensure_pending(session, project_id=project_id, accession=accession, actor=actor,
+                               source_ip=source_ip)
+        return ImportFileResult(filename=name, status="pending", reason=reviews.pending_reason(accession))
     return ImportFileResult(filename=name, status="imported")
 
 
@@ -226,7 +237,8 @@ def import_dicom(session: Session, orthanc: OrthancClient, *, project_id: int, a
     job = ImportJob(project_id=project_id, kind=kind, status="running", created_by=actor,
                     source=source_of(client))
     session.add(job)
-    results = [_import_one_dicom(session, orthanc, project_id, clean_name(n), d) for n, d in files]
+    results = [_import_one_dicom(session, orthanc, project_id, clean_name(n), d, actor=actor, source_ip=source_ip)
+               for n, d in files]
     resolve_pairings(session, project_id)
     return _finish_job(session, job, results, actor=actor, source_ip=source_ip, extra=_client_extra(client))
 

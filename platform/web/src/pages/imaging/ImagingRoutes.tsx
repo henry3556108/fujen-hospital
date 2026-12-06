@@ -1,6 +1,7 @@
 import { Route, Routes } from 'react-router-dom';
 import { NotFoundPage } from '../SimplePages';
 import { AllowlistPage } from './AllowlistPage';
+import { ReviewsPage } from './ReviewsPage';
 import { FilesPage } from './FilesPage';
 import { ImportJobsPage } from './ImportJobsPage';
 import { PacsPage } from './PacsPage';
@@ -18,6 +19,7 @@ export function ImagingRoutes() {
       <Route path="jobs/:jobId" element={<ImportJobsPage />} />
       <Route path="files" element={<FilesPage />} />
       <Route path="allowlist" element={<AllowlistPage />} />
+      <Route path="reviews" element={<ReviewsPage />} />
       <Route path="pacs" element={<PacsPage />} />
       <Route path="*" element={<NotFoundPage />} />
     </Routes>

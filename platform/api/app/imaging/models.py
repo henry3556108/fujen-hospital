@@ -72,6 +72,25 @@ class AccessionAllowlist(Base):
     accession_number: Mapped[str] = mapped_column(String(64))
 
 
+class AccessionReview(Base):
+    """Accession 審核：專案設有清單時，清單外的研究照樣存進來但列為「審核中」，只有計畫主持人與 Admin 看得到這一列；
+    通過＝單號加入清單（研究才出現在影像清單），駁回＝刪除本專案這個單號的研究、保留這列紀錄。
+    每次送審一列（保留歷史）；同一專案同一單號同時最多一筆 pending（由 service 確保）。"""
+    __tablename__ = "imaging_accession_reviews"
+    __table_args__ = (Index("ix_imaging_accession_reviews_lookup", "project_id", "accession_number", "status"),)
+    id: Mapped[int] = mapped_column(primary_key=True)
+    project_id: Mapped[int] = mapped_column(ForeignKey("projects.id", **_PROJECT_FK), index=True)
+    accession_number: Mapped[str] = mapped_column(String(64))
+    status: Mapped[str] = mapped_column(String(16), default="pending")     # pending | approved | rejected
+    requested_by: Mapped[str] = mapped_column(String(64))
+    requested_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    reviewed_by: Mapped[str] = mapped_column(String(64), default="")
+    reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
+    note: Mapped[str] = mapped_column(String(512), default="")             # 駁回原因
+    # 審核時的研究摘要（駁回後研究已刪除，紀錄仍看得到當時的內容）
+    summary: Mapped[dict] = mapped_column(JSON, default=dict)
+
+
 class ImportJob(Base):
     __tablename__ = "imaging_import_jobs"
     id: Mapped[int] = mapped_column(primary_key=True)
@@ -92,7 +111,7 @@ class ImportFileResult(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     job_id: Mapped[int] = mapped_column(ForeignKey("imaging_import_jobs.id", ondelete="CASCADE"), index=True)
     filename: Mapped[str] = mapped_column(String(512))
-    status: Mapped[str] = mapped_column(String(16))          # imported | duplicate | failed
+    status: Mapped[str] = mapped_column(String(16))          # imported | pending（清單外、送審）| duplicate | failed
     reason: Mapped[str] = mapped_column(String(512), default="")
 
 

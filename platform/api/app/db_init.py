@@ -70,6 +70,7 @@ def create_schema(engine: Engine) -> None:
             add_columns(conn)
         if conn.scalar(text("select 1 from pg_available_extensions where name = 'vector'")):
             PgVectorStore.ensure_schema(conn)
+    backfill_reviews(engine)
 
 
 # 既有資料表後來加的欄位。create_all 不會改已存在的表，所以每次部署在這裡補上（可重複執行）。
@@ -120,6 +121,15 @@ DROPPED_UNIQUE = (
     ("dicom_received_instances", "dicom_received_instances_orthanc_id_key",
      "ix_dicom_received_instances_orthanc_id", "orthanc_id"),
 )
+
+
+def backfill_reviews(engine: Engine) -> int:
+    """Accession 審核上線前已匯入、單號不在專案清單內的研究，補一筆「審核中」（可重複執行，已有紀錄的不再補）。"""
+    from sqlalchemy.orm import Session
+
+    from app.imaging.reviews import backfill
+    with Session(engine) as session:
+        return backfill(session)
 
 
 def add_columns(conn: Connection) -> None:

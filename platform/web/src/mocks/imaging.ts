@@ -1,6 +1,7 @@
 // 模擬 platform/api 的影像 API（app/imaging）。上傳的 DICOM 會真的解析標頭（Explicit VR Little Endian）。
 import { http, HttpResponse } from 'msw';
-import type { ImagingFile, ImportFileResult, ImportJob, ImportKind, PacsAnswer, PairedStudy, Scope, ScopeFilters, Study } from '../pages/imaging/types';
+import type { AccessionReview, ImagingFile, ImportFileResult, ImportJob, ImportKind, PacsAnswer, PairedStudy, ReviewStatus, Scope, ScopeFilters, Study } from '../pages/imaging/types';
+import { mockDb } from './handlers';
 import { API, authUser, detail, isoNow, json, jsonBody, moduleState, requireProject, validation } from './support';
 
 interface DicomInfo {
@@ -38,6 +39,9 @@ interface State {
   nextScopeId?: number;
   nextJobId: number;
   nextFileId: number;
+  /** Accession 審核（清單外的研究）；舊的持久化狀態可能沒有這欄 */
+  reviews?: (Omit<AccessionReview, 'status_label' | 'studies' | 'instances'> & { projectId: number; snapshot?: Pick<AccessionReview, 'studies' | 'instances'> })[];
+  nextReviewId?: number;
 }
 
 const ROOT = '1.2.826.0.1.3680043.10.9999';
@@ -295,9 +299,12 @@ function sourceOf(request: Request): 'web' | 'importer' {
 }
 
 function finishJob(s: State, pid: number, kind: ImportKind, user: string, results: ImportFileResult[], source: 'web' | 'importer' = 'web'): ImportJob {
-  const counts = { imported: 0, duplicate: 0, failed: 0 };
-  for (const r of results) counts[r.status]++;
-  const status = counts.failed === 0 ? 'succeeded' : counts.imported + counts.duplicate === 0 ? 'failed' : 'partial';
+  const counts: ImportJob['counts'] = { imported: 0, duplicate: 0, failed: 0 };
+  for (const r of results) {
+    if (r.status === 'pending') counts.pending = (counts.pending ?? 0) + 1;
+    else counts[r.status]++;
+  }
+  const status = counts.failed === 0 ? 'succeeded' : counts.imported + counts.duplicate + (counts.pending ?? 0) === 0 ? 'failed' : 'partial';
   const job = { id: s.nextJobId++, kind, source, status, created_by: user, created_at: isoNow(), counts, files: results, projectId: pid } as State['jobs'][number];
   s.jobs.push(job);
   resolvePairings(s, pid);
@@ -309,12 +316,80 @@ function jobOut(job: State['jobs'][number], withFiles: boolean): ImportJob {
   return withFiles ? { ...rest, files } : rest;
 }
 
-function indexDicom(s: State, pid: number, info: DicomInfo, sourcePath: string): ImportFileResult {
+function indexDicom(s: State, pid: number, info: DicomInfo, sourcePath: string, actor = 'system'): ImportFileResult {
   if (s.instances.some((i) => i.projectId === pid && i.sop === info.sop)) {
     return { filename: sourcePath, status: 'duplicate', reason: `SOP Instance UID ${info.sop} 已匯入` };
   }
+  const list = allowed(s, pid);
+  const accession = info.accession.trim();
+  const outside = list.size > 0 && !list.has(accession);
+  if (outside && !accession) {
+    return { filename: sourcePath, status: 'failed', reason: '本專案設有 Accession Number 清單，這張影像沒有 Accession Number，無法送審；請洽系統管理者' };
+  }
   s.instances.push({ ...info, projectId: pid, sourcePath });
+  if (outside) {
+    ensurePending(s, pid, accession, actor);
+    return { filename: sourcePath, status: 'pending', reason: `Accession Number ${accession} 不在本專案清單內，已送計畫主持人／管理者審核；通過後才會出現在影像清單` };
+  }
   return { filename: sourcePath, status: 'imported', reason: '' };
+}
+
+// ---------- Accession 審核（platform/api/app/imaging/reviews.py） ----------
+
+const REVIEW_LABELS: Record<ReviewStatus, string> = { pending: '審核中', approved: '審核通過', rejected: '已駁回' };
+
+function ensurePending(s: State, pid: number, accession: string, actor: string): void {
+  s.reviews ??= [];
+  if (s.reviews.some((r) => r.projectId === pid && r.accession_number === accession && r.status === 'pending')) return;
+  s.nextReviewId ??= 1;
+  s.reviews.push({
+    id: s.nextReviewId++,
+    projectId: pid,
+    accession_number: accession,
+    status: 'pending',
+    requested_by: actor,
+    requested_at: isoNow(),
+    reviewed_by: null,
+    reviewed_at: null,
+    note: '',
+  });
+}
+
+function reviewSummary(s: State, pid: number, accession: string): Pick<AccessionReview, 'studies' | 'instances'> {
+  const rows = s.instances.filter((i) => i.projectId === pid && i.accession === accession);
+  const byStudy = new Map<string, StoredInstance[]>();
+  for (const r of rows) byStudy.set(r.study, [...(byStudy.get(r.study) ?? []), r]);
+  const studies = [...byStudy.values()].map((list) => ({
+    study_instance_uid: list[0].study,
+    patient_id: list[0].patientId,
+    study_date: list[0].date,
+    study_description: list[0].studyDescription,
+    modalities: [...new Set(list.map((x) => x.modality).filter(Boolean))].sort(),
+    instances: list.length,
+  }));
+  return { studies, instances: rows.length };
+}
+
+function reviewOut(s: State, r: NonNullable<State['reviews']>[number]): AccessionReview {
+  const { projectId, snapshot, ...rest } = r;
+  const summary = r.status === 'pending' ? reviewSummary(s, projectId, r.accession_number) : (snapshot ?? { studies: [], instances: 0 });
+  return { ...rest, status_label: REVIEW_LABELS[r.status], ...summary };
+}
+
+function isReviewer(user: { id: number; account_type: string }, pid: number): boolean {
+  if (user.account_type === 'admin') return true;
+  return mockDb().memberships.some((m) => m.project_id === pid && m.user_id === user.id && m.role === 'principal_investigator');
+}
+
+function pendingReview(request: Request, params: Record<string, unknown>) {
+  const ctx = requireProject(request, params.pid, 'project');
+  if (ctx instanceof Response) return ctx;
+  if (!isReviewer(ctx.user, ctx.project.id)) return detail(403, '只有本專案的計畫主持人或系統管理者可以審核');
+  const s = state();
+  const r = (s.reviews ?? []).find((x) => x.id === Number(params.rid) && x.projectId === ctx.project.id);
+  if (!r) return detail(404, `找不到審核紀錄 ${String(params.rid)}`);
+  if (r.status !== 'pending') return detail(409, `這筆已經是「${REVIEW_LABELS[r.status]}」，不能再審核`);
+  return { ctx, s, r };
 }
 
 async function uploaded(request: Request): Promise<{ name: string; bytes: Uint8Array }[] | Response> {
@@ -470,7 +545,7 @@ export const imagingHandlers = [
         return { filename: name, status: 'failed', reason: `副檔名 ${ext} 不是 DICOM（可用 .dcm 或無副檔名）` };
       }
       try {
-        return indexDicom(s, ctx.project.id, parseDicom(bytes), name);
+        return indexDicom(s, ctx.project.id, parseDicom(bytes), name, ctx.user.username);
       } catch (e) {
         return { filename: name, status: 'failed', reason: e instanceof Error ? e.message : String(e) };
       }
@@ -731,6 +806,42 @@ export const imagingHandlers = [
     if (bad.length) return detail(422, `Accession 格式錯誤：${bad.slice(0, 5).join(', ')}`);
     state().allowlists[ctx.project.id] = wanted;
     return json({ accession_numbers: wanted });
+  }),
+
+  http.get(`${BASE}/accession-reviews`, ({ request, params }) => {
+    const ctx = requireProject(request, params.pid, 'project');
+    if (ctx instanceof Response) return ctx;
+    const status = new URL(request.url).searchParams.get('status');
+    if (status && !['pending', 'approved', 'rejected'].includes(status)) return detail(422, 'status 只能是 pending、approved、rejected');
+    const s = state();
+    const reviewer = isReviewer(ctx.user, ctx.project.id);
+    const items = (s.reviews ?? [])
+      .filter((r) => r.projectId === ctx.project.id && (reviewer || r.requested_by === ctx.user.username) && (!status || r.status === status))
+      .sort((a, b) => b.id - a.id)
+      .map((r) => reviewOut(s, r));
+    return json({ can_review: reviewer, items });
+  }),
+
+  http.post(`${BASE}/accession-reviews/:rid/approve`, ({ request, params }) => {
+    const found = pendingReview(request, params);
+    if (found instanceof Response) return found;
+    const { ctx, s, r } = found;
+    r.snapshot = reviewSummary(s, ctx.project.id, r.accession_number);
+    s.allowlists[ctx.project.id] = [...new Set([...(s.allowlists[ctx.project.id] ?? []), r.accession_number])].sort();
+    Object.assign(r, { status: 'approved', reviewed_by: ctx.user.username, reviewed_at: isoNow() });
+    return json(reviewOut(s, r));
+  }),
+
+  http.post(`${BASE}/accession-reviews/:rid/reject`, async ({ request, params }) => {
+    const found = pendingReview(request, params);
+    if (found instanceof Response) return found;
+    const { ctx, s, r } = found;
+    const note = String((await jsonBody(request)).note ?? '').trim();
+    if (!note) return detail(422, '請填寫駁回原因');
+    r.snapshot = reviewSummary(s, ctx.project.id, r.accession_number);
+    s.instances = s.instances.filter((i) => !(i.projectId === ctx.project.id && i.accession === r.accession_number));
+    Object.assign(r, { status: 'rejected', reviewed_by: ctx.user.username, reviewed_at: isoNow(), note: note.slice(0, 512) });
+    return json(reviewOut(s, r));
   }),
 
   http.post(`${BASE}/pacs/query`, async ({ request, params }) => {
