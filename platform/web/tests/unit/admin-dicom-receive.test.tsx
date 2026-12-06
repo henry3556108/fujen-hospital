@@ -66,6 +66,22 @@ describe('admin DICOM receive page', () => {
     expect(await within(log).findAllByText('已登記到專案')).toHaveLength(3);
   });
 
+  it('says assigned images outside the accession list went to review', async () => {
+    server.use(
+      http.post('*/api/admin/dicom-receive/pending/assign', () =>
+        HttpResponse.json({ jobs: [{ counts: { imported: 0, duplicate: 0, failed: 0, pending: 3 } }] }),
+      ),
+    );
+    const { user } = await renderApp('/admin/dicom-receive', 'admin01');
+    const pending = await screen.findByRole('table', { name: '待指派' });
+    await user.click(await within(pending).findByRole('checkbox', { name: '選取 ZZB0201' }));
+    const target = screen.getByLabelText('指派到專案');
+    await within(target).findByRole('option', { name: 'P1-lung-ct' });
+    await user.selectOptions(target, 'P1-lung-ct');
+    await user.click(screen.getByRole('button', { name: '指派' }));
+    expect(await screen.findByText(/0 張可在該專案的「數據管理 → 影像清單」看到；3 張的 Accession Number 不在該專案清單內/)).toBeInTheDocument();
+  });
+
   it('discards pending studies after confirmation', async () => {
     const { user } = await renderApp('/admin/dicom-receive', 'admin01');
     const pending = await screen.findByRole('table', { name: '待指派' });

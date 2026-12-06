@@ -422,7 +422,12 @@ function PendingCard({
         });
         const imported = r.jobs.reduce((n, j) => n + (j.counts.imported ?? 0) + (j.counts.duplicate ?? 0), 0);
         const name = projects.find((p) => String(p.id) === projectId)?.name ?? '';
-        onChanged(`已指派 ${chosen.length} 個研究（${imported} 張影像）到專案「${name}」，可在該專案的「數據管理 → 影像清單」看到。`);
+        const pending = r.jobs.reduce((n, j) => n + (j.counts.pending ?? 0), 0);
+        onChanged(
+          pending
+            ? `已指派 ${chosen.length} 個研究到專案「${name}」：${imported} 張可在該專案的「數據管理 → 影像清單」看到；${pending} 張的 Accession Number 不在該專案清單內，已送計畫主持人或系統管理者審核，見「數據管理 → 待審核」。`
+            : `已指派 ${chosen.length} 個研究（${imported} 張影像）到專案「${name}」，可在該專案的「數據管理 → 影像清單」看到。`,
+        );
       } else {
         const r = await api.post<{ discarded: number }>(`${BASE}/pending/discard`, { study_instance_uids: chosen });
         onChanged(`已捨棄 ${r.discarded} 張影像（不登記到任何專案）。`);
