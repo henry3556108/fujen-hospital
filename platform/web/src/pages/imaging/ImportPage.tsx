@@ -1,168 +1,382 @@
-import { useRef, useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { Link } from 'react-router-dom';
+import { ApiError, isInterrupted } from '../../api/client';
 import { useSession } from '../../auth/SessionContext';
 import { Alert, ApiErrorAlert } from '../../components/Alert';
 import { FileInput } from '../../components/FileInput';
+import { formatDicomDate } from '../../components/format';
 import { Icon, type IconName } from '../../components/Icon';
+import { ProgressBar } from '../../components/ui';
 import { useProjectAccess } from '../data/access';
 import { ImporterDownload } from './ImporterDownload';
+import {
+  buildPlan,
+  endpointOfName,
+  formatBytes,
+  HEAD_BYTES,
+  itemKey,
+  LEAVE_MESSAGE,
+  makeBatches,
+  PREFLIGHT_CHUNK,
+  setUploading,
+  skipReason,
+  sourcePath,
+  type Item,
+  type Plan,
+  type PreflightFile,
+  type PreflightResponse,
+  type UploadBatch,
+} from './importPlan';
 import { ImportResult } from './ImportResult';
 import { PacsPage } from './PacsPage';
 import type { ImportJob } from './types';
 import './imaging.css';
+export { endpointOf, sourcePath } from './importPlan';
 
-/** 檔案在使用者電腦上的相對路徑；選資料夾時保留資料夾結構（makesense 標註靠路徑配對）。 */
-function sourcePath(file: File): string {
-  return (file as File & { webkitRelativePath?: string }).webkitRelativePath || file.name;
+const RESULT_TITLE: Record<'dicom' | 'files', string> = { dicom: 'DICOM 匯入結果', files: '影像與標註檔匯入結果' };
+const ACCEPT = '.dcm,.dicom,.ima,.nii,.gz,.mha,.nrrd,.json';
+
+type Phase = 'select' | 'uploading' | 'done';
+interface Progress {
+  sent: number;
+  total: number;
+  batch: number;
+  batches: number;
 }
 
-/** NIfTI／ITK／makesense 走 /files，其餘（.dcm、沒有副檔名…）走 /dicom，由後端判斷是否為 DICOM */
-const OTHER_FORMAT = /\.(nii|nii\.gz|gz|mha|nrrd|json)$/i;
-export function endpointOf(file: File): 'dicom' | 'files' {
-  return OTHER_FORMAT.test(file.name) ? 'files' : 'dicom';
+/** 送出失敗時是否值得自動重試一次：連線中斷、閘道逾時、伺服器錯誤 */
+function retryable(err: unknown): boolean {
+  return isInterrupted(err) || (err instanceof ApiError && err.status >= 500);
 }
 
-interface Batch {
-  endpoint: 'dicom' | 'files';
-  files: File[];
-  job: ImportJob;
-}
-
-const RESULT_TITLE: Record<Batch['endpoint'], string> = { dicom: 'DICOM 匯入結果', files: '影像與標註檔匯入結果' };
-
-function UploadForm({
-  id,
-  title,
-  hint,
-  accept,
-  allowFolder,
-  route,
-}: {
-  id: string;
-  title: string;
-  hint: string;
-  accept: string;
-  allowFolder: boolean;
-  /** 每個檔案送到哪個匯入 API */
-  route: (file: File) => Batch['endpoint'];
-}) {
+/**
+ * 從電腦上傳（TC-B01-02～07）：可重複加入檔案或資料夾 → 自動預檢（只讀檔頭）→ 確認畫面 → 分批上傳（進度、停止、
+ * 單批失敗自動重試一次）→ 每種檔案一筆匯入紀錄的結果。雜檔略過、已在專案的影像預設不再上傳。
+ */
+function UploadForm() {
   const { api } = useSession();
   const { project } = useProjectAccess();
   const base = `/api/projects/${project!.id}/imaging`;
-  const input = useRef<HTMLInputElement>(null);
-  const [files, setFiles] = useState<File[]>([]);
-  const [folder, setFolder] = useState(false);
-  const [batches, setBatches] = useState<Batch[]>([]);
+  const fileInput = useRef<HTMLInputElement>(null);
+  const folderInput = useRef<HTMLInputElement>(null);
+  const [items, setItems] = useState<Item[]>([]);
+  const [checked, setChecked] = useState<Map<string, PreflightFile>>(new Map());
+  const [checking, setChecking] = useState<{ done: number; total: number } | null>(null);
+  const [checkError, setCheckError] = useState<unknown>(null);
+  const [includeDuplicates, setIncludeDuplicates] = useState(false);
+  const [phase, setPhase] = useState<Phase>('select');
+  const [progress, setProgress] = useState<Progress | null>(null);
+  const [jobs, setJobs] = useState<Partial<Record<'dicom' | 'files', ImportJob>>>({});
+  const [lost, setLost] = useState<{ item: Item; reason: string }[]>([]);
+  const [sentPlan, setSentPlan] = useState<Plan | null>(null);
+  const [stopped, setStopped] = useState(false);
   const [error, setError] = useState<unknown>(null);
-  const [busy, setBusy] = useState(false);
-  const [retrying, setRetrying] = useState<number | null>(null);
+  const [retrying, setRetrying] = useState<'dicom' | 'files' | null>(null);
+  const stopRef = useRef(false);
+  const run = useRef(0);
 
-  async function send(endpoint: Batch['endpoint'], list: File[]): Promise<Batch> {
-    const form = new FormData();
-    for (const f of list) form.append('files', f, sourcePath(f));
-    return { endpoint, files: list, job: await api.postForm<ImportJob>(`${base}/${endpoint}`, form) };
+  // ---- 加入、移除 ----
+  function add(files: File[]) {
+    if (phase !== 'select') return;
+    setItems((cur) => {
+      const seen = new Set(cur.map((i) => i.key));
+      const next = [...cur];
+      for (const f of files) {
+        const key = itemKey(f);
+        if (seen.has(key)) continue;
+        seen.add(key);
+        next.push({ key, path: sourcePath(f), file: f });
+      }
+      return next;
+    });
+    if (fileInput.current) fileInput.current.value = '';
+    if (folderInput.current) folderInput.current.value = '';
+  }
+  const remove = (key: string) => setItems((cur) => cur.filter((i) => i.key !== key));
+  function clear() {
+    setItems([]);
+    setChecked(new Map());
+    setCheckError(null);
   }
 
-  async function submit(e: FormEvent) {
-    e.preventDefault();
-    setError(null);
-    setBatches([]);
-    if (files.length === 0) {
-      setError(new Error('請先選擇檔案'));
+  // ---- 預檢：只送還沒預檢過的檔案的開頭，分段送 ----
+  useEffect(() => {
+    const todo = items.filter((i) => !checked.has(i.key));
+    if (phase !== 'select' || todo.length === 0) return;
+    const id = ++run.current;
+    void (async () => {
+      setCheckError(null);
+      setChecking({ done: 0, total: todo.length });
+      const found = new Map<string, PreflightFile>();
+      const remote = todo.filter((i) => {
+        const reason = skipReason(i.path);
+        if (reason) found.set(i.key, { name: i.path, kind: 'skip', status: 'skip', reason });
+        return !reason;
+      });
+      try {
+        for (let at = 0; at < remote.length; at += PREFLIGHT_CHUNK) {
+          const part = remote.slice(at, at + PREFLIGHT_CHUNK);
+          const form = new FormData();
+          for (const it of part) form.append('files', it.file.slice(0, HEAD_BYTES), it.path);
+          form.append('sizes', JSON.stringify(part.map((it) => it.file.size)));
+          const res = await api.postForm<PreflightResponse>(`${base}/import/preflight`, form);
+          if (run.current !== id) return;
+          part.forEach((it, i) => found.set(it.key, res.files[i]));
+          setChecking({ done: Math.min(at + part.length, remote.length) + (todo.length - remote.length), total: todo.length });
+        }
+        if (run.current !== id) return;
+        setChecked((cur) => new Map([...cur, ...found]));
+      } catch (err) {
+        if (run.current === id) setCheckError(err);
+      } finally {
+        if (run.current === id) setChecking(null);
+      }
+    })();
+  }, [items, checked, phase, api, base]);
+
+  const ready = items.length > 0 && items.every((i) => checked.has(i.key));
+  const plan = useMemo(() => (ready ? buildPlan(items, checked, includeDuplicates) : null), [ready, items, checked, includeDuplicates]);
+  const batches = useMemo(() => (plan ? makeBatches(plan.send) : []), [plan]);
+
+  // ---- 上傳中：關分頁、點連結離開都先確認 ----
+  useEffect(() => {
+    if (phase !== 'uploading') return;
+    setUploading(true);
+    const beforeUnload = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = LEAVE_MESSAGE;
+    };
+    const onClick = (e: MouseEvent) => {
+      const a = (e.target as Element | null)?.closest?.('a[href]');
+      if (!a || a.getAttribute('target') === '_blank' || a.hasAttribute('download')) return;
+      if (!window.confirm(LEAVE_MESSAGE)) {
+        e.preventDefault();
+        e.stopPropagation();
+      }
+    };
+    window.addEventListener('beforeunload', beforeUnload);
+    document.addEventListener('click', onClick, true);
+    return () => {
+      setUploading(false);
+      window.removeEventListener('beforeunload', beforeUnload);
+      document.removeEventListener('click', onClick, true);
+    };
+  }, [phase]);
+
+  async function sendBatch(endpoint: 'dicom' | 'files', list: Item[], jobId: number | undefined): Promise<ImportJob> {
+    const form = new FormData();
+    for (const it of list) form.append('files', it.file, it.path);
+    const url = `${base}/${endpoint}${jobId ? `?job_id=${jobId}` : ''}`;
+    try {
+      return await api.postForm<ImportJob>(url, form);
+    } catch (err) {
+      if (!retryable(err)) throw err;
+      return api.postForm<ImportJob>(url, form);      // 自動重試一次（重複的影像伺服器會判為重複，不會存兩份）
+    }
+  }
+
+  /** 依序送出各批；回傳每種檔案最後的匯入工作與送不出去的檔案 */
+  async function upload(list: UploadBatch[], start: Partial<Record<'dicom' | 'files', ImportJob>>) {
+    const current = { ...start };
+    const failed: { item: Item; reason: string }[] = [];
+    const total = list.reduce((n, b) => n + b.items.length, 0);
+    let sent = 0;
+    setProgress({ sent: 0, total, batch: 0, batches: list.length });
+    for (const [i, b] of list.entries()) {
+      if (stopRef.current) break;
+      setProgress({ sent, total, batch: i + 1, batches: list.length });
+      try {
+        current[b.endpoint] = await sendBatch(b.endpoint, b.items, current[b.endpoint]?.id);
+        setJobs((prev) => ({ ...prev, ...current }));
+      } catch (err) {
+        const reason = err instanceof Error ? `這一批送不出去：${err.message}` : '這一批送不出去';
+        failed.push(...b.items.map((item) => ({ item, reason })));
+      }
+      sent += b.items.length;
+      setProgress({ sent, total, batch: i + 1, batches: list.length });
+    }
+    return { current, failed };
+  }
+
+  async function start() {
+    if (!plan) return;
+    if (plan.send.length === 0) {
+      setError(new Error('沒有需要上傳的檔案'));
       return;
     }
-    const groups = new Map<Batch['endpoint'], File[]>();
-    for (const f of files) groups.set(route(f), [...(groups.get(route(f)) ?? []), f]);
-    setBusy(true);
-    try {
-      const done: Batch[] = [];
-      for (const [endpoint, list] of groups) done.push(await send(endpoint, list));
-      setBatches(done);
-      setFiles([]);
-      if (input.current) input.current.value = '';
-    } catch (err) {
-      setError(err);
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  /** 只重傳失敗的檔案：依結果的檔名找回瀏覽器裡的檔案 */
-  async function retry(index: number) {
-    const batch = batches[index];
-    const failed = new Set((batch.job.files ?? []).filter((f) => f.status === 'failed').map((f) => f.filename));
-    const list = batch.files.filter((f) => failed.has(sourcePath(f)) || failed.has(f.name));
-    if (list.length === 0) return;
-    setRetrying(index);
     setError(null);
-    try {
-      const next = await send(batch.endpoint, list);
-      setBatches((all) => all.map((b, i) => (i === index ? next : b)));
-    } catch (err) {
-      setError(err);
-    } finally {
-      setRetrying(null);
-    }
+    stopRef.current = false;
+    setStopped(false);
+    setSentPlan(plan);
+    setPhase('uploading');
+    const { failed } = await upload(batches, {});
+    setLost(failed);
+    setStopped(stopRef.current);
+    setPhase('done');
   }
 
-  const done = batches.length > 0;
-  const added = batches.reduce((n, b) => n + b.job.counts.imported, 0);
+  /** 重傳：伺服器判為失敗的檔案（依檔名找回瀏覽器裡的檔案）＋整批送不出去的檔案 */
+  async function retry(endpoint: 'dicom' | 'files') {
+    const job = jobs[endpoint];
+    const failedNames = new Set((job?.files ?? []).filter((f) => f.status === 'failed').map((f) => f.filename));
+    const fromServer = (sentPlan?.send ?? []).filter((it) => endpointOfName(it.path) === endpoint && failedNames.has(it.path));
+    const fromLost = lost.filter((l) => endpointOfName(l.item.path) === endpoint).map((l) => l.item);
+    const list = [...fromServer, ...fromLost];
+    if (list.length === 0) return;
+    setRetrying(endpoint);
+    setError(null);
+    stopRef.current = false;
+    setPhase('uploading');
+    // 重傳另開一筆匯入工作（與原本相同）：同一個檔案不會在同一筆紀錄裡出現兩次失敗
+    const { failed } = await upload(makeBatches(list), {});
+    setLost((prev) => [...prev.filter((l) => endpointOfName(l.item.path) !== endpoint), ...failed]);
+    setPhase('done');
+    setRetrying(null);
+  }
+
+  function again() {
+    setItems([]);
+    setChecked(new Map());
+    setJobs({});
+    setLost([]);
+    setSentPlan(null);
+    setProgress(null);
+    setStopped(false);
+    setPhase('select');
+  }
+
+  const totalBytes = items.reduce((n, i) => n + i.file.size, 0);
+  const added = (jobs.dicom?.counts.imported ?? 0) + (jobs.files?.counts.imported ?? 0);
+  const notSent = phase === 'done' && sentPlan && progress ? sentPlan.send.length - progress.sent : 0;
   return (
-    <form aria-label={title} className="card section" onSubmit={submit} noValidate>
-      <h3>{title}</h3>
+    <form aria-label="從電腦上傳" className="card section" onSubmit={(e: FormEvent) => e.preventDefault()} noValidate>
+      <h3>從電腦上傳</h3>
       <ApiErrorAlert error={error} />
-      <div className="field">
-        <label htmlFor={`${id}-files`}>選擇檔案（可多選）</label>
-        <FileInput
-          ref={input}
-          id={`${id}-files`}
-          multiple
-          accept={folder ? undefined : accept}
-          aria-describedby={`${id}-hint`}
-          onFiles={setFiles}
-          fileNames={files.map((f) => f.name)}
-          buttonText={folder ? '選擇資料夾' : '選擇檔案'}
-          {...(folder ? { webkitdirectory: '' } : {})}
-        />
-        <span id={`${id}-hint`} className="field__hint">
-          {hint}
-        </span>
-      </div>
-      {allowFolder && (
-        <label className="checkbox">
-          <input
-            type="checkbox"
-            checked={folder}
-            onChange={(e) => {
-              setFolder(e.target.checked);
-              setFiles([]);
-              if (input.current) input.current.value = '';
-            }}
-          />
-          選擇整個資料夾（保留資料夾路徑）
-        </label>
+      {phase === 'select' && (
+        <>
+          <p className="field__hint" id="upload-hint">
+            可以重複按「加入檔案」「加入資料夾」把多個資料夾放進同一次上傳（含子資料夾）。支援 DICOM（.dcm、.dicom、.ima 或沒有副檔名）、
+            NIfTI（.nii、.nii.gz）、ITK（.mha、.nrrd）、makesense 匯出（.json）；NIfTI／ITK 檔名以 _image、_label 結尾會自動配對。
+            其他檔案（例如 .txt、Thumbs.db）會略過。
+          </p>
+          <div className="row-actions rd-upload-pickers">
+            <span className="field">
+              <label htmlFor="upload-files">加入檔案（可多選）</label>
+              <FileInput ref={fileInput} id="upload-files" multiple accept={ACCEPT} onFiles={add} fileNames={[]} buttonText="加入檔案" aria-describedby="upload-hint" />
+            </span>
+            <span className="field">
+              <label htmlFor="upload-folder">加入資料夾（含子資料夾）</label>
+              <FileInput ref={folderInput} id="upload-folder" multiple onFiles={add} fileNames={[]} buttonText="加入資料夾" {...{ webkitdirectory: '' }} />
+            </span>
+          </div>
+          <p role="status" className="text-muted">
+            {items.length
+              ? `已加入 ${items.length} 個檔案（${formatBytes(totalBytes)}），將加入專案「${project!.name}」`
+              : '尚未加入檔案'}
+          </p>
+          {items.length > 0 && (
+            <details className="rd-upload-list">
+              <summary>已加入的檔案（{items.length}）</summary>
+              <ul aria-label="已加入的檔案">
+                {items.slice(0, 500).map((it) => (
+                  <li key={it.key}>
+                    <span>{it.path}</span> <span className="text-muted">{formatBytes(it.file.size)}</span>{' '}
+                    <button type="button" className="btn btn--link btn--small" aria-label={`移除 ${it.path}`} onClick={() => remove(it.key)}>
+                      移除
+                    </button>
+                  </li>
+                ))}
+                {items.length > 500 && <li className="text-muted">…另有 {items.length - 500} 個檔案</li>}
+              </ul>
+              <button type="button" className="btn btn--secondary btn--small" onClick={clear}>
+                清空
+              </button>
+            </details>
+          )}
+          {checking && <ProgressBar value={checking.done} max={checking.total} label="預檢中（讀取檔頭）" />}
+          {checkError != null && (
+            <Alert tone="error" title="預檢失敗">
+              {checkError instanceof Error ? checkError.message : String(checkError)}
+              <div className="row-actions">
+                <button type="button" className="btn btn--secondary btn--small" onClick={() => setChecked(new Map(checked))}>
+                  重新預檢
+                </button>
+              </div>
+            </Alert>
+          )}
+          {plan && <PlanSummary plan={plan} includeDuplicates={includeDuplicates} onIncludeDuplicates={setIncludeDuplicates} />}
+          <div className="row-actions">
+            <button type="button" className="btn btn--primary" disabled={!plan || plan.send.length === 0} onClick={() => void start()}>
+              <Icon name="upload" />{' '}
+              {plan ? `開始上傳（${plan.send.length} 個檔案，分 ${batches.length} 批）` : items.length ? '預檢中…' : '開始上傳'}
+            </button>
+          </div>
+        </>
       )}
-      <p role="status" className="text-muted">
-        {files.length ? `已選擇 ${files.length} 個檔案，將加入專案「${project!.name}」` : '尚未選擇檔案'}
-      </p>
-      <div className="row-actions">
-        <button type="submit" className={done ? 'btn btn--secondary' : 'btn btn--primary'} disabled={busy}>
-          <Icon name="upload" /> {busy ? '上傳中…' : `上傳到「${project!.name}」`}
-        </button>
-      </div>
-      {batches.map((b, i) => (
-        <ImportResult
-          key={`${b.endpoint}-${b.job.id}`}
-          job={b.job}
-          title={RESULT_TITLE[b.endpoint]}
-          onRetryFailed={() => void retry(i)}
-          retrying={retrying === i}
-        />
-      ))}
-      {done && (
+      {phase === 'uploading' && progress && (
+        <section aria-label="上傳進度" className="rd-upload-progress">
+          <ProgressBar value={progress.sent} max={progress.total} label={`上傳中：第 ${progress.batch}／${progress.batches} 批`} />
+          <p className="text-muted">上傳完成前請不要關閉這個頁面；已送出的檔案會保留。</p>
+          <button
+            type="button"
+            className="btn btn--secondary"
+            onClick={() => {
+              stopRef.current = true;
+            }}
+          >
+            停止
+          </button>
+        </section>
+      )}
+      {phase === 'done' && (
+        <>
+          {stopped && (
+            <Alert tone="warning" title="已停止">
+              已送出 {progress?.sent ?? 0} 個檔案；其餘 {notSent} 個沒有上傳。
+            </Alert>
+          )}
+          {lost.length > 0 && (
+            <Alert tone="error" title={`${lost.length} 個檔案送不出去`}>
+              {lost[0].reason}。
+              <div className="row-actions">
+                <button
+                  type="button"
+                  className="btn btn--secondary btn--small"
+                  disabled={retrying !== null}
+                  onClick={async () => {
+                    for (const ep of ['dicom', 'files'] as const) if (lost.some((l) => endpointOfName(l.item.path) === ep)) await retry(ep);
+                  }}
+                >
+                  重傳失敗的檔案
+                </button>
+              </div>
+            </Alert>
+          )}
+          {sentPlan && sentPlan.skipped.length > 0 && <Skipped skipped={sentPlan.skipped} />}
+        </>
+      )}
+      {(['dicom', 'files'] as const).map((endpoint) => {
+        const job = jobs[endpoint];
+        if (!job || phase !== 'done') return null;
+        const lostHere = lost.some((l) => endpointOfName(l.item.path) === endpoint);
+        return (
+          <ImportResult
+            key={endpoint}
+            job={job}
+            title={RESULT_TITLE[endpoint]}
+            onRetryFailed={job.counts.failed > 0 || lostHere ? () => void retry(endpoint) : undefined}
+            retrying={retrying === endpoint}
+          />
+        );
+      })}
+      {phase === 'done' && (
         <div className="rd-footer-actions">
+          <button type="button" className="btn btn--secondary" onClick={again}>
+            再上傳一批
+          </button>
           <Link to="/data/imaging/jobs">看匯入紀錄</Link>
-          {batches.some((b) => b.endpoint === 'files') && <Link to="/data/imaging/files">看檔案與配對</Link>}
+          {jobs.files && <Link to="/data/imaging/files">看檔案與配對</Link>}
+          {(jobs.dicom?.counts.pending ?? 0) > 0 && <Link to="/data/imaging/reviews">看待審核</Link>}
           {added > 0 && (
             <Link to="/labeling" className="btn btn--secondary">
               開始標註
@@ -178,14 +392,117 @@ function UploadForm({
   );
 }
 
-export type Source = 'upload' | 'pacs' | 'bundle';
+/** 預檢結果（確認畫面）：總覽＋可展開的病人→檢查→序列明細 */
+function PlanSummary({ plan, includeDuplicates, onIncludeDuplicates }: { plan: Plan; includeDuplicates: boolean; onIncludeDuplicates: (v: boolean) => void }) {
+  const { dicom, counts, labels } = plan;
+  const labelTotal = labels.nifti + labels.itk + labels.makesense;
+  return (
+    <section aria-label="預檢結果" className="rd-preflight">
+      <h4>預檢結果（尚未上傳）</h4>
+      <ul className="rd-preflight__list">
+        {dicom.images > 0 && (
+          <li>
+            DICOM：{dicom.patients} 位病人、{dicom.studies} 個檢查、{dicom.series} 個序列、{dicom.images} 張
+          </li>
+        )}
+        <li>新增 {counts.new} 個檔案</li>
+        {counts.duplicate > 0 && (
+          <li>
+            已在專案或本批重複 {counts.duplicate} 個：{includeDuplicates ? '仍會送出（伺服器會判為重複，不會再存一份）' : '不再上傳'}
+            {plan.duplicatesSent > 0 && !includeDuplicates && `（其中 ${plan.duplicatesSent} 張被 makesense 標註用到，會送出以補記路徑）`}
+          </li>
+        )}
+        {counts.pending > 0 && (
+          <li className="rd-preflight__warn">
+            待審核 {counts.pending} 張：{plan.pendingAccessions.join('、')} 不在本專案 Accession Number 清單內，上傳後要等計畫主持人或系統管理者審核，通過前不會出現在影像清單
+          </li>
+        )}
+        {counts.invalid > 0 && <li className="rd-preflight__warn">{counts.invalid} 張沒有 Accession Number，本專案設有清單，上傳會列為失敗</li>}
+        {counts.unreadable > 0 && <li className="rd-preflight__warn">{counts.unreadable} 個檔案讀不到內容（可能損壞），上傳會列為失敗並寫出原因</li>}
+        {labelTotal > 0 && (
+          <li>
+            影像與標註檔：NIfTI {labels.nifti}、ITK {labels.itk}、makesense {labels.makesense}
+          </li>
+        )}
+        {counts.skip > 0 && <li>略過 {counts.skip} 個不是影像的檔案（不上傳、不算失敗）</li>}
+      </ul>
+      {plan.warnings.length > 0 && (
+        <Alert tone="warning" title="配對提醒">
+          <ul>
+            {plan.warnings.slice(0, 10).map((w) => (
+              <li key={w}>{w}</li>
+            ))}
+            {plan.warnings.length > 10 && <li>…另有 {plan.warnings.length - 10} 則</li>}
+          </ul>
+        </Alert>
+      )}
+      {counts.duplicate > 0 && (
+        <label className="checkbox">
+          <input type="checkbox" checked={includeDuplicates} onChange={(e) => onIncludeDuplicates(e.target.checked)} />
+          已在專案的檔案也送出
+        </label>
+      )}
+      {plan.tree.length > 0 && (
+        <details>
+          <summary>展開明細（依病人 → 檢查 → 序列）</summary>
+          <ul className="rd-preflight__tree" aria-label="預檢明細">
+            {plan.tree.map((p) => (
+              <li key={p.id}>
+                病人 {p.id}
+                <ul>
+                  {p.studies.map((st) => (
+                    <li key={st.uid}>
+                      {st.accession || '（無 Accession Number）'}　{[formatDicomDate(st.date), st.description].filter(Boolean).join('　')}
+                      {st.status === 'pending_review' && <strong>（待審核）</strong>}
+                      {st.status === 'duplicate' && <span className="text-muted">（已在專案）</span>}
+                      <ul>
+                        {st.series.map((se) => (
+                          <li key={se.uid}>
+                            {[se.modality, se.description].filter(Boolean).join(' ') || '序列'}：{se.images} 張
+                          </li>
+                        ))}
+                      </ul>
+                    </li>
+                  ))}
+                </ul>
+              </li>
+            ))}
+          </ul>
+        </details>
+      )}
+    </section>
+  );
+}
+
+function Skipped({ skipped }: { skipped: Plan['skipped'] }) {
+  return (
+    <details className="rd-upload-skipped">
+      <summary>沒有上傳的檔案（{skipped.length}）：略過的雜檔與已在專案的影像</summary>
+      <ul aria-label="沒有上傳的檔案">
+        {skipped.slice(0, 500).map(({ item, reason }) => (
+          <li key={item.key}>
+            {item.path}：{reason}
+          </li>
+        ))}
+        {skipped.length > 500 && <li className="text-muted">…另有 {skipped.length - 500} 個</li>}
+      </ul>
+    </details>
+  );
+}
+
+export type Source = 'upload' | 'pacs';
 export const SOURCES: { key: Source; title: string; desc: string; icon: IconName }[] = [
-  { key: 'upload', title: '從電腦上傳', desc: '支援 DICOM（單檔或整個資料夾）、NIfTI、MHA、makesense JSON', icon: 'upload' },
+  {
+    key: 'upload',
+    title: '從電腦上傳',
+    desc: 'DICOM（單檔或整個資料夾，可多個資料夾）、NIfTI、ITK（MHA／NRRD）、makesense JSON；影像和標註檔可一起上傳',
+    icon: 'upload',
+  },
   { key: 'pacs', title: '從影像儲傳系統取得', desc: '向影像儲傳系統（PACS）查詢，挑選後匯入影像', icon: 'database' },
-  { key: 'bundle', title: '匯入影像與標註檔', desc: '影像和對應的標註檔一起匯入（NIfTI 的 _image／_label、MHA、makesense JSON）', icon: 'doc' },
 ];
 
 export function sourceOf(value: string | null): Source {
+  // 舊網址 ?source=bundle（匯入影像與標註檔）已併入「從電腦上傳」
   return SOURCES.find((s) => s.key === value)?.key ?? 'upload';
 }
 
@@ -225,30 +542,10 @@ export function AddDataPanel({ source, onSource }: { source: Source; onSource: (
         ))}
       </ul>
       <p className="text-muted">
-        單一檔案失敗不影響其他檔案。同一專案內以 SOP Instance UID 判斷重複，重複的影像不會再存一份。大量匯入請使用下方的批次匯入程式。
+        網頁可以直接上傳大量檔案（含整個資料夾），會自動分批並顯示進度。單一檔案失敗不影響其他檔案；同一專案內以 SOP Instance UID
+        判斷重複，重複的影像不會再存一份。下方的批次匯入程式供資訊人員自動化或排程使用。
       </p>
-      {source === 'upload' && (
-        <UploadForm
-          key="upload"
-          id="upload"
-          title="從電腦上傳"
-          hint="DICOM（.dcm、.dicom、.ima 或沒有副檔名）、NIfTI（.nii、.nii.gz）、ITK（.mha、.nrrd）、makesense 匯出（.json）"
-          accept=".dcm,.dicom,.ima,.nii,.gz,.mha,.nrrd,.json"
-          allowFolder
-          route={endpointOf}
-        />
-      )}
-      {source === 'bundle' && (
-        <UploadForm
-          key="bundle"
-          id="bundle"
-          title="匯入影像與標註檔"
-          hint="檔名以 _image、_label 結尾會自動配對；makesense 標註會依檔名配到已匯入的 DICOM。配對結果可到「檔案與配對」查看。"
-          accept=".nii,.gz,.mha,.nrrd,.json"
-          allowFolder={false}
-          route={() => 'files'}
-        />
-      )}
+      {source === 'upload' && <UploadForm key="upload" />}
       {source === 'pacs' && (
         <section className="card section" aria-label="從影像儲傳系統取得">
           <h3>從影像儲傳系統取得</h3>

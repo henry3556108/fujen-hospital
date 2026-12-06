@@ -16,7 +16,7 @@ export function countsText(job: ImportJob): string {
 }
 
 /** 重新上傳時開哪一種匯入資料來源 */
-export const RETRY_SOURCE: Record<ImportKind, string> = { dicom: 'upload', files: 'bundle', pacs: 'pacs', dimse: 'upload', stow: 'upload' };
+export const RETRY_SOURCE: Record<ImportKind, string> = { dicom: 'upload', files: 'upload', pacs: 'pacs', dimse: 'upload', stow: 'upload' };
 
 const csvCell = (v: string) => (/[",\n\r]/.test(v) ? `"${v.replaceAll('"', '""')}"` : v);
 

@@ -57,9 +57,8 @@ test('手動分類標註 20 個研究，不上傳診斷 CSV，再送出訓練到
   await clickMenu(page, '數據管理');
   await page.getByRole('link', { name: '匯入資料', exact: true }).click();
   const dicom = page.getByRole('form', { name: '從電腦上傳' });
-  await dicom.getByRole('checkbox', { name: '選擇整個資料夾（保留資料夾路徑）' }).check();
-  await dicom.locator('input[type=file]').setInputFiles(path.join(DATA, '1-影像'));
-  await dicom.getByRole('button', { name: /^上傳到「/ }).click();
+  await dicom.locator('#upload-folder').setInputFiles(path.join(DATA, '1-影像'));
+  await dicom.getByRole('button', { name: /^開始上傳（/ }).click({ timeout: 5 * 60_000 });
   const imported = dicom.getByRole('region', { name: 'DICOM 匯入結果' });
   await expect(imported).toContainText(/新增 \d+、重複 \d+、失敗 \d+/, { timeout: 5 * 60_000 });
   note(TC, `步驟 1 影像匯入：${flat(await imported.innerText()).slice(0, 120)}`);

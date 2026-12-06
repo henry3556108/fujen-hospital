@@ -17,13 +17,17 @@ test('B1 把影像帶進專案', async ({ browser }) => {
   await s.step('按「加入資料」', p.getByRole('link', { name: '加入資料', exact: true }), 'click');
   const form = p.getByRole('form', { name: '從電腦上傳' });
   await expect(form).toBeVisible();
-  await s.step('勾選「選擇整個資料夾」', form.getByRole('checkbox', { name: '選擇整個資料夾（保留資料夾路徑）' }), 'click');
-  await s.step('按「選擇資料夾」，選影像資料夾', form.getByRole('button', { name: '選擇資料夾' }), { upload: DICOM_DIR }, {
-    detail: '瀏覽器會詢問是否上傳整個資料夾，按「上傳」。',
+  await s.step('按「加入資料夾」，選影像資料夾', form.getByRole('button', { name: '加入資料夾' }), { upload: DICOM_DIR }, {
+    detail: '瀏覽器會詢問是否上傳整個資料夾，按「上傳」。可以再按「加入檔案」「加入資料夾」把其他檔案一起放進來。',
   });
-  await expect(form.getByText(/已選擇 \d+ 個檔案/)).toBeVisible();
-  await s.step('確認「已選擇 100 個檔案」', form.getByText(/已選擇 \d+ 個檔案/), undefined);
-  await s.step(`按「上傳到「${IMG_PROJECT}」」`, form.getByRole('button', { name: /^上傳到「/ }), 'click');
+  await expect(form.getByText(/已加入 \d+ 個檔案/)).toBeVisible();
+  await s.step('確認「已加入 100 個檔案」', form.getByText(/已加入 \d+ 個檔案/), undefined);
+  const preflight = form.getByRole('region', { name: '預檢結果' });
+  await s.wait('等待預檢（只讀檔頭，不會上傳）', () => expect(preflight).toBeVisible({ timeout: 2 * 60_000 }));
+  await s.step('看預檢結果：幾位病人、幾個檢查、新增幾張、有沒有待審核', preflight, undefined, { zoom: false });
+  await s.step('按「開始上傳（N 個檔案，分 M 批）」', form.getByRole('button', { name: /^開始上傳（/ }), 'click', {
+    detail: '會分批上傳並顯示進度；上傳完成前不要關閉頁面。',
+  });
   const result = form.getByRole('region', { name: 'DICOM 匯入結果' });
   await s.wait('等待上傳與匯入完成', () => expect(result).toContainText(/新增 \d+、重複 \d+、失敗 \d+/, { timeout: 5 * 60_000 }));
   console.log(`[B1] 匯入結果：${flat(await result.innerText()).slice(0, 160)}`);

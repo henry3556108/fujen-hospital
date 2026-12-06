@@ -34,8 +34,8 @@ describe('數據管理改版：影像清單（A02、B06）', () => {
     expect(sources).toHaveTextContent('makesense JSON');
     expect(sources).not.toHaveTextContent(/PNG|JPG|ZIP/);
     const form = within(dialog).getByRole('form', { name: '從電腦上傳' });
-    await user.upload(within(form).getByLabelText(/^選擇檔案/), STUDY1.map((p) => fixtureFile(p)));
-    await user.click(within(form).getByRole('button', { name: /^上傳到/ }));
+    await user.upload(within(form).getByLabelText(/^加入檔案/), STUDY1.map((p) => fixtureFile(p)));
+    await user.click(await within(form).findByRole('button', { name: /^開始上傳（/ }));
     await within(form).findByRole('table', { name: 'DICOM 匯入結果逐檔結果' });
     await user.click(within(dialog).getByRole('button', { name: '關閉' }));
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
@@ -65,8 +65,8 @@ describe('數據管理改版：匯入結果（B05）', () => {
   it('the job page shows the summary, download and 重新上傳 / 查看匯入的影像', async () => {
     const { user } = await renderData('/data/imaging/import', 'ra01');
     const form = await screen.findByRole('form', { name: '從電腦上傳' });
-    await user.upload(within(form).getByLabelText(/^選擇檔案/), [fixtureFile(STUDY1[0]), fixtureFile('imaging/not-dicom.dcm')]);
-    await user.click(within(form).getByRole('button', { name: /^上傳到/ }));
+    await user.upload(within(form).getByLabelText(/^加入檔案/), [fixtureFile(STUDY1[0]), fixtureFile('imaging/not-dicom.dcm')]);
+    await user.click(await within(form).findByRole('button', { name: /^開始上傳（/ }));
     const region = await within(form).findByRole('region', { name: 'DICOM 匯入結果' });
     expect(within(region).getByRole('button', { name: '下載失敗清單' })).toBeInTheDocument();
     expect(region).toHaveTextContent('匯入專案P1-lung-ct');

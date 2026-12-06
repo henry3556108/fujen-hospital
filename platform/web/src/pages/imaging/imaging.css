@@ -15,3 +15,14 @@
 .importer-download__help > summary { cursor: pointer; font-weight: 600; padding: 0.25rem 0; }
 .importer-download__help ol { padding-left: 1.5rem; }
 .importer-download__readme { max-height: 24rem; overflow: auto; padding: 0.75rem; border-radius: 6px; background: var(--color-bg-subtle); white-space: pre-wrap; overflow-wrap: anywhere; font-size: 0.875rem; }
+
+/* 從電腦上傳：已加入的檔案、預檢結果、上傳進度 */
+.rd-upload-pickers { gap: 1.5rem; flex-wrap: wrap; }
+.rd-upload-list ul, .rd-upload-skipped ul { max-height: 14rem; overflow: auto; margin: 0.5rem 0; padding-left: 1.25rem; font-size: 0.875rem; }
+.rd-preflight { border: 1px solid var(--color-border-default); border-radius: 8px; padding: 0.75rem 1rem; margin: 0.75rem 0; }
+.rd-preflight h4 { margin: 0 0 0.5rem; }
+.rd-preflight__list { margin: 0 0 0.5rem; padding-left: 1.25rem; }
+.rd-preflight__warn { color: var(--color-status-warning-text); }
+.rd-preflight__tree { max-height: 18rem; overflow: auto; font-size: 0.875rem; padding-left: 1.25rem; }
+.rd-upload-progress { display: grid; gap: 0.5rem; margin: 0.75rem 0; justify-items: start; }
+.rd-upload-progress .ui-progress { width: 100%; }
