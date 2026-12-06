@@ -1,4 +1,5 @@
 """結構式資料的業務邏輯：上傳驗證、資料集存取、DataFrame 載入快取、Target／Feature 設定、前處理範本（Recipe）。"""
+import hashlib
 import io
 import json
 import os
@@ -47,7 +48,7 @@ def dataset_out(ds: TabularDataset) -> dict:
         "id": ds.id, "project_id": ds.project_id, "name": ds.name, "original_filename": ds.original_filename,
         "object_key": ds.object_key, "original_key": ds.original_key, "schema": ds.schema,
         "total_rows": ds.total_rows, "valid_rows": ds.valid_rows, "rejected_rows": ds.rejected_rows,
-        "created_by": ds.created_by, "created_at": ds.created_at.isoformat(),
+        "created_by": ds.created_by, "created_at": ds.created_at.isoformat(), "sources": ds.sources or [],
     }
 
 
@@ -72,9 +73,17 @@ def check(raw: bytes, schema_text: str) -> dict:
 
 
 def create_dataset(ctx: ProjectContext, store: ObjectStore, *, raw: bytes, schema_text: str, name: str,
-                   filename: str, source_ip: str | None) -> tuple[TabularDataset, dict]:
+                   filename: str, source_ip: str | None, sources: list[dict] | None = None,
+                   originals: list[tuple[str, bytes]] | None = None,
+                   warnings: list[dict] | None = None) -> tuple[TabularDataset, dict]:
+    """sources：來源檔 [{filename, sha256}]（省略＝單檔，以 raw 計算）；originals：多檔合併時各來源檔原檔，
+    另存在 sources/ 底下（original.csv 是合併後的檔）；warnings：合併前各檔的提醒（例如 Big5 編碼）。"""
     schema = Schema.from_json(schema_text)
     report, frame = validate_and_load(io.BytesIO(raw), schema)
+    if warnings:
+        report["warnings"] = [*warnings, *report["warnings"]]
+    if sources is None:
+        sources = [{"filename": filename, "sha256": hashlib.sha256(raw).hexdigest()}]
     session, project_id = ctx.session, ctx.project.id
 
     failure = None
@@ -86,24 +95,27 @@ def create_dataset(ctx: ProjectContext, store: ObjectStore, *, raw: bytes, schem
     if failure is not None:
         record(session, actor=ctx.user.username, category=AuditCategory.DATASET, action="tabular_upload",
                target=f"project:{project_id}", result="rejected", source_ip=source_ip,
-               detail={"project_id": project_id, "name": name, "code": failure.code, **_row_counts(report)})
+               detail={"project_id": project_id, "name": name, "code": failure.code, "sources": sources,
+                       **_row_counts(report)})
         session.commit()
         raise failure
 
-    ds = TabularDataset(project_id=project_id, name=name, original_filename=filename, object_key="",
+    ds = TabularDataset(project_id=project_id, name=name, original_filename=filename[:256], object_key="",
                         original_key="", schema=schema.to_dict(), created_by=ctx.user.username,
-                        **_row_counts(report))
+                        sources=sources, **_row_counts(report))
     session.add(ds)
     session.flush()  # 取得 id；同名在此觸發 IntegrityError（409），尚未寫任何物件
     prefix = dataset_prefix(project_id, ds.id)
     ds.object_key, ds.original_key = prefix + "clean.csv", prefix + "original.csv"
     try:
         store.put(ds.original_key, raw)
+        for i, (_, data) in enumerate(originals or []):
+            store.put(f"{prefix}sources/{i}.csv", data)
         store.put(ds.object_key, frame.to_csv(index=False, lineterminator="\n").encode("utf-8"))
         store.put(prefix + "report.json", json.dumps(report, ensure_ascii=False).encode("utf-8"))
         record(session, actor=ctx.user.username, category=AuditCategory.DATASET, action="tabular_upload",
                target=f"tabular_dataset:{ds.id}", source_ip=source_ip,
-               detail={"project_id": project_id, "name": name, **_row_counts(report)})
+               detail={"project_id": project_id, "name": name, "sources": sources, **_row_counts(report)})
         session.commit()
     except Exception:
         session.rollback()

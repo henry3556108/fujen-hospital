@@ -5,6 +5,10 @@ import { ReportView } from './ReportView';
 import { SchemaTable } from './SchemaTable';
 import type { Dataset, InferResult, SchemaColumn, TabularSchema, UploadResult, ValidationReport } from './types';
 import { FileInput } from '../../components/FileInput';
+import { addFiles } from './csvHeader';
+import { MultiUploadPanel } from './MultiUploadPanel';
+
+const MAX_FILES = 20;
 
 const SCHEMA_EXAMPLE = `{
   "columns": [
@@ -38,11 +42,22 @@ function unknownColumns(report: ValidationReport, schemaText: string): string[] 
 type Conflict = 'version' | 'replace';
 
 /** CSV 上傳：選檔後自動判斷每欄型態，使用者在表上確認後上傳；JSON 結構定義收在「進階」。 */
-export function UploadForm({ datasets, onUploaded }: { datasets: Dataset[]; onUploaded: (r: UploadResult, replaced: Dataset | null) => void }) {
+export function UploadForm({
+  datasets,
+  onUploaded,
+  onBatchCreated,
+}: {
+  datasets: Dataset[];
+  onUploaded: (r: UploadResult, replaced: Dataset | null) => void;
+  /** 多檔上傳每建立一個資料集就通知（重新載入列表）；省略時用 onUploaded */
+  onBatchCreated?: (r: UploadResult) => void;
+}) {
   const { api, project } = useSession();
   const base = `/api/projects/${project!.id}/tabular`;
   const fileInput = useRef<HTMLInputElement>(null);
-  const [file, setFile] = useState<File | null>(null);
+  const [files, setFiles] = useState<File[]>([]);
+  const file = files.length === 1 ? files[0] : null;
+  const multi = files.length > 1;
   const [name, setName] = useState('');
   const [inferred, setInferred] = useState<InferResult | null>(null);
   const [columns, setColumns] = useState<SchemaColumn[]>([]);
@@ -86,12 +101,18 @@ export function UploadForm({ datasets, onUploaded }: { datasets: Dataset[]; onUp
     }
   }
 
-  function chooseFile(f: File | null) {
-    setFile(f);
+  /** 選檔可累加；同檔名再選一次＝換成新的。只有一個檔時照原本的單檔流程，兩個以上改走多檔分組。 */
+  function applyFiles(next: File[]) {
+    setError(null);
+    if (next.length > MAX_FILES) return setError(new Error(`一次最多 ${MAX_FILES} 個檔案，請分批上傳`));
+    setFiles(next);
     setInferred(null);
+    setColumns([]);
     setPrecheck(null);
     setUnknown(null);
-    if (f) void infer(f);
+    if (next.length === 1) void infer(next[0]);
+    if (next.length === 0 && fileInput.current) fileInput.current.value = '';
+    return undefined;
   }
 
   const schemaText = () => (advanced.trim() ? advanced : JSON.stringify({ columns } satisfies TabularSchema));
@@ -132,6 +153,7 @@ export function UploadForm({ datasets, onUploaded }: { datasets: Dataset[]; onUp
 
   async function submit(e: FormEvent, confirmedDrop = false) {
     e.preventDefault();
+    if (multi) return undefined;
     setError(null);
     if (!file) return setError(new Error('請先選擇 CSV 檔案'));
     if (!advanced.trim() && columns.length === 0) return setError(new Error('還沒有欄位設定：請等檔案讀取完成，或在「進階」貼上結構定義'));
@@ -156,7 +178,7 @@ export function UploadForm({ datasets, onUploaded }: { datasets: Dataset[]; onUp
       }
       const result = await api.postForm<UploadResult>(`${base}/datasets`, form(file, { schema: schemaText(), name: uploadName }));
       onUploaded(result, replaced);
-      setFile(null);
+      setFiles([]);
       setName('');
       setInferred(null);
       setColumns([]);
@@ -188,14 +210,38 @@ export function UploadForm({ datasets, onUploaded }: { datasets: Dataset[]; onUp
             ref={fileInput}
             id="csv-file"
             accept=".csv,text/csv"
-            fileNames={file ? [file.name] : []}
-            onFiles={(files) => chooseFile(files[0] ?? null)}
+            multiple
+            fileNames={files.map((f) => f.name)}
+            buttonText={files.length ? '加入檔案' : '選擇檔案'}
+            onFiles={(picked) => {
+              applyFiles(addFiles(files, picked));
+              if (fileInput.current) fileInput.current.value = '';
+            }}
             aria-describedby="csv-file-hint"
           />
           <span id="csv-file-hint" className="field__hint">
-            第一列是欄名，可以用中文。UTF-8 或 Excel 預設的 Big5 編碼都可以。
+            第一列是欄名，可以用中文。UTF-8 或 Excel 預設的 Big5 編碼都可以。可一次選多個檔案（最多 {MAX_FILES} 個），欄名相同的可合併成一個資料集。
           </span>
+          {files.length > 0 && (
+            <ul className="file-list" aria-label="已選的 CSV 檔案">
+              {files.map((f) => (
+                <li key={f.name}>
+                  {f.name}{' '}
+                  <button
+                    type="button"
+                    className="btn btn--secondary btn--small"
+                    aria-label={`移除 ${f.name}`}
+                    disabled={!!busy}
+                    onClick={() => applyFiles(files.filter((x) => x !== f))}
+                  >
+                    移除
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
         </div>
+        {!multi && (
         <div className="field">
           <label htmlFor="csv-name">資料集名稱</label>
           <input id="csv-name" className="input" value={name} onChange={(e) => setName(e.target.value)} aria-describedby="csv-name-hint" />
@@ -203,9 +249,19 @@ export function UploadForm({ datasets, onUploaded }: { datasets: Dataset[]; onUp
             留白則使用檔名
           </span>
         </div>
+        )}
       </div>
 
-      {existing && (
+      {multi && (
+        <MultiUploadPanel
+          files={files}
+          datasets={datasets}
+          onCreated={(r) => (onBatchCreated ?? ((x: UploadResult) => onUploaded(x, null)))(r)}
+          onFinished={() => applyFiles([])}
+        />
+      )}
+
+      {!multi && existing && (
         <fieldset className="section">
           <legend>已經有名為「{existing.name}」的資料集</legend>
           <label className="checkbox">
@@ -219,9 +275,9 @@ export function UploadForm({ datasets, onUploaded }: { datasets: Dataset[]; onUp
         </fieldset>
       )}
 
-      {busy && <p role="status">{busy}</p>}
+      {!multi && busy && <p role="status">{busy}</p>}
 
-      {inferred && (
+      {!multi && inferred && (
         <section className="section" aria-labelledby="schema-confirm">
           <h4 id="schema-confirm">欄位確認</h4>
           <p className="text-muted">
@@ -267,7 +323,7 @@ export function UploadForm({ datasets, onUploaded }: { datasets: Dataset[]; onUp
         </section>
       )}
 
-      {precheck && (
+      {!multi && precheck && (
         <>
           {stale && <Alert tone="info">欄位設定已修改，按「重新預檢」看新的結果（上傳時也會再檢查一次）。</Alert>}
           <ReportView report={precheck} title="預檢結果（尚未上傳）" />
@@ -288,6 +344,7 @@ export function UploadForm({ datasets, onUploaded }: { datasets: Dataset[]; onUp
         </Alert>
       )}
 
+      {!multi && (
       <details className="section">
         <summary>進階：自行提供結構定義（JSON）</summary>
         <p className="text-muted">有填寫時，以這裡的結構定義取代上方的欄位確認表。</p>
@@ -339,12 +396,15 @@ export function UploadForm({ datasets, onUploaded }: { datasets: Dataset[]; onUp
           </details>
         </div>
       </details>
+      )}
 
-      <div className="row-actions">
-        <button type="submit" className="btn btn--primary" disabled={!!busy}>
-          {busy === '上傳中…' ? '上傳中…' : '上傳並驗證'}
-        </button>
-      </div>
+      {!multi && (
+        <div className="row-actions">
+          <button type="submit" className="btn btn--primary" disabled={!!busy}>
+            {busy === '上傳中…' ? '上傳中…' : '上傳並驗證'}
+          </button>
+        </div>
+      )}
     </form>
   );
 }

@@ -60,6 +60,8 @@ export interface Dataset {
   rejected_rows: number;
   created_by: string;
   created_at: string;
+  /** 來源檔（檔名與 SHA-256）；多檔合併時有多筆，舊版 API 沒有 */
+  sources?: { filename: string; sha256: string }[];
 }
 
 export type ColumnKind = 'numeric' | 'categorical' | 'text' | 'boolean' | 'datetime';
@@ -304,3 +306,38 @@ export const KIND_LABELS: Record<string, string> = {
   boolean: '布林',
   datetime: '日期時間',
 };
+
+// ---------- CSV 多檔上傳 ----------
+
+export interface StagedFile {
+  index: number;
+  filename: string;
+  size: number;
+  sha256: string;
+  columns: string[];
+  encoding: string;
+  error?: string;
+}
+
+export interface StagedUpload {
+  upload_id: string;
+  expires_at: string;
+  files: StagedFile[];
+  groups: { files: number[]; columns: string[]; error?: string | null; similar: { group: number; missing: string[]; extra: string[] }[] }[];
+}
+
+export interface BatchInferResult extends InferResult {
+  source_column: string | null;
+  files: { index: number; filename: string }[];
+}
+
+export interface FileCheck {
+  filename: string;
+  report: Pick<ValidationReport, 'total_rows' | 'valid_rows' | 'rejected_row_count' | 'errors' | 'rejected'>;
+}
+
+export interface BatchCheckResult {
+  report: ValidationReport;
+  files: FileCheck[];
+  duplicates?: { column: string; count: number; examples: { value: string; files: string[] }[] };
+}

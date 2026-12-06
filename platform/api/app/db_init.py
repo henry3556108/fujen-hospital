@@ -105,6 +105,8 @@ ADDED_COLUMNS = (
     # 發布內部服務時帶入的 Prompt Template（內容快照）：既有服務不套用
     ("llm_published_services", "prompt_id", "INTEGER"),
     ("llm_published_services", "prompt_content", "TEXT NOT NULL DEFAULT ''"),
+    # 結構式資料集的來源檔（檔名與 SHA-256；多檔合併時有多筆）：舊資料集為 NULL
+    ("tabular_datasets", "sources", "JSON"),
 )
 
 

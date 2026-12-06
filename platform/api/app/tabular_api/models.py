@@ -24,6 +24,8 @@ class TabularDataset(Base):
     rejected_rows: Mapped[int] = mapped_column(Integer)
     created_by: Mapped[str] = mapped_column(String(64))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    # 來源檔：[{filename, sha256}]；多檔合併時有多筆。舊資料集為 NULL（db_init 補欄位）
+    sources: Mapped[list | None] = mapped_column(JSON, nullable=True, default=None)
 
 
 class TabularTargetFeature(Base):

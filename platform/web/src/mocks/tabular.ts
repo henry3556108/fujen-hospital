@@ -789,7 +789,102 @@ const recipeHandlers = [
   }),
 ];
 
+
+// ---------- CSV 多檔上傳（暫存＋合併） ----------
+
+interface Staged {
+  owner: string;
+  project: number;
+  files: { filename: string; text: string; sha256: string }[];
+}
+const staged = new Map<string, Staged>();
+
+function csvLine(cells: string[]): string {
+  return cells.map((c) => (/[",\n]/.test(c) ? `"${c.replace(/"/g, '""')}"` : c)).join(',');
+}
+
+function sourceName(columns: string[]): string {
+  let name = '來源檔名';
+  for (let n = 2; columns.includes(name); n++) name = `來源檔名_${n}`;
+  return name;
+}
+
+/** 與 API batch.combine 相同：欄名須與第一個檔相同（順序可不同），可加來源檔名欄。 */
+function combineStaged(files: Staged['files'], addSource: boolean): { text: string; parts: { filename: string; text: string }[]; source: string | null } | Response {
+  const parsed = files.map((f) => {
+    const rows = parseCsv(f.text).filter((r) => r.some((c) => c.trim()));
+    return { f, header: (rows[0] ?? []).map((h) => h.trim()), body: rows.slice(1) };
+  });
+  const columns = parsed[0].header;
+  for (const p of parsed.slice(1)) {
+    const same = p.header.length === columns.length && p.header.every((h) => columns.includes(h));
+    if (!same) {
+      return tabularError('header_mismatch', `「${p.f.filename}」的欄位與「${parsed[0].f.filename}」不同，不能合併成一個資料集，請改成分別建立`);
+    }
+  }
+  const source = addSource ? sourceName(columns) : null;
+  const head = [...columns, ...(source ? [source] : [])];
+  const parts = parsed.map((p) => {
+    const order = columns.map((c) => p.header.indexOf(c));
+    const rows = p.body.map((r) => [...(r.length === p.header.length ? order.map((k) => r[k]) : r), ...(source ? [p.f.filename] : [])]);
+    return { filename: p.f.filename, rows };
+  });
+  const text = [head, ...parts.flatMap((p) => p.rows)].map(csvLine).join('\n') + '\n';
+  return { text, source, parts: parts.map((p) => ({ filename: p.filename, text: [head, ...p.rows].map(csvLine).join('\n') + '\n' })) };
+}
+
+function stagedFiles(form: FormData, owner: string, project: number): { files: Staged['files']; indices: number[]; addSource: boolean } | Response {
+  const id = String(form.get('upload_id') ?? '');
+  const entry = staged.get(id);
+  if (!entry || entry.owner !== owner || entry.project !== project) return detail(404, '找不到這批上傳的檔案，請重新選擇檔案');
+  let indices: number[];
+  try {
+    indices = form.get('files') ? JSON.parse(String(form.get('files'))) : entry.files.map((_, i) => i);
+  } catch {
+    return detail(422, 'files 必須是檔案序號的 JSON 陣列，例如 [0, 1]');
+  }
+  return { files: indices.map((i) => entry.files[i]), indices, addSource: form.get('source_column') === 'true' };
+}
+
+async function sha256Hex(buf: ArrayBuffer): Promise<string> {
+  try {
+    const digest = await crypto.subtle.digest('SHA-256', buf);
+    return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, '0')).join('');
+  } catch {
+    return '0'.repeat(64);
+  }
+}
+
 export const tabularHandlers = [
+  http.post(`${BASE}/uploads`, async ({ request, params }) => {
+    const ctx = requireProject(request, params.pid, 'training');
+    if (ctx instanceof Response) return ctx;
+    const form = await request.formData();
+    const list = form.getAll('files').filter((f): f is File => typeof f !== 'string');
+    if (!list.length) return detail(422, '請至少選擇一個 CSV 檔案');
+    if (list.length > 20) return detail(413, `一次最多 20 個檔案（這次選了 ${list.length} 個），請分批上傳`);
+    const files: Staged['files'] = [];
+    const out = [];
+    for (const [index, f] of list.entries()) {
+      const buf = await f.arrayBuffer();
+      const text = new TextDecoder().decode(buf);
+      const sha256 = await sha256Hex(buf);
+      const header = (parseCsv(text)[0] ?? []).map((h) => h.trim());
+      files.push({ filename: f.name, text, sha256 });
+      out.push({ index, filename: f.name, size: buf.byteLength, sha256, columns: header, encoding: 'utf-8' });
+    }
+    const uploadId = Array.from({ length: 32 }, (_, i) => ((staged.size + 1) * 7 + i).toString(16).slice(-1)).join('');
+    staged.set(uploadId, { owner: ctx.user.username, project: ctx.project.id, files });
+    const groups: { files: number[]; columns: string[]; similar: never[] }[] = [];
+    for (const f of out) {
+      const key = [...f.columns].sort().join('\u0000');
+      const g = groups.find((x) => [...x.columns].sort().join('\u0000') === key);
+      if (g) g.files.push(f.index);
+      else groups.push({ files: [f.index], columns: f.columns, similar: [] });
+    }
+    return json({ upload_id: uploadId, expires_at: isoNow(), files: out, groups }, 201);
+  }),
+
   ...recipeHandlers,
   http.get(`${BASE}/preprocessing/catalogue`, ({ request, params }) => {
     const ctx = requireProject(request, params.pid, 'project');
@@ -807,7 +902,16 @@ export const tabularHandlers = [
     if (ctx instanceof Response) return ctx;
     const form = await request.formData();
     const file = form.get('file');
-    if (!file || typeof file === 'string') return json({ detail: [{ type: 'missing', loc: ['body', 'file'], msg: 'Field required', input: null }] }, 422);
+    let batchText: string | null = null;
+    let batchExtra: Record<string, unknown> = {};
+    if (form.get('upload_id')) {
+      const sf = stagedFiles(form, ctx.user.username, ctx.project.id);
+      if (sf instanceof Response) return sf;
+      const merged = combineStaged(sf.files, sf.addSource);
+      if (merged instanceof Response) return merged;
+      batchText = merged.text;
+      batchExtra = { source_column: merged.source, files: sf.indices.map((index, i) => ({ index, filename: sf.files[i].filename })) };
+    } else if (!file || typeof file === 'string') return json({ detail: [{ type: 'missing', loc: ['body', 'file'], msg: 'Field required', input: null }] }, 422);
     let tokens = DEFAULT_MISSING_VALUES;
     const raw = form.get('missing_values');
     if (typeof raw === 'string') {
@@ -818,11 +922,11 @@ export const tabularHandlers = [
         return tabularError('invalid_missing_values', '缺值寫法必須是 JSON 文字陣列，例如 ["NA", "-"]');
       }
     }
-    const text = new TextDecoder().decode(await file.arrayBuffer());
+    const text = batchText ?? new TextDecoder().decode(await (file as File).arrayBuffer());
     try {
       const inferred = inferFromTable(parseCsv(text), tokens);
       const { report } = validateCsv(text, inferred.schema);
-      return json({ ...inferred, encoding: 'utf-8', report });
+      return json({ ...inferred, encoding: 'utf-8', report, ...batchExtra });
     } catch (e) {
       if (e instanceof InferError) return tabularError(e.code, e.message);
       throw e;
@@ -835,6 +939,29 @@ export const tabularHandlers = [
     const form = await request.formData();
     const file = form.get('file');
     const schemaText = form.get('schema');
+    if (form.get('upload_id') && typeof schemaText === 'string') {
+      const sf = stagedFiles(form, ctx.user.username, ctx.project.id);
+      if (sf instanceof Response) return sf;
+      const merged = combineStaged(sf.files, sf.addSource);
+      if (merged instanceof Response) return merged;
+      const schema = parseSchema(schemaText);
+      if (schema instanceof Response) return schema;
+      const files = merged.parts.map((p) => ({ filename: p.filename, report: validateCsv(p.text, schema).report }));
+      const out: Record<string, unknown> = { report: validateCsv(merged.text, schema).report, files };
+      const idColumn = form.get('id_column');
+      if (typeof idColumn === 'string' && idColumn) {
+        const seen = new Map<string, Set<string>>();
+        for (const p of merged.parts) {
+          const rows = parseCsv(p.text);
+          const k = rows[0].indexOf(idColumn);
+          if (k < 0) continue;
+          for (const r of rows.slice(1)) if (r[k]?.trim()) seen.set(r[k].trim(), new Set([...(seen.get(r[k].trim()) ?? []), p.filename]));
+        }
+        const dup = [...seen.entries()].filter(([, fs]) => fs.size > 1);
+        out.duplicates = { column: idColumn, count: dup.length, examples: dup.slice(0, 5).map(([value, fs]) => ({ value, files: [...fs].sort() })) };
+      }
+      return json(out);
+    }
     if (!file || typeof file === 'string' || typeof schemaText !== 'string') return json({ detail: [{ type: 'missing', loc: ['body'], msg: 'Field required', input: null }] }, 422);
     const schema = parseSchema(schemaText);
     if (schema instanceof Response) return schema;
@@ -848,6 +975,26 @@ export const tabularHandlers = [
     const form = await request.formData();
     const file = form.get('file');
     const schemaText = form.get('schema');
+    if (form.get('upload_id') && typeof schemaText === 'string') {
+      const sf = stagedFiles(form, ctx.user.username, ctx.project.id);
+      if (sf instanceof Response) return sf;
+      const merged = combineStaged(sf.files, sf.addSource);
+      if (merged instanceof Response) return merged;
+      const schema = parseSchema(schemaText);
+      if (schema instanceof Response) return schema;
+      const s = state();
+      const first = sf.files[0].filename;
+      const name = (typeof form.get('name') === 'string' ? (form.get('name') as string).trim() : '') || first;
+      const filename = sf.files.length > 1 ? `${first} 等 ${sf.files.length} 個檔案` : first;
+      const { dataset: d, report } = makeDataset(s.nextId, ctx.project.id, name, filename, ctx.user.username, merged.text, schema);
+      if (report.errors.length) return tabularError(report.errors[0].code, report.errors[0].message, { report });
+      if (report.valid_rows === 0) return tabularError('no_valid_rows', '沒有任何一列通過驗證，未建立資料集', { report });
+      if (s.datasets.some((x) => x.project_id === ctx.project.id && x.name === name)) return detail(409, '資料重複，請改用其他名稱');
+      d.sources = sf.files.map((f) => ({ filename: f.filename, sha256: f.sha256 }));
+      s.nextId++;
+      s.datasets.push(d);
+      return json({ dataset: datasetOut(d), report }, 201);
+    }
     if (!file || typeof file === 'string') return json({ detail: [{ type: 'missing', loc: ['body', 'file'], msg: 'Field required', input: null }] }, 422);
     if (typeof schemaText !== 'string') return json({ detail: [{ type: 'missing', loc: ['body', 'schema'], msg: 'Field required', input: null }] }, 422);
     const schema = parseSchema(schemaText);
