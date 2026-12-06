@@ -16,6 +16,7 @@ from app.admin_service import Conflict, NotFound
 from app.audit import AuditCategory
 from app.imaging.models import ImagingScope, ImagingStudy
 from app.labeling.models import Annotation, LabelDataset, LabelDatasetVersion
+from app.labeling.payloads import is_confirmed
 from app.labeling.payloads import MAX_LABEL, InvalidPayload, labels_of
 from app.models import Project
 
@@ -73,7 +74,8 @@ def _matches(ds: LabelDataset, a: Annotation) -> bool:
 def members(session: Session, ds: LabelDataset) -> tuple[list[Annotation], dict[str, str]]:
     """符合資料集條件的標註（含待確認），依 id 排序；以及研究的 accession 對照。"""
     studies = _studies(session, ds)
-    q = select(Annotation).where(Annotation.project_id == ds.project_id, Annotation.kind == ds.task)
+    q = select(Annotation).where(Annotation.project_id == ds.project_id, Annotation.kind == ds.task,
+                                 Annotation.status != "superseded")      # 已取代的草稿不算資料集成員
     if ds.pinned_annotation_ids is not None:        # 固定成員：只看清單內的標註
         q = q.where(Annotation.id.in_(ds.pinned_annotation_ids or [-1]))
     rows = session.scalars(q.order_by(Annotation.id))
@@ -91,7 +93,7 @@ def _by_class(ds: LabelDataset, rows: list[Annotation]) -> dict[str, int]:
 
 def current(session: Session, ds: LabelDataset) -> dict[str, Any]:
     rows, _ = members(session, ds)
-    confirmed = [a for a in rows if a.status != "draft"]
+    confirmed = [a for a in rows if is_confirmed(a)]
     return {"annotations": len(confirmed), "studies": len({a.study_instance_uid for a in confirmed}),
             "by_class": _by_class(ds, confirmed),
             "by_source": {s: sum(1 for a in confirmed if a.source == s) for s in SOURCES},
@@ -119,7 +121,7 @@ def dataset_out(session: Session, ds: LabelDataset) -> dict[str, Any]:
 def study_list(session: Session, ds: LabelDataset) -> list[dict[str, str]]:
     """資料集內（有已確認標註）的研究，依影像編號（Accession Number）排序；給訓練設定「部分影像」挑選用。"""
     rows, studies = members(session, ds)
-    uids = {a.study_instance_uid for a in rows if a.status != "draft"}
+    uids = {a.study_instance_uid for a in rows if is_confirmed(a)}
     out = [{"study_instance_uid": uid, "accession_number": studies.get(uid) or ""} for uid in uids]
     return sorted(out, key=lambda s: (s["accession_number"] == "", s["accession_number"], s["study_instance_uid"]))
 
@@ -256,7 +258,7 @@ def delete_dataset(session: Session, *, project_id: int, dataset_id: int, actor:
 
 def _snapshot(session: Session, ds: LabelDataset) -> tuple[list[list[int]], list[Annotation]]:
     rows, _ = members(session, ds)
-    confirmed = [a for a in rows if a.status != "draft"]       # 訓練只用已確認的標註
+    confirmed = [a for a in rows if is_confirmed(a)]       # 訓練只用已確認的標註
     return [[a.id, a.version] for a in confirmed], confirmed
 
 

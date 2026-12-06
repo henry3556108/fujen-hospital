@@ -82,6 +82,9 @@ ADDED_COLUMNS = (
     ("label_annotations", "status", "VARCHAR(16) NOT NULL DEFAULT 'confirmed'"),
     ("label_annotations", "confirmed_by", "VARCHAR(64)"),
     ("label_annotations", "confirmed_at", "TIMESTAMP WITH TIME ZONE"),
+    # 自動影像標注重跑時被取代的草稿（status=superseded）：取代它的標註 id 與時間；舊資料為 NULL
+    ("label_annotations", "superseded_by", "INTEGER"),
+    ("label_annotations", "superseded_at", "TIMESTAMP WITH TIME ZONE"),
     # 訓練用的標註資料集版本、測試集筆數
     ("training_runs", "label_dataset_id", "INTEGER"),
     ("training_runs", "label_dataset_version", "INTEGER"),

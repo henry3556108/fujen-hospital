@@ -128,6 +128,8 @@ const detail = (status: number, message: string) => json({ detail: message }, st
 interface Ctx {
   username: string;
   projectId: number;
+  /** Admin 或本專案計畫主持人（可還原別人的已取代草稿） */
+  canManage: boolean;
 }
 
 function authorize(request: Request, pid: string | readonly string[] | undefined, permission: Permission): Ctx | Response {
@@ -143,7 +145,7 @@ function authorize(request: Request, pid: string | readonly string[] | undefined
     if (me.account_type === 'admin' && !project) return detail(404, `找不到專案 ${projectId}`);
     return json({ detail: { code: 'forbidden', permission, message: `你沒有 ${permission} 權限` } }, 403);
   }
-  return { username: m[1], projectId };
+  return { username: m[1], projectId, canManage: me.account_type === 'admin' || project.role === 'principal_investigator' };
 }
 
 /** 模擬資料只有 P1（專案 1）有影像。 */
@@ -214,7 +216,7 @@ function labelsOf(a: Annotation): string[] {
 }
 
 function summary(projectId: number): LabelSummary {
-  const rows = load().annotations.filter((a) => a.project_id === projectId);
+  const rows = load().annotations.filter((a) => a.project_id === projectId && a.status !== 'superseded');
   const kinds: AnnotationKind[] = ['classification', 'segmentation', 'detection'];
   const count = <K extends string>(keys: readonly K[], of: (a: Annotation) => string) =>
     Object.fromEntries(keys.map((k) => [k, rows.filter((a) => of(a) === k).length])) as Record<K, number>;
@@ -397,11 +399,32 @@ interface MockLabelDataset extends Omit<LabelDataset, 'current' | 'latest_versio
 const TASK_NAMES: Record<AnnotationKind, string> = { classification: '分類標註', detection: '偵測標註', segmentation: '分割標註' };
 
 /** 資料集目前涵蓋的標註（含草稿；草稿不計入訓練）。資料範圍在模擬裡不另外篩。 */
+function untouchedDrafts(s: State, projectId: number, sop: string, model: string): Annotation[] {
+  return s.annotations.filter(
+    (a) =>
+      a.project_id === projectId &&
+      a.sop_instance_uid === sop &&
+      a.source === 'autolabel' &&
+      a.status === 'draft' &&
+      a.version === 1 &&
+      s.runs.find((r) => r.id === a.autolabel_run_id)?.model === model,
+  );
+}
+
+function runOut(s: State, r: AutolabelRun): AutolabelRun {
+  return {
+    ...r,
+    superseded_annotation_ids: s.annotations.filter((a) => a.status === 'superseded' && a.superseded_by === r.annotation_id).map((a) => a.id),
+    annotation_status: s.annotations.find((a) => a.id === r.annotation_id)?.status ?? null,
+  };
+}
+
 function datasetRows(d: MockLabelDataset): Annotation[] {
   return load().annotations.filter(
     (a) =>
       a.project_id === d.project_id &&
       a.kind === d.task &&
+      a.status !== 'superseded' &&
       (d.pinned_ids == null || d.pinned_ids.includes(a.id)) &&
       (d.classes.length === 0 || labelsOf(a).some((l) => d.classes.includes(l))),
   );
@@ -658,7 +681,8 @@ const labelingHandlers = [
         (!q.get('study_uid') || a.study_instance_uid === q.get('study_uid')) &&
         (!q.get('sop_uid') || a.sop_instance_uid === q.get('sop_uid')) &&
         (!q.get('kind') || a.kind === q.get('kind')) &&
-        (!q.get('source') || a.source === q.get('source')),
+        (!q.get('source') || a.source === q.get('source')) &&
+        (q.get('include_superseded') === 'true' || a.status !== 'superseded'),
     );
     return json(rows);
   }),
@@ -717,6 +741,7 @@ const labelingHandlers = [
     if (ctx instanceof Response) return ctx;
     const a = getAnnotation(ctx, params.id);
     if (a instanceof Response) return a;
+    if (a.status === 'superseded') return detail(409, `標註 #${a.id} 已被較新的自動影像標注結果取代，要先還原才能修改或確認`);
     const b = await bodyOf(request);
     const problem = validate(a.kind, b.payload);
     if (problem) return detail(422, problem);
@@ -735,6 +760,7 @@ const labelingHandlers = [
     if (ctx instanceof Response) return ctx;
     const a = getAnnotation(ctx, params.id);
     if (a instanceof Response) return a;
+    if (a.status === 'superseded') return detail(409, `標註 #${a.id} 已被較新的自動影像標注結果取代，要先還原才能修改或確認`);
     const { rating } = await bodyOf(request);
     if (rating !== null && !(isInt(rating) && rating >= 1 && rating <= 5)) {
       return json({ detail: [{ type: 'int_type', loc: ['body', 'rating'], msg: '評分必須是 1 到 5 的整數' }] }, 422);
@@ -805,7 +831,30 @@ const labelingHandlers = [
   http.get(`${LABELS}/autolabel/runs`, ({ request, params }) => {
     const ctx = authorize(request, params.pid, 'project');
     if (ctx instanceof Response) return ctx;
-    return json([...load().runs].filter((r) => r.project_id === ctx.projectId).reverse());
+    const s = load();
+    return json([...s.runs].filter((r) => r.project_id === ctx.projectId).reverse().map((r) => runOut(s, r)));
+  }),
+
+  http.get(`${LABELS}/autolabel/drafts`, ({ request, params }) => {
+    const ctx = authorize(request, params.pid, 'labeling');
+    if (ctx instanceof Response) return ctx;
+    const q = new URL(request.url).searchParams;
+    return json(untouchedDrafts(load(), ctx.projectId, q.get('sop_instance_uid') ?? '', q.get('model') ?? ''));
+  }),
+
+  http.post(`${LABELS}/annotations/:id/restore`, ({ request, params }) => {
+    const ctx = authorize(request, params.pid, 'labeling');
+    if (ctx instanceof Response) return ctx;
+    const a = getAnnotation(ctx, params.id);
+    if (a instanceof Response) return a;
+    if (!ctx.canManage && a.created_by !== ctx.username) return detail(403, '只有計畫主持人、管理者或當初執行的人可以還原');
+    if (a.status !== 'superseded') return detail(409, `標註 #${a.id} 沒有被取代，不需要還原`);
+    Object.assign(a, { status: 'draft', superseded_by: null, superseded_at: null, updated_by: ctx.username, updated_at: now() });
+    const s = load();
+    const model = s.runs.find((r) => r.id === a.autolabel_run_id)?.model ?? '';
+    const others = untouchedDrafts(s, ctx.projectId, a.sop_instance_uid ?? '', model).filter((d) => d.id !== a.id).map((d) => d.id);
+    save();
+    return json({ ...a, other_draft_ids: others });
   }),
 
   http.post(`${LABELS}/autolabel`, async ({ request, params }) => {
@@ -852,17 +901,14 @@ const labelingHandlers = [
       created_at: now(),
       updated_at: now(),
     };
-    // 與 service.submit_autolabel 同規則：同影像同模型、沒人改過的草稿由這次結果取代
-    const replaced = s.annotations
-      .filter((a) => a.project_id === ctx.projectId && a.sop_instance_uid === sop && a.source === 'autolabel' && a.status === 'draft'
-        && a.version === 1 && s.runs.find((r) => r.id === a.autolabel_run_id)?.model === model.name)
-      .map((a) => a.id);
-    s.annotations = s.annotations.filter((a) => !replaced.includes(a.id));
+    // 與 service.submit_autolabel 同規則：同影像同模型、沒人改過的草稿標成已取代（replace=false 時保留）
+    const replaced = b.replace === false ? [] : untouchedDrafts(s, ctx.projectId, sop, model.name);
+    for (const old of replaced) Object.assign(old, { status: 'superseded', superseded_by: annotation.id, superseded_at: now() });
     s.runs.push(run);
     s.annotations.push(annotation);
     ensureDefaultDatasets(ctx.projectId, ctx.username);
     save();
-    return json({ run, annotation, replaced_annotation_ids: replaced }, 201);
+    return json({ run: runOut(s, run), annotation, replaced_annotation_ids: replaced.map((a) => a.id) }, 201);
   }),
 
   http.post(`${LABELS}/annotations/:id/confirm`, ({ request, params }) => {
@@ -870,6 +916,7 @@ const labelingHandlers = [
     if (ctx instanceof Response) return ctx;
     const a = getAnnotation(ctx, params.id);
     if (a instanceof Response) return a;
+    if (a.status === 'superseded') return detail(409, `標註 #${a.id} 已被較新的自動影像標注結果取代，要先還原才能修改或確認`);
     if (a.status === 'draft') Object.assign(a, { status: 'confirmed', confirmed_by: ctx.username, confirmed_at: now() });
     save();
     return json(a);

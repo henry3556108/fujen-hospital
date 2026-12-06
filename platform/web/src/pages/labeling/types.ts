@@ -2,8 +2,9 @@
 
 export type AnnotationKind = 'classification' | 'segmentation' | 'detection';
 export type AnnotationSource = 'manual' | 'csv' | 'fhir' | 'autolabel';
-/** 標註狀態：自動影像標注先是草稿（待確認），人工與診斷表匯入直接是已確認 */
-export type AnnotationStatus = 'draft' | 'confirmed';
+/** 標註狀態：自動影像標注先是草稿（待確認），人工與診斷表匯入直接是已確認；
+ *  同影像同模型重跑時，還沒人改過的舊草稿變成已取代（保留內容、可還原，不進待處理與訓練） */
+export type AnnotationStatus = 'draft' | 'confirmed' | 'superseded';
 
 export interface ClassificationPayload {
   label: string;
@@ -46,6 +47,9 @@ export interface Annotation {
   status?: AnnotationStatus;
   confirmed_by?: string | null;
   confirmed_at?: string | null;
+  /** 已取代時：取代它的標註與時間 */
+  superseded_by?: number | null;
+  superseded_at?: string | null;
 }
 
 /** 沒有 status 的舊資料一律當作已確認。 */
@@ -177,6 +181,7 @@ export interface LabelDatasetItems {
 export const STATUS_LABELS: Record<AnnotationStatus, string> = {
   draft: '待確認',
   confirmed: '已確認',
+  superseded: '已取代',
 };
 
 export const TASK_LABELS: Record<AnnotationKind, string> = {
@@ -203,6 +208,21 @@ export interface AutolabelRun {
   duration_ms: number;
   created_by: string;
   created_at: string;
+  /** 這次結果取代掉的舊草稿（目前仍是已取代）；舊後端沒有 */
+  superseded_annotation_ids?: number[];
+  /** 這次結果目前的狀態；標註已刪除為 null */
+  annotation_status?: AnnotationStatus | null;
+}
+
+/** 標註內容的類別摘要（偵測：框的類別與個數；分割：非背景類別；分類：類別） */
+export function annotationLabels(a: Pick<Annotation, 'kind' | 'payload'>): string {
+  if (a.kind === 'classification') return (a.payload as ClassificationPayload).label;
+  if (a.kind === 'detection') {
+    const counts = new Map<string, number>();
+    for (const b of (a.payload as DetectionPayload).boxes) counts.set(b.label, (counts.get(b.label) ?? 0) + 1);
+    return [...counts].map(([l, n]) => `${l} ×${n}`).join('、') || '（沒有框）';
+  }
+  return Object.keys((a.payload as SegmentationPayload).label_names).filter((l) => l !== 'background').join('、');
 }
 
 export const KIND_LABELS: Record<AnnotationKind, string> = {

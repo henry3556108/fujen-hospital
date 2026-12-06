@@ -54,9 +54,10 @@ class PayloadIn(BaseModel):
 
 @router.get("/annotations")
 def list_annotations(study_uid: str | None = None, sop_uid: str | None = None, kind: Kind | None = None,
-                     source: Source | None = None, ctx: ProjectContext = Depends(can_read)) -> list[dict]:
+                     source: Source | None = None, include_superseded: bool = False,
+                     ctx: ProjectContext = Depends(can_read)) -> list[dict]:
     rows = service.list_annotations(ctx.session, ctx.project.id, study_uid=study_uid, sop_uid=sop_uid,
-                                    kind=kind, source=source)
+                                    kind=kind, source=source, include_superseded=include_superseded)
     return [service.annotation_out(a) for a in rows]
 
 
@@ -281,6 +282,8 @@ class AutolabelIn(BaseModel):
     model: str = Field(min_length=1, max_length=128, pattern=r"^[A-Za-z0-9_.-]+$")
     study_instance_uid: str = Field(pattern=_UID, max_length=64)
     sop_instance_uid: str = Field(pattern=_UID, max_length=64)
+    # 同影像同模型已有未修改的草稿時：True＝標成已取代（預設），False＝保留舊草稿另存一筆
+    replace: bool = True
 
 
 @router.get("/autolabel/models")
@@ -296,11 +299,31 @@ def submit_autolabel(body: AutolabelIn, request: Request, ctx: ProjectContext = 
     with _errors():
         run, annotation = service.submit_autolabel(
             ctx.session, client, project_id=ctx.project.id, actor=ctx.user.username, source_ip=client_ip(request),
-            model=body.model, study_uid=body.study_instance_uid, sop_uid=body.sop_instance_uid)
-    return {"run": service.run_out(run), "annotation": service.annotation_out(annotation),
+            model=body.model, study_uid=body.study_instance_uid, sop_uid=body.sop_instance_uid, replace=body.replace)
+    return {"run": service.runs_out(ctx.session, [run])[0], "annotation": service.annotation_out(annotation),
             "replaced_annotation_ids": getattr(annotation, "replaced_ids", [])}
+
+
+@router.get("/autolabel/drafts")
+def autolabel_drafts(sop_instance_uid: str = Query(pattern=_UID, max_length=64),
+                     model: str = Query(min_length=1, max_length=128, pattern=r"^[A-Za-z0-9_.-]+$"),
+                     ctx: ProjectContext = Depends(can_label)) -> list[dict]:
+    """送出前提醒：這張影像已有的同模型、未修改的待確認草稿。權限與送出自動影像標注相同（Labeling）。"""
+    rows = service.existing_drafts(ctx.session, ctx.project.id, sop_uid=sop_instance_uid, model=model)
+    return [service.annotation_out(a) for a in rows]
 
 
 @router.get("/autolabel/runs")
 def autolabel_runs(ctx: ProjectContext = Depends(can_read)) -> list[dict]:
-    return [service.run_out(r) for r in service.list_runs(ctx.session, ctx.project.id)]
+    return service.runs_out(ctx.session, service.list_runs(ctx.session, ctx.project.id))
+
+
+@router.post("/annotations/{annotation_id}/restore")
+def restore_annotation(annotation_id: int, request: Request, ctx: ProjectContext = Depends(can_label)) -> dict:
+    """已取代的草稿還原成待確認：PI、Admin，或當初執行這次自動影像標注的人（都需有 Labeling 權限）。"""
+    a = service.get_annotation(ctx.session, ctx.project.id, annotation_id)
+    if not (_can_manage_datasets(ctx) or a.created_by == ctx.user.username):
+        raise HTTPException(403, "只有計畫主持人、管理者或當初執行的人可以還原")
+    a, others = service.restore_annotation(ctx.session, project_id=ctx.project.id, annotation_id=annotation_id,
+                                           actor=ctx.user.username, source_ip=client_ip(request))
+    return service.annotation_out(a) | {"other_draft_ids": others}

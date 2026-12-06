@@ -34,6 +34,9 @@ class Annotation(Base):
     status: Mapped[str] = mapped_column(String(16), default="confirmed", server_default="confirmed")
     confirmed_by: Mapped[str | None] = mapped_column(String(64), default=None)
     confirmed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
+    # 自動影像標注重跑時被新結果取代的舊草稿：status=superseded，記下取代它的標註與時間；可還原回 draft
+    superseded_by: Mapped[int | None] = mapped_column(default=None)
+    superseded_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
 
 
 class LabelDataset(Base):

@@ -4,12 +4,12 @@ import { Link } from 'react-router-dom';
 import { useResource } from '../../api/useResource';
 import { Alert, ApiErrorAlert } from '../../components/Alert';
 import { ApiError } from '../../api/client';
-import { Card, PageHeader } from '../../components/ui';
+import { Badge, Card, PageHeader, SlideOver } from '../../components/ui';
 import { useLabelingApi, type LabelingApi } from './api';
 import type { InstanceInfo, SeriesInfo } from './dicomweb';
 import { formatDate } from './parts';
 import { formatTime } from '../../components/format';
-import { KIND_LABELS, type Annotation, type AutolabelRun } from './types';
+import { KIND_LABELS, STATUS_LABELS, annotationLabels, type Annotation, type AutolabelRun } from './types';
 import { LABELING_SUBTITLE, LabelingNav } from './LabelingNav';
 import './labeling.css';
 
@@ -38,7 +38,18 @@ function AutoLabel({ labeling }: { labeling: LabelingApi }) {
   const [imageError, setImageError] = useState<unknown>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<unknown>(null);
-  const [last, setLast] = useState<{ run: AutolabelRun; annotation: Annotation; replaced_annotation_ids?: number[] } | null>(null);
+  const [last, setLast] = useState<{
+    run: AutolabelRun;
+    annotation: Annotation;
+    replaced_annotation_ids?: number[];
+    kept?: number[];
+  } | null>(null);
+  // 送出前提醒：這張影像已有的同模型、未修改草稿；有的話讓使用者選取代（預設）或保留另存
+  const [drafts, setDrafts] = useState<Annotation[]>([]);
+  const [replace, setReplace] = useState(true);
+  const [draftsKey, setDraftsKey] = useState(0);
+  // 查看已取代（或被取代的）草稿
+  const [viewing, setViewing] = useState<number | null>(null);
 
   const study = studyUid || summary.data?.studies[0]?.study_instance_uid || '';
   const images = seriesList.find((x) => x.info.seriesInstanceUid === seriesUid)?.images ?? [];
@@ -69,6 +80,20 @@ function AutoLabel({ labeling }: { labeling: LabelingApi }) {
     };
   }, [labeling, study]);
 
+  useEffect(() => {
+    setDrafts([]);
+    setReplace(true);
+    if (!chosenModel || !sop) return;
+    let cancelled = false;
+    labeling
+      .autolabelDrafts(chosenModel, sop)
+      .then((rows) => !cancelled && setDrafts(rows))
+      .catch(() => undefined); // 查不到就不提醒，送出時仍照預設取代
+    return () => {
+      cancelled = true;
+    };
+  }, [labeling, chosenModel, sop, draftsKey]);
+
   async function submit(e: FormEvent) {
     e.preventDefault();
     if (!chosenModel || !study || !sop) return;
@@ -76,8 +101,11 @@ function AutoLabel({ labeling }: { labeling: LabelingApi }) {
     setError(null);
     setLast(null);
     try {
-      setLast(await labeling.autolabel(chosenModel, study, sop));
+      const keep = drafts.length > 0 && !replace;
+      const result = await labeling.autolabel(chosenModel, study, sop, !keep);
+      setLast({ ...result, kept: keep ? drafts.map((d) => d.id) : undefined });
       runs.reload();
+      setDraftsKey((k) => k + 1);
     } catch (err) {
       setError(err);
     } finally {
@@ -161,6 +189,24 @@ function AutoLabel({ labeling }: { labeling: LabelingApi }) {
             </select>
           </div>
         </div>
+        {drafts.length > 0 ? (
+          <div data-testid="autolabel-existing">
+            <Alert tone="warning" title={`這張影像已有 ${drafts.length} 筆同模型的待確認草稿 #${drafts.map((d) => d.id).join('、#')}`}>
+              這些草稿還沒有人修改或確認。這次的結果要怎麼處理？
+            </Alert>
+            <fieldset className="field">
+              <legend>舊草稿的處理方式</legend>
+              <label className="checkbox">
+                <input type="radio" name="autolabel-replace" checked={replace} onChange={() => setReplace(true)} />
+                用這次結果取代（舊草稿標成「已取代」，不會刪除，之後可以在執行紀錄查看或還原）
+              </label>
+              <label className="checkbox">
+                <input type="radio" name="autolabel-replace" checked={!replace} onChange={() => setReplace(false)} />
+                保留舊草稿，另存一筆（兩筆都會留在待處理）
+              </label>
+            </fieldset>
+          </div>
+        ) : null}
         <button type="submit" className="btn btn--primary" disabled={busy || !chosenModel || !sop}>
           {busy ? '標註中…' : '送出自動影像標注'}
         </button>
@@ -171,8 +217,9 @@ function AutoLabel({ labeling }: { labeling: LabelingApi }) {
           <Alert tone="success">
             自動影像標注完成：已存為{KIND_LABELS[last.annotation.kind]}標註 #{last.annotation.id}（耗時 {last.run.duration_ms} 毫秒）。
             {last.replaced_annotation_ids?.length
-              ? `同一張影像、同一個模型先前還沒修改過的草稿 #${last.replaced_annotation_ids.join('、#')} 已由這次結果取代。`
+              ? `同一張影像、同一個模型先前還沒修改過的草稿 #${last.replaced_annotation_ids.join('、#')} 已標成「已取代」，可在下方執行紀錄查看或還原。`
               : null}
+            {last.kept?.length ? `舊草稿 #${last.kept.join('、#')} 保留，和這次結果都在待處理清單。` : null}
             <Link to={`/labeling/studies/${last.annotation.study_instance_uid}?annotation=${last.annotation.id}`}>在標註工作台開啟編輯</Link>
           </Alert>
         </div>
@@ -193,6 +240,7 @@ function AutoLabel({ labeling }: { labeling: LabelingApi }) {
                   <th scope="col">送出者</th>
                   <th scope="col">時間</th>
                   <th scope="col">耗時</th>
+                  <th scope="col">取代</th>
                   <th scope="col">操作</th>
                 </tr>
               </thead>
@@ -206,13 +254,42 @@ function AutoLabel({ labeling }: { labeling: LabelingApi }) {
                     <td>{formatTime(r.created_at)}</td>
                     <td>{r.duration_ms} 毫秒</td>
                     <td>
-                      <Link
-                        className="btn btn--secondary btn--small"
-                        to={`/labeling/studies/${r.study_instance_uid}?annotation=${r.annotation_id}`}
-                        aria-label={`開啟自動影像標注 #${r.id} 的結果`}
-                      >
-                        開啟編輯
-                      </Link>
+                      {(r.superseded_annotation_ids ?? []).map((id) => (
+                        <button
+                          key={id}
+                          type="button"
+                          className="btn btn--ghost btn--small"
+                          onClick={() => setViewing(id)}
+                          aria-label={`查看被取代的草稿 #${id}`}
+                        >
+                          取代 #{id}
+                        </button>
+                      ))}
+                    </td>
+                    <td>
+                      {r.annotation_status === 'superseded' ? (
+                        <>
+                          <Badge tone="neutral">已取代</Badge>{' '}
+                          <button
+                            type="button"
+                            className="btn btn--secondary btn--small"
+                            onClick={() => setViewing(r.annotation_id)}
+                            aria-label={`查看自動影像標注 #${r.id} 的結果`}
+                          >
+                            查看
+                          </button>
+                        </>
+                      ) : r.annotation_status === null ? (
+                        <span className="text-muted">結果已刪除</span>
+                      ) : (
+                        <Link
+                          className="btn btn--secondary btn--small"
+                          to={`/labeling/studies/${r.study_instance_uid}?annotation=${r.annotation_id}`}
+                          aria-label={`開啟自動影像標注 #${r.id} 的結果`}
+                        >
+                          開啟編輯
+                        </Link>
+                      )}
                     </td>
                   </tr>
                 ))}
@@ -221,6 +298,111 @@ function AutoLabel({ labeling }: { labeling: LabelingApi }) {
           </div>
         ) : null}
       </Card>
+      {viewing !== null ? (
+        <DraftPanel
+          labeling={labeling}
+          id={viewing}
+          onClose={() => setViewing(null)}
+          onRestored={() => {
+            runs.reload();
+            setDraftsKey((k) => k + 1);
+          }}
+        />
+      ) : null}
     </>
+  );
+}
+
+/** 查看一筆自動影像標注草稿（多半是已取代的），可以還原成待確認 */
+function DraftPanel({
+  labeling,
+  id,
+  onClose,
+  onRestored,
+}: {
+  labeling: LabelingApi;
+  id: number;
+  onClose: () => void;
+  onRestored: () => void;
+}) {
+  const item = useResource(() => labeling.get(id), [labeling, id]);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<unknown>(null);
+  const [restored, setRestored] = useState<number[] | null>(null);
+  const a = item.data;
+
+  async function restore() {
+    setBusy(true);
+    setError(null);
+    try {
+      const r = await labeling.restore(id);
+      setRestored(r.other_draft_ids);
+      item.reload();
+      onRestored();
+    } catch (err) {
+      setError(err);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <SlideOver
+      open
+      title={`自動影像標注草稿 #${id}`}
+      onClose={onClose}
+      footer={
+        <>
+          <button type="button" className="btn btn--secondary" onClick={onClose}>
+            關閉
+          </button>
+          {a?.status === 'superseded' ? (
+            <button type="button" className="btn btn--primary" onClick={restore} disabled={busy}>
+              {busy ? '還原中…' : '還原成待確認'}
+            </button>
+          ) : null}
+        </>
+      }
+    >
+      <ApiErrorAlert error={item.error ?? error} />
+      {restored ? (
+        <Alert tone="success" title={`草稿 #${id} 已還原成待確認`}>
+          {restored.length
+            ? `同一張影像、同一個模型另有待確認草稿 #${restored.join('、#')}，兩筆都在待處理清單，請確認其中一筆、刪除另一筆。`
+            : '已回到待處理清單。'}
+        </Alert>
+      ) : null}
+      {a ? (
+        <dl className="lb-draft-info" aria-label={`草稿 #${id} 的內容`}>
+          <dt>狀態</dt>
+          <dd>
+            {STATUS_LABELS[a.status ?? 'confirmed']}
+            {a.status === 'superseded' && a.superseded_by ? `（由 #${a.superseded_by} 取代）` : null}
+          </dd>
+          <dt>種類</dt>
+          <dd>{KIND_LABELS[a.kind]}</dd>
+          <dt>內容</dt>
+          <dd>{annotationLabels(a)}</dd>
+          <dt>建立</dt>
+          <dd>
+            {a.created_by}・{formatTime(a.created_at)}
+          </dd>
+          {a.superseded_at ? (
+            <>
+              <dt>取代時間</dt>
+              <dd>{formatTime(a.superseded_at)}</dd>
+            </>
+          ) : null}
+        </dl>
+      ) : null}
+      {a && a.status !== 'superseded' ? (
+        <Link to={`/labeling/studies/${a.study_instance_uid}?annotation=${a.id}`}>在標註工作台開啟</Link>
+      ) : null}
+      {a?.status === 'superseded' ? (
+        <p className="text-muted">
+          已取代的草稿不會出現在待處理清單與標註工作台，也不會用在訓練。還原後會變回待確認。只有計畫主持人、管理者或當初執行的人可以還原。
+        </p>
+      ) : null}
+    </SlideOver>
   );
 }

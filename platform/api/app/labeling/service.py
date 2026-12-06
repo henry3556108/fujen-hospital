@@ -6,7 +6,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app import audit
-from app.admin_service import NotFound
+from app.admin_service import Conflict, NotFound
 from app.audit import AuditCategory
 from app.imaging.models import ImagingInstance, ImagingSeries, ImagingStudy
 from app.imaging.service import allowlist, find_accessible_study
@@ -18,6 +18,12 @@ from app.labeling.payloads import KINDS, MAX_LABEL, InvalidPayload, labels_of, n
 from app.models import utcnow
 
 SOURCES = ("manual", "csv", "fhir", "autolabel")
+SUPERSEDED = "superseded"     # 自動影像標注重跑時被新結果取代的舊草稿（保留內容，可還原）
+
+
+def _not_superseded(a: Annotation) -> None:
+    if a.status == SUPERSEDED:
+        raise Conflict(f"標註 #{a.id} 已被較新的自動影像標注結果取代，要先還原才能修改或確認")
 
 
 def _iso(value: datetime) -> str:
@@ -35,6 +41,8 @@ def annotation_out(a: Annotation) -> dict:
         "created_at": _iso(a.created_at), "updated_at": _iso(a.updated_at),
         "status": a.status or "confirmed", "confirmed_by": a.confirmed_by,
         "confirmed_at": _iso(a.confirmed_at) if a.confirmed_at else None,
+        "superseded_by": a.superseded_by,
+        "superseded_at": _iso(a.superseded_at) if a.superseded_at else None,
     }
 
 
@@ -81,8 +89,12 @@ def accessible_study_uids(session: Session, project_id: int) -> set[str]:
 
 
 def list_annotations(session: Session, project_id: int, *, study_uid: str | None = None, sop_uid: str | None = None,
-                     kind: str | None = None, source: str | None = None) -> list[Annotation]:
+                     kind: str | None = None, source: str | None = None,
+                     include_superseded: bool = False) -> list[Annotation]:
+    """預設不含已取代的草稿（待處理、工作台、統計都不看它）；include_superseded=True 才一併列出。"""
     q = select(Annotation).where(Annotation.project_id == project_id)
+    if not include_superseded:
+        q = q.where(Annotation.status != SUPERSEDED)
     if study_uid:
         q = q.where(Annotation.study_instance_uid == study_uid)
     if sop_uid:
@@ -141,6 +153,7 @@ def create_annotation(session: Session, *, project_id: int, actor: str, source_i
 def update_annotation(session: Session, *, project_id: int, annotation_id: int, actor: str,
                       source_ip: str | None, payload: dict) -> Annotation:
     a = get_annotation(session, project_id, annotation_id)
+    _not_superseded(a)
     a.payload = normalize(a.kind, payload)
     a.version += 1
     a.updated_by, a.updated_at = actor, utcnow()
@@ -156,6 +169,7 @@ def confirm_annotation(session: Session, *, project_id: int, annotation_id: int,
                        source_ip: str | None) -> Annotation:
     """直接確認（內容不變、version 不變）。已確認的再按一次不改紀錄。"""
     a = get_annotation(session, project_id, annotation_id)
+    _not_superseded(a)
     if a.status == "draft":
         _confirm(a, actor)
         a.updated_by, a.updated_at = actor, utcnow()
@@ -176,6 +190,7 @@ def rate_annotation(session: Session, *, project_id: int, annotation_id: int, ac
                     rating: int | None) -> Annotation:
     """評分是對標註品質的評等，不算內容修改：version 不變。"""
     a = get_annotation(session, project_id, annotation_id)
+    _not_superseded(a)
     a.rating = rating
     a.updated_by, a.updated_at = actor, utcnow()
     _audit(session, a, "annotation.rate", actor=actor, source_ip=source_ip, rating=rating)
@@ -452,11 +467,63 @@ def autolabel_models(client: AutolabelClient) -> list[dict]:
              "description": m.get("description", "")} for name, m in sorted(models.items())]
 
 
-def run_out(run: AutolabelRun) -> dict:
+def run_out(run: AutolabelRun, *, superseded_ids: list[int] | None = None,
+            annotation_status: str | None = None) -> dict:
+    """superseded_ids：這次結果取代掉的舊草稿；annotation_status：這次結果目前的狀態（已刪除為 None）。"""
     return {"id": run.id, "project_id": run.project_id, "model": run.model, "model_type": run.model_type,
             "study_instance_uid": run.study_instance_uid, "sop_instance_uid": run.sop_instance_uid,
             "annotation_id": run.annotation_id, "duration_ms": run.duration_ms, "created_by": run.created_by,
-            "created_at": _iso(run.created_at)}
+            "created_at": _iso(run.created_at), "superseded_annotation_ids": superseded_ids or [],
+            "annotation_status": annotation_status}
+
+
+def runs_out(session: Session, runs: list[AutolabelRun]) -> list[dict]:
+    """執行紀錄＋每筆取代了哪些舊草稿（目前仍是已取代的）、這次結果目前的狀態。"""
+    ids = [r.annotation_id for r in runs if r.annotation_id is not None]
+    replaced: dict[int, list[int]] = {}
+    status: dict[int, str] = {}
+    if ids:
+        for a_id, by in session.execute(select(Annotation.id, Annotation.superseded_by).where(
+                Annotation.superseded_by.in_(ids), Annotation.status == SUPERSEDED).order_by(Annotation.id)):
+            replaced.setdefault(by, []).append(a_id)
+        status = dict(session.execute(select(Annotation.id, Annotation.status).where(Annotation.id.in_(ids))).all())
+    return [run_out(r, superseded_ids=replaced.get(r.annotation_id), annotation_status=status.get(r.annotation_id))
+            for r in runs]
+
+
+def _untouched_drafts(session: Session, project_id: int, sop_uid: str, model: str) -> list[Annotation]:
+    """同一張影像、同一個模型、還沒人動過（version 1、待確認）的自動影像標注草稿。"""
+    return list(session.scalars(
+        select(Annotation).join(AutolabelRun, AutolabelRun.id == Annotation.autolabel_run_id)
+        .where(Annotation.project_id == project_id, Annotation.sop_instance_uid == sop_uid,
+               Annotation.source == "autolabel", Annotation.status == "draft", Annotation.version == 1,
+               AutolabelRun.model == model).order_by(Annotation.id)))
+
+
+def existing_drafts(session: Session, project_id: int, *, sop_uid: str, model: str) -> list[Annotation]:
+    """送出前提醒用：這張影像已有的同模型未修改草稿。影像不在本專案或不可存取時回空清單。"""
+    visible = accessible_study_uids(session, project_id)
+    return [a for a in _untouched_drafts(session, project_id, sop_uid, model) if a.study_instance_uid in visible]
+
+
+def restore_annotation(session: Session, *, project_id: int, annotation_id: int, actor: str,
+                       source_ip: str | None) -> tuple[Annotation, list[int]]:
+    """把已取代的草稿還原成待確認。取代它的新草稿不動：兩筆都會留在待處理，由使用者確認其中一筆、刪除另一筆。
+    回傳（還原的標註, 同影像同模型目前其他未修改草稿的 id）。"""
+    a = get_annotation(session, project_id, annotation_id)
+    if a.status != SUPERSEDED:
+        raise Conflict(f"標註 #{a.id} 沒有被取代，不需要還原")
+    previous = a.superseded_by
+    a.status, a.superseded_by, a.superseded_at = "draft", None, None
+    a.updated_by, a.updated_at = actor, utcnow()
+    session.flush()
+    run = session.get(AutolabelRun, a.autolabel_run_id) if a.autolabel_run_id else None
+    others = ([d.id for d in _untouched_drafts(session, project_id, a.sop_instance_uid, run.model) if d.id != a.id]
+              if run is not None and a.sop_instance_uid else [])
+    _audit(session, a, "annotation.restore", actor=actor, source_ip=source_ip, superseded_by=previous,
+           other_draft_ids=others)
+    session.commit()
+    return a, others
 
 
 def list_runs(session: Session, project_id: int) -> list[AutolabelRun]:
@@ -467,7 +534,8 @@ def list_runs(session: Session, project_id: int) -> list[AutolabelRun]:
 
 
 def submit_autolabel(session: Session, client: AutolabelClient, *, project_id: int, actor: str,
-                     source_ip: str | None, model: str, study_uid: str, sop_uid: str) -> tuple[AutolabelRun, Annotation]:
+                     source_ip: str | None, model: str, study_uid: str, sop_uid: str,
+                     replace: bool = True) -> tuple[AutolabelRun, Annotation]:
     """送出 → 驗證格式 → 標註、執行紀錄、稽核同一個交易寫入。
     任何一步失敗都不寫標註與執行紀錄，只留一筆 result=failure 的稽核。"""
     _, series_uid, _ = resolve_target(session, project_id, study_uid, None, sop_uid)
@@ -500,15 +568,10 @@ def submit_autolabel(session: Session, client: AutolabelClient, *, project_id: i
         session.commit()
         raise
     duration_ms = int((time.monotonic() - started) * 1000)
-    # 同一張影像、同一個模型重跑：取代還沒有人動過的舊草稿（version 1、待確認），不再一直累積重複草稿。
-    # 有人改過（version > 1）或已確認的保留。草稿不會進資料集與訓練（datasets.py／training/labels.py 只取已確認）。
-    replaced = list(session.scalars(
-        select(Annotation).join(AutolabelRun, AutolabelRun.id == Annotation.autolabel_run_id)
-        .where(Annotation.project_id == project_id, Annotation.sop_instance_uid == sop_uid,
-               Annotation.source == "autolabel", Annotation.status == "draft", Annotation.version == 1,
-               AutolabelRun.model == model)))
-    for old in replaced:
-        session.delete(old)
+    # 同一張影像、同一個模型重跑（replace=True，預設）：還沒有人動過的舊草稿（version 1、待確認）標成「已取代」，
+    # 不刪除、可還原。有人改過（version > 1）或已確認的不動。replace=False：保留舊草稿，另存一筆。
+    # 已取代與待確認都不進資料集與訓練（datasets.py／training/labels.py 只取已確認）。
+    replaced = _untouched_drafts(session, project_id, sop_uid, model) if replace else []
     annotation = Annotation(project_id=project_id, study_instance_uid=study_uid, series_instance_uid=series_uid,
                             sop_instance_uid=sop_uid, kind=model_type, payload=payload, source="autolabel",
                             created_by=actor, updated_by=actor, status="draft")   # 待確認
@@ -521,6 +584,11 @@ def submit_autolabel(session: Session, client: AutolabelClient, *, project_id: i
     session.add(run)
     session.flush()
     annotation.autolabel_run_id = run.id
+    now = utcnow()
+    for old in replaced:
+        old.status, old.superseded_by, old.superseded_at = SUPERSEDED, annotation.id, now
+        _audit(session, old, "annotation.supersede", actor=actor, source_ip=source_ip, superseded_by=annotation.id,
+               run_id=run.id, model=model)
     if first:
         label_datasets.ensure_default(session, project_id, model_type, actor)
     audit.record(session, actor=actor, category=AuditCategory.DATASET, action="autolabel.submit", target=target,
@@ -528,7 +596,8 @@ def submit_autolabel(session: Session, client: AutolabelClient, *, project_id: i
                  detail={"model": model, "model_type": model_type, "study_instance_uid": study_uid,
                          "annotation_id": annotation.id, "run_id": run.id, "duration_ms": duration_ms,
                          "spec_version": formats.SPEC_VERSION,
-                         **({"replaced_annotation_ids": [a.id for a in replaced]} if replaced else {})})
+                         "replace": replace,
+                         **({"superseded_annotation_ids": [a.id for a in replaced]} if replaced else {})})
     session.commit()
     annotation.replaced_ids = [a.id for a in replaced]       # 回應用（不存資料庫）
     return run, annotation

@@ -145,3 +145,8 @@ def labels_of(kind: str, payload: dict) -> list[str]:
         return sorted({b["label"] for b in payload["boxes"]})
     used = {value for value, _ in payload["rle"]}
     return sorted(name for name, value in payload["label_names"].items() if value in used and value != 0)
+
+
+def is_confirmed(a) -> bool:
+    """已確認的標註：只有這些進資料集版本與訓練。待確認（draft）與已取代（superseded）都不算；舊資料沒有狀態＝已確認。"""
+    return a.status in (None, "confirmed")
