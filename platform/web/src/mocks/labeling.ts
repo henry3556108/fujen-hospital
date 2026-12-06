@@ -852,11 +852,17 @@ const labelingHandlers = [
       created_at: now(),
       updated_at: now(),
     };
+    // 與 service.submit_autolabel 同規則：同影像同模型、沒人改過的草稿由這次結果取代
+    const replaced = s.annotations
+      .filter((a) => a.project_id === ctx.projectId && a.sop_instance_uid === sop && a.source === 'autolabel' && a.status === 'draft'
+        && a.version === 1 && s.runs.find((r) => r.id === a.autolabel_run_id)?.model === model.name)
+      .map((a) => a.id);
+    s.annotations = s.annotations.filter((a) => !replaced.includes(a.id));
     s.runs.push(run);
     s.annotations.push(annotation);
     ensureDefaultDatasets(ctx.projectId, ctx.username);
     save();
-    return json({ run, annotation }, 201);
+    return json({ run, annotation, replaced_annotation_ids: replaced }, 201);
   }),
 
   http.post(`${LABELS}/annotations/:id/confirm`, ({ request, params }) => {

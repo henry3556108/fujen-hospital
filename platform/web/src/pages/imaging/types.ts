@@ -121,6 +121,13 @@ export interface Allowlist {
   accession_numbers: string[];
 }
 
+/** POST accession-allowlist/impact：儲存清單前的影響預覽 */
+export interface AllowlistImpact {
+  hidden: { accessions: string[]; studies: number; instances: number };
+  blank: { studies: number; instances: number };
+  released: { accessions: string[]; studies: number; instances: number };
+}
+
 /** PACS C-FIND 的回答（Study 層級），鍵為 DICOM 標籤名稱 */
 export interface PacsAnswer {
   StudyInstanceUID: string;

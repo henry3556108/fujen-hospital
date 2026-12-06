@@ -193,6 +193,15 @@ describe('從電腦上傳（分批）', () => {
     await user.click(within(screen.getByRole('navigation', { name: '影像分頁' })).getByRole('link', { name: '匯入紀錄' }));
     expect(confirm).toHaveBeenCalled();
     expect(screen.getByRole('form', { name: '從電腦上傳' })).toBeInTheDocument();
+    // 瀏覽器「上一頁」：有緩衝的同網址紀錄；按了先問，取消就把緩衝補回去、留在原頁
+    expect(window.history.state?.uploadGuard).toBe(true);
+    const asked = confirm.mock.calls.length;
+    const push = vi.spyOn(window.history, 'pushState');
+    window.dispatchEvent(new PopStateEvent('popstate'));
+    expect(confirm.mock.calls.length).toBe(asked + 1);
+    expect(push).toHaveBeenCalledWith(expect.objectContaining({ uploadGuard: true }), '', window.location.href);
+    push.mockRestore();
+    expect(screen.getByRole('form', { name: '從電腦上傳' })).toBeInTheDocument();
     await user.click(within(form).getByRole('button', { name: '停止' }));
     release();
     expect(await within(form).findByText(/^已停止/)).toBeInTheDocument();

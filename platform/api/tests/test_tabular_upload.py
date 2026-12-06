@@ -60,7 +60,7 @@ def test_upload_defaults_name_to_filename(client, member, synth, schema_text):
     pid, headers = member("pi01")
     response = upload(client, pid, headers, (synth / "cohort_01.csv").read_bytes(), schema_text,
                       filename="cohort_01.csv")
-    assert response.status_code == 201 and response.json()["dataset"]["name"] == "cohort_01.csv"
+    assert response.status_code == 201 and response.json()["dataset"]["name"] == "cohort_01"
 
 
 def test_upload_audited_with_row_counts(client, member, synth, schema_text, session):

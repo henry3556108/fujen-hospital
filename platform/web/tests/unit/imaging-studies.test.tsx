@@ -239,6 +239,10 @@ describe('Accession Number 清單', () => {
       if (ok && !(ok as HTMLInputElement).checked) await user.click(ok);
     }
     await user.click(within(form).getByRole('button', { name: '儲存清單' }));
+    // 專案已有清單外的影像：先跳確認視窗，說明會隱藏並自動送審
+    const dialog = await screen.findByRole('dialog', { name: '這次修改會影響專案裡已有的影像' });
+    expect(dialog).toHaveTextContent(/會從影像清單隱藏，並自動送到「待審核」/);
+    await user.click(within(dialog).getByRole('button', { name: '確定儲存' }));
     expect(await screen.findByText('已儲存 Accession Number 清單，共 2 筆')).toBeInTheDocument();
     expect(within(screen.getByRole('list', { name: '清單內的 Accession Number' })).getAllByRole('listitem').map((l) => l.textContent)).toEqual([
       'ACC0011',
@@ -253,6 +257,10 @@ describe('Accession Number 清單', () => {
     await renderApp('/data/imaging', 'pi01');
     await loaded(2);
     expect((await rows()).map((r) => r[0])).toEqual(['ACC0011', 'ACC0013']);
+    // 清單外的既有研究已自動送審
+    cleanup();
+    await renderApp('/data/imaging/reviews', 'pi01');
+    expect(await screen.findByRole('table')).toHaveTextContent('admin01');
   });
 
   it('TC-B01-08 after the list is set, a study outside it is 404 by direct URL', async () => {
@@ -266,6 +274,7 @@ describe('Accession Number 清單', () => {
       if (ok && !(ok as HTMLInputElement).checked) await admin.user.click(ok);
     }
     await admin.user.click(within(form).getByRole('button', { name: '儲存清單' }));
+    await admin.user.click(await screen.findByRole('button', { name: '確定儲存' }));
     await screen.findByText('已儲存 Accession Number 清單，共 1 筆');
     admin.unmount();
     await renderApp('/data/imaging/studies/1.2.826.0.1.3680043.10.9999.88.1.12', 'pi01');

@@ -179,7 +179,7 @@ _PROJECT_PATH = re.compile(r"^/(?:api|fhir|dicomweb)/projects/(?P<pid>\d+)(?:/|$
 # 權杖是給程式存取資料用的：專案管理（成員與權限）與資料邊界設定（Accession 清單）一律要本人登入操作
 # 服務呼叫端點：端點本身再依擁有人檢查授權（部署／服務的授權帳號），任何有效權杖都可呼叫
 _SERVICE_PATH = re.compile(r"^/api/(?:inference/[^/]+/predict|llm-services/[^/]+/invoke)/?$")
-_MANAGE_PATH = re.compile(r"^/api/projects/\d+/(?:manage(?:/|$)|imaging/accession-allowlist/?$"
+_MANAGE_PATH = re.compile(r"^/api/projects/\d+/(?:manage(?:/|$)|imaging/accession-allowlist(?:/impact)?/?$"
                           r"|imaging/accession-reviews/\d+/(?:approve|reject)/?$)")
 
 

@@ -236,6 +236,16 @@ def put_allowlist(body: AllowlistBody, request: Request, ctx: ProjectContext = D
     return {"accession_numbers": accessions}
 
 
+@router.post("/accession-allowlist/impact")
+def allowlist_impact(body: AllowlistBody, ctx: ProjectContext = Depends(can_read)) -> dict:
+    """儲存清單前的影響預覽（不改任何資料）：哪些既有影像會被隱藏並送審、哪些審核中會直接放行。"""
+    if ctx.user.account_type != AccountType.ADMIN:
+        raise HTTPException(403, "需要 Admin 權限才能設定 Accession 清單")
+    return reviews.allowlist_impact(ctx.session, project_id=ctx.project.id,
+                                    current=set(service.allowlist(ctx.session, ctx.project.id)),
+                                    wanted=set(body.accession_numbers))
+
+
 # ---------- Accession 審核（清單外的研究：計畫主持人或 Admin 通過／駁回） ----------
 
 class RejectBody(BaseModel):

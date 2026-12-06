@@ -500,6 +500,15 @@ def submit_autolabel(session: Session, client: AutolabelClient, *, project_id: i
         session.commit()
         raise
     duration_ms = int((time.monotonic() - started) * 1000)
+    # 同一張影像、同一個模型重跑：取代還沒有人動過的舊草稿（version 1、待確認），不再一直累積重複草稿。
+    # 有人改過（version > 1）或已確認的保留。草稿不會進資料集與訓練（datasets.py／training/labels.py 只取已確認）。
+    replaced = list(session.scalars(
+        select(Annotation).join(AutolabelRun, AutolabelRun.id == Annotation.autolabel_run_id)
+        .where(Annotation.project_id == project_id, Annotation.sop_instance_uid == sop_uid,
+               Annotation.source == "autolabel", Annotation.status == "draft", Annotation.version == 1,
+               AutolabelRun.model == model)))
+    for old in replaced:
+        session.delete(old)
     annotation = Annotation(project_id=project_id, study_instance_uid=study_uid, series_instance_uid=series_uid,
                             sop_instance_uid=sop_uid, kind=model_type, payload=payload, source="autolabel",
                             created_by=actor, updated_by=actor, status="draft")   # 待確認
@@ -518,6 +527,8 @@ def submit_autolabel(session: Session, client: AutolabelClient, *, project_id: i
                  source_ip=source_ip,
                  detail={"model": model, "model_type": model_type, "study_instance_uid": study_uid,
                          "annotation_id": annotation.id, "run_id": run.id, "duration_ms": duration_ms,
-                         "spec_version": formats.SPEC_VERSION})
+                         "spec_version": formats.SPEC_VERSION,
+                         **({"replaced_annotation_ids": [a.id for a in replaced]} if replaced else {})})
     session.commit()
+    annotation.replaced_ids = [a.id for a in replaced]       # 回應用（不存資料庫）
     return run, annotation

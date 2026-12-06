@@ -297,7 +297,8 @@ def submit_autolabel(body: AutolabelIn, request: Request, ctx: ProjectContext = 
         run, annotation = service.submit_autolabel(
             ctx.session, client, project_id=ctx.project.id, actor=ctx.user.username, source_ip=client_ip(request),
             model=body.model, study_uid=body.study_instance_uid, sop_uid=body.sop_instance_uid)
-    return {"run": service.run_out(run), "annotation": service.annotation_out(annotation)}
+    return {"run": service.run_out(run), "annotation": service.annotation_out(annotation),
+            "replaced_annotation_ids": getattr(annotation, "replaced_ids", [])}
 
 
 @router.get("/autolabel/runs")

@@ -1,3 +1,4 @@
+import re
 from collections.abc import Callable
 from typing import Literal
 
@@ -31,6 +32,11 @@ class TabularRoute(APIRoute):
         return route_handler
 
 
+
+
+def _bare_name(filename: str) -> str:
+    """名稱留白時用檔名，去掉 .csv（與多檔流程的預設名稱一致）。"""
+    return re.sub(r"\.csv$", "", filename, flags=re.IGNORECASE) or filename
 router = APIRouter(prefix="/api/projects/{project_id}/tabular", route_class=TabularRoute)
 
 read_access = require_project_permission(Permission.PROJECT)
@@ -143,7 +149,7 @@ def upload_dataset(request: Request, file: UploadFile | None = File(None), schem
     if file is not None:
         raw, filename = _read_upload(request, file)
         ds, report = service.create_dataset(ctx, request.app.state.store, raw=raw, schema_text=schema_text,
-                                            name=(name or "").strip() or filename, filename=filename,
+                                            name=(name or "").strip() or _bare_name(filename), filename=filename,
                                             source_ip=client_ip(request))
         return {"dataset": service.dataset_out(ds), "report": report}
     loaded, merged = _batch(request, ctx, upload_id, files, source_column)

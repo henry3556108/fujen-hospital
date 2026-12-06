@@ -579,6 +579,18 @@ describe('auto labeling', () => {
     expect(screen.queryByText(/資料驗證失敗/)).not.toBeInTheDocument();
   });
 
+  it('re-running the same model on the same image replaces the untouched draft', async () => {
+    const { user } = await renderArea('/labeling/auto', 'md01');
+    await waitFor(() => expect(screen.getByLabelText('影像')).not.toBeDisabled());
+    await user.selectOptions(screen.getByLabelText('模型'), 'fake_detection');
+    await user.click(screen.getByRole('button', { name: '送出自動標註' }));
+    expect(await screen.findByTestId('autolabel-result')).toHaveTextContent('標註 #1');
+    await user.click(screen.getByRole('button', { name: '送出自動標註' }));
+    await waitFor(() => expect(screen.getByTestId('autolabel-result')).toHaveTextContent('標註 #2'));
+    expect(screen.getByTestId('autolabel-result')).toHaveTextContent('先前還沒修改過的草稿 #1 已由這次結果取代');
+    expect(labelingMock().annotations.map((a) => a.id)).toEqual([2]);
+  });
+
   it('TC-B03-05 shows the service error and stores nothing when the service is offline', async () => {
     const { user } = await renderArea('/labeling/auto', 'md01');
     await waitFor(() => expect(screen.getByLabelText('影像')).not.toBeDisabled());

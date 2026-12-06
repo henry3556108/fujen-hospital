@@ -38,7 +38,7 @@ function AutoLabel({ labeling }: { labeling: LabelingApi }) {
   const [imageError, setImageError] = useState<unknown>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<unknown>(null);
-  const [last, setLast] = useState<{ run: AutolabelRun; annotation: Annotation } | null>(null);
+  const [last, setLast] = useState<{ run: AutolabelRun; annotation: Annotation; replaced_annotation_ids?: number[] } | null>(null);
 
   const study = studyUid || summary.data?.studies[0]?.study_instance_uid || '';
   const images = seriesList.find((x) => x.info.seriesInstanceUid === seriesUid)?.images ?? [];
@@ -170,6 +170,9 @@ function AutoLabel({ labeling }: { labeling: LabelingApi }) {
         <div data-testid="autolabel-result">
           <Alert tone="success">
             自動標註完成：已存為{KIND_LABELS[last.annotation.kind]}標註 #{last.annotation.id}（耗時 {last.run.duration_ms} 毫秒）。
+            {last.replaced_annotation_ids?.length
+              ? `同一張影像、同一個模型先前還沒修改過的草稿 #${last.replaced_annotation_ids.join('、#')} 已由這次結果取代。`
+              : null}
             <Link to={`/labeling/studies/${last.annotation.study_instance_uid}?annotation=${last.annotation.id}`}>在標註工作台開啟編輯</Link>
           </Alert>
         </div>

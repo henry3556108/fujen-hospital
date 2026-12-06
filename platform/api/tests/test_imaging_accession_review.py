@@ -216,3 +216,76 @@ def test_backfill_marks_existing_outside_studies(client, world, session):
     row = session.scalars(select(AccessionReview)).one()
     assert (row.accession_number, row.status, row.requested_by) == (accession(3), "pending", "ra01")
     assert _studies(client, h["pi01"], p1.id) == [accession(1)]
+
+
+def _put_list(client, h, pid, accs):
+    r = client.put(f"/api/projects/{pid}/imaging/accession-allowlist", headers=h, json={"accession_numbers": accs})
+    assert r.status_code == 200, r.text
+
+
+def _impact(client, h, pid, accs):
+    return client.post(f"/api/projects/{pid}/imaging/accession-allowlist/impact", headers=h,
+                       json={"accession_numbers": accs})
+
+
+def test_narrowing_list_sends_existing_studies_to_review(client, world, session):
+    """2026-12-06：專案已有影像後才縮小清單，清單外的研究要進待審核（之前直接被藏起來、哪裡都看不到）。"""
+    p1, h = world
+    _put_list(client, h["admin01"], p1.id, [accession(1), accession(2)])
+    upload(client, h["ra01"], p1.id, study_files(1))
+    upload(client, h["ra01"], p1.id, study_files(2))
+    preview = _impact(client, h["admin01"], p1.id, [accession(1)])
+    assert preview.status_code == 200, preview.text
+    assert preview.json()["hidden"] == {"accessions": [accession(2)], "studies": 1, "instances": SLICES}
+    assert session.scalars(select(AccessionReview)).all() == []          # 預覽不改資料
+    _put_list(client, h["admin01"], p1.id, [accession(1)])
+    assert _studies(client, h["ra01"], p1.id) == [accession(1)]
+    items = _reviews(client, h["pi01"], p1.id)["items"]
+    assert [(i["accession_number"], i["status"], i["requested_by"], i["instances"]) for i in items] == [
+        (accession(2), "pending", "admin01", SLICES)]
+    entry = session.scalars(select(AuditLog).where(AuditLog.action == "imaging.set_allowlist")
+                            .order_by(AuditLog.id.desc())).first()
+    assert entry.detail["review_requested"] == 1
+    _put_list(client, h["admin01"], p1.id, [accession(1)])               # 再存一次不會重複送審
+    assert len(session.scalars(select(AccessionReview)).all()) == 1
+
+
+def test_setting_list_on_unrestricted_project_with_images(client, project, orthanc, add_user, session):
+    p = project()
+    user, hr = add_user("ra01")
+    session.add(Membership(user_id=user.id, project_id=p.id, role="research_assistant",
+                           permissions=["project", "labeling", "training", "prediction"]))
+    _, ha = add_user("admin01", AccountType.ADMIN)
+    session.commit()
+    upload(client, hr, p.id, study_files(1))
+    upload(client, hr, p.id, study_files(2))
+    assert _impact(client, ha, p.id, [accession(1)]).json()["hidden"]["accessions"] == [accession(2)]
+    _put_list(client, ha, p.id, [accession(1)])
+    rows = session.scalars(select(AccessionReview)).all()
+    assert [(r.accession_number, r.status) for r in rows] == [(accession(2), "pending")]
+
+
+def test_adding_pending_accession_to_list_releases_it(client, world, session):
+    p1, h = world
+    _upload_outside(client, h["ra01"], p1.id)
+    preview = _impact(client, h["admin01"], p1.id, [accession(1), accession(3)]).json()
+    assert preview["released"]["accessions"] == [accession(3)] and preview["hidden"]["accessions"] == []
+    _put_list(client, h["admin01"], p1.id, [accession(1), accession(3)])
+    row = session.scalars(select(AccessionReview)).one()
+    assert (row.status, row.reviewed_by) == ("approved", "admin01")
+    assert _studies(client, h["ra01"], p1.id) == [accession(3)]
+
+
+def test_clearing_list_releases_pending(client, world, session):
+    p1, h = world
+    _upload_outside(client, h["ra01"], p1.id)
+    assert _impact(client, h["admin01"], p1.id, []).json()["released"]["accessions"] == [accession(3)]
+    _put_list(client, h["admin01"], p1.id, [])
+    assert session.scalars(select(AccessionReview)).one().status == "approved"
+    assert _studies(client, h["ra01"], p1.id) == [accession(3)]
+
+
+@pytest.mark.parametrize("who", ["pi01", "ra01"])
+def test_only_admin_previews_list_change(client, world, who):
+    p1, h = world
+    assert _impact(client, h[who], p1.id, [accession(1)]).status_code == 403

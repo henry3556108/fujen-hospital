@@ -104,7 +104,7 @@ export interface LabelingApi {
   datasetVersions(id: number): Promise<LabelDatasetVersion[]>;
   models(): Promise<AutolabelModel[]>;
   runs(): Promise<AutolabelRun[]>;
-  autolabel(model: string, studyUid: string, sopUid: string): Promise<{ run: AutolabelRun; annotation: Annotation }>;
+  autolabel(model: string, studyUid: string, sopUid: string): Promise<{ run: AutolabelRun; annotation: Annotation; replaced_annotation_ids?: number[] }>;
   train(request: TrainingRequest): Promise<TrainingJob>;
 }
 

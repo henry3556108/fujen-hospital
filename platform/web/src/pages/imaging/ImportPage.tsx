@@ -170,12 +170,28 @@ function UploadForm() {
         e.stopPropagation();
       }
     };
+    // 瀏覽器「上一頁」：先多推一筆同網址的紀錄當緩衝；按上一頁只會退到同一頁，這時再問要不要離開。
+    // 要離開就再退一次（真的回上一頁），不離開就把緩衝補回去。
+    const guard = () => window.history.pushState({ ...(window.history.state ?? {}), uploadGuard: true }, '', window.location.href);
+    const onPopState = () => {
+      if (window.confirm(LEAVE_MESSAGE)) {
+        window.removeEventListener('popstate', onPopState);
+        window.history.back();
+      } else {
+        guard();
+      }
+    };
+    guard();
     window.addEventListener('beforeunload', beforeUnload);
+    window.addEventListener('popstate', onPopState);
     document.addEventListener('click', onClick, true);
     return () => {
       setUploading(false);
       window.removeEventListener('beforeunload', beforeUnload);
+      window.removeEventListener('popstate', onPopState);
       document.removeEventListener('click', onClick, true);
+      // 正常結束：還停在緩衝那一筆就退回去，不在瀏覽紀錄留下多的一筆（已經點連結離開的不動）
+      if ((window.history.state as { uploadGuard?: boolean } | null)?.uploadGuard) window.history.back();
     };
   }, [phase]);
 

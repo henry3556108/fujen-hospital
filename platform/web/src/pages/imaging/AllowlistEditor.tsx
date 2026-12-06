@@ -3,8 +3,9 @@ import { useResource } from '../../api/useResource';
 import { useSession } from '../../auth/SessionContext';
 import { Alert, ApiErrorAlert } from '../../components/Alert';
 import { FileInput } from '../../components/FileInput';
+import { ConfirmDialog } from '../../components/ConfirmDialog';
 import { Badge, Icon } from '../../components/ui';
-import type { Allowlist } from './types';
+import type { Allowlist, AllowlistImpact } from './types';
 import '../admin/admin.css';
 
 /** 文字框內容 → 清單：以換行、逗號或空白分隔，去掉重複 */
@@ -80,6 +81,7 @@ function AllowlistForm({ projectId, initial, onSaved }: { projectId: number; ini
   const [error, setError] = useState<unknown>(null);
   const [busy, setBusy] = useState(false);
   const [dragging, setDragging] = useState(false);
+  const [impact, setImpact] = useState<AllowlistImpact | null>(null);
   const parsed = parseAccessions(text);
   const bad = invalidAccessions(parsed);
   const { added, removed, rows } = diffAllowlist(initial, parsed);
@@ -110,9 +112,7 @@ function AllowlistForm({ projectId, initial, onSaved }: { projectId: number; ini
     void readFile(e.dataTransfer.files?.[0]);
   }
 
-  async function submit(e: FormEvent) {
-    e.preventDefault();
-    if (!confirmed) return;
+  async function save() {
     setBusy(true);
     setError(null);
     try {
@@ -121,12 +121,36 @@ function AllowlistForm({ projectId, initial, onSaved }: { projectId: number; ini
       });
       setText(saved.accession_numbers.join('\n'));
       setConfirmed(false);
+      setImpact(null);
       onSaved(saved.accession_numbers);
     } catch (err) {
       setError(err);
+      setImpact(null);
     } finally {
       setBusy(false);
     }
+  }
+
+  /** 先問後端這次修改會影響哪些既有影像；有影響就跳確認視窗，沒有就直接儲存 */
+  async function submit(e: FormEvent) {
+    e.preventDefault();
+    if (!confirmed) return;
+    if (bad.length) return void save(); // 格式錯誤：直接送出，讓後端回 422 的說明
+    setBusy(true);
+    setError(null);
+    let found: AllowlistImpact;
+    try {
+      found = await api.post<AllowlistImpact>(`/api/projects/${projectId}/imaging/accession-allowlist/impact`, {
+        accession_numbers: parsed,
+      });
+    } catch (err) {
+      setError(err);
+      setBusy(false);
+      return;
+    }
+    setBusy(false);
+    if (found.hidden.studies || found.blank.studies || found.released.accessions.length) setImpact(found);
+    else await save();
   }
 
   return (
@@ -240,8 +264,41 @@ function AllowlistForm({ projectId, initial, onSaved }: { projectId: number; ini
       )}
 
       <Alert tone="info">
-        清空清單表示不限制。此清單是本專案的影像範圍：清單外的影像仍可匯入，但網頁、API、DICOMweb 都看不到；從影像儲傳系統取得時會直接拒絕。
+        清空清單表示不限制。此清單是本專案的影像範圍：清單外的影像匯入後會進「待審核」，計畫主持人或管理者通過前，網頁、API、DICOMweb 都看不到；從影像儲傳系統取得時會直接拒絕。專案已有的影像因這次修改落到清單外時，儲存後會自動送審。
       </Alert>
+
+      {impact && (
+        <ConfirmDialog
+          title="這次修改會影響專案裡已有的影像"
+          confirmLabel="確定儲存"
+          tone="primary"
+          busy={busy}
+          busyLabel="儲存中…"
+          onConfirm={() => void save()}
+          onCancel={() => setImpact(null)}
+        >
+          <ul className="adm-allow__impact">
+            {impact.hidden.studies > 0 && (
+              <li>
+                <strong>{impact.hidden.accessions.length}</strong> 個 Accession（{impact.hidden.studies} 個檢查、{impact.hidden.instances} 張影像）
+                會從影像清單隱藏，並自動送到「待審核」，由計畫主持人或管理者決定通過或駁回：
+                <span className="mono">{impact.hidden.accessions.slice(0, 10).join('、')}{impact.hidden.accessions.length > 10 ? '…' : ''}</span>
+              </li>
+            )}
+            {impact.blank.studies > 0 && (
+              <li>
+                <strong>{impact.blank.studies}</strong> 個檢查（{impact.blank.instances} 張影像）沒有 Accession Number，設定清單後會看不到，也無法送審；需要的話請先清空清單或補上單號後重新匯入。
+              </li>
+            )}
+            {impact.released.accessions.length > 0 && (
+              <li>
+                <strong>{impact.released.accessions.length}</strong> 個審核中的 Accession（{impact.released.instances} 張影像）會直接改為「審核通過」並出現在影像清單：
+                <span className="mono">{impact.released.accessions.slice(0, 10).join('、')}{impact.released.accessions.length > 10 ? '…' : ''}</span>
+              </li>
+            )}
+          </ul>
+        </ConfirmDialog>
+      )}
 
       <div className="adm-allow__foot">
         <label className="checkbox adm-allow__confirm">

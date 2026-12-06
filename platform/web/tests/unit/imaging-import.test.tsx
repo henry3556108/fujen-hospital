@@ -233,6 +233,7 @@ describe('PACS 查詢取像', () => {
       if (ok && !(ok as HTMLInputElement).checked) await admin.user.click(ok);
     }
     await admin.user.click(within(form).getByRole('button', { name: '儲存清單' }));
+    await admin.user.click(await screen.findByRole('button', { name: '確定儲存' }));
     await screen.findByText('已儲存 Accession Number 清單，共 1 筆');
     admin.unmount();
 

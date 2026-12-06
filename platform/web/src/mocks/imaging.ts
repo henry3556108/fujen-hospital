@@ -355,6 +355,33 @@ function indexDicom(s: State, pid: number, info: DicomInfo, sourcePath: string, 
 
 // ---------- Accession 審核（platform/api/app/imaging/reviews.py） ----------
 
+/** 與 reviews.allowlist_impact／sync_with_allowlist 同規則 */
+function allowlistImpact(s: State, pid: number, current: string[], wanted: string[]) {
+  const counts = new Map<string, { studies: Set<string>; instances: number }>();
+  for (const i of s.instances.filter((x) => x.projectId === pid)) {
+    const c = counts.get(i.accession) ?? { studies: new Set<string>(), instances: 0 };
+    c.studies.add(i.study);
+    c.instances += 1;
+    counts.set(i.accession, c);
+  }
+  const visible = (a: string, lst: string[]) => lst.length === 0 || (a !== '' && lst.includes(a));
+  const sum = (accs: string[]) => ({
+    accessions: accs,
+    studies: accs.reduce((n, a) => n + (counts.get(a)?.studies.size ?? 0), 0),
+    instances: accs.reduce((n, a) => n + (counts.get(a)?.instances ?? 0), 0),
+  });
+  const hidden = [...counts.keys()].filter((a) => a && visible(a, current) && !visible(a, wanted)).sort();
+  const pending = (s.reviews ?? []).filter((r) => r.projectId === pid && r.status === 'pending').map((r) => r.accession_number);
+  const released = [...new Set(pending)].filter((a) => visible(a, wanted)).sort();
+  const blank = wanted.length && !current.length ? counts.get('') : undefined;
+  return {
+    hidden: sum(hidden),
+    blank: { studies: blank?.studies.size ?? 0, instances: blank?.instances ?? 0 },
+    released: sum(released),
+  };
+}
+
+
 const REVIEW_LABELS: Record<ReviewStatus, string> = { pending: '審核中', approved: '審核通過', rejected: '已駁回' };
 
 function ensurePending(s: State, pid: number, accession: string, actor: string): void {
@@ -890,8 +917,28 @@ export const imagingHandlers = [
     const wanted = [...new Set(b.accession_numbers as string[])].sort();
     const bad = wanted.filter((a) => !/^[A-Za-z0-9._-]{1,16}$/.test(a));
     if (bad.length) return detail(422, `Accession 格式錯誤：${bad.slice(0, 5).join(', ')}`);
+    const s = state();
     state().allowlists[ctx.project.id] = wanted;
+    if (wanted.length) {
+      for (const a of new Set(s.instances.filter((i) => i.projectId === ctx.project.id).map((i) => i.accession))) {
+        if (a && !wanted.includes(a)) ensurePending(s, ctx.project.id, a, ctx.user.username);
+      }
+    }
+    for (const r of s.reviews ?? []) {
+      if (r.projectId !== ctx.project.id || r.status !== 'pending' || (wanted.length && !wanted.includes(r.accession_number))) continue;
+      r.snapshot = reviewSummary(s, ctx.project.id, r.accession_number);
+      Object.assign(r, { status: 'approved', reviewed_by: ctx.user.username, reviewed_at: isoNow() });
+    }
     return json({ accession_numbers: wanted });
+  }),
+
+  http.post(`${BASE}/accession-allowlist/impact`, async ({ request, params }) => {
+    const ctx = requireProject(request, params.pid, 'project');
+    if (ctx instanceof Response) return ctx;
+    if (ctx.user.account_type !== 'admin') return detail(403, '需要 Admin 權限才能設定 Accession Number 清單');
+    const b = await jsonBody(request);
+    const wanted = [...new Set((b.accession_numbers as string[]) ?? [])];
+    return json(allowlistImpact(state(), ctx.project.id, [...allowed(state(), ctx.project.id)], wanted));
   }),
 
   http.get(`${BASE}/accession-reviews`, ({ request, params }) => {

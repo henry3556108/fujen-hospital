@@ -9,6 +9,10 @@ import { addFiles } from './csvHeader';
 import { MultiUploadPanel } from './MultiUploadPanel';
 
 const MAX_FILES = 20;
+/** 與後端預設一致（TABULAR_MAX_UPLOAD_MB／TABULAR_MAX_BATCH_MB）：選檔當下先擋，不必等上傳完才被拒絕 */
+const MAX_FILE_MB = 50;
+const MAX_BATCH_MB = 500;
+const MB = 1024 * 1024;
 
 const SCHEMA_EXAMPLE = `{
   "columns": [
@@ -105,6 +109,14 @@ export function UploadForm({
   function applyFiles(next: File[]) {
     setError(null);
     if (next.length > MAX_FILES) return setError(new Error(`一次最多 ${MAX_FILES} 個檔案，請分批上傳`));
+    const big = next.filter((f) => f.size > MAX_FILE_MB * MB);
+    if (big.length) {
+      return setError(new Error(`單一檔案上限 ${MAX_FILE_MB} MB：${big.map((f) => `「${f.name}」${(f.size / MB).toFixed(0)} MB`).join('、')}，請移除或拆成較小的檔案`));
+    }
+    const total = next.reduce((n, f) => n + f.size, 0);
+    if (total > MAX_BATCH_MB * MB) {
+      return setError(new Error(`一次上傳合計上限 ${MAX_BATCH_MB} MB，目前 ${(total / MB).toFixed(0)} MB，請分批上傳`));
+    }
     setFiles(next);
     setInferred(null);
     setColumns([]);
@@ -246,7 +258,7 @@ export function UploadForm({
           <label htmlFor="csv-name">資料集名稱</label>
           <input id="csv-name" className="input" value={name} onChange={(e) => setName(e.target.value)} aria-describedby="csv-name-hint" />
           <span id="csv-name-hint" className="field__hint">
-            留白則使用檔名
+            留白則使用檔名（不含 .csv）
           </span>
         </div>
         )}

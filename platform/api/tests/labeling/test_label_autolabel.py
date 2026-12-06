@@ -313,3 +313,23 @@ def test_tc_b03_04_deviations_are_rejected(model_type, mutate):
     mutate(body)
     with pytest.raises(formats.FormatError):
         formats.to_payload(model_type, body, model=f"mem_{model_type}", image="1.2.3")
+
+
+def test_rerun_replaces_untouched_draft_only(client, lab, auto, session):
+    """2026-12-06：同一張影像同一個模型重跑，取代還沒人動過的草稿；改過的、別的模型的、別張影像的都保留。"""
+    first = _submit(client, lab, "mem_detection").json()
+    assert first["replaced_annotation_ids"] == []
+    other_model = _submit(client, lab, "mem_segmentation").json()["annotation"]
+    other_image = _submit(client, lab, "mem_detection", 1, 2).json()["annotation"]
+    again = _submit(client, lab, "mem_detection").json()
+    assert again["replaced_annotation_ids"] == [first["annotation"]["id"]]
+    assert client.get(f"{lab.base}/annotations/{first['annotation']['id']}", headers=lab.doctor).status_code == 404
+    assert _counts(session) == (3, 4)                     # 執行紀錄全留
+    # 有人改過（version 2）就不取代
+    a = again["annotation"]
+    edited = dict(a["payload"])
+    assert client.put(f"{lab.base}/annotations/{a['id']}", headers=lab.doctor, json={"payload": edited}).status_code == 200
+    third = _submit(client, lab, "mem_detection").json()
+    assert third["replaced_annotation_ids"] == []
+    ids = {r["id"] for r in client.get(f"{lab.base}/annotations", headers=lab.doctor).json()}
+    assert {a["id"], other_model["id"], other_image["id"], third["annotation"]["id"]} <= ids

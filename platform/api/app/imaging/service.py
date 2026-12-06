@@ -290,8 +290,14 @@ def set_allowlist(session: Session, *, project_id: int, actor: str, accessions: 
         raise HTTPException(422, f"Accession 格式錯誤：{', '.join(bad[:5])}")
     session.execute(delete(AccessionAllowlist).where(AccessionAllowlist.project_id == project_id))
     session.add_all(AccessionAllowlist(project_id=project_id, accession_number=a) for a in wanted)
+    session.flush()
+    # 清單外的既有研究補送審、已加入清單的審核中直接放行（2026-12-06：之前改清單會把影像藏起來卻不進待審核）
+    synced = reviews.sync_with_allowlist(session, project_id=project_id, wanted=set(wanted), actor=actor,
+                                         source_ip=source_ip)
     record(session, actor=actor, category=AuditCategory.DATASET, action="imaging.set_allowlist",
-           target=f"project:{project_id}", source_ip=source_ip, detail={"count": len(wanted)})
+           target=f"project:{project_id}", source_ip=source_ip,
+           detail={"count": len(wanted), "review_requested": len(synced["requested"]),
+                   "review_released": len(synced["released"])})
     session.commit()
     return wanted
 
