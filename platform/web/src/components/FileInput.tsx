@@ -9,10 +9,12 @@ type Props = Omit<InputHTMLAttributes<HTMLInputElement>, 'type' | 'onChange'> & 
   fileNames?: string[];
   /** 按鈕文字，預設「選擇檔案」 */
   buttonText?: string;
+  /** 不在按鈕旁顯示檔名（累加式選檔由外部列出已加入的檔案） */
+  hideNames?: boolean;
 };
 
 export const FileInput = forwardRef<HTMLInputElement, Props>(function FileInput(
-  { id, onFiles, fileNames, buttonText = '選擇檔案', className: _className, ...rest },
+  { id, onFiles, fileNames, buttonText = '選擇檔案', hideNames = false, className: _className, ...rest },
   ref,
 ) {
   const input = useRef<HTMLInputElement>(null);
@@ -34,12 +36,19 @@ export const FileInput = forwardRef<HTMLInputElement, Props>(function FileInput(
           onFiles(files);
         }}
       />
-      <button type="button" className="btn btn--secondary btn--small" aria-describedby={`${id}-chosen`} onClick={() => input.current?.click()}>
+      <button
+        type="button"
+        className="btn btn--secondary btn--small"
+        aria-describedby={hideNames ? undefined : `${id}-chosen`}
+        onClick={() => input.current?.click()}
+      >
         {buttonText}
       </button>
-      <span id={`${id}-chosen`} className="file-picker__names">
-        {names.length ? names.join('、') : '尚未選擇檔案'}
-      </span>
+      {!hideNames && (
+        <span id={`${id}-chosen`} className="file-picker__names">
+          {names.length ? names.join('、') : '尚未選擇檔案'}
+        </span>
+      )}
     </span>
   );
 });

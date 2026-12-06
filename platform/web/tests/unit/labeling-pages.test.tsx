@@ -565,6 +565,20 @@ describe('auto labeling', () => {
     expect(within(screen.getByLabelText('影像')).getAllByRole('option')).toHaveLength(1);
   });
 
+  it('a 422 from the service (nothing detected) is a warning, not 資料驗證失敗', async () => {
+    server.use(
+      http.post('*/api/projects/:pid/labels/autolabel', () =>
+        HttpResponse.json({ detail: '自動標註在這張影像沒有偵測到任何類別（全是背景），未建立標註；可換一張影像或換模型' }, { status: 422 }),
+      ),
+    );
+    const { user } = await renderArea('/labeling/auto', 'md01');
+    await waitFor(() => expect(screen.getByLabelText('影像')).not.toBeDisabled());
+    await user.click(screen.getByRole('button', { name: '送出自動標註' }));
+    expect(await screen.findByText(/這張影像沒有產生自動標註/)).toBeInTheDocument();
+    expect(screen.getByText(/沒有偵測到任何類別/)).toBeInTheDocument();
+    expect(screen.queryByText(/資料驗證失敗/)).not.toBeInTheDocument();
+  });
+
   it('TC-B03-05 shows the service error and stores nothing when the service is offline', async () => {
     const { user } = await renderArea('/labeling/auto', 'md01');
     await waitFor(() => expect(screen.getByLabelText('影像')).not.toBeDisabled());

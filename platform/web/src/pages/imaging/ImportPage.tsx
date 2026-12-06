@@ -278,11 +278,11 @@ function UploadForm() {
           <div className="row-actions rd-upload-pickers">
             <span className="field">
               <label htmlFor="upload-files">加入檔案（可多選）</label>
-              <FileInput ref={fileInput} id="upload-files" multiple accept={ACCEPT} onFiles={add} fileNames={[]} buttonText="加入檔案" aria-describedby="upload-hint" />
+              <FileInput ref={fileInput} id="upload-files" multiple accept={ACCEPT} onFiles={add} hideNames buttonText="加入檔案" aria-describedby="upload-hint" />
             </span>
             <span className="field">
               <label htmlFor="upload-folder">加入資料夾（含子資料夾）</label>
-              <FileInput ref={folderInput} id="upload-folder" multiple onFiles={add} fileNames={[]} buttonText="加入資料夾" {...{ webkitdirectory: '' }} />
+              <FileInput ref={folderInput} id="upload-folder" multiple onFiles={add} hideNames buttonText="加入資料夾" {...{ webkitdirectory: '' }} />
             </span>
           </div>
           <p role="status" className="text-muted">
