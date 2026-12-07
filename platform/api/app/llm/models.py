@@ -168,8 +168,8 @@ class KnowledgeBase(Base):
     name: Mapped[str] = mapped_column(String(128))
     description: Mapped[str] = mapped_column(String(512), default="")
     embed_model: Mapped[str] = mapped_column(String(128))
-    chunk_size: Mapped[int] = mapped_column(Integer, default=500)
-    chunk_overlap: Mapped[int] = mapped_column(Integer, default=50)
+    chunk_size: Mapped[int] = mapped_column(Integer, default=800)
+    chunk_overlap: Mapped[int] = mapped_column(Integer, default=200)
     created_by: Mapped[str] = mapped_column(String(64))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
@@ -184,6 +184,8 @@ class KbDocument(Base):
     size: Mapped[int] = mapped_column(Integer)
     chunks: Mapped[int] = mapped_column(Integer, default=0)
     characters: Mapped[int] = mapped_column(Integer, default=0)
+    # 解析後的全文，改分段設定時重新切段用；舊資料為 NULL（重建時由既有片段拼回）
+    text: Mapped[str | None] = mapped_column(Text, nullable=True)
     uploaded_by: Mapped[str] = mapped_column(String(64))
     uploaded_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
@@ -325,5 +327,15 @@ class WikiPageLink(Base):
     path: Mapped[str] = mapped_column(String(256))
     title: Mapped[str] = mapped_column(String(256))
     created_by: Mapped[str] = mapped_column(String(64))
+    updated_by: Mapped[str] = mapped_column(String(64))
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class LlmPlatformSetting(Base):
+    """平台層級的 LLM 設定（目前只有 default_model：管理者指定 Playground／Prompt／服務預設選的模型）。"""
+    __tablename__ = "llm_platform_settings"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    key: Mapped[str] = mapped_column(String(64), unique=True)
+    value: Mapped[str] = mapped_column(String(256))
     updated_by: Mapped[str] = mapped_column(String(64))
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)

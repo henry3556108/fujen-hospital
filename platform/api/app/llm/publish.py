@@ -8,7 +8,7 @@ from sqlalchemy.orm import Session
 from app.audit import AuditCategory, record
 from app.llm import knowledge, prompts
 from app.llm.calls import call_llm
-from app.llm.chat import apply_prompt, build_messages, choose_model, source_refs
+from app.llm.chat import TRUNCATED_HINT, apply_prompt, build_messages, choose_model, source_refs, truncated
 from app.llm.client import LlmError
 from app.llm.errors import Conflict, Forbidden, Invalid, NotFound
 from app.llm.models import PublishedService
@@ -157,5 +157,9 @@ def invoke(session: Session, services: LlmServices, *, caller: User, source_ip: 
     record(session, actor=caller.username, category=AuditCategory.INFERENCE, action="llm.service.invoke",
            target=target, source_ip=source_ip, detail={"call_id": call.id, "model": service.model})
     session.commit()
-    return {"service": slug, "model": service.model, "answer": result.content,
-            "sources": source_refs(sources or []), "usage": result.usage, "call_id": call.id}
+    out = {"service": slug, "model": service.model, "answer": result.content,
+           "sources": source_refs(sources or []), "usage": result.usage, "call_id": call.id,
+           "finish_reason": result.finish_reason, "truncated": truncated(result)}
+    if out["truncated"]:
+        out["warning"] = TRUNCATED_HINT
+    return out

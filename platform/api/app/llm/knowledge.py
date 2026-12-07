@@ -16,6 +16,8 @@ from app.llm.util import iso
 
 EMBED_BATCH = 32
 MAX_FILES_PER_UPLOAD = 50
+# 分段長度範圍（字）；重疊需小於長度的一半
+MIN_CHUNK, MAX_CHUNK = 200, 2000
 
 
 def kb_out(kb: KnowledgeBase, documents: int = 0, chunks: int = 0) -> dict:
@@ -54,21 +56,28 @@ def list_kbs(session: Session, *, project_id: int) -> list[dict]:
     return [describe(session, kb) for kb in rows]
 
 
+def _check_chunking(size: int, overlap: int) -> None:
+    if not MIN_CHUNK <= size <= MAX_CHUNK:
+        raise Invalid(f"分段長度需介於 {MIN_CHUNK}～{MAX_CHUNK} 字")
+    if not 0 <= overlap < size // 2:
+        raise Invalid("前後重疊需小於分段長度的一半")
+
+
 def create_kb(session: Session, services: LlmServices, *, project_id: int, actor: str, source_ip: str | None,
-              name: str, description: str = "", chunk_size: int = 500, chunk_overlap: int = 50) -> KnowledgeBase:
+              name: str, description: str = "", chunk_size: int = 800, chunk_overlap: int = 200) -> KnowledgeBase:
     name = name.strip()
     if session.scalar(select(KnowledgeBase).where(KnowledgeBase.project_id == project_id,
                                                   KnowledgeBase.name == name)):
         raise Conflict(f"專案內已有知識庫「{name}」")
-    if chunk_overlap >= chunk_size // 2:
-        raise Invalid("重疊字數需小於切片長度的一半")
+    _check_chunking(chunk_size, chunk_overlap)
     kb = KnowledgeBase(project_id=project_id, name=name, description=description,
                        embed_model=services.settings.embed_model, chunk_size=chunk_size,
                        chunk_overlap=chunk_overlap, created_by=actor)
     session.add(kb)
     session.flush()
     record(session, actor=actor, category=AuditCategory.DATASET, action="llm.kb.create", target=f"kb:{kb.id}",
-           source_ip=source_ip, detail={"name": name, "embed_model": kb.embed_model})
+           source_ip=source_ip, detail={"name": name, "embed_model": kb.embed_model, "chunk_size": chunk_size,
+                                         "chunk_overlap": chunk_overlap})
     session.commit()
     return kb
 
@@ -147,7 +156,7 @@ def add_documents(session: Session, services: LlmServices, *, kb: KnowledgeBase,
             chunks = chunk_text(text, size=kb.chunk_size, overlap=kb.chunk_overlap)
             vectors = _embed(services, kb.embed_model, chunks)
             document = KbDocument(kb_id=kb.id, filename=filename, format=fmt, sha256=digest, size=len(data),
-                                  chunks=len(chunks), characters=len(text), uploaded_by=actor)
+                                  chunks=len(chunks), characters=len(text), text=text, uploaded_by=actor)
             session.add(document)
             session.flush()
             services.vectors.add(session, kb.id, document.id, chunks, vectors)
@@ -190,3 +199,73 @@ def search(session: Session, services: LlmServices, *, kb: KnowledgeBase, query:
     names = {d.id: d.filename for d in documents_of(session, kb.id)}
     return [{"document_id": h.document_id, "filename": names.get(h.document_id, ""), "chunk_index": h.chunk_index,
              "score": round(h.score, 6), "content": h.content} for h in hits]
+
+
+def _join_chunks(chunks: list[str]) -> str:
+    """舊文件沒有存全文：把相鄰片段依重疊的部分接回去（找最長的「前段結尾＝後段開頭」）。"""
+    text = ""
+    for piece in chunks:
+        overlap = 0
+        for k in range(min(len(text), len(piece)), 0, -1):
+            if text.endswith(piece[:k]):
+                overlap = k
+                break
+        text += piece[overlap:] if overlap else ("\n" if text else "") + piece
+    return text
+
+
+def _rebuild(session: Session, services: LlmServices, kb: KnowledgeBase) -> dict:
+    docs = documents_of(session, kb.id)
+    if docs:
+        require_client(services)
+    total = 0
+    for doc in docs:
+        text = doc.text or _join_chunks(services.vectors.chunks_of(session, kb.id, doc.id))
+        chunks = chunk_text(text, size=kb.chunk_size, overlap=kb.chunk_overlap) if text else []
+        vectors = _embed(services, kb.embed_model, chunks) if chunks else []
+        services.vectors.delete_document(session, kb.id, doc.id)
+        if chunks:
+            services.vectors.add(session, kb.id, doc.id, chunks, vectors)
+        doc.text, doc.chunks, doc.characters = text, len(chunks), len(text)
+        total += len(chunks)
+    return {"documents": len(docs), "chunks": total}
+
+
+def reindex(session: Session, services: LlmServices, *, kb: KnowledgeBase, actor: str,
+            source_ip: str | None) -> dict:
+    """依目前的分段設定重新切段並重建向量索引；任何一份失敗就整批不寫入。"""
+    try:
+        counts = _rebuild(session, services, kb)
+    except LlmError:
+        session.rollback()
+        raise
+    record(session, actor=actor, category=AuditCategory.DATASET, action="llm.kb.reindex", target=f"kb:{kb.id}",
+           source_ip=source_ip, detail={"chunk_size": kb.chunk_size, "chunk_overlap": kb.chunk_overlap, **counts})
+    session.commit()
+    return {**describe(session, kb), "reindexed": counts}
+
+
+def update_kb(session: Session, services: LlmServices, *, kb: KnowledgeBase, actor: str, source_ip: str | None,
+              description: str | None = None, chunk_size: int | None = None,
+              chunk_overlap: int | None = None) -> dict:
+    size = kb.chunk_size if chunk_size is None else chunk_size
+    overlap = kb.chunk_overlap if chunk_overlap is None else chunk_overlap
+    _check_chunking(size, overlap)
+    before = {"chunk_size": kb.chunk_size, "chunk_overlap": kb.chunk_overlap, "description": kb.description}
+    changed_chunking = (size, overlap) != (kb.chunk_size, kb.chunk_overlap)
+    if description is not None:
+        kb.description = description
+    kb.chunk_size, kb.chunk_overlap = size, overlap
+    counts = None
+    try:
+        if changed_chunking and documents_of(session, kb.id):
+            counts = _rebuild(session, services, kb)
+    except LlmError:
+        session.rollback()
+        raise
+    record(session, actor=actor, category=AuditCategory.DATASET, action="llm.kb.update", target=f"kb:{kb.id}",
+           source_ip=source_ip, detail={"before": before, "after": {"chunk_size": size, "chunk_overlap": overlap,
+                                                                    "description": kb.description},
+                                        "reindexed": counts})
+    session.commit()
+    return {**describe(session, kb), "reindexed": counts}

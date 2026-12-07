@@ -2,7 +2,7 @@ import { useEffect, useState, type ChangeEvent } from 'react';
 import { useResource } from '../../api/useResource';
 import { useMe } from '../../auth/SessionContext';
 import { Alert, ApiErrorAlert, Badge, Card, ConfirmDialog, EmptyState, SegmentedTabs, SidePanel, SplitLayout, tabPanelId, type BadgeTone } from '../../components/ui';
-import { gpuOptionLabel, type CatalogModel, type Download, type ExternalModel, type ExternalModelIn, type LoadConfig, type ModelInspection, type ModelProposal } from './api';
+import { gpuOptionLabel, type CatalogModel, type DefaultModelSetting, type Download, type ExternalModel, type ExternalModelIn, type LoadConfig, type ModelInspection, type ModelProposal } from './api';
 import { LlmHeader } from './LlmLayout';
 import { fmtDateTime } from './parts';
 import { useLlm } from './useLlm';
@@ -549,6 +549,83 @@ function ExternalModelsTab({ admin, list, onEdit, onAdd, onChanged }: { admin: b
   );
 }
 
+/** 管理者指定 Playground、Prompt Template、發布服務預設選的模型（只能選目前可用的模型）。 */
+export function DefaultModelCard() {
+  const { llm } = useLlm();
+  const setting = useResource(() => llm!.defaultModel(), [llm]);
+  const [choice, setChoice] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<unknown>(null);
+  const [saved, setSaved] = useState('');
+  const data = setting.data;
+  const current = choice || data?.configured || data?.effective || '';
+
+  async function apply(work: () => Promise<DefaultModelSetting>, message: (d: DefaultModelSetting) => string) {
+    setBusy(true);
+    setError(null);
+    setSaved('');
+    try {
+      const d = await work();
+      setChoice('');
+      setSaved(message(d));
+      setting.reload();
+    } catch (e) {
+      setError(e);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <Card title="預設模型">
+      <div className="stack">
+        <p className="text-muted">Playground、Prompt Template 與發布的內部服務沒有指定模型時，預設使用這個模型。只能選已載入（或已啟用的外部）模型；之後被卸載時自動改回部署設定的預設模型。</p>
+        <ApiErrorAlert error={setting.error ?? error} />
+        {data && (
+          <>
+            {data.configured && !data.available && (
+              <Alert tone="warning">設定的預設模型 {data.configured} 目前沒有載入，暫時改用 {data.effective}。</Alert>
+            )}
+            <div className="llm-inline-form">
+              <div className="field">
+                <label htmlFor="llm-default-model">各頁面預設使用的模型</label>
+                <select id="llm-default-model" className="input" value={current} onChange={(e) => setChoice(e.target.value)}>
+                  {data.models.map((m) => (
+                    <option key={m} value={m}>
+                      {m}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <button
+                type="button"
+                className="btn btn--primary"
+                disabled={busy || !current || current === data.configured}
+                onClick={() => void apply(() => llm!.setDefaultModel(current), (d) => `已將預設模型設為 ${d.configured}。`)}
+              >
+                設為預設模型
+              </button>
+              <button
+                type="button"
+                className="btn btn--secondary"
+                disabled={busy || !data.configured}
+                onClick={() => void apply(() => llm!.clearDefaultModel(), (d) => `已清除設定，改用部署設定的預設模型 ${d.effective ?? ''}。`)}
+              >
+                清除設定
+              </button>
+            </div>
+            <p className="text-muted">
+              目前各頁面預設：{data.effective ?? '（沒有可用的模型）'}
+              {data.configured ? `（${data.updated_by} 於 ${fmtDateTime(data.updated_at)} 設定）` : '（未設定，沿用部署設定）'}
+            </p>
+          </>
+        )}
+        {saved && <Alert tone="success">{saved}</Alert>}
+      </div>
+    </Card>
+  );
+}
+
 export function ModelsPage() {
   const me = useMe();
   const { llm } = useLlm();
@@ -900,6 +977,7 @@ export function ModelsPage() {
               />
             )}
 
+            {tab === 'load' && me.account_type === 'admin' && <DefaultModelCard />}
             {tab === 'load' &&
               (installed.length === 0 ? (
                 <EmptyState icon="cube" title="還沒有下載的模型" description="先在「可用模型」申請下載，核准並下載後才能設定載入。" />

@@ -18,7 +18,7 @@ from sqlalchemy.orm import Session
 from app.audit import AuditCategory, record
 from app.llm import prompts
 from app.llm.calls import call_llm
-from app.llm.chat import GROUNDING, VERBATIM, choose_model
+from app.llm.chat import GROUNDING, VERBATIM, choose_model, truncated
 from app.llm.client import LlmError
 from app.llm.errors import Conflict, Invalid, LlmServiceError, NotFound, Unavailable
 from app.llm.models import WikiPageLink
@@ -480,4 +480,4 @@ def ask(session: Session, services: LlmServices, *, project_id: int, actor: str,
            source_ip=source_ip, detail={"call_id": call.id, "pages": [p.id for p in pages]})
     session.commit()
     return {"answer": result.content, "pages": refs, "context_source": "wiki_api", "call_id": call.id,
-            "usage": result.usage}
+            "usage": result.usage, "truncated": truncated(result)}

@@ -151,7 +151,16 @@ def chat(session: Session, services: LlmServices, *, project_id: int, actor: str
            detail={"mode": mode, "model": model, "kb_id": kb_id, "prompt_id": prompt_id, "call_id": call.id})
     session.commit()
     return {"session_id": conversation.id, "mode": mode, "model": model, "message": message_out(reply),
-            "call_id": call.id, "usage": result.usage, "latency_ms": call.latency_ms}
+            "call_id": call.id, "usage": result.usage, "latency_ms": call.latency_ms,
+            "finish_reason": result.finish_reason, "truncated": truncated(result)}
+
+
+TRUNCATED_HINT = "回答因長度上限被截斷，可調高最大長度（Max New Tokens）"
+
+
+def truncated(result) -> bool:
+    """模型因達到最大長度停下（Ollama done_reason／OpenAI finish_reason 為 length）。"""
+    return (getattr(result, "finish_reason", "") or "") == "length"
 
 
 def params_for(params: GenerationParams) -> dict:

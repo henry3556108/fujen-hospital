@@ -18,7 +18,11 @@ interface Turn {
   sources: ChatMessage['sources'];
   at: Date;
   seconds?: number;
+  /** 回答達到「Max New Tokens」被截斷 */
+  truncated?: boolean;
 }
+
+export const TRUNCATED_NOTICE = '回答因長度上限被截斷，可調高最大長度（「設定」裡的 Max New Tokens）。';
 
 const MODES: { key: Mode; label: string }[] = [
   { key: 'free', label: 'Free Chat' },
@@ -329,7 +333,7 @@ export function PlaygroundPage() {
       setTurns((t) => [
         ...t,
         { key: nextKey.current++, role: 'user', content: message, sources: [], at: asked },
-        { key: nextKey.current++, role: 'assistant', content: reply.message.content, sources: reply.message.sources, at: new Date(), seconds },
+        { key: nextKey.current++, role: 'assistant', content: reply.message.content, sources: reply.message.sources, at: new Date(), seconds, truncated: !!reply.truncated || reply.finish_reason === 'length' },
       ]);
     } catch (error) {
       // 失敗的訊息留在畫面上，按「重試」重送；輸入框立刻可以再用
@@ -445,6 +449,11 @@ export function PlaygroundPage() {
                       <p>{t.content}</p>
                       {t.role === 'assistant' && <SourceCards sources={t.sources} />}
                     </div>
+                    {t.truncated && (
+                      <p className="chat-log__truncated" role="note">
+                        {TRUNCATED_NOTICE}
+                      </p>
+                    )}
                     <p className="chat-log__meta">
                       {fmtDateTime(t.at)}
                       {t.seconds !== undefined && ` · 回應時間 ${t.seconds.toFixed(1)} 秒`}

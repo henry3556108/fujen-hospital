@@ -1,13 +1,13 @@
 // WP7 LLM API 的 MSW 模擬（回應形狀照 platform/api/app/llm）。
-// 故障注入給瀏覽器測試用：POST /api/__mock/llm-fault {mode: 'none' | 'down' | 'hang'}。
+// 故障注入給瀏覽器測試用：POST /api/__mock/llm-fault {mode: 'none' | 'down' | 'hang' | 'truncate'}（truncate＝回答因長度上限被截斷）。
 import { delay, http, HttpResponse, type JsonBodyType } from 'msw';
 
-type Fault = 'none' | 'down' | 'hang';
+type Fault = 'none' | 'down' | 'hang' | 'truncate';
 
 interface LlmMock {
   fault: Fault;
   params: Record<string, unknown>;
-  kbs: { id: number; name: string; description: string; embed_model: string; documents: number; chunks: number }[];
+  kbs: { id: number; name: string; description: string; embed_model: string; documents: number; chunks: number; chunk_size: number; chunk_overlap: number }[];
   docs: { id: number; kb_id: number; filename: string; format: string; chunks: number; size: number; uploaded_by: string; uploaded_at: string }[];
   prompts: { id: number; owner: string; visibility: string; title: string; content: string; tags: string[] }[];
   services: { id: number; slug: string; name: string; model: string; kb_id: number | null; prompt_id?: number | null; prompt_content?: string; enabled: boolean; grants: string[]; endpoint: string }[];
@@ -18,19 +18,21 @@ interface LlmMock {
   pages: { id: number; path: string; title: string; content: string; description: string; versions: string[] }[];
   sessions: number;
   next: number;
+  defaultModel: { configured: string | null; updated_by: string | null; updated_at: string | null };
   proposals: Record<string, unknown>[];
   externals: { name: string; base_url: string; host: string; remote_model: string; has_api_key: boolean; enabled: boolean; note: string; created_by: string; updated_by: string | null }[];
 }
 
 const DEFAULT_PARAMS = {
-  temperature: 0.7, max_new_tokens: 512, repetition_penalty: 1, length_penalty: 1, top_k: 50, top_p: 0.9, system_prompt: '',
+  temperature: 0.7, max_new_tokens: 2048, repetition_penalty: 1, length_penalty: 1, top_k: 50, top_p: 0.9, system_prompt: '',
 };
 
 function seed(): LlmMock {
   return {
     fault: 'none',
     params: { ...DEFAULT_PARAMS },
-    kbs: [{ id: 1, name: '院內作業規範', description: '', embed_model: 'fake-embed-small', documents: 6, chunks: 6 }],
+    kbs: [{ id: 1, name: '院內作業規範', description: '', embed_model: 'fake-embed-small', documents: 6, chunks: 6, chunk_size: 800, chunk_overlap: 200 }],
+    defaultModel: { configured: null, updated_by: null, updated_at: null },
     docs: [],
     prompts: [{ id: 1, owner: 'ca01', visibility: 'public', title: '出院摘要', content: '請整理成出院摘要：{input}', tags: ['摘要'] }],
     services: [],
@@ -47,6 +49,20 @@ function seed(): LlmMock {
 }
 
 let db = seed();
+
+/** 可對話的模型：部署預設在第一個，管理者指定的預設模型（可用時）移到第一個 */
+function availableModels(ordered = true): string[] {
+  const base = ['fake-llm-small', ...(db.chatLoaded ? ['fake-llm-chat'] : []), ...db.externals.filter((m) => m.enabled).map((m) => m.name)];
+  const chosen = db.defaultModel.configured;
+  if (!ordered || !chosen || !base.includes(chosen)) return base;
+  return [chosen, ...base.filter((m) => m !== chosen)];
+}
+
+function defaultModelOut() {
+  const models = availableModels();
+  const { configured } = db.defaultModel;
+  return { ...db.defaultModel, effective: models[0] ?? null, available: !configured || models.includes(configured), models };
+}
 export function resetLlmMock(): void {
   db = seed();
 }
@@ -83,6 +99,8 @@ export const llmHandlers = [
       message: { id: ++db.next, role: 'assistant', content: `[fake-llm] echo: ${b.message}`, sources, call_id: db.next },
       call_id: db.next,
       latency_ms: 5,
+      finish_reason: db.fault === 'truncate' ? 'length' : 'stop',
+      truncated: db.fault === 'truncate',
     });
   }),
   http.get(`${P}/generation-params`, () => json(db.params)),
@@ -97,9 +115,28 @@ export const llmHandlers = [
     const b = await body(request);
     if (!b.name) return json({ detail: [{ type: 'string_too_short', loc: ['body', 'name'], msg: 'x' }] }, 422);
     if (db.kbs.some((k) => k.name === b.name)) return json({ detail: `專案內已有知識庫「${b.name}」` }, 409);
-    const kb = { id: ++db.next, name: String(b.name), description: String(b.description ?? ''), embed_model: 'fake-embed-small', documents: 0, chunks: 0 };
+    const size = Number(b.chunk_size ?? 800);
+    const overlap = Number(b.chunk_overlap ?? 200);
+    if (size < 200 || size > 2000 || overlap < 0 || overlap >= Math.floor(size / 2)) return json({ detail: '前後重疊需小於分段長度的一半' }, 422);
+    const kb = { id: ++db.next, name: String(b.name), description: String(b.description ?? ''), embed_model: 'fake-embed-small', documents: 0, chunks: 0, chunk_size: size, chunk_overlap: overlap };
     db.kbs.push(kb);
     return json(kb, 201);
+  }),
+  http.patch(`${P}/knowledge-bases/:id`, async ({ request, params }) => {
+    const b = await body(request);
+    const kb = db.kbs.find((k) => k.id === Number(params.id));
+    if (!kb) return json({ detail: '找不到知識庫' }, 404);
+    const size = Number(b.chunk_size ?? kb.chunk_size);
+    const overlap = Number(b.chunk_overlap ?? kb.chunk_overlap);
+    if (size < 200 || size > 2000 || overlap < 0 || overlap >= Math.floor(size / 2)) return json({ detail: '前後重疊需小於分段長度的一半' }, 422);
+    const changed = size !== kb.chunk_size || overlap !== kb.chunk_overlap;
+    Object.assign(kb, { chunk_size: size, chunk_overlap: overlap });
+    return json({ ...kb, reindexed: changed && kb.documents > 0 ? { documents: kb.documents, chunks: kb.chunks } : null });
+  }),
+  http.post(`${P}/knowledge-bases/:id/reindex`, ({ params }) => {
+    const kb = db.kbs.find((k) => k.id === Number(params.id));
+    if (!kb) return json({ detail: '找不到知識庫' }, 404);
+    return json({ ...kb, reindexed: { documents: kb.documents, chunks: kb.chunks } });
   }),
   http.delete(`${P}/knowledge-bases/:id`, ({ params }) => {
     db.kbs = db.kbs.filter((k) => k.id !== Number(params.id));
@@ -164,7 +201,8 @@ export const llmHandlers = [
   // 可對話的模型：預設在第一個，後面是已載入的其他對話模型
   http.get(`${P}/models/available`, () => {
     const remote = db.externals.filter((m) => m.enabled);
-    return json({ default: 'fake-llm-small', models: ['fake-llm-small', ...(db.chatLoaded ? ['fake-llm-chat'] : []), ...remote.map((m) => m.name)], configured: true, api: 'openai',
+    const models = availableModels();
+    return json({ default: models[0], models, configured: true, api: 'openai',
       embed_model: 'fake-embed-small', external: remote.map(({ name, host, remote_model }) => ({ name, host, remote_model })) });
   }),
   // GPU 類型：平台 GPU 群組（含型號）＋只用 CPU（招標八-4）
@@ -178,6 +216,18 @@ export const llmHandlers = [
   // 外部模型（OpenAI 相容 API，招標八-1）：API Key 不回傳
   http.get(`${P}/models/external`, () => json(db.externals)),
   http.get('*/api/admin/llm/external-models', () => json(db.externals)),
+  // 管理者指定的預設模型
+  http.get('*/api/admin/llm/default-model', () => json(defaultModelOut())),
+  http.put('*/api/admin/llm/default-model', async ({ request }) => {
+    const model = String((await body(request)).model ?? '');
+    if (!availableModels(false).includes(model)) return json({ detail: `模型 ${model} 目前不能使用；請先載入模型` }, 422);
+    db.defaultModel = { configured: model, updated_by: 'admin01', updated_at: new Date().toISOString() };
+    return json(defaultModelOut());
+  }),
+  http.delete('*/api/admin/llm/default-model', () => {
+    db.defaultModel = { configured: null, updated_by: null, updated_at: null };
+    return json(defaultModelOut());
+  }),
   http.post('*/api/admin/llm/external-models', async ({ request }) => {
     const b = await body(request);
     const url = String(b.base_url ?? '');
