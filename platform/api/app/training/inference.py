@@ -110,11 +110,15 @@ class FakeInferenceBackend:
         self.calls.append(("predict_images", model_id))
         names = card.get("label_names") or ["class_1"]
         results = []
-        for f in files:
+        for position, f in enumerate(files):
             if not f.data:
                 raise InferenceRejected(f"檔案「{f.name}」是空的")
             label, score = _pick(names, f.name, hashlib.sha256(f.data).hexdigest())
-            result = {"name": f.name, "slice": 0, "preview": f"data:image/png;base64,{_PIXEL}"}
+            # 與推論服務相同：index 是第幾個上傳檔，dicom 是檔頭識別欄位（同檔名也分得出來）
+            result = {"name": f.name, "slice": 0, "index": position, "preview": f"data:image/png;base64,{_PIXEL}"}
+            header = _dicom_header(f.data) if f.format == "dicom" else {}
+            if header:
+                result["dicom"] = header
             if card["kind"] == "image_detection" and card.get("output") != "classification":
                 result["boxes"] = [{"label": label, "score": round(score, 4), "bbox": [4.0, 4.0, 8.0, 8.0]}]
             elif card["kind"] == "image_segmentation" and card.get("output") != "classification":
@@ -124,6 +128,23 @@ class FakeInferenceBackend:
                     len(names) - 1, 1), 4) for n in names}}
             results.append(result)
         return {"results": results}
+
+
+_DICOM_FIELDS = (("accession_number", "AccessionNumber"), ("patient_id", "PatientID"), ("study_date", "StudyDate"),
+                 ("modality", "Modality"), ("series_description", "SeriesDescription"),
+                 ("instance_number", "InstanceNumber"))
+
+
+def _dicom_header(data: bytes) -> dict[str, str]:
+    """與 trainer 的 imagekit.dicom_header 相同的欄位（只讀檔頭）；讀不到回空字典。"""
+    try:
+        import pydicom
+
+        ds = pydicom.dcmread(io.BytesIO(data), stop_before_pixels=True, force=True)
+    except Exception:  # noqa: BLE001
+        return {}
+    return {key: str(getattr(ds, tag)).strip() for key, tag in _DICOM_FIELDS
+            if getattr(ds, tag, None) is not None and str(getattr(ds, tag)).strip()}
 
 
 class HttpInferenceBackend:

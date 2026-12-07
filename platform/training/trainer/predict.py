@@ -222,20 +222,25 @@ class ImagePredictor:
 
     def predict(self, files: list[tuple[str, bytes, str]]) -> dict[str, Any]:
         samples = []
-        for name, data, fmt in files:
+        headers: list[dict[str, str]] = []
+        for position, (name, data, fmt) in enumerate(files):
             try:
                 slices = imagekit.read_slices(data, fmt)
             except Exception as exc:  # noqa: BLE001
                 raise InputError(f"檔案「{name}」無法解析為 {fmt}：{type(exc).__name__}") from exc
+            headers.append(imagekit.dicom_header(data) if fmt == "dicom" else {})
             for index, image in enumerate(slices):
-                samples.append((name, index, imagekit.prepare_image(image, self.size)))
+                samples.append((name, index, imagekit.prepare_image(image, self.size), position))
         if not samples:
             raise InputError("沒有可推論的影像")
         batch = np.stack([s[2] for s in samples])[..., None].astype("float32")
         out = self.model.predict(batch, verbose=0)
         results = []
-        for i, (name, index, image) in enumerate(samples):
-            result = {"name": name, "slice": index, "preview": _png(image)}
+        for i, (name, index, image, position) in enumerate(samples):
+            # index：第幾個上傳檔（0 起）；dicom：檔頭識別欄位，同檔名的多張影像也分得出來
+            result = {"name": name, "slice": index, "index": position, "preview": _png(image)}
+            if headers[position]:
+                result["dicom"] = headers[position]
             kind, output = self.card["kind"], self.card.get("output")
             if isinstance(out, dict) and "heatmap" in out:             # 物件偵測（CenterNet，預訓練骨幹）
                 result["boxes"] = self._centernet(out["heatmap"][i], out["size"][i], out["offset"][i])
@@ -247,7 +252,7 @@ class ImagePredictor:
                 result["mask"] = {names[c]: round(float((mask == c).mean()), 4) for c in range(out.shape[-1])}
             else:
                 names = self.names if len(self.names) == out.shape[1] else [f"class_{k}" for k in range(out.shape[1])]
-                scores = {n: round(float(v), 4) for n, v in zip(names, out[i])}
+                scores = {n: round(float(v), 6) for n, v in zip(names, out[i])}   # 6 位：接近 0／1 時仍看得出差距
                 result |= {"label": max(scores, key=scores.get), "scores": scores}
             if kind != "image_classification" and output == "classification":
                 result["note"] = "fake-trainer 模型，僅輸出分類分數"
@@ -262,7 +267,7 @@ class ImagePredictor:
             threshold=float(detection.get("score_threshold", 0.3)),
             stride=int(detection.get("stride", imagekit.DETECTION_STRIDE)))
         names = self.names if len(self.names) == heatmap.shape[-1] else [f"class_{k}" for k in range(heatmap.shape[-1])]
-        return [{"label": names[b["class"]], "score": round(b["score"], 4), "bbox": [float(v) for v in b["bbox"]]}
+        return [{"label": names[b["class"]], "score": round(b["score"], 6), "bbox": [float(v) for v in b["bbox"]]}
                 for b in found]
 
     def _boxes(self, boxes: np.ndarray, labels: np.ndarray) -> list[dict]:
@@ -273,6 +278,6 @@ class ImagePredictor:
             if k == 0:
                 continue
             x, y, bw, bh = (float(v) for v in box)
-            out.append({"label": self.names[k - 1], "score": round(float(probs[k]), 4),
+            out.append({"label": self.names[k - 1], "score": round(float(probs[k]), 6),
                         "bbox": [x * w, y * h, bw * w, bh * h]})
         return out

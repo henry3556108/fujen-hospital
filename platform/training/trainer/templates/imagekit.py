@@ -26,6 +26,30 @@ BACKENDS = ("tensorflow", "torch")
 
 # --------------------------------------------------------------------------- 讀檔
 
+DICOM_FIELDS = (("accession_number", "AccessionNumber"), ("patient_id", "PatientID"), ("study_date", "StudyDate"),
+                ("modality", "Modality"), ("series_description", "SeriesDescription"),
+                ("instance_number", "InstanceNumber"))
+
+
+def dicom_header(data: bytes) -> dict[str, str]:
+    """DICOM 檔頭的識別欄位（只讀檔頭、不讀像素）；不是 DICOM 或讀不到就回空字典。
+
+    推論結果用這些欄位分辨影像，多張同檔名（例如都叫 IM0001.dcm）也分得出來。
+    """
+    try:
+        import pydicom
+
+        ds = pydicom.dcmread(io.BytesIO(data), stop_before_pixels=True, force=True)
+    except Exception:  # noqa: BLE001
+        return {}
+    out = {}
+    for key, tag in DICOM_FIELDS:
+        value = getattr(ds, tag, None)
+        if value is not None and str(value).strip():
+            out[key] = str(value).strip()
+    return out
+
+
 def read_slices(data: bytes, fmt: str) -> list[np.ndarray]:
     """回傳一或多張 2D 陣列（立體影像沿切片方向展開）。"""
     fmt = fmt.lower()

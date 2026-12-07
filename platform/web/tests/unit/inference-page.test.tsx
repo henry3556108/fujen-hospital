@@ -57,8 +57,32 @@ describe('inference page', () => {
     expect(cards).toHaveLength(9);
     for (const [i, card] of cards.entries()) {
       expect(within(card).getByRole('img', { name: `IM${i + 1}.dcm 切片 1` })).toBeInTheDocument();
-      expect(within(card).getByTestId('result-label')).toHaveTextContent(/^分類：(CT|MR)（\d+%）$/);
+      expect(within(card).getByTestId('result-label')).toHaveTextContent(/^分類：(CT|MR)（\d+\.\d%）$/);
     }
+  });
+
+  it('files with the same name each get their own card, numbered in upload order', async () => {
+    const { user } = await openModel('modality-cnn-run2');
+    await user.upload(screen.getByLabelText('影像檔'), [new File(['a'], 'IM0001.dcm'), new File(['b'], 'IM0001.dcm')]);
+    await user.click(screen.getByRole('button', { name: '上傳並推論' }));
+    const grid = await screen.findByRole('list', { name: '影像推論結果' });
+    const titles = within(grid).getAllByTestId('result-title').map((t) => t.textContent);
+    expect(titles).toEqual(['#1 IM0001.dcm', '#2 IM0001.dcm']);
+    // 兩類別的機率都列出，一位小數
+    for (const scores of within(grid).getAllByTestId('result-scores')) {
+      expect(scores).toHaveTextContent(/^CT \d+\.\d%・MR \d+\.\d%$/);
+    }
+  });
+
+  it('DICOM results are titled with Accession and patient id; the file name moves to a second line', async () => {
+    const { user } = await openModel('modality-cnn-run2');
+    await user.click(screen.getByRole('button', { name: '多張影像一起預測' }));
+    const grid = await screen.findByRole('list', { name: '影像推論結果' });
+    const cards = within(grid).getAllByTestId('image-result');
+    expect(cards).toHaveLength(20);
+    expect(within(cards[0]).getByTestId('result-title')).toHaveTextContent('#1 Accession ACC0001・病歷號 P0001');
+    expect(within(cards[19]).getByTestId('result-title')).toHaveTextContent('#20 Accession ACC0020・病歷號 P0020');
+    expect(within(cards[0]).getByTestId('result-file')).toHaveTextContent('檔名 IM0001.dcm');
   });
 
   it('detection results draw boxes scaled to the model input size', async () => {
@@ -68,7 +92,7 @@ describe('inference page', () => {
     const box = await screen.findByTestId('result-box');
     expect(box.style.top).toBe(`${(6 / 32) * 100}%`);
     expect(box.style.height).toBe(`${(12 / 32) * 100}%`);
-    expect(screen.getByTestId('result-label')).toHaveTextContent(/^偵測：nodule \d+%$/);
+    expect(screen.getByTestId('result-label')).toHaveTextContent(/^偵測：nodule \d+\.\d%$/);
   });
 
   it('TC-B06-03 history lists every run and reopens a result', async () => {

@@ -70,15 +70,17 @@ function hash(text: string): number {
   return h;
 }
 
-function imageResult(model: Model, name: string): ImageResult {
-  const h = hash(name);
+/** 照推論服務：index 是第幾個上傳檔，dicom 是檔頭識別欄位（批次預測的影像都來自 DICOM，帶 Accession 與病歷號）。 */
+function imageResult(model: Model, name: string, index: number, dicom?: ImageResult['dicom']): ImageResult {
+  const h = hash(`${name}#${index}`);
   const names = model.card.label_names ?? ['a'];
+  const base = { name, slice: 0, index, preview: PREVIEW, ...(dicom ? { dicom } : {}) };
   if (model.kind === 'image_detection') {
-    return { name, slice: 0, preview: PREVIEW, boxes: [{ label: names[0], score: 0.5 + (h % 50) / 100, bbox: [4 + (h % 8), 6, 10, 12] }] };
+    return { ...base, boxes: [{ label: names[0], score: 0.5 + (h % 50) / 100, bbox: [4 + (h % 8), 6, 10, 12] }] };
   }
   const label = names[h % names.length];
   const top = 0.55 + (h % 40) / 100;
-  return { name, slice: 0, preview: PREVIEW, label, scores: Object.fromEntries(names.map((n) => [n, n === label ? top : 1 - top])) };
+  return { ...base, label, scores: Object.fromEntries(names.map((n) => [n, n === label ? top : 1 - top])) };
 }
 
 /** 結構式推論結果：分類模型另加機率欄，二元分類再加陽性類別的機率欄（放在 prediction 前面），說明欄寫中文（照 service._tabular_result）。 */
@@ -191,7 +193,10 @@ const inferenceHandlers = [
     const model = models(ctx.projectId).find((m) => m.id === Number(params.mid));
     if (!model) return detail(404, `找不到模型 ${String(params.mid)}`);
     if (model.kind.startsWith('image_')) {
-      const results = Array.from({ length: 20 }, (_, i) => imageResult(model, `study_${String(i + 1).padStart(4, '0')}/IM0001.dcm`));
+      const results = Array.from({ length: 20 }, (_, i) => {
+        const n = String(i + 1).padStart(4, '0');
+        return imageResult(model, 'IM0001.dcm', i, { accession_number: `ACC${n}`, patient_id: `P${n}`, modality: 'CT' });
+      });
       return json(view(store(ctx, model, 'batch', { results, label_names: model.card.label_names ?? [] })), 202);
     }
     // 結果保留實際值（照 batch._result：送進模型的輸入不含答案，結果把實際值放回原位置）
@@ -213,7 +218,7 @@ const inferenceHandlers = [
       const blocked = files.filter((f) => /eicar/i.test(f.name)).map((f) => ({ name: f.name, reason: '掃毒攔截：Eicar-Signature' }));
       const clean = files.filter((f) => !/eicar/i.test(f.name));
       if (clean.length === 0) return json({ detail: { code: 'all_files_blocked', message: '所有檔案都未通過掃毒，已拒絕', blocked } }, 422);
-      const results = clean.map((f) => imageResult(model, f.name));
+      const results = clean.map((f, i) => imageResult(model, f.name, i));
       return json(view(store(ctx, model, 'upload', { results, label_names: model.card.label_names ?? [], blocked })), 201);
     }
     const source = form.get('source');

@@ -254,7 +254,7 @@ test.describe('TC-D02-03 教育訓練示範流程', () => {
     await page.getByRole('button', { name: '上傳並推論' }).click();
     const cards = page.getByTestId('image-result');
     await expect(cards).toHaveCount(2);
-    await expect(cards.first().getByTestId('result-label')).toHaveText(/^分類：(CT|MR)（\d+%）$/);
+    await expect(cards.first().getByTestId('result-label')).toHaveText(/^分類：(CT|MR)（\d+\.\d%）$/);
     await expect(page.getByRole('table', { name: '推論服務歷史紀錄' }).getByRole('button', { name: /^下載 #\d+$/ })).toBeVisible();
   });
 

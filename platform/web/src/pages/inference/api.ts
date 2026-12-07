@@ -59,9 +59,22 @@ export type ModelInput =
   | { name: string; type: 'number'; min: number | null; max: number | null }
   | { name: string; type: 'category'; values: string[] };
 
+/** DICOM 檔頭的識別欄位（推論服務只讀檔頭）；不是 DICOM 或沒有該欄位就不帶。 */
+export interface DicomIdentity {
+  accession_number?: string;
+  patient_id?: string;
+  study_date?: string;
+  modality?: string;
+  series_description?: string;
+  instance_number?: string;
+}
+
 export interface ImageResult {
   name: string;
   slice: number;
+  /** 第幾個上傳檔（0 起）；舊紀錄沒有 */
+  index?: number;
+  dicom?: DicomIdentity;
   preview: string;
   label?: string;
   scores?: Record<string, number>;

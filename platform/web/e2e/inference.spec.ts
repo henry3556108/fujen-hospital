@@ -37,7 +37,7 @@ test.describe('推論服務管理', () => {
       const card = cards.nth(i);
       await expect(card.getByRole('img')).toHaveJSProperty('complete', true);
       expect(await card.getByRole('img').evaluate((img: HTMLImageElement) => img.naturalWidth)).toBeGreaterThan(0);
-      await expect(card.getByTestId('result-label')).toHaveText(/^分類：(CT|MR)（\d+%）$/);
+      await expect(card.getByTestId('result-label')).toHaveText(/^分類：(CT|MR)（\d+\.\d%）$/);
       await expect(card).toContainText(DICOM(i).name);
     }
     await snap(page, testInfo.project.name, 'inference/images');

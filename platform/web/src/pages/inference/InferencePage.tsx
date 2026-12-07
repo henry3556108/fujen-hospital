@@ -25,6 +25,7 @@ import {
 import './inference.css';
 import { FileInput } from '../../components/FileInput';
 import { formatTime } from '../../components/format';
+import { formatProb } from './probability';
 
 const MODES = { batch: '資料集中的多位（批次）', upload: '上傳檔案', online: '程式呼叫', grpc: '程式呼叫（gRPC）' } as const;
 
@@ -506,13 +507,23 @@ function TableResult({ result, model }: { result: Table; model: Model }) {
   );
 }
 
+/** 結果卡標題：序號＋Accession／病歷號（DICOM 有才顯示），沒有就用檔名。 */
+function cardTitle(r: ImageResult, i: number): string {
+  const ids = [
+    r.dicom?.accession_number ? `Accession ${r.dicom.accession_number}` : '',
+    r.dicom?.patient_id ? `病歷號 ${r.dicom.patient_id}` : '',
+  ].filter(Boolean);
+  return `#${i + 1} ${ids.length ? ids.join('・') : r.name}`;
+}
+
 /** 方框座標是模型輸入（Resize 後）的像素，換算成百分比疊在預覽圖上。 */
 function ImageResults({ results, size }: { results: ImageResult[]; size: number[] }) {
   const [h, w] = size;
   return (
     <ul className="inference-grid" aria-label="影像推論結果">
-      {results.map((r) => (
-        <li key={`${r.name}#${r.slice}`} className="inference-card" data-testid="image-result">
+      {results.map((r, i) => (
+        // key 用位置：多張同檔名（例如都叫 IM0001.dcm）也各自顯示
+        <li key={i} className="inference-card" data-testid="image-result">
           <figure>
             <div className="inference-preview">
               <img src={r.preview} alt={`${r.name} 切片 ${r.slice + 1}`} />
@@ -532,23 +543,37 @@ function ImageResults({ results, size }: { results: ImageResult[]; size: number[
               ))}
             </div>
             <figcaption>
-              <strong className="inference-name">{r.name}</strong>
+              <strong className="inference-name" data-testid="result-title">
+                {cardTitle(r, i)}
+              </strong>
+              {r.dicom?.accession_number || r.dicom?.patient_id ? (
+                <span className="text-muted inference-file" data-testid="result-file">
+                  檔名 {r.name}
+                </span>
+              ) : null}
               {r.slice > 0 ? <span className="text-muted">切片 {r.slice + 1}</span> : null}
               {r.label ? (
                 <span data-testid="result-label">
-                  分類：{r.label}（{Math.round((r.scores?.[r.label] ?? 0) * 100)}%）
+                  分類：{r.label}（{formatProb(r.scores?.[r.label])}）
+                </span>
+              ) : null}
+              {r.scores && Object.keys(r.scores).length > 1 ? (
+                <span className="text-muted" data-testid="result-scores">
+                  {Object.entries(r.scores)
+                    .map(([k, v]) => `${k} ${formatProb(v)}`)
+                    .join('・')}
                 </span>
               ) : null}
               {r.boxes ? (
                 <span data-testid="result-label">
-                  偵測：{r.boxes.length === 0 ? '沒有找到物件' : r.boxes.map((b) => `${b.label} ${Math.round(b.score * 100)}%`).join('、')}
+                  偵測：{r.boxes.length === 0 ? '沒有找到物件' : r.boxes.map((b) => `${b.label} ${formatProb(b.score)}`).join('、')}
                 </span>
               ) : null}
               {r.mask ? (
                 <span data-testid="result-label">
                   分割：
                   {Object.entries(r.mask)
-                    .map(([k, v]) => `${k} ${Math.round(v * 100)}%`)
+                    .map(([k, v]) => `${k} ${formatProb(v)}`)
                     .join('、')}
                 </span>
               ) : null}
