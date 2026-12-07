@@ -596,11 +596,21 @@ def _to_numeric(df, cols, params):
     return df
 
 
+def _parse_dates(s: pd.Series) -> pd.Series:
+    """文字日期 → datetime；同一欄混用 2026-03-04、2026/3/4、20260304 等寫法時逐格判斷。
+
+    pandas 預設依第一格推斷格式，其他寫法會被默默設為缺值，所以這裡用 format="mixed"。
+    """
+    if pd.api.types.is_datetime64_any_dtype(s):
+        return s
+    return pd.to_datetime(s.astype("object").map(lambda v: v.strip() if isinstance(v, str) else v), errors="coerce", format="mixed")
+
+
 @register("to_datetime", "轉為日期時間（無法轉換者設為缺值）", "cleaning", ANY, requires_columns=True,
           params={"format": _p(["string", "null"], "日期格式（如 %Y-%m-%d，留空自動判斷）", None)})
 def _to_datetime(df, cols, params):
     for c in cols:
-        df[c] = pd.to_datetime(df[c], errors="coerce", format=params["format"])
+        df[c] = pd.to_datetime(df[c], errors="coerce", format=params["format"]) if params["format"] else _parse_dates(df[c])
     return df
 
 
@@ -609,7 +619,7 @@ def _extract(part: str) -> StepFn:
         for c in cols:
             s = df[c]
             if not pd.api.types.is_datetime64_any_dtype(s):
-                s = pd.to_datetime(s, errors="coerce")
+                s = _parse_dates(s)
             if s.notna().sum() == 0:
                 raise _fail(f"欄位「{c}」沒有可辨識的日期", code="invalid_values")
             values = s.dt.weekday if part == "weekday" else getattr(s.dt, part)
@@ -743,7 +753,7 @@ def _dates(df: pd.DataFrame, column: str) -> pd.Series:
     require_columns(df, [column])
     s = df[column]
     if not pd.api.types.is_datetime64_any_dtype(s):
-        s = pd.to_datetime(s.astype("object"), errors="coerce")
+        s = _parse_dates(s)
     if s.notna().sum() == 0:
         raise _fail(f"欄位「{column}」沒有可辨識的日期", code="invalid_values")
     return s
@@ -769,10 +779,14 @@ def _date_diff(df, cols, params):
         raise _fail("自訂新欄位名稱時一次只能選一個起始日期欄位", code="invalid_params")
     for c in cols:
         start = _dates(df, c)
-        days = (end - start).dt.total_seconds() / 86400.0
-        value = days / _UNITS[unit]
         name = params["output"] or f"{c}_至_{end_col or '參考日'}_{unit}數"
-        df[name] = np.floor(value) if unit == "年" else value.round(2)
+        if unit == "年":
+            # 實足年齡：依曆法算（生日當天才滿一歲），不用天數 ÷ 365.25（生日當天會少算一歲）
+            before = (end.dt.month < start.dt.month) | ((end.dt.month == start.dt.month) & (end.dt.day < start.dt.day))
+            df[name] = (end.dt.year - start.dt.year - before.astype("float64")).where(start.notna() & end.notna())
+        else:
+            days = (end - start).dt.total_seconds() / 86400.0
+            df[name] = (days / _UNITS[unit]).round(2)
     return df
 
 
@@ -832,7 +846,7 @@ def _condition(s: pd.Series, op: str, value: Any, column: str) -> pd.Series:
             number = None
     if op in ("大於", "大於或等於", "小於", "小於或等於"):
         if pd.api.types.is_datetime64_any_dtype(s) or (number is None and column_kind(s) != "numeric"):
-            left = s if pd.api.types.is_datetime64_any_dtype(s) else pd.to_datetime(s, errors="coerce")
+            left = s if pd.api.types.is_datetime64_any_dtype(s) else _parse_dates(s)
             right = pd.to_datetime(value, errors="coerce")
             if pd.isna(right) or left.notna().sum() == 0:
                 raise _fail(f"欄位「{column}」不是數字或日期，不能用「{op}」比較", code="invalid_values")

@@ -354,3 +354,25 @@ def test_selection_steps_run_before_other_steps():
     steps = [{"id": "impute_constant", "columns": ["num"], "params": {"fill_value": -1}},
              {"id": "filter_rows", "columns": ["num"], "params": {"operator": "是缺值"}}]
     assert apply_pipeline(make_frame(), steps).num.tolist() == [-1]
+
+
+def test_mixed_date_formats_are_all_parsed():
+    """同一欄混用三種日期寫法：轉為日期、擷取年份、日期相減都不可把非第一種寫法默默變成缺值。"""
+    df = pd.DataFrame({"admit": ["2026-03-04", "2026/3/6", "20260308", " 2026-03-10 ", None],
+                       "birth": ["1960-03-04", "1960/3/6", "19600308", "1960-03-10", "1960-01-01"]})
+    out = apply_pipeline(df, [{"id": "to_datetime", "columns": ["admit"]}])
+    assert out["admit"].notna().sum() == 4
+    out = apply_pipeline(df, [{"id": "date_diff", "columns": ["birth"],
+                               "params": {"end_column": "admit", "unit": "年", "output": "age"}}])
+    assert out["age"].tolist()[:4] == [66, 66, 66, 66] and pd.isna(out["age"].iloc[4])
+    out = apply_pipeline(df, [{"id": "extract_year", "columns": ["admit"]}])
+    assert out["admit_year"].notna().sum() == 4
+
+
+def test_date_diff_years_is_completed_age():
+    """單位「年」是實足年齡：生日當天滿歲、前一天未滿。"""
+    df = pd.DataFrame({"birth": ["1960-03-04", "1960-03-05", "2000-02-29"],
+                       "admit": ["2026-03-04", "2026-03-04", "2026-02-28"]})
+    out = apply_pipeline(df, [{"id": "date_diff", "columns": ["birth"],
+                               "params": {"end_column": "admit", "unit": "年", "output": "age"}}])
+    assert out["age"].tolist() == [66, 65, 25]
