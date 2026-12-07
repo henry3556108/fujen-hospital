@@ -515,6 +515,52 @@ describe('workbench', () => {
 });
 
 describe('auto labeling', () => {
+  it('batch mode: whole series or a range, background progress, records, per-image results and confirm all', async () => {
+    const { user } = await renderArea('/labeling/auto', 'md01');
+    await screen.findByRole('heading', { level: 1, name: '影像標註' });
+    await user.click(screen.getByRole('radio', { name: /批次/ }));
+    const form = await screen.findByRole('form', { name: '批次自動影像標注' });
+    await waitFor(() => expect(within(form).getByTestId('batch-estimate')).toHaveTextContent('將處理 3 張，預估不到 1 分鐘'));
+    // 指定範圍：第 2～3 張
+    await user.click(within(form).getByRole('radio', { name: /指定範圍/ }));
+    const from = within(form).getByLabelText('從第幾張');
+    await user.clear(from);
+    await user.type(from, '2');
+    await waitFor(() => expect(within(form).getByTestId('batch-estimate')).toHaveTextContent('將處理 2 張'));
+    // 範圍錯誤時不能送出
+    const to = within(form).getByLabelText('到第幾張');
+    await user.clear(to);
+    await user.type(to, '1');
+    expect(within(form).getByText(/範圍不正確/)).toBeInTheDocument();
+    expect(within(form).getByRole('button', { name: /送出批次/ })).toBeDisabled();
+    await user.clear(to);
+    await user.type(to, '3');
+    await user.click(within(form).getByRole('button', { name: '送出批次（2 張）' }));
+    const progress = await screen.findByTestId('batch-active');
+    await waitFor(() => expect(progress).toHaveTextContent('已完成 2／2（成功 2、略過 0、失敗 0）'));
+    expect(progress).toHaveTextContent('批次 #1：已完成');
+    const records = await screen.findByRole('table', { name: '批次自動影像標注紀錄' });
+    expect(within(records).getByRole('row', { name: /#1.*md01.*第 2～3 張.*已完成.*2／2/ })).toBeInTheDocument();
+    expect(labelingMock().annotations.filter((a) => a.status === 'draft')).toHaveLength(2);
+
+    await user.click(within(records).getByRole('button', { name: '查看批次 #1 的結果' }));
+    const panel = await screen.findByRole('dialog', { name: '批次自動影像標注 #1' });
+    const items = await within(panel).findByRole('table', { name: '批次 #1 每張結果' });
+    expect(within(items).getAllByRole('row')).toHaveLength(3);
+    expect(within(items).getByRole('row', { name: /1.*第 2 張.*成功/ })).toBeInTheDocument();
+    expect(within(items).getAllByRole('link', { name: /#\d+（待確認）/ })[0]).toHaveAttribute('href', expect.stringContaining('?annotation='));
+    await user.click(within(panel).getByRole('button', { name: '全部確認（2 筆待確認）' }));
+    expect(await within(panel).findByText('已確認 2 筆。確認後的標註才會用在訓練。')).toBeInTheDocument();
+    expect(labelingMock().annotations.every((a) => a.status === 'confirmed')).toBe(true);
+  });
+
+  it('batch mode: too many images cannot be submitted', async () => {
+    const mod = await import('../../src/pages/labeling/AutoLabelBatch');
+    expect(mod.MAX_BATCH).toBe(500);
+    expect(mod.estimateText(600, [])).toBe('約 30 分鐘');
+    expect(mod.estimateText(10, [])).toBe('不到 1 分鐘');
+  });
+
   it('TC-B03-01 / TC-B03-03 submits, stores, and opens the result for editing', async () => {
     const { user, unmount } = await renderArea('/labeling/auto', 'md01');
     await screen.findByRole('heading', { level: 1, name: '影像標註' });

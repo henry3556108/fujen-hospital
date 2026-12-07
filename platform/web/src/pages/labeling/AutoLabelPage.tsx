@@ -11,6 +11,7 @@ import { formatDate } from './parts';
 import { formatTime } from '../../components/format';
 import { KIND_LABELS, STATUS_LABELS, annotationLabels, type Annotation, type AutolabelRun } from './types';
 import { LABELING_SUBTITLE, LabelingNav } from './LabelingNav';
+import { ActiveBatch, AutoLabelBatchForm, BatchPanel, BatchRecords } from './AutoLabelBatch';
 import './labeling.css';
 
 export function AutoLabelPage() {
@@ -30,6 +31,11 @@ function AutoLabel({ labeling }: { labeling: LabelingApi }) {
   const models = useResource(() => labeling.models(), [labeling]);
   const summary = useResource(() => labeling.summary(), [labeling]);
   const runs = useResource(() => labeling.runs(), [labeling]);
+  const batches = useResource(() => labeling.batches(), [labeling]);
+  // 單張／批次
+  const [mode, setMode] = useState<'single' | 'batch'>('single');
+  const [activeBatch, setActiveBatch] = useState<number | null>(null);
+  const [openBatch, setOpenBatch] = useState<number | null>(null);
   const [model, setModel] = useState('');
   const [studyUid, setStudyUid] = useState('');
   const [seriesList, setSeriesList] = useState<{ info: SeriesInfo; images: InstanceInfo[] }[]>([]);
@@ -125,6 +131,43 @@ function AutoLabel({ labeling }: { labeling: LabelingApi }) {
         </Alert>
       ) : null}
 
+      <fieldset className="lb-mode section" aria-label="送出方式">
+        <legend>送出方式</legend>
+        <label className="checkbox">
+          <input type="radio" name="autolabel-mode" checked={mode === 'single'} onChange={() => setMode('single')} />
+          單張
+        </label>
+        <label className="checkbox">
+          <input type="radio" name="autolabel-mode" checked={mode === 'batch'} onChange={() => setMode('batch')} />
+          批次（整個序列或指定範圍，背景逐張處理）
+        </label>
+      </fieldset>
+
+      {mode === 'batch' ? (
+        <AutoLabelBatchForm
+          labeling={labeling}
+          models={models.data ?? []}
+          studies={summary.data?.studies ?? []}
+          runs={runs.data ?? undefined}
+          onCreated={(b) => {
+            setActiveBatch(b.id);
+            batches.reload();
+          }}
+        />
+      ) : null}
+      {activeBatch !== null ? (
+        <ActiveBatch
+          labeling={labeling}
+          id={activeBatch}
+          onOpen={setOpenBatch}
+          onChange={() => {
+            batches.reload();
+            runs.reload();
+          }}
+        />
+      ) : null}
+
+      {mode === 'single' ? (
       <form className="ui-card lb-auto-form section" aria-label="送出自動影像標注" onSubmit={submit}>
         <h2 className="ui-card__title">送出自動影像標注</h2>
         <p className="text-muted">
@@ -211,6 +254,7 @@ function AutoLabel({ labeling }: { labeling: LabelingApi }) {
           {busy ? '標註中…' : '送出自動影像標注'}
         </button>
       </form>
+      ) : null}
 
       {last ? (
         <div data-testid="autolabel-result">
@@ -224,6 +268,11 @@ function AutoLabel({ labeling }: { labeling: LabelingApi }) {
           </Alert>
         </div>
       ) : null}
+
+      <Card title="批次紀錄" flush className="lb-card-gap">
+        <ApiErrorAlert error={batches.error} />
+        {batches.data ? <BatchRecords batches={batches.data} onOpen={setOpenBatch} /> : null}
+      </Card>
 
       <Card title="執行紀錄" flush className="lb-card-gap">
         <ApiErrorAlert error={runs.error} />
@@ -298,6 +347,17 @@ function AutoLabel({ labeling }: { labeling: LabelingApi }) {
           </div>
         ) : null}
       </Card>
+      {openBatch !== null ? (
+        <BatchPanel
+          labeling={labeling}
+          id={openBatch}
+          onClose={() => setOpenBatch(null)}
+          onChange={() => {
+            batches.reload();
+            runs.reload();
+          }}
+        />
+      ) : null}
       {viewing !== null ? (
         <DraftPanel
           labeling={labeling}
