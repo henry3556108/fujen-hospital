@@ -2,11 +2,12 @@ import re
 from collections.abc import Callable
 from typing import Literal
 
+import numpy as np
 import pandas as pd
 from fastapi import APIRouter, Body, Depends, File, Form, HTTPException, Query, Request, Response, UploadFile
 from fastapi.responses import JSONResponse
 from fastapi.routing import APIRoute
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from tabular import explore, preprocess, stats, window
 from tabular.errors import TabularError
 
@@ -269,6 +270,37 @@ def scatter(x: str, y: str, limit: int = Query(5000, ge=1, le=20000), df: pd.Dat
     return explore.scatter(df, x, y, limit)
 
 
+class StatsFieldsIn(BaseModel):
+    steps: list[dict] = []
+
+
+# 「先套用前處理步驟」：在資料副本上套用步驟（例如「轉為數值」、One-Hot）後再計算；不改動資料集
+
+class CorrelationIn(BaseModel):
+    columns: list[str] | None = None
+    method: str = "pearson"
+    steps: list[dict] = []
+
+
+class ScatterIn(BaseModel):
+    x: str
+    y: str
+    limit: int = Field(default=5000, ge=1, le=20000)
+    steps: list[dict] = []
+
+
+@router.post("/datasets/{dataset_id}/correlation")
+def correlation_with_steps(body: CorrelationIn, df: pd.DataFrame = Depends(_frame)) -> dict:
+    out = preprocess.apply_pipeline(df, body.steps) if body.steps else df
+    return explore.correlation(out, body.columns, body.method)
+
+
+@router.post("/datasets/{dataset_id}/scatter")
+def scatter_with_steps(body: ScatterIn, df: pd.DataFrame = Depends(_frame)) -> dict:
+    out = preprocess.apply_pipeline(df, body.steps) if body.steps else df
+    return explore.scatter(out, body.x, body.y, body.limit)
+
+
 # ------------------------------------------------------------------ 時間區間彙總（長格式 → 寬格式）
 
 class WindowAggregateIn(BaseModel):
@@ -323,6 +355,9 @@ class PipelinePreviewIn(BaseModel):
     # 四-9：資料清洗頁「有缺值的病人怎麼處理」選「補值」時，預覽也照訓練的方式補上 Feature 欄位的缺值
     missing: Literal["impute", "drop"] | None = None
     features: list[str] | None = None
+    # 隨機抽樣檢查：從處理後的資料隨機抽幾列看（不改資料）；同樣的種子抽到同樣的列
+    sample: int | None = Field(default=None, ge=1, le=explore.PREVIEW_MAX_LIMIT)
+    sample_seed: int = Field(default=42, ge=0, le=2**31 - 1)
 
 
 def preview_missing(out: pd.DataFrame, missing: str | None, features: list[str] | None) -> tuple[pd.DataFrame, dict | None]:
@@ -364,8 +399,14 @@ def pipeline_preview(body: PipelinePreviewIn, df: pd.DataFrame = Depends(_frame)
     """在資料副本上套用步驟後預覽；不改動已儲存的資料集。"""
     out = preprocess.apply_pipeline(df, body.steps)
     out, handled = preview_missing(out, body.missing, body.features)
-    return {"row_count": int(len(out)), "columns": explore.column_info(out),
-            "preview": explore.preview(out, body.offset, body.limit, body.columns), "missing": handled}
+    if body.sample:
+        picked = sorted(np.random.RandomState(body.sample_seed).choice(len(out), min(body.sample, len(out)),
+                                                                       replace=False).tolist()) if len(out) else []
+        shown = explore.preview(out.iloc[picked].reset_index(drop=True), 0, max(1, len(picked)), body.columns)
+        shown |= {"total_rows": int(len(out)), "row_numbers": [i + 1 for i in picked], "sample_seed": body.sample_seed}
+    else:
+        shown = explore.preview(out, body.offset, body.limit, body.columns)
+    return {"row_count": int(len(out)), "columns": explore.column_info(out), "preview": shown, "missing": handled}
 
 
 # ------------------------------------------------------------------ Target／Feature 設定（TC-B04-03）
@@ -387,10 +428,6 @@ def get_target_feature(ds: TabularDataset = Depends(_dataset), ctx: ProjectConte
 
 # ------------------------------------------------------------------ 醫學統計（TC-B04-07、08）
 # steps 選填：先在資料副本上套用前處理（例如以 onehot 編碼類別欄位）再建模。
-
-class StatsFieldsIn(BaseModel):
-    steps: list[dict] = []
-
 
 @router.post("/datasets/{dataset_id}/stats/fields")
 def stats_fields(body: StatsFieldsIn, df: pd.DataFrame = Depends(_frame)) -> dict:

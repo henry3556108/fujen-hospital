@@ -60,9 +60,25 @@ export function buildStep(method: CatalogueItem, columns: string[], texts: Recor
 
 const splitColumns = (text: string) => text.split(/[,，\s]+/).filter(Boolean);
 
-function ParamField({ id, name, spec, value, onChange }: { id: string; name: string; spec: ParamSpec; value: string; onChange: (v: string) => void }) {
+function ParamField({ id, name, spec, value, onChange, columns = [] }: { id: string; name: string; spec: ParamSpec; value: string; onChange: (v: string) => void; columns?: string[] }) {
   const t = types(spec);
   const fallback = spec.default === null || spec.default === undefined ? '' : String(spec.default);
+  if (spec.format === 'column' && columns.length) {
+    // 參數是另一個欄位（例如「結束日期欄位」）：從資料的欄位選
+    return (
+      <div className="field">
+        <label htmlFor={id}>{spec.title}</label>
+        <select id={id} className="select" value={value} onChange={(e) => onChange(e.target.value)} data-param={name}>
+          <option value="">{t.includes('null') ? '（不使用）' : '請選擇'}</option>
+          {columns.map((c) => (
+            <option key={c} value={c}>
+              {c}
+            </option>
+          ))}
+        </select>
+      </div>
+    );
+  }
   if (spec.enum) {
     return (
       <div className="field">
@@ -99,7 +115,7 @@ function ParamField({ id, name, spec, value, onChange }: { id: string; name: str
         type={numeric ? 'number' : 'text'}
         step={t.includes('integer') ? 1 : 'any'}
         value={value}
-        placeholder={fallback ? `預設 ${fallback}` : t.includes('object') ? '{"舊名": "新名"}' : ''}
+        placeholder={fallback ? `預設 ${fallback}` : t.includes('object') ? (spec.title.includes('值對照') ? '{"男": "M", "male": "M"}' : '{"舊名": "新名"}') : ''}
         onChange={(e) => onChange(e.target.value)}
         data-param={name}
       />
@@ -108,7 +124,7 @@ function ParamField({ id, name, spec, value, onChange }: { id: string; name: str
 }
 
 /** 方法的參數欄位；ADVANCED_PARAMS 列的參數收在「進階」。 */
-function ParamFields({ idPrefix, method, values, onChange }: { idPrefix: string; method: CatalogueItem; values: Record<string, string>; onChange: (key: string, v: string) => void }) {
+function ParamFields({ idPrefix, method, values, onChange, columns }: { idPrefix: string; method: CatalogueItem; values: Record<string, string>; onChange: (key: string, v: string) => void; columns?: string[] }) {
   const entries = Object.entries(method.params.properties);
   const advanced = entries.filter(([key]) => ADVANCED_PARAMS[method.id]?.[key]);
   return (
@@ -116,7 +132,7 @@ function ParamFields({ idPrefix, method, values, onChange }: { idPrefix: string;
       {entries
         .filter(([key]) => !ADVANCED_PARAMS[method.id]?.[key])
         .map(([key, spec]) => (
-          <ParamField key={`${method.id}-${key}`} id={`${idPrefix}-${key}`} name={key} spec={spec} value={values[key] ?? ''} onChange={(v) => onChange(key, v)} />
+          <ParamField key={`${method.id}-${key}`} id={`${idPrefix}-${key}`} name={key} spec={spec} value={values[key] ?? ''} onChange={(v) => onChange(key, v)} columns={columns} />
         ))}
       {advanced.length > 0 ? (
         <details className="step-advanced">
@@ -214,7 +230,7 @@ function StepEdit({
     <form aria-label={`修改第 ${index + 1} 步`} className="rd-step__edit" onSubmit={save} noValidate>
       {error && <Alert tone="error">{error}</Alert>}
       <div className="form-grid">
-        <ParamFields idPrefix={`${prefix}-param`} method={method} values={values} onChange={(k, v) => setValues((p) => ({ ...p, [k]: v }))} />
+        <ParamFields idPrefix={`${prefix}-param`} method={method} values={values} onChange={(k, v) => setValues((p) => ({ ...p, [k]: v }))} columns={columns.map((c) => c.name)} />
       </div>
       <ColumnPicker idPrefix={prefix} method={method} candidates={candidates} picked={picked} onPicked={setPicked} extra={extra} onExtra={setExtra} />
       <div className="row-actions section">
@@ -482,7 +498,7 @@ export function StepsEditor({
               ))}
             </select>
           </div>
-          <ParamFields idPrefix="step-param" method={method} values={params} onChange={(k, v) => setParams((p) => ({ ...p, [k]: v }))} />
+          <ParamFields idPrefix="step-param" method={method} values={params} onChange={(k, v) => setParams((p) => ({ ...p, [k]: v }))} columns={columns.map((c) => c.name)} />
         </div>
         <ColumnPicker idPrefix="step" method={method} candidates={candidates} picked={picked} onPicked={setPicked} extra={extra} onExtra={setExtra} />
         <div className="row-actions">

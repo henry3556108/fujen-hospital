@@ -404,6 +404,9 @@ def check_tabular_frame(frame, setting: dict[str, Any]) -> None:
     if ids:
         raise Invalid(f"特徵欄位「{'、'.join(ids)}」幾乎每一列都不同（像病歷號或自由文字），不能當作特徵，"
                       "請在訓練設定取消勾選。")
+    group = (setting.get("validation") or {}).get("group_column")
+    if group is not None and group not in frame.columns:
+        raise Invalid(f"分組切分的欄位「{group}」不在資料集裡（分組欄位要用原始資料的欄位，例如病歷號）")
     target = out[spec["target"]].dropna()
     if setting["kind"] == "tabular_classification" and target.astype(str).nunique() < 2:
         raise Invalid(f"目標欄位「{spec['target']}」只有一種類別，無法訓練分類模型")

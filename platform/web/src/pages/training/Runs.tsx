@@ -10,7 +10,7 @@ import { StatusBadge, type BadgeTone } from '../../components/StatusBadge';
 import { KIND_NAMES } from '../inference/api';
 import { JOB_STATUS_LABELS } from '../scheduling/types';
 import type { RunStatus, TrainingApi, TrainingKind, TrainingRun, TrainingSetting } from './api';
-import { augmentationText, resizeText } from './settingForm';
+import { augmentationText, resizeText, splitByText } from './settingForm';
 import { splitFailure, verdict } from './metrics';
 import { ModelExport, useHasPermission } from './ModelExport';
 import { ResultView } from './ResultView';
@@ -423,6 +423,12 @@ export function RunDetail({ api, run, settings, onChanged, onSelect, onSettingSa
           <dd>{KIND_NAMES[run.kind]}</dd>
           <dt>驗證方式</dt>
           <dd>{run.config.validation?.method === 'kfold' ? `K 折交叉驗證（K = ${run.config.validation.folds}）` : '固定比例分群'}</dd>
+          {run.kind?.startsWith('tabular_') ? (
+            <>
+              <dt>切分方式</dt>
+              <dd data-testid="split-by">{splitByText(run.config.validation)}</dd>
+            </>
+          ) : null}
           <dt>資料版本</dt>
           <dd>
             {dataVersionText(run)}

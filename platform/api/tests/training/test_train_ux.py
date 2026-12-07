@@ -378,3 +378,52 @@ def test_report_says_how_many_patients_were_used_and_why_some_were_not():
                      "left_out": {k: {"missing_target": 0, "missing_feature": 0} for k in data["used"]},
                      "filled": {"train": 3, "validation": 1, "test": 1}}
     assert "有 5 位的缺值（glucose 5 位）已用訓練資料的中位數或最常見的值補上" in data_text(filled)
+
+
+# ---------------------------------------------------------------- 切分方式（2026-12-07）
+
+def test_split_by_is_normalised_and_random_is_not_written():
+    body = setting_body("tabular_classification", dataset_id=1)["config"]
+    assert cfg.normalise(body | {"validation": {"method": "holdout", "split_by": "random"}})["validation"] == {
+        "method": "holdout"}
+    strat = cfg.normalise(body | {"validation": {"method": "holdout", "split_by": "stratified"}})
+    assert strat["validation"] == {"method": "holdout", "split_by": "stratified"} and cfg.normalise(strat) == strat
+    group = cfg.normalise(body | {"validation": {"method": "kfold", "folds": 3, "split_by": "group",
+                                                 "group_column": " patient_id "}})
+    assert group["validation"] == {"method": "kfold", "folds": 3, "split_by": "group", "group_column": "patient_id"}
+    entry = next(k for k in cfg.catalogue()["kinds"] if k["kind"] == "tabular_regression")
+    assert [m["split_by"] for m in entry["split_by"]] == ["random", "group"]
+
+
+@pytest.mark.parametrize("kind,validation,message", [
+    ("tabular_regression", {"method": "holdout", "split_by": "stratified"}, "分層切分只能用在結構式分類"),
+    ("tabular_classification", {"method": "holdout", "split_by": "group"}, "必須選擇分組欄位"),
+    ("tabular_classification", {"method": "holdout", "group_column": "patient_id"}, "只有「依欄位分組切分」"),
+    ("tabular_classification", {"method": "holdout", "split_by": "time"}, "切分方式 split_by"),
+    ("tabular_classification", {"method": "holdout", "split_by": "group", "group_column": "diagnosis"}, "不能是 Target"),
+])
+def test_invalid_split_by_is_rejected_in_chinese(kind, validation, message):
+    body = setting_body(kind, dataset_id=1)["config"] | {"validation": validation}
+    with pytest.raises(cfg.ConfigError, match=message):
+        cfg.normalise(body)
+
+
+def test_group_column_must_exist_in_the_dataset():
+    import pandas as pd
+
+    from app.training.service import Invalid, check_tabular_frame
+
+    setting = cfg.normalise(setting_body("tabular_classification", dataset_id=1)["config"] | {
+        "validation": {"method": "holdout", "split_by": "group", "group_column": "no_such"}})
+    frame = pd.DataFrame({c: [1, 0, 1, 0] for c in [setting["tabular"]["target"], *setting["tabular"]["features"]]})
+    with pytest.raises(Invalid, match="分組切分的欄位「no_such」不在資料集裡"):
+        check_tabular_frame(frame, setting)
+
+
+def test_data_text_counts_add_up_after_selection_and_training_only_removal():
+    from app.training.report import data_text
+
+    data = {"total": 1200, "selected_from": 1224, "used": {"train": 716, "validation": 240, "test": 240},
+            "left_out": {}, "filled": {}, "missing_columns": {}}
+    assert data_text(data) == ("原始資料 1224 位，篩選、抽樣與刪除重複列後共 1200 位病人，訓練 716 位、驗證 240 位、測試 240 位。"
+                               "訓練集的前處理步驟（例如刪除離群列）另外刪去 4 位。")

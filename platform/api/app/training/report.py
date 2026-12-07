@@ -373,10 +373,16 @@ def data_text(data: dict | None) -> str:
     used = data.get("used") or {}
     names = {"train": "訓練", "validation": "驗證", "test": "測試"}
     parts = "、".join(f"{names[k]} {used[k]} 位" for k in ("train", "validation", "test") if used.get(k))
-    text = f"共 {data.get('total', sum(used.values()))} 位病人，{parts}。"
+    total = data.get("total", sum(used.values()))
+    before = data.get("selected_from")
+    text = (f"原始資料 {before} 位，篩選、抽樣與刪除重複列後共 {total} 位病人，{parts}。"
+            if isinstance(before, int) and before != total else f"共 {total} 位病人，{parts}。")
     left = data.get("left_out") or {}
     target = sum(v.get("missing_target", 0) for v in left.values())
     feature = sum(v.get("missing_feature", 0) for v in left.values())
+    removed = total - sum(used.values()) - target - feature
+    if removed > 0:     # 只在訓練集刪列的步驟（例如 IQR 刪除離群列）
+        text += f"訓練集的前處理步驟（例如刪除離群列）另外刪去 {removed} 位。"
     filled = sum((data.get("filled") or {}).values())
     columns = "、".join(f"{c} {n} 位" for c, n in (data.get("missing_columns") or {}).items())
     if target:

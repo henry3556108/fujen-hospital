@@ -22,7 +22,7 @@ uv sync && uv run pytest
 
 設計取捨：前處理步驟為無狀態（在傳入的資料上 fit + transform）；統計模型對用到的欄位做整列刪除缺值並回報 `n_dropped`；類別特徵需先以 `onehot` 等步驟編碼。測試資料 `tests/fixtures/patients.csv`（100 列，由 `tests/fixtures/generate.py` 以固定亂數種子產生），Cox 另以 lifelines 內建 `load_rossi` 驗證。
 
-## 前處理方法清單（共 66 種）
+## 前處理方法清單（共 72 種）
 
 <!-- catalogue:start -->
 | ID | 名稱 | 類別 | 適用欄位型別 |
@@ -93,6 +93,12 @@ uv sync && uv run pytest
 | `select_columns` | 只保留指定欄位 | 資料清理 | any |
 | `cast_type` | 轉換資料型別 | 資料清理 | any |
 | `round` | 四捨五入 | 資料清理 | numeric |
+| `map_values` | 類別值統一（多個值對照成新值） | 資料清理 | any |
+| `date_diff` | 日期相減（天數、年齡） | 特徵工程 | datetime, text, categorical |
+| `arithmetic` | 欄位計算（新增衍生欄位） | 特徵工程 | numeric |
+| `filter_rows` | 篩選資料列（只保留符合條件的列） | 篩選與抽樣 | any |
+| `sample_random` | 隨機抽樣 | 篩選與抽樣 | any |
+| `sample_stratified` | 分層抽樣（依欄位的各類別分別抽） | 篩選與抽樣 | any |
 <!-- catalogue:end -->
 
 每種方法的參數以 JSON Schema 定義，請由 `catalogue()` 取得。`numeric` 型別的方法亦接受布林欄位；欄位清單留空時自動套用到所有適用欄位。

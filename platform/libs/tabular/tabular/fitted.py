@@ -45,6 +45,7 @@ from tabular.columns import numeric_series, require_columns
 from tabular.errors import TabularError
 from tabular.preprocess import (
     REGISTRY,
+    SELECTION_STEPS,
     _as_object,
     _assign,
     _fail,
@@ -64,7 +65,7 @@ ApplyFn = Callable[[pd.DataFrame, list[str], dict[str, Any], Any], pd.DataFrame]
 _FITTED: dict[str, tuple[FitFn, ApplyFn]] = {}
 _JOINT: set[str] = set()  # fitted on several columns together: none of them may be absent later
 
-TRAIN_ONLY = frozenset({"drop_missing_rows", "drop_duplicate_rows", "iqr_remove", "zscore_remove"})
+TRAIN_ONLY = frozenset({"drop_missing_rows", "iqr_remove", "zscore_remove"})
 
 
 def _fitted(step_id: str, fit: FitFn, apply: ApplyFn, *, joint: bool = False) -> None:
@@ -392,6 +393,8 @@ _fitted("pca", _fit_pca, _apply_pca, joint=True)
 # --------------------------------------------------------------------------- pipeline
 
 def step_mode(step_id: str) -> str:
+    if step_id in SELECTION_STEPS:
+        return "selection"
     if step_id in TRAIN_ONLY:
         return "train_only"
     return "fitted" if step_id in _FITTED else "stateless"
@@ -428,7 +431,7 @@ class FittedPipeline:
         optional = set(optional)
         out = df.copy()
         for i, step in enumerate(self.steps):
-            if step.mode == "train_only":
+            if step.mode in ("train_only", "selection"):
                 continue
             absent = [c for c in step.columns if c not in out.columns]
             if any(c not in optional for c in absent):
@@ -466,7 +469,10 @@ def fit_pipeline(train: pd.DataFrame, steps: list[dict[str, Any]]) -> tuple[Fitt
     """Fit ``steps`` on ``train``. Returns the fitted pipeline and the transformed training frame."""
     out = train.copy()
     fitted = FittedPipeline(input_columns=list(map(str, train.columns)))
-    for i, spec in enumerate(validate_steps(steps)):
+    normalised = validate_steps(steps)
+    # 篩選與抽樣先套用（與 apply_pipeline 相同）；推論時不套用
+    for i in sorted(range(len(normalised)), key=lambda k: normalised[k]["id"] not in SELECTION_STEPS):
+        spec = normalised[i]
         step = REGISTRY[spec["id"]]
         cols = _run(i, step.id, lambda: _resolve_columns(step, out, spec["columns"]))
         if not cols and not step.auto_all:

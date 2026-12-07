@@ -234,6 +234,12 @@ export const STEP_NAMES: Record<string, string> = {
   select_columns: '只保留指定欄位',
   cast_type: '轉換資料型別',
   round: '四捨五入',
+  map_values: '類別值統一（多個值對照成新值）',
+  date_diff: '日期相減（天數、年齡）',
+  arithmetic: '欄位計算（新增衍生欄位）',
+  filter_rows: '篩選資料列（只保留符合條件的列）',
+  sample_random: '隨機抽樣',
+  sample_stratified: '分層抽樣（依欄位的各類別分別抽）',
 };
 
 /** 沒有前處理方法清單時（例如建模管理、建立訓練說明）用的步驟名稱：一律寫中文名稱，不出現程式代號；未知的方法才保留代號。 */

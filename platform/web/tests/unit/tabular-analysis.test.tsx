@@ -25,7 +25,7 @@ async function addStep(user: User, category: string, method: string, columns: st
 describe('前處理', () => {
   it('TC-B04-06 lists every method of the catalogue: at least 50, same as the API', async () => {
     await renderApp('/data/tabular/2/prepare', 'ra01');
-    expect(await screen.findByTestId('method-count')).toHaveTextContent('共 66 種');
+    expect(await screen.findByTestId('method-count')).toHaveTextContent('共 72 種');
     const rows = bodyRows(screen.getByRole('table', { name: '前處理方式清單', hidden: true }));
     expect(rows.length).toBeGreaterThanOrEqual(50);
     expect(rows.map((r) => r[1])).toEqual(catalogue.map((c) => c.id));

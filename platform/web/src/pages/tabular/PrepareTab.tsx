@@ -120,7 +120,14 @@ export function PrepareTab() {
   const [request, setRequest] = useState<{ column: string; key: number } | null>(null);
 
   const categories = [...new Map(catalogue.map((c) => [c.category, c.category_zh])).entries()];
-  const table = facts(dataset.columns, dataset.valid_rows, dataset.schema.columns, describe.data?.columns ?? []);
+  // 型別以套用目前前處理步驟後為準：上傳時是文字、但已「轉為數值」的欄位不再提示要 One-Hot
+  const processed = useResource(
+    () => (steps.length ? api.post<PipelinePreview>(`${base}/preprocess/preview`, { steps, limit: 1 }).then((r) => r.columns) : Promise.resolve(null)),
+    [base, JSON.stringify(steps)],
+  );
+  const kinds = new Map((processed.data ?? []).map((c) => [c.name, c.kind]));
+  const columnsNow = dataset.columns.map((c) => (kinds.has(c.name) ? { ...c, kind: kinds.get(c.name)! } : c));
+  const table = facts(columnsNow, dataset.valid_rows, dataset.schema.columns, describe.data?.columns ?? []);
   const encoded = encodedColumns(steps);
   const unencodedText = table.filter((f) => features.includes(f.name) && isTextual(f) && !encoded.has(f.name));
   const gaps = table.filter((f) => features.includes(f.name) && f.missing > 0).map((f) => ({ name: f.name, missing: f.missing }));
@@ -389,6 +396,9 @@ export function PrepareTab() {
           </div>
         </section>
 
+        <SampleCheck base={base} steps={steps} missing={missingChoice}
+          features={[...new Set([...features, ...extra.split(/[,，\s]+/).filter(Boolean)])].filter((f) => f !== target)} />
+
         <section className="card" aria-labelledby="prep-saved">
           <h3 id="prep-saved">已儲存的前處理設定</h3>
           {saved ? (
@@ -465,4 +475,60 @@ export function savedSummary(tf: TargetFeature, original: string[], catalogue: C
   if (missingText(c.missing)) parts.push(missingText(c.missing));
   parts.push(c.steps.length ? `前處理 ${c.steps.length} 個步驟（${c.steps.map((s) => stepSummary(s, catalogue)).join(' → ')}）` : '沒有前處理步驟');
   return `已儲存：${parts.join('；')}`;
+}
+
+/** 隨機抽樣檢查：從處理後的資料隨機抽幾列檢查（不是只看前幾列）；同樣的種子抽到同樣的列，不改動資料。 */
+function SampleCheck({ base, steps, missing, features }: { base: string; steps: Step[]; missing: MissingChoice; features: string[] }) {
+  const { api } = useSession();
+  const [count, setCount] = useState('10');
+  const [seed, setSeed] = useState('42');
+  const [result, setResult] = useState<PipelinePreview | null>(null);
+  const [error, setError] = useState<unknown>(null);
+  const [busy, setBusy] = useState(false);
+
+  async function run() {
+    setBusy(true);
+    setError(null);
+    try {
+      setResult(
+        await api.post<PipelinePreview>(`${base}/preprocess/preview`, {
+          steps, missing, features, sample: Math.max(1, Math.min(1000, Number(count) || 10)), sample_seed: Math.max(0, Number(seed) || 0),
+        }),
+      );
+    } catch (e) {
+      setError(e);
+      setResult(null);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <section className="card" aria-labelledby="prep-sample">
+      <h3 id="prep-sample">隨機抽樣檢查</h3>
+      <p className="text-muted">從套用前處理步驟後的資料隨機抽幾列檢查，不只看最前面幾列；同樣的種子會抽到同樣的列，不改動資料。</p>
+      <div className="toolbar">
+        <div className="field">
+          <label htmlFor="prep-sample-count">抽幾列</label>
+          <input id="prep-sample-count" className="input" type="number" min={1} max={1000} value={count} onChange={(e) => setCount(e.target.value)} />
+        </div>
+        <div className="field">
+          <label htmlFor="prep-sample-seed">隨機種子</label>
+          <input id="prep-sample-seed" className="input" type="number" min={0} value={seed} onChange={(e) => setSeed(e.target.value)} />
+        </div>
+        <button type="button" className="btn btn--secondary" onClick={() => void run()} disabled={busy}>
+          {busy ? '抽樣中…' : '隨機抽樣檢查'}
+        </button>
+      </div>
+      <ApiErrorAlert error={error} />
+      {result && (
+        <>
+          <p role="status" className="text-muted" data-testid="sample-status">
+            從處理後的 {formatNumber(result.row_count, 0)} 列中隨機抽出 {result.preview.rows.length} 列（種子 {result.preview.sample_seed ?? seed}）；左邊是該列在處理後資料中的列號。
+          </p>
+          <DataTable label="隨機抽樣檢查結果" preview={result.preview} />
+        </>
+      )}
+    </section>
+  );
 }

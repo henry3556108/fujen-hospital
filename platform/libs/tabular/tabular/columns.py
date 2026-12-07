@@ -53,7 +53,7 @@ def numeric_series(df: pd.DataFrame, column: str, allow_bool: bool = True) -> pd
     elif kind != "numeric" or (kind == "boolean" and not allow_bool):
         raise TabularError(
             f"欄位「{column}」不是數值欄位，無法進行數值分析。"
-            "文字或類別欄位請先到「資料清洗」做 One-Hot（或轉換資料型別），再改選產生的新欄位",
+            "內容是數字的文字欄位請到「資料清洗」加「轉為數值」步驟，類別欄位請做 One-Hot；儲存前處理步驟後，在這裡勾選「先套用前處理步驟」，再改選處理後的欄位",
             code="column_not_numeric",
             detail={"column": column},
         )

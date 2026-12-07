@@ -250,7 +250,7 @@ function column(frame: Frame, name: string): Cell[] {
 function numeric(frame: Frame, name: string): (number | null)[] {
   const values = column(frame, name);
   if (frame.kinds[name] !== 'numeric') {
-    throw new MockError('column_not_numeric', `欄位「${name}」不是數值欄位，無法進行數值分析。文字或類別欄位請先到「資料清洗」做 One-Hot（或轉換資料型別），再改選產生的新欄位`, { column: name });
+    throw new MockError('column_not_numeric', `欄位「${name}」不是數值欄位，無法進行數值分析。內容是數字的文字欄位請到「資料清洗」加「轉為數值」步驟，類別欄位請做 One-Hot；儲存前處理步驟後，在這裡勾選「先套用前處理步驟」，再改選處理後的欄位`, { column: name });
   }
   return values as (number | null)[];
 }
@@ -1069,6 +1069,20 @@ export const tabularHandlers = [
     return guarded(() => correlation(r.d.frame, list(q, 'columns'), q.get('method') ?? 'pearson'));
   }),
 
+  http.post(`${DS}/correlation`, async ({ request, params }) => {
+    const r = dataset(request, params);
+    if (r instanceof Response) return r;
+    const b = await jsonBody(request);
+    return guarded(() => correlation(applyPipeline(r.d.frame, b.steps ?? []), (b.columns as string[] | null) ?? null, (b.method as string) ?? 'pearson'));
+  }),
+
+  http.post(`${DS}/scatter`, async ({ request, params }) => {
+    const r = dataset(request, params);
+    if (r instanceof Response) return r;
+    const b = await jsonBody(request);
+    return guarded(() => scatter(applyPipeline(r.d.frame, b.steps ?? []), String(b.x ?? ''), String(b.y ?? ''), Number(b.limit ?? 5000)));
+  }),
+
   http.get(`${DS}/scatter`, ({ request, params }) => {
     const r = dataset(request, params);
     if (r instanceof Response) return r;
@@ -1083,6 +1097,19 @@ export const tabularHandlers = [
     return guarded(() => {
       const piped = applyPipeline(r.d.frame, b.steps ?? []);
       const [out, missing] = previewMissing(piped, (b.missing as 'impute' | 'drop' | undefined) ?? null, (b.features as string[] | undefined) ?? []);
+      if (b.sample) {
+        // 隨機抽樣檢查：以種子決定的固定順序抽列（模擬，不需與真實 API 的抽法相同）
+        const n = Math.min(Number(b.sample), out.rows.length);
+        const seed = Number(b.sample_seed ?? 42);
+        const picked = out.rows.map((_, i) => i).sort((a, c) => ((a * 7919 + seed) % 104729) - ((c * 7919 + seed) % 104729)).slice(0, n).sort((a, c) => a - c);
+        const part = { ...out, rows: picked.map((i) => out.rows[i]) };
+        return {
+          row_count: out.rows.length,
+          columns: columnInfo(out),
+          preview: { ...preview(part, 0, Math.max(1, n), (b.columns as string[] | null) ?? null), total_rows: out.rows.length, row_numbers: picked.map((i) => i + 1), sample_seed: seed },
+          missing,
+        };
+      }
       return {
         row_count: out.rows.length,
         columns: columnInfo(out),

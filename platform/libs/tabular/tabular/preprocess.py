@@ -46,7 +46,12 @@ CATEGORIES: dict[str, str] = {
     "outliers": "離群值處理",
     "features": "特徵工程",
     "cleaning": "資料清理",
+    "sampling": "篩選與抽樣",
 }
+
+# 篩選列、抽樣、刪除重複列：一律先套用在原始資料上（訓練時在切分訓練／驗證／測試之前，
+# 所以重複的病人不會同時出現在訓練與測試，切分人數也是處理後的人數），推論時不套用。
+SELECTION_STEPS = frozenset({"filter_rows", "sample_random", "sample_stratified", "drop_duplicate_rows"})
 
 NUMERIC = ["numeric"]
 TEXTUAL = ["categorical", "text"]
@@ -568,12 +573,19 @@ register("upper_text", "轉大寫", "cleaning", TEXTUAL)(_text(str.upper))
                   "value": _p(["string", "number", "boolean", "null"], "新值", None)},
           required=["to_replace"])
 def _replace_value(df, cols, params):
+    """文字 "999" 與數字 999 視為相同（網頁輸入的 999 會送成數字，文字欄位也要對得到）。"""
     new = np.nan if params["value"] is None else params["value"]
+    key = _value_key(params["to_replace"])
     for c in cols:
         s = df[c]
-        if isinstance(s.dtype, pd.CategoricalDtype):
-            s = s.astype("object")
-        df[c] = s.replace(params["to_replace"], new)
+        hit = s.map(lambda v: not pd.isna(v) and _value_key(v) == key).astype(bool)
+        if not hit.any():
+            continue
+        numeric = pd.api.types.is_numeric_dtype(s) and not pd.api.types.is_bool_dtype(s)
+        out = s.astype("object").where(~hit, new)
+        if numeric and (new is np.nan or (isinstance(new, (int, float)) and not isinstance(new, bool))):
+            out = pd.to_numeric(out, errors="coerce").astype("float64")
+        df[c] = out
     return df
 
 
@@ -684,6 +696,215 @@ def _round(df, cols, params):
     return df
 
 
+# --------------------------------------------------------------------------- category values / derived columns
+
+def _value_key(v: Any) -> str:
+    """儲存格 → 對照表的鍵：數字 1.0 與文字 "1" 視為相同，前後空白不計。"""
+    if isinstance(v, (bool, np.bool_)):
+        return str(bool(v)).lower()
+    if isinstance(v, (int, float, np.integer, np.floating)) and float(v).is_integer():
+        return str(int(v))
+    return str(v).strip()
+
+
+@register("map_values", "類別值統一（多個值對照成新值）", "cleaning", ANY, requires_columns=True,
+          params={"mapping": _p("object", "值對照（原值 → 新值）"),
+                  "others": _p("string", "對照表以外的值", "保留原值", enum=["保留原值", "設為缺值"])},
+          required=["mapping"])
+def _map_values(df, cols, params):
+    mapping = params["mapping"]
+    if not mapping:
+        raise _fail("值對照不可為空，例如 {\"男\": \"M\", \"male\": \"M\"}", code="invalid_params")
+    bad = [k for k, v in mapping.items() if not (v is None or isinstance(v, (str, int, float, bool)))]
+    if bad:
+        raise _fail(f"值對照的新值必須是文字、數字或 null（原值：{'、'.join(bad)}）", code="invalid_params")
+    table = {str(k).strip(): v for k, v in mapping.items()}
+    drop_others = params["others"] == "設為缺值"
+
+    def convert(v: Any) -> Any:
+        if v is None or (isinstance(v, float) and np.isnan(v)) or v is pd.NA:
+            return np.nan
+        key = _value_key(v)
+        if key in table:
+            return np.nan if table[key] is None else table[key]
+        return np.nan if drop_others else v
+
+    for c in cols:
+        out = df[c].astype("object").map(convert)
+        numeric = pd.to_numeric(out, errors="coerce")
+        df[c] = numeric.astype("float64") if (numeric.notna() | out.isna()).all() and out.notna().any() else out
+    return df
+
+
+_UNITS = {"天": 1.0, "週": 7.0, "月": 30.4375, "年": 365.25}
+
+
+def _dates(df: pd.DataFrame, column: str) -> pd.Series:
+    require_columns(df, [column])
+    s = df[column]
+    if not pd.api.types.is_datetime64_any_dtype(s):
+        s = pd.to_datetime(s.astype("object"), errors="coerce")
+    if s.notna().sum() == 0:
+        raise _fail(f"欄位「{column}」沒有可辨識的日期", code="invalid_values")
+    return s
+
+
+@register("date_diff", "日期相減（天數、年齡）", "features", ["datetime", "text", "categorical"], requires_columns=True,
+          params={"end_column": _p(["string", "null"], "結束日期欄位（留空用參考日期）", None, format="column"),
+                  "reference_date": _p(["string", "null"], "參考日期（如 2026-12-31；有結束日期欄位時不用）", None),
+                  "unit": _p("string", "單位", "天", enum=list(_UNITS)),
+                  "output": _p(["string", "null"], "新欄位名稱（留空自動命名）", None)})
+def _date_diff(df, cols, params):
+    end_col, ref, unit = params["end_column"], params["reference_date"], params["unit"]
+    if bool(end_col) == bool(ref):
+        raise _fail("請擇一填寫「結束日期欄位」或「參考日期」", code="invalid_params")
+    if end_col:
+        end = _dates(df, end_col)
+    else:
+        moment = pd.to_datetime(ref, errors="coerce")
+        if pd.isna(moment):
+            raise _fail(f"參考日期「{ref}」無法辨識，請用 2026-12-31 這種格式", code="invalid_params")
+        end = pd.Series(moment, index=df.index)
+    if params["output"] and len(cols) > 1:
+        raise _fail("自訂新欄位名稱時一次只能選一個起始日期欄位", code="invalid_params")
+    for c in cols:
+        start = _dates(df, c)
+        days = (end - start).dt.total_seconds() / 86400.0
+        value = days / _UNITS[unit]
+        name = params["output"] or f"{c}_至_{end_col or '參考日'}_{unit}數"
+        df[name] = np.floor(value) if unit == "年" else value.round(2)
+    return df
+
+
+_OPS: dict[str, Callable[[pd.Series, Any], pd.Series]] = {
+    "加（+）": lambda a, b: a + b,
+    "減（−）": lambda a, b: a - b,
+    "乘（×）": lambda a, b: a * b,
+    "除（÷）": lambda a, b: a / b,
+}
+
+
+@register("arithmetic", "欄位計算（新增衍生欄位）", "features", NUMERIC, requires_columns=True,
+          params={"operator": _p("string", "運算", None, enum=list(_OPS)),
+                  "right_column": _p(["string", "null"], "另一個欄位（留空改用固定數值）", None, format="column"),
+                  "right_value": _p(["number", "null"], "固定數值", None),
+                  "output": _p("string", "新欄位名稱")},
+          required=["operator", "output"])
+def _arithmetic(df, cols, params):
+    if len(cols) != 1:
+        raise _fail("欄位計算一次只能選一個欄位（運算的左邊）", code="invalid_params")
+    right_col, right_value = params["right_column"], params["right_value"]
+    if (right_col is None) == (right_value is None):
+        raise _fail("請擇一填寫「另一個欄位」或「固定數值」", code="invalid_params")
+    if not params["output"].strip():
+        raise _fail("請輸入新欄位名稱", code="invalid_params")
+    left = numeric_series(df, cols[0])
+    right = numeric_series(df, right_col) if right_col else right_value
+    if params["operator"] == "除（÷）" and not right_col and right_value == 0:
+        raise _fail("不能除以 0", code="invalid_params")
+    out = _OPS[params["operator"]](left, right)
+    df[params["output"].strip()] = out.replace([np.inf, -np.inf], np.nan).astype("float64")
+    return df
+
+
+# --------------------------------------------------------------------------- row selection and sampling
+
+_COMPARE = ["等於", "不等於", "大於", "大於或等於", "小於", "小於或等於", "是其中之一（逗號分隔）",
+            "不是其中任何一個（逗號分隔）", "是缺值", "不是缺值"]
+
+
+def _condition(s: pd.Series, op: str, value: Any, column: str) -> pd.Series:
+    if op == "是缺值":
+        return s.isna()
+    if op == "不是缺值":
+        return s.notna()
+    if value is None or value == "":
+        raise _fail(f"條件「{op}」需要填寫比較值", code="invalid_params")
+    if op in ("是其中之一（逗號分隔）", "不是其中任何一個（逗號分隔）"):
+        wanted = {_value_key(v) for v in str(value).replace("，", ",").split(",") if v.strip()}
+        hit = s.map(lambda v: not pd.isna(v) and _value_key(v) in wanted).astype(bool)
+        return hit if op.startswith("是") else ~hit & s.notna()
+    number = value if isinstance(value, (int, float)) and not isinstance(value, bool) else None
+    if number is None and isinstance(value, str):
+        try:
+            number = float(value)
+        except ValueError:
+            number = None
+    if op in ("大於", "大於或等於", "小於", "小於或等於"):
+        if pd.api.types.is_datetime64_any_dtype(s) or (number is None and column_kind(s) != "numeric"):
+            left = s if pd.api.types.is_datetime64_any_dtype(s) else pd.to_datetime(s, errors="coerce")
+            right = pd.to_datetime(value, errors="coerce")
+            if pd.isna(right) or left.notna().sum() == 0:
+                raise _fail(f"欄位「{column}」不是數字或日期，不能用「{op}」比較", code="invalid_values")
+        else:
+            if number is None:
+                raise _fail(f"「{op}」的比較值必須是數字", code="invalid_params")
+            left, right = numeric_series(df=pd.DataFrame({column: s}), column=column), number
+        result = {"大於": left > right, "大於或等於": left >= right, "小於": left < right,
+                  "小於或等於": left <= right}[op]
+        return result.fillna(False).astype(bool)
+    key = _value_key(value)
+    same = s.map(lambda v: not pd.isna(v) and _value_key(v) == key).astype(bool)
+    return same if op == "等於" else ~same & s.notna()
+
+
+@register("filter_rows", "篩選資料列（只保留符合條件的列）", "sampling", ANY, requires_columns=True,
+          params={"operator": _p("string", "條件", None, enum=_COMPARE),
+                  "value": _p(["string", "number", "boolean", "null"], "比較值", None)},
+          required=["operator"])
+def _filter_rows(df, cols, params):
+    keep = pd.Series(True, index=df.index)
+    for c in cols:
+        keep &= _condition(df[c], params["operator"], params["value"], c)
+    if not keep.any():
+        raise _fail("篩選後沒有任何資料列，請放寬條件", code="no_rows")
+    return _reset(df[keep])
+
+
+_SEED = _p("integer", "隨機種子（同樣的種子抽到同樣的列）", 42, minimum=0)
+
+
+@register("sample_random", "隨機抽樣", "sampling", ANY, auto_all=True,
+          params={"n": _p(["integer", "null"], "抽樣筆數", None, minimum=1),
+                  "fraction": _p(["number", "null"], "抽樣比例（0–1）", None, exclusiveMinimum=0, maximum=1),
+                  "seed": _SEED})
+def _sample_random(df, cols, params):
+    n, frac = params["n"], params["fraction"]
+    if (n is None) == (frac is None):
+        raise _fail("請擇一填寫「抽樣筆數」或「抽樣比例」", code="invalid_params")
+    if n is not None and n >= len(df):
+        return df
+    part = df.sample(n=n, frac=frac, random_state=params["seed"])
+    if part.empty:
+        raise _fail("抽樣後沒有任何資料列，請提高抽樣比例", code="no_rows")
+    return _reset(part.sort_index())
+
+
+@register("sample_stratified", "分層抽樣（依欄位的各類別分別抽）", "sampling", ANY, requires_columns=True,
+          params={"fraction": _p(["number", "null"], "每一類抽樣比例（0–1）", None, exclusiveMinimum=0, maximum=1),
+                  "n_per_group": _p(["integer", "null"], "每一類抽樣筆數（不足者全取，可用來平衡類別）", None,
+                                    minimum=1),
+                  "seed": _SEED})
+def _sample_stratified(df, cols, params):
+    frac, n = params["fraction"], params["n_per_group"]
+    if (frac is None) == (n is None):
+        raise _fail("請擇一填寫「每一類抽樣比例」或「每一類抽樣筆數」", code="invalid_params")
+    picked = []
+    for _, group in df.groupby(cols, dropna=False, sort=True):
+        if n is not None:
+            picked.append(group if len(group) <= n else group.sample(n=n, random_state=params["seed"]))
+        else:
+            take = max(1, int(round(len(group) * frac)))
+            picked.append(group.sample(n=min(take, len(group)), random_state=params["seed"]))
+    return _reset(pd.concat(picked).sort_index())
+
+
+def split_selection(steps: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """把步驟分成（篩選與抽樣, 其他）；兩邊各自保持原來的先後順序。"""
+    selection = [s for s in steps if isinstance(s, dict) and s.get("id") in SELECTION_STEPS]
+    return selection, [s for s in steps if not (isinstance(s, dict) and s.get("id") in SELECTION_STEPS)]
+
+
 # --------------------------------------------------------------------------- API
 
 _JSON_TYPES: dict[str, Callable[[Any], bool]] = {
@@ -791,7 +1012,10 @@ def apply_pipeline(df: pd.DataFrame, steps: list[dict[str, Any]]) -> pd.DataFram
     """Apply steps in order to a copy of ``df``. Raises :class:`TabularError` on any failure."""
     normalised = validate_steps(steps)
     out = df.copy()
-    for i, spec in enumerate(normalised):
+    # 篩選與抽樣先套用（與訓練時「切分前套用在原始資料」相同）；錯誤訊息的步驟編號照原本的順序
+    order = sorted(range(len(normalised)), key=lambda k: normalised[k]["id"] not in SELECTION_STEPS)
+    for i in order:
+        spec = normalised[i]
         step = REGISTRY[spec["id"]]
         cols = _resolve_columns(step, out, spec["columns"])
         if not cols and not step.auto_all:
