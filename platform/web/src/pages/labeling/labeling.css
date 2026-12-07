@@ -947,8 +947,11 @@
   margin-right: var(--space-2);
   float: left;
 }
-.lb-range-input {
+.lb-range-input,
+.checkbox input.lb-range-input {
+  /* 放在 .checkbox 標籤內：要蓋過 .checkbox input 的 1.125rem 寬高，不然數字看不到 */
   width: 6em;
+  height: auto;
   margin: 0 var(--space-1);
 }
 .lb-batch-estimate {
