@@ -373,7 +373,7 @@ def check_values(config: dict[str, Any], stage: str, values: Any, fname: str) ->
             allowed_hyper = {k: v for k, v in cfg.HYPERPARAMETERS[kind].items() if k != "augmentation_copies"}
             _call(errors, p, cfg.normalise_hyperparameters, hyper, allowed_hyper, fill=False)
         else:
-            _call(errors, p, cfg.normalise_validation, values.get("validation"))
+            _call(errors, p, cfg.normalise_validation, values.get("validation"), kind)
             algorithms = cfg.ALGORITHMS[kind]
             algorithm = values.get("algorithm") or next(iter(algorithms))
             if algorithm not in algorithms:

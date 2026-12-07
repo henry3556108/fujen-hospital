@@ -108,6 +108,9 @@ export interface Preview {
   limit: number;
   columns: string[];
   rows: Cell[][];
+  /** 隨機抽樣檢查：每一列在處理後資料中的列號（從 1 起算） */
+  row_numbers?: number[];
+  sample_seed?: number;
 }
 
 export interface DescribeColumn extends ColumnInfo {
@@ -167,6 +170,8 @@ export interface ParamSpec {
   maximum?: number;
   exclusiveMinimum?: number;
   enum?: string[];
+  /** column：參數值是資料的另一個欄位名稱（畫面用欄位選單） */
+  format?: string;
 }
 
 export interface CatalogueItem {

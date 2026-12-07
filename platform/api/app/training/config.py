@@ -123,6 +123,16 @@ VALIDATION_METHODS = [
              "結果比較穩定，資料少（幾百筆）時建議使用；K 通常用 5。",
      "folds": {"minimum": FOLDS[2], "maximum": FOLDS[3], "default": FOLDS[4]}},
 ]
+# 怎麼把病人分到訓練／驗證／測試（與 K 折的每一折）：隨機、依 Target 分層（只限分類）、依欄位分組
+SPLIT_BY = [
+    {"split_by": "random", "name": "隨機切分",
+     "help": "依隨機種子打散後照比例切分。資料多、各類別人數差不多時使用。"},
+    {"split_by": "stratified", "name": "依 Target 分層切分", "kinds": ["tabular_classification"],
+     "help": "每一份（訓練、驗證、測試）裡各類別的比例都和全體相同。類別人數差很多（例如陽性只有 10%）時建議使用。"},
+    {"split_by": "group", "name": "依欄位分組切分（例如同一位病人）",
+     "help": "選一個欄位（例如病歷號）；同一個值的列一定分在同一份，避免同一位病人的多次就診同時出現在訓練與測試，"
+             "使分數偏高。"},
+]
 
 # 每個參數的白話說明與建議值；advanced = 不常調整，網頁收在「進階設定」
 PARAM_HELP = {
@@ -239,22 +249,43 @@ def normalise_split(value: Any) -> dict[str, float]:
     return out
 
 
-def normalise_validation(value: Any) -> dict[str, Any]:
+def _split_by(raw: dict[str, Any], kind: str | None) -> dict[str, Any]:
+    """切分方式；隨機（預設）不寫進設定，舊設定正規化後不變。"""
+    split_by = raw.get("split_by") or "random"
+    names = [m["split_by"] for m in SPLIT_BY]
+    if split_by not in names:
+        raise ConfigError(f"切分方式 split_by 必須是：{'、'.join(names)}")
+    group = raw.get("group_column")
+    if split_by != "group" and group is not None:
+        raise ConfigError("只有「依欄位分組切分」（split_by = group）需要分組欄位（group_column）")
+    if split_by == "random":
+        return {}
+    if split_by == "stratified":
+        if kind is not None and kind != "tabular_classification":
+            raise ConfigError("依 Target 分層切分只能用在結構式分類；迴歸請改用隨機或依欄位分組切分")
+        return {"split_by": "stratified"}
+    if not isinstance(group, str) or not group.strip():
+        raise ConfigError("依欄位分組切分必須選擇分組欄位（group_column），例如病歷號")
+    return {"split_by": "group", "group_column": group.strip()}
+
+
+def normalise_validation(value: Any, kind: str | None = None) -> dict[str, Any]:
     """結構式的驗證方式；沒有指定就是固定比例切分（舊設定也是）。"""
     if value is not None and not isinstance(value, dict):
         raise ConfigError("「驗證方式」格式錯誤，必須是物件")
     raw = value or {"method": "holdout"}
-    unknown = sorted(set(raw) - {"method", "folds"})
+    unknown = sorted(set(raw) - {"method", "folds", "split_by", "group_column"})
     if unknown:
         raise ConfigError(f"不支援的驗證方式設定：{'、'.join(unknown)}")
     method = raw.get("method", "holdout")
+    split = _split_by(raw, kind)
     if method == "holdout":
         if "folds" in raw:
             raise ConfigError("固定比例切分不需要折數（folds），要用 K 折請把 method 設為 kfold")
-        return {"method": "holdout"}
+        return {"method": "holdout", **split}
     if method == "kfold":
-        title, kind, low, high, default = FOLDS
-        return {"method": "kfold", "folds": _number(raw.get("folds", default), kind, title, low, high)}
+        title, number_kind, low, high, default = FOLDS
+        return {"method": "kfold", "folds": _number(raw.get("folds", default), number_kind, title, low, high), **split}
     raise ConfigError("驗證方式 method 必須是 holdout（固定比例切分）或 kfold（K 折交叉驗證）")
 
 
@@ -428,8 +459,11 @@ def normalise(data: Any) -> dict[str, Any]:
     else:
         if data.get("image") or data.get("augmentation"):
             raise ConfigError("結構式訓練不可帶影像設定或資料增強")
-        out["validation"] = normalise_validation(data.get("validation"))
+        out["validation"] = normalise_validation(data.get("validation"), kind)
         out["tabular"], allowed = normalise_tabular(data.get("tabular"), kind)
+        group = out["validation"].get("group_column")
+        if group is not None and group == out["tabular"]["target"]:
+            raise ConfigError("分組欄位不能是 Target")
         out["hyperparameters"] = normalise_hyperparameters(data.get("hyperparameters"), allowed, fill=True)
     return out
 
@@ -467,6 +501,8 @@ def catalogue() -> dict[str, Any]:
             entry["algorithms"] = [{"name": name, "hyperparameters": _describe(params)}
                                    for name, params in ALGORITHMS[kind].items()]
             entry["validation_methods"] = copy.deepcopy(VALIDATION_METHODS)
+            entry["split_by"] = [{k: v for k, v in m.items() if k != "kinds"} for m in SPLIT_BY
+                                 if kind in m.get("kinds", [kind])]
         kinds.append(entry)
     return {"kinds": kinds, "augmentation": _describe(AUGMENTATION), "default_split": DEFAULT_SPLIT,
             "executors": list(EXECUTORS)}

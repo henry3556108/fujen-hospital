@@ -40,7 +40,16 @@ export interface ValidationMethod {
   folds?: { minimum: number; maximum: number; default: number };
 }
 
-export type Validation = { method: 'holdout' } | { method: 'kfold'; folds: number };
+export type SplitBy = 'random' | 'stratified' | 'group';
+
+/** 切分方式：random（預設，設定裡不寫）、stratified（依 Target 分層，只限分類）、group（依欄位分組，例如病歷號） */
+export type Validation = ({ method: 'holdout' } | { method: 'kfold'; folds: number }) & { split_by?: SplitBy; group_column?: string };
+
+export interface SplitByEntry {
+  split_by: SplitBy;
+  name: string;
+  help: string;
+}
 
 export interface CatalogueKind {
   kind: TrainingKind;
@@ -51,6 +60,8 @@ export interface CatalogueKind {
   algorithms?: { name: string; hyperparameters: ParamSpec[] }[];
   /** 結構式才有：固定比例分群、K 折交叉驗證 */
   validation_methods?: ValidationMethod[];
+  /** 結構式才有：隨機、依 Target 分層（分類）、依欄位分組 */
+  split_by?: SplitByEntry[];
 }
 
 export interface Catalogue {

@@ -458,3 +458,53 @@ def test_baseline_is_the_training_majority_scored_on_the_test_rows(tabular_datas
     assert labels["majority"] == majority
     assert labels["majority_train"] == {"count": int((y_train == majority).sum()), "rows": len(y_train)}
     assert card["metrics"]["test"]["baseline_accuracy"] == pytest.approx((y_test == majority).mean())
+
+
+# --------------------------------------------------------------------------- 切分方式、切分前的篩選與抽樣（2026-12-07）
+
+def test_stratified_split_keeps_class_ratio_in_every_part():
+    import tabularkit
+
+    frame = pd.DataFrame({"y": [1] * 20 + [0] * 80, "x": range(100)})
+    cfg = {"split": SPLIT, "validation": {"method": "holdout", "split_by": "stratified"}}
+    rows = tabularkit.split_frame(frame, cfg, "y", 7)
+    assert sorted(rows["train"] + rows["validation"] + rows["test"]) == list(range(100))
+    for part in rows.values():
+        assert frame.y.iloc[part].mean() == pytest.approx(0.2, abs=0.02)
+
+
+def test_group_split_never_puts_a_patient_in_two_parts():
+    import tabularkit
+
+    frame = pd.DataFrame({"pid": [f"P{i // 3}" for i in range(90)] + [None] * 6, "x": range(96)})
+    cfg = {"split": SPLIT, "validation": {"method": "holdout", "split_by": "group", "group_column": "pid"}}
+    rows = tabularkit.split_frame(frame, cfg, "x", 7)
+    assert sorted(sum(rows.values(), [])) == list(range(96))
+    seen = [set(frame.pid.iloc[part].dropna()) for part in rows.values()]
+    assert not (seen[0] & seen[1] or seen[0] & seen[2] or seen[1] & seen[2])
+    folds, _ = tabularkit.make_folds(frame, rows["train"], "x", 3, 7, classify=False, group_column="pid")
+    fold_sets = [set(frame.pid.iloc[f].dropna()) for f in folds]
+    assert len(folds) == 3 and all(not (a & b) for i, a in enumerate(fold_sets) for b in fold_sets[i + 1:])
+
+
+def test_filter_sampling_and_duplicates_run_before_the_split(tabular_dataset, tmp_path):
+    """篩選、抽樣、刪除重複列在切分前套用：切分人數加起來等於處理後的人數，重複的病人不會跨切分。"""
+    import runtime
+    import tabularkit
+
+    frame = tabularkit.load_frame(tabular_dataset, runtime.load_manifest(tabular_dataset))
+    adults = int((frame.age >= 40).sum())
+    steps = [{"id": "filter_rows", "columns": ["age"], "params": {"operator": "大於或等於", "value": 40}},
+             {"id": "drop_duplicate_rows"}, *STEPS]
+    cfg = config("tabular_classification", "diagnosis", "logistic_regression", steps=steps)
+    prepared = tabularkit.prepare(cfg, tabular_dataset)
+    assert prepared["frame_rows"] == adults < 100
+    assert sorted(sum(prepared["rows"].values(), [])) == list(range(adults))
+    assert all(s.id not in ("filter_rows", "drop_duplicate_rows") for s in prepared["fitted"].steps)
+    assert tabularkit.data_summary(prepared)["selected_from"] == 100
+    out = tmp_path / "out"
+    cfg["validation"] = {"method": "holdout", "split_by": "stratified"}
+    card = run_template("tabular_classification", cfg, tabular_dataset, out)
+    assert sum(card["metrics"]["rows"].values()) == adults
+    splits = read(out, "splits.json")
+    assert splits["split_by"] == "stratified" and card["validation"]["split_by"] == "stratified"

@@ -94,3 +94,31 @@ def test_preview_bad_step_is_422(client, dataset):
     assert unknown.status_code == 422 and unknown.json()["detail"]["code"] == "unknown_step"
     wrong_type = _preview(client, pid, did, headers, {"steps": [{"id": "scale_standard", "columns": ["sex"]}]})
     assert wrong_type.status_code == 422 and "不適用於欄位「sex」" in wrong_type.json()["detail"]["message"]
+
+
+def test_preview_random_sample_is_reproducible_and_numbers_rows(client, dataset):
+    pid, headers, did = dataset
+    body = {"steps": [{"id": "filter_rows", "columns": ["age"], "params": {"operator": "大於或等於", "value": 50}}],
+            "sample": 5, "sample_seed": 3}
+    first = _preview(client, pid, did, headers, body).json()
+    again = _preview(client, pid, did, headers, body).json()
+    assert first["preview"]["row_numbers"] == again["preview"]["row_numbers"]
+    numbers = first["preview"]["row_numbers"]
+    assert len(numbers) == 5 == len(first["preview"]["rows"]) and numbers == sorted(numbers)
+    assert all(1 <= n <= first["row_count"] for n in numbers) and first["preview"]["total_rows"] == first["row_count"]
+    age = first["preview"]["columns"].index("age")
+    assert all(r[age] >= 50 for r in first["preview"]["rows"])
+    assert _preview(client, pid, did, headers, {"steps": [], "sample": 0}).status_code == 422
+
+
+def test_correlation_and_scatter_can_apply_steps_first(client, dataset):
+    pid, headers, did = dataset
+    url = f"/api/projects/{pid}/tabular/datasets/{did}"
+    steps = [{"id": "onehot", "columns": ["smoker"]}]
+    corr = client.post(f"{url}/correlation", headers=headers,
+                       json={"columns": ["age", "smoker_current"], "steps": steps})
+    assert corr.status_code == 200 and corr.json()["columns"] == ["age", "smoker_current"]
+    raw = client.post(f"{url}/scatter", headers=headers, json={"x": "age", "y": "smoker"})
+    assert raw.status_code == 422 and "先套用前處理步驟" in raw.json()["detail"]["message"]
+    ok = client.post(f"{url}/scatter", headers=headers, json={"x": "age", "y": "smoker_current", "steps": steps})
+    assert ok.status_code == 200 and ok.json()["total"] > 0

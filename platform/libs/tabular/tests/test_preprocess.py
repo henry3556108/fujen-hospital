@@ -132,6 +132,17 @@ CASES = {
     "select_columns": (["num", "cat"], {}, lambda b, a: list(a.columns) == ["num", "cat"]),
     "cast_type": (["pos"], {"dtype": "int"}, lambda b, a: pd.api.types.is_integer_dtype(a.pos)),
     "round": (["frac"], {"decimals": 2}, lambda b, a: a.frac[0] == 0.33),
+    "map_values": (["cat"], {"mapping": {"a": "A", "b": "A"}}, lambda b, a: set(a.cat) == {"A", "c"}),
+    # --- features ---
+    "date_diff": (["date"], {"reference_date": "2025-01-15", "unit": "天", "output": "days"},
+                  lambda b, a: a.days[0] == 366 and "date" in a),
+    "arithmetic": (["pos"], {"operator": "乘（×）", "right_column": "neg", "output": "pn"},
+                   lambda b, a: a.pn[0] == -5 and close(a.pn, b.pos * b.neg)),
+    # --- sampling ---
+    "filter_rows": (["cat"], {"operator": "等於", "value": "a"}, lambda b, a: len(a) == 5 and set(a.cat) == {"a"}),
+    "sample_random": ([], {"n": 4, "seed": 1}, lambda b, a: len(a) == 4 and list(a.columns) == list(b.columns)),
+    "sample_stratified": (["cat"], {"n_per_group": 2},
+                          lambda b, a: len(a) == 6 and a.cat.value_counts().to_dict() == {"a": 2, "b": 2, "c": 2}),
 }
 
 
@@ -268,3 +279,78 @@ def test_bad_steps_raise_tabular_error_in_chinese(steps):
 def test_validate_steps_without_data_fills_defaults():
     steps = validate_steps([{"id": "impute_knn", "columns": ["a"]}])
     assert steps == [{"id": "impute_knn", "columns": ["a"], "params": {"n_neighbors": 5}}]
+
+
+# --------------------------------------------------------------------------- 篩選、抽樣、類別值統一（2026-12-07）
+
+def test_replace_value_matches_number_typed_on_page_in_text_column():
+    """網頁輸入 999 會送成數字；文字欄位裡的 "999" 也要對得到（數字欄維持數字）。"""
+    df = pd.DataFrame({"los": ["3", "999", None, "7"], "n": [999.0, 1, 2, 3]})
+    out = apply_pipeline(df, [{"id": "replace_value", "params": {"to_replace": 999, "value": None}}])
+    assert out.los.isna().tolist() == [False, True, True, False]
+    assert np.isnan(out.n[0]) and pd.api.types.is_float_dtype(out.n)
+    out = apply_pipeline(df, [{"id": "replace_value", "columns": ["los"], "params": {"to_replace": "999", "value": "0"}}])
+    assert out.los.tolist()[:2] == ["3", "0"]
+
+
+def test_map_values_unifies_spellings_and_others_option():
+    df = pd.DataFrame({"sex": ["男", " male", "F", "女", "x", None]})
+    step = {"id": "map_values", "columns": ["sex"], "params": {"mapping": {"男": "M", "male": "M", "女": "F", "F": "F"}}}
+    assert apply_pipeline(df, [step]).sex.tolist()[:5] == ["M", "M", "F", "F", "x"]
+    step["params"]["others"] = "設為缺值"
+    out = apply_pipeline(df, [step]).sex
+    assert out.tolist()[:4] == ["M", "M", "F", "F"] and out.isna().sum() == 2
+
+
+def test_date_diff_age_from_two_columns():
+    df = pd.DataFrame({"birth": ["1960-01-02", "2000-06-01", None], "visit": ["2026-01-01", "2026-05-31", "2026-01-01"]})
+    out = apply_pipeline(df, [{"id": "date_diff", "columns": ["birth"],
+                               "params": {"end_column": "visit", "unit": "年", "output": "age"}}])
+    assert out.age.tolist()[:2] == [65.0, 25.0] and np.isnan(out.age[2])
+    with pytest.raises(TabularError, match="擇一"):
+        apply_pipeline(df, [{"id": "date_diff", "columns": ["birth"], "params": {}}])
+
+
+def test_arithmetic_rejects_divide_by_zero_constant():
+    with pytest.raises(TabularError, match="除以 0"):
+        apply_pipeline(make_frame(), [{"id": "arithmetic", "columns": ["pos"],
+                                       "params": {"operator": "除（÷）", "right_value": 0, "output": "x"}}])
+
+
+@pytest.mark.parametrize("op,value,expected", [
+    ("大於", 5, [6, 7, 8, 9, 10, 11]),
+    ("小於或等於", "2", [1, 2, 2]),
+    ("是其中之一（逗號分隔）", "1, 3", [1, 3]),
+    ("不等於", 2, [1, 3, 4, 5, 6, 7, 8, 9, 10, 11]),
+])
+def test_filter_rows_conditions(op, value, expected):
+    out = apply_pipeline(make_frame(), [{"id": "filter_rows", "columns": ["pos"], "params": {"operator": op, "value": value}}])
+    assert out.pos.tolist() == expected
+
+
+def test_filter_rows_dates_and_missing():
+    out = apply_pipeline(make_frame(), [{"id": "filter_rows", "columns": ["date"],
+                                         "params": {"operator": "小於", "value": "2024-03-01"}}])
+    assert len(out) == 3   # 1/15、2/15，以及重複的 2/15
+    out = apply_pipeline(make_frame(), [{"id": "filter_rows", "columns": ["num"], "params": {"operator": "是缺值"}}])
+    assert len(out) == 1
+    with pytest.raises(TabularError, match="沒有任何資料列"):
+        apply_pipeline(make_frame(), [{"id": "filter_rows", "columns": ["pos"], "params": {"operator": "大於", "value": 99}}])
+
+
+def test_sampling_is_reproducible_with_seed_and_keeps_order():
+    a = apply_pipeline(make_frame(), [{"id": "sample_random", "params": {"fraction": 0.5, "seed": 3}}])
+    b = apply_pipeline(make_frame(), [{"id": "sample_random", "params": {"fraction": 0.5, "seed": 3}}])
+    pd.testing.assert_frame_equal(a, b)
+    assert len(a) == 6
+    with pytest.raises(TabularError, match="擇一"):
+        apply_pipeline(make_frame(), [{"id": "sample_random", "params": {"n": 3, "fraction": 0.5}}])
+    out = apply_pipeline(make_frame(), [{"id": "sample_stratified", "columns": ["cat"], "params": {"fraction": 0.5}}])
+    assert out.cat.value_counts().to_dict() == {"a": 2, "b": 2, "c": 2}
+
+
+def test_selection_steps_run_before_other_steps():
+    """篩選與抽樣永遠先套用在原始資料（與訓練時切分前套用相同），不受排列位置影響。"""
+    steps = [{"id": "impute_constant", "columns": ["num"], "params": {"fill_value": -1}},
+             {"id": "filter_rows", "columns": ["num"], "params": {"operator": "是缺值"}}]
+    assert apply_pipeline(make_frame(), steps).num.tolist() == [-1]

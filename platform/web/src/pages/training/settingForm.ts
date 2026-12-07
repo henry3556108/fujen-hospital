@@ -7,6 +7,7 @@ import {
   type Catalogue,
   type LabelSource,
   type ParamSpec,
+  type SplitBy,
   type TrainingConfig,
   type TrainingKind,
   type TrainingSetting,
@@ -43,6 +44,9 @@ export interface FormState {
   /** 結構式的驗證方式（舊設定沒有＝固定比例分群） */
   validationMethod: 'holdout' | 'kfold';
   folds: string;
+  /** 結構式的切分方式（舊設定沒有＝隨機）與分組欄位 */
+  splitBy: SplitBy;
+  groupColumn: string;
   // 共用
   train: string;
   validation: string;
@@ -107,6 +111,8 @@ export function emptyForm(catalogue: Catalogue, kind: TrainingKind = 'image_clas
     keepTarget: '',
     validationMethod: 'holdout',
     folds: '5',
+    splitBy: 'random',
+    groupColumn: '',
     train: pct(catalogue.default_split.train),
     validation: pct(catalogue.default_split.validation),
     test: pct(catalogue.default_split.test),
@@ -128,7 +134,9 @@ export function changeKind(catalogue: Catalogue, form: FormState, kind: Training
   const fresh = emptyForm(catalogue, kind);
   return { ...fresh, name: form.name, train: form.train, validation: form.validation, test: form.test, seed: form.seed,
     datasetId: form.datasetId, target: form.target, features: form.features, steps: form.steps, missing: form.missing,
-    keepTarget: form.keepTarget, validationMethod: form.validationMethod, folds: form.folds };
+    keepTarget: form.keepTarget, validationMethod: form.validationMethod, folds: form.folds,
+    // 依 Target 分層只限分類：換成迴歸時改回隨機
+    splitBy: form.splitBy === 'stratified' && kind !== 'tabular_classification' ? 'random' : form.splitBy, groupColumn: form.groupColumn };
 }
 
 export function changeAlgorithm(catalogue: Catalogue, form: FormState, algorithm: string): FormState {
@@ -178,6 +186,8 @@ export function formFromSetting(catalogue: Catalogue, setting: TrainingSetting):
       form.validationMethod = 'kfold';
       form.folds = String(c.validation.folds);
     }
+    form.splitBy = c.validation?.split_by ?? 'random';
+    form.groupColumn = c.validation?.group_column ?? '';
   }
   const specs = hyperSpecs(catalogue, c.kind, form.algorithm);
   form.hyper = Object.fromEntries(specs.map((p) => [p.name, paramValue(p, c.hyperparameters[p.name])]));
@@ -208,7 +218,11 @@ export function configFromForm(catalogue: Catalogue, form: FormState): TrainingC
     return {
       ...base,
       source: { type: 'tabular', dataset_id: Number(form.datasetId) },
-      validation: kfold ? { method: 'kfold', folds: Number(form.folds) } : { method: 'holdout' },
+      validation: {
+        ...(kfold ? { method: 'kfold' as const, folds: Number(form.folds) } : { method: 'holdout' as const }),
+        ...(form.splitBy === 'stratified' ? { split_by: 'stratified' as const } : {}),
+        ...(form.splitBy === 'group' ? { split_by: 'group' as const, group_column: form.groupColumn } : {}),
+      },
       tabular: { target: form.target, features: form.features, steps: form.steps, algorithm: form.algorithm, missing: form.missing,
         ...(form.keepTarget && form.keepTarget !== form.target ? { keep_target: form.keepTarget } : {}) },
     };
@@ -435,4 +449,11 @@ export function augmentationText(config: TrainingConfig): string | null {
     parts.push(flag ? `${title} ${v ? '是' : '否'}` : `${title} ${v ?? 0}`);
   }
   return parts.join('、');
+}
+
+/** 訓練紀錄「切分方式」一行（結構式）：舊設定沒有 split_by＝隨機。 */
+export function splitByText(validation: TrainingConfig['validation']): string {
+  if (validation?.split_by === 'stratified') return '依 Target 分層切分（各份的類別比例與全體相同）';
+  if (validation?.split_by === 'group') return `依欄位「${validation.group_column}」分組切分（同一個值只會在同一份）`;
+  return '隨機切分';
 }

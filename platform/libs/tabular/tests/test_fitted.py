@@ -14,7 +14,7 @@ from test_preprocess import CASES, make_frame
 
 def test_every_registered_step_has_a_mode():
     assert set(STEP_MODES) == set(REGISTRY)
-    assert set(STEP_MODES.values()) == {"stateless", "fitted", "train_only"}
+    assert set(STEP_MODES.values()) == {"stateless", "fitted", "train_only", "selection"}
     assert {k for k, v in STEP_MODES.items() if v == "train_only"} == set(TRAIN_ONLY)
 
 
@@ -29,7 +29,7 @@ def test_fit_on_training_frame_equals_stateless_pipeline(step_id):
     assert_frame_equal(train, make_frame())  # 不改動輸入
 
 
-@pytest.mark.parametrize("step_id", sorted(k for k, v in STEP_MODES.items() if v != "train_only"))
+@pytest.mark.parametrize("step_id", sorted(k for k, v in STEP_MODES.items() if v not in ("train_only", "selection")))
 def test_transform_keeps_every_row(step_id):
     columns, params, _ = CASES[step_id]
     fitted, _ = fit_pipeline(make_frame(), [{"id": step_id, "columns": columns, "params": params}])

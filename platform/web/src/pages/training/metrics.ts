@@ -274,10 +274,18 @@ export function dataSentence(run: TrainingRun): string {
   const used = numbers(data.used);
   const names: Record<string, string> = { train: '訓練', validation: '驗證', test: '測試' };
   const parts = ['train', 'validation', 'test'].filter((k) => used[k]).map((k) => `${names[k]} ${used[k]} 位`).join('、');
-  let text = `共 ${Number(data.total ?? Object.values(used).reduce((a, b) => a + b, 0))} 位病人，${parts}。`;
+  const total = Number(data.total ?? Object.values(used).reduce((a, b) => a + b, 0));
+  // 篩選、抽樣、刪除重複列在切分前套用：total 是處理後的人數，selected_from 是處理前
+  const before = typeof data.selected_from === 'number' ? data.selected_from : null;
+  let text = before !== null && before !== total
+    ? `原始資料 ${before} 位，篩選、抽樣與刪除重複列後共 ${total} 位病人，${parts}。`
+    : `共 ${total} 位病人，${parts}。`;
   const left = Object.values(obj(data.left_out)).map(numbers);
   const target = left.reduce((a, v) => a + (v.missing_target ?? 0), 0);
   const feature = left.reduce((a, v) => a + (v.missing_feature ?? 0), 0);
+  // 只在訓練集刪列的步驟（例如 IQR 刪除離群列）另外刪去的人數，讓加總對得起來
+  const removed = total - Object.values(used).reduce((a, b) => a + b, 0) - target - feature;
+  if (removed > 0) text += `訓練集的前處理步驟（例如刪除離群列）另外刪去 ${removed} 位。`;
   const filled = Object.values(numbers(data.filled)).reduce((a, b) => a + b, 0);
   const columns = Object.entries(numbers(data.missing_columns)).map(([c, n]) => `${c} ${n} 位`).join('、');
   if (target) text += `Target 欄位缺值的 ${target} 位沒有使用。`;

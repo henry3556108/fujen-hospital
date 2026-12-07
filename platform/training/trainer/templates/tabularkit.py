@@ -27,6 +27,7 @@ import numpy as np
 import pandas as pd
 from tabular.errors import TabularError
 from tabular.fitted import FittedPipeline, fit_pipeline
+from tabular.preprocess import apply_pipeline, split_selection
 from tabular.schema import Schema
 from tabular.validate import load_clean_csv
 
@@ -156,19 +157,67 @@ def usable_rows(x: pd.DataFrame, y: pd.Series | None = None, missing: str = "dro
 
 
 def validation_of(config: dict) -> dict:
-    """驗證方式：沒有 validation 的舊設定一律是固定比例切分。"""
+    """驗證方式：沒有 validation 的舊設定一律是固定比例切分、隨機切分。"""
     value = config.get("validation") or {"method": "holdout"}
+    split = {}
+    if value.get("split_by") in ("stratified", "group"):
+        split = {"split_by": value["split_by"]}
+        if value["split_by"] == "group":
+            split["group_column"] = value["group_column"]
     if value.get("method") == "kfold":
-        return {"method": "kfold", "folds": int(value.get("folds", 5))}
-    return {"method": "holdout"}
+        return {"method": "kfold", "folds": int(value.get("folds", 5)), **split}
+    return {"method": "holdout", **split}
+
+
+def tabular_spec(config: dict) -> dict:
+    """前處理用的設定：篩選與抽樣已在切分前套用到整份資料，這裡不再擬合。"""
+    _, rest = split_selection(config["tabular"].get("steps") or [])
+    return {**config["tabular"], "steps": rest, "missing": missing_of(config)}
+
+
+def group_keys(frame: pd.DataFrame, column: str) -> list[str]:
+    """每一列的分組鍵；缺值的列各自一組（不會把所有缺值的病人綁在一起）。"""
+    if column not in frame.columns:
+        raise TabularError(f"分組切分的欄位「{column}」不在資料裡", code="column_not_found")
+    values = frame[column]
+    return [f"\0row{i}" if pd.isna(v) else str(v) for i, v in enumerate(values)]
+
+
+def split_frame(frame: pd.DataFrame, config: dict, target: str, seed: int) -> dict[str, list[int]]:
+    """依切分方式把列（位置）分成訓練、驗證、測試。"""
+    validation, ratios = validation_of(config), config["split"]
+    split_by = validation.get("split_by", "random")
+    if split_by == "group":
+        keys = group_keys(frame, validation["group_column"])
+        if len(set(keys)) < 2:
+            raise TabularError("分組欄位只有一個值，無法分組切分", code="not_enough_rows")
+        parts = runtime.split_groups(keys, ratios, seed)
+        where = {key: name for name, part in parts.items() for key in part}
+        rows: dict[str, list[int]] = {"train": [], "validation": [], "test": []}
+        for i, key in enumerate(keys):
+            rows[where[key]].append(i)
+        return rows
+    if split_by == "stratified":
+        labels = frame[target].astype(str).to_numpy() if target in frame.columns else np.array([""] * len(frame))
+        rows = {"train": [], "validation": [], "test": []}
+        for label in sorted(set(labels)):
+            members = np.flatnonzero(labels == label)
+            part = runtime.split_rows(len(members), ratios, seed)
+            for name, positions in part.items():
+                rows[name] += [int(members[k]) for k in positions]
+        return {name: sorted(v) for name, v in rows.items()}
+    return runtime.split_rows(len(frame), ratios, seed)
 
 
 def make_folds(frame: pd.DataFrame, pool: list[int], target: str, folds: int, seed: int,
-               classify: bool) -> tuple[list[list[int]], bool]:
+               classify: bool, group_column: str | None = None) -> tuple[list[list[int]], bool]:
     """把交叉驗證用的列（原始列號）分成 K 折，回傳每折的驗證列與是否分層。
-    分類且每一類至少 K 筆時用分層 K 折（每折的類別比例接近全體），否則用一般 K 折。"""
+    分類且每一類至少 K 筆時用分層 K 折（每折的類別比例接近全體），否則用一般 K 折。
+    有分組欄位時同一組的列一定在同一折（分類時盡量分層：StratifiedGroupKFold）。"""
     from sklearn.model_selection import KFold, StratifiedKFold
 
+    if group_column:
+        return _group_folds(frame, pool, target, folds, seed, classify, group_column)
     if len(pool) < folds:
         raise TabularError(f"可用於交叉驗證的資料只有 {len(pool)} 筆，無法做 {folds} 折交叉驗證",
                            code="not_enough_rows")
@@ -183,6 +232,29 @@ def make_folds(frame: pd.DataFrame, pool: list[int], target: str, folds: int, se
             stratified = True
     if parts is None:
         parts = KFold(folds, shuffle=True, random_state=seed).split(positions)
+    return [sorted(int(pool[i]) for i in validation) for _, validation in parts], stratified
+
+
+def _group_folds(frame: pd.DataFrame, pool: list[int], target: str, folds: int, seed: int, classify: bool,
+                 group_column: str) -> tuple[list[list[int]], bool]:
+    from sklearn.model_selection import GroupKFold, StratifiedGroupKFold
+
+    keys = np.array(group_keys(frame, group_column), dtype=object)[pool]
+    if len(set(keys)) < folds:
+        raise TabularError(f"分組欄位「{group_column}」只有 {len(set(keys))} 組，無法做 {folds} 折交叉驗證",
+                           code="not_enough_rows")
+    positions = np.zeros(len(pool))
+    stratified = False
+    parts = None
+    if classify and target in frame.columns:
+        y = frame[target].iloc[pool].astype(str).to_numpy()
+        if pd.Series(y).nunique() >= 2 and pd.Series(y).value_counts().min() >= folds:
+            parts = StratifiedGroupKFold(folds, shuffle=True, random_state=seed).split(positions, y, keys)
+            stratified = True
+    if parts is None:
+        # GroupKFold 不洗牌：先依種子把組名對應到亂數，結果只跟資料、折數、種子有關
+        order = {g: i for i, g in enumerate(np.random.RandomState(seed).permutation(sorted(set(keys))))}
+        parts = GroupKFold(folds).split(positions, groups=[order[k] for k in keys])
     return [sorted(int(pool[i]) for i in validation) for _, validation in parts], stratified
 
 
@@ -275,34 +347,41 @@ def data_summary(prepared: dict) -> dict:
             "left_out": {name: {"missing_target": c["missing_target"], "missing_feature": c["missing_feature"]}
                          for name, c in counts.items()},
             "filled": {name: c["filled"] for name, c in counts.items()},
-            "missing_columns": dict(sorted(columns.items()))}
+            "missing_columns": dict(sorted(columns.items())),
+            **({"selected_from": prepared["selected_from"]} if prepared.get("selected_from") is not None else {})}
 
 
 def prepare(config: dict, data_dir: Path) -> dict[str, Any]:
     """回傳各切分前處理後的 (X, y)、擬合好的前處理、切分的列索引。
     K 折交叉驗證時，訓練與驗證的列合併成交叉驗證用的資料（最後的模型也用它訓練），測試列照樣保留。"""
     manifest = runtime.load_manifest(data_dir)
-    spec = {**config["tabular"], "missing": missing_of(config)}
+    spec = tabular_spec(config)
     frame = apply_labels(load_frame(data_dir, manifest), config)
+    selection, _ = split_selection(config["tabular"].get("steps") or [])
+    before = len(frame)
+    if selection:   # 篩選與抽樣：切分前套用在整份資料，訓練／驗證／測試都是篩選後的病人
+        frame = apply_pipeline(frame, selection)
     seed = int(config["seed"])
-    rows = runtime.split_rows(len(frame), config["split"], seed)
     validation = validation_of(config)
-    folds, stratified = None, False
+    rows = split_frame(frame, config, spec["target"], seed)
+    folds, stratified = None, validation.get("split_by") == "stratified"
     if validation["method"] == "kfold":
         pool = sorted(rows["train"] + rows["validation"])
         rows = {"train": pool, "validation": [], "test": rows["test"]}
         folds, stratified = make_folds(frame, pool, spec["target"], validation["folds"], seed,
-                                       classify=config["kind"] == "tabular_classification")
+                                       classify=config["kind"] == "tabular_classification",
+                                       group_column=validation.get("group_column"))
     fitted, data, counts = _fit_transform(frame, rows, spec)
     if len(data["train"][0]) < 2:
         raise TabularError("訓練資料去掉含缺值的列後不足 2 筆", code="not_enough_rows")
     return {"manifest": manifest, "fitted": fitted, "rows": rows, "data": data, "frame_rows": len(frame),
-            "frame": frame, "folds": folds, "stratified": stratified, "counts": counts, "missing": spec["missing"]}
+            "frame": frame, "folds": folds, "stratified": stratified, "counts": counts, "missing": spec["missing"],
+            "selected_from": before if selection else None}
 
 
 def fold_data(config: dict, prepared: dict):
     """逐折產生資料：前處理只在該折的訓練列上擬合，再套用到該折的驗證列（不洩漏）。"""
-    spec, frame, pool = {**config["tabular"], "missing": missing_of(config)}, prepared["frame"], prepared["rows"]["train"]
+    spec, frame, pool = tabular_spec(config), prepared["frame"], prepared["rows"]["train"]
     for validation_rows in prepared["folds"] or []:
         held = set(validation_rows)
         train_rows = [r for r in pool if r not in held]
@@ -508,6 +587,10 @@ def save(out_dir: Path, *, config: dict, prepared: dict, model: Any, metrics: di
         runtime.write_json(out_dir / "charts.json", charts)
     dropped = {name: part[2] for name, part in prepared["data"].items()}
     splits = {"unit": "row", **prepared["rows"]}
+    validation = validation_of(config)
+    splits["split_by"] = validation.get("split_by", "random")
+    if validation.get("group_column"):
+        splits["group_column"] = validation["group_column"]
     if prepared.get("folds"):
         splits["folds"] = prepared["folds"]
     return runtime.finish(
@@ -529,7 +612,7 @@ def needed_columns(preprocess: dict) -> list[str]:
     pipeline: FittedPipeline = preprocess["pipeline"]
     wanted = list(preprocess["features"])
     for step in pipeline.steps:
-        if step.mode != "train_only" and not REGISTRY[step.id].auto_all:
+        if step.mode not in ("train_only", "selection") and not REGISTRY[step.id].auto_all:
             wanted += step.columns
     raw = set(pipeline.input_columns)
     target = preprocess["target"]

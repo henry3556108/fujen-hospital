@@ -238,17 +238,24 @@ function hyperparameters(value: unknown, allowed: Record<string, Spec>, kind?: s
   return out;
 }
 
-function validation(value: unknown) {
+function validation(value: unknown, kind?: string) {
   if (value !== undefined && value !== null && (typeof value !== 'object' || Array.isArray(value))) throw new ConfigError('「驗證方式」格式錯誤，必須是物件');
   const raw = (value ?? { method: 'holdout' }) as Obj;
-  const extra = unknownKeys(raw, ['method', 'folds']);
+  const extra = unknownKeys(raw, ['method', 'folds', 'split_by', 'group_column']);
   if (extra.length) throw new ConfigError(`不支援的驗證方式設定：${extra.join('、')}`);
   const method = raw.method ?? 'holdout';
+  // 切分方式（與 API 相同）：隨機不寫進設定
+  const splitBy = (raw.split_by ?? 'random') as string;
+  if (!['random', 'stratified', 'group'].includes(splitBy)) throw new ConfigError('切分方式 split_by 必須是：random、stratified、group');
+  if (splitBy !== 'group' && raw.group_column != null) throw new ConfigError('只有「依欄位分組切分」（split_by = group）需要分組欄位（group_column）');
+  if (splitBy === 'stratified' && kind !== undefined && kind !== 'tabular_classification') throw new ConfigError('依 Target 分層切分只能用在結構式分類；迴歸請改用隨機或依欄位分組切分');
+  if (splitBy === 'group' && (typeof raw.group_column !== 'string' || !raw.group_column.trim())) throw new ConfigError('依欄位分組切分必須選擇分組欄位（group_column），例如病歷號');
+  const split = splitBy === 'stratified' ? { split_by: 'stratified' as const } : splitBy === 'group' ? { split_by: 'group' as const, group_column: (raw.group_column as string).trim() } : {};
   if (method === 'holdout') {
     if ('folds' in raw) throw new ConfigError('固定比例分群不需要折數（folds），要用 K 折請把 method 設為 kfold');
-    return { method: 'holdout' as const };
+    return { method: 'holdout' as const, ...split };
   }
-  if (method === 'kfold') return { method: 'kfold' as const, folds: number(raw.folds ?? 5, 'int', '交叉驗證折數（K）', 2, 10) as number };
+  if (method === 'kfold') return { method: 'kfold' as const, folds: number(raw.folds ?? 5, 'int', '交叉驗證折數（K）', 2, 10) as number, ...split };
   throw new ConfigError('驗證方式 method 必須是 holdout（固定比例分群）或 kfold（K 折交叉驗證）');
 }
 
@@ -348,7 +355,7 @@ export function normalise(data: unknown): TrainingConfig {
     out.hyperparameters = hyperparameters(raw.hyperparameters, HYPER[kind]!, kind);
   } else {
     if (raw.image || raw.augmentation) throw new ConfigError('結構式訓練不可帶影像設定或資料增強');
-    out.validation = validation(raw.validation);
+    out.validation = validation(raw.validation, kind);
     const t = tabular(raw.tabular, kind);
     out.tabular = t.value;
     out.hyperparameters = hyperparameters(raw.hyperparameters, t.allowed);
@@ -363,6 +370,14 @@ const describe = (params: Record<string, Spec>, kind?: string): ParamSpec[] =>
     ...(type === 'choice' ? { minimum: null, maximum: null, choices: (CHOICES[kind ?? ''] ?? []).map((value) => ({ value, title: BACKBONE_NAMES[value] ?? value })) } : {}),
   }));
 
+const SPLIT_BY: { split_by: 'random' | 'stratified' | 'group'; name: string; help: string; kinds?: string[] }[] = [
+  { split_by: 'random', name: '隨機切分', help: '依隨機種子打散後照比例切分。資料多、各類別人數差不多時使用。' },
+  { split_by: 'stratified', name: '依 Target 分層切分', kinds: ['tabular_classification'],
+    help: '每一份（訓練、驗證、測試）裡各類別的比例都和全體相同。類別人數差很多（例如陽性只有 10%）時建議使用。' },
+  { split_by: 'group', name: '依欄位分組切分（例如同一位病人）',
+    help: '選一個欄位（例如病歷號）；同一個值的列一定分在同一份，避免同一位病人的多次就診同時出現在訓練與測試，使分數偏高。' },
+];
+
 export const CATALOGUE: Catalogue = {
   kinds: [...IMAGE_KINDS, ...TABULAR_KINDS].map((kind) => ({
     kind, name: KIND_NAMES[kind], model_format: FORMAT(kind), source_types: SOURCE_TYPES[kind] as ('dicom' | 'files' | 'tabular')[],
@@ -371,6 +386,7 @@ export const CATALOGUE: Catalogue = {
       : {
           algorithms: Object.entries(ALGORITHMS[kind]!).map(([name, p]) => ({ name, hyperparameters: describe(p) })),
           validation_methods: VALIDATION_METHODS,
+          split_by: SPLIT_BY.filter((m) => !m.kinds || m.kinds.includes(kind)).map(({ kinds: _k, ...m }) => m),
         }),
   })),
   augmentation: describe(AUGMENTATION),

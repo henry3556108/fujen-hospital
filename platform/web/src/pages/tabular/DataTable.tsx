@@ -38,9 +38,9 @@ export function DataTable({
         </thead>
         <tbody>
           {preview.rows.map((r, i) => (
-            <tr key={preview.offset + i}>
+            <tr key={preview.row_numbers?.[i] ?? preview.offset + i}>
               <th scope="row" className="num">
-                {preview.offset + i + 1}
+                {preview.row_numbers?.[i] ?? preview.offset + i + 1}
               </th>
               {r.map((v, j) => (
                 <td

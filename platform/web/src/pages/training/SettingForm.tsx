@@ -109,6 +109,8 @@ function useSettingForm({ api, catalogue, initial, editing, onSaved, locks = [],
   const kfold = !image && form.validationMethod === 'kfold';
   const set = <K extends keyof FormState>(key: K, value: FormState[K]) => setForm((f) => ({ ...f, [key]: value }));
   const processed = useProcessedColumns(api, image ? '' : form.datasetId, form.steps);
+  // 分組切分的欄位要用原始資料的欄位（例如病歷號）
+  const rawColumns = useProcessedColumns(api, image ? '' : form.datasetId, NO_STEPS);
   // 驗證方式：新設定依資料列數預選（少於 1,000 列用 K 折）；使用者自己選過、或編輯既有設定時不自動改
   const [rows, setRows] = useState<number | null>(null);
   const [chosen, setChosen] = useState(editing !== null);
@@ -132,6 +134,7 @@ function useSettingForm({ api, catalogue, initial, editing, onSaved, locks = [],
     if (image && form.sourceType === 'dicom' && form.studiesMode === 'selected' && form.studies.length === 0) {
       return setError(new Error('請至少勾選一個研究，或改選「全部影像」'));
     }
+    if (!image && form.splitBy === 'group' && !form.groupColumn) return setError(new Error('請選擇分組欄位（例如病歷號），或改用其他切分方式'));
     const problem = wizard?.check?.(form);
     if (problem) return setError(new Error(problem));
     setBusy(only ? 'save' : 'submit');
@@ -152,7 +155,7 @@ function useSettingForm({ api, catalogue, initial, editing, onSaved, locks = [],
   }
 
   return {
-    form, setForm, set, error, busy, image, kindEntry, kfold, processed, rows, setRows, setChosen, suggested, save, saveAsNew,
+    form, setForm, set, error, busy, image, kindEntry, kfold, processed, rawColumns, rows, setRows, setChosen, suggested, save, saveAsNew,
     labelsLocked, preprocessLocked, trainLocked, sourceLocked, locks,
   };
 }
@@ -180,12 +183,52 @@ function ValidationChoice({ ctx }: { ctx: FormCtx }) {
           </div>
         ))}
       </div>
+      <SplitByChoice ctx={ctx} />
       {suggested ? (
         <p className="field__hint" data-testid="validation-suggestion">
           這份資料只有 {rows} 列（少於 {KFOLD_BELOW_ROWS.toLocaleString('en-US')} 列），已預選 K 折交叉驗證：每位病人都輪流當過檢查資料，分數比只切一次穩定。
         </p>
       ) : null}
     </fieldset>
+  );
+}
+
+/** 切分方式（結構式）：隨機、依 Target 分層（分類）、依欄位分組（同一位病人只會在同一份）。 */
+function SplitByChoice({ ctx }: { ctx: FormCtx }) {
+  const { form, set, kindEntry, rawColumns } = ctx;
+  const options = kindEntry?.split_by;
+  if (!options?.length) return null;
+  return (
+    <div className="section">
+      <div className="stack" role="radiogroup" aria-label="切分方式">
+        <strong>切分方式（病人怎麼分到訓練、驗證、測試）</strong>
+        {options.map((o) => (
+          <div key={o.split_by}>
+            <label className="checkbox">
+              <input type="radio" name="ts-split-by" checked={form.splitBy === o.split_by} aria-describedby={`ts-split-by-${o.split_by}`}
+                onChange={() => set('splitBy', o.split_by)} />
+              <strong>{o.name}</strong>
+            </label>
+            <span id={`ts-split-by-${o.split_by}`} className="field__hint">
+              {o.help}
+            </span>
+          </div>
+        ))}
+      </div>
+      {form.splitBy === 'group' ? (
+        <div className="field">
+          <label htmlFor="ts-group-column">分組欄位</label>
+          <select id="ts-group-column" className="select" value={form.groupColumn} onChange={(e) => set('groupColumn', e.target.value)}>
+            <option value="">請選擇（例如病歷號）</option>
+            {(rawColumns ?? []).filter((c) => c.name !== form.target).map((c) => (
+              <option key={c.name} value={c.name}>
+                {c.name}
+              </option>
+            ))}
+          </select>
+        </div>
+      ) : null}
+    </div>
   );
 }
 
@@ -700,6 +743,8 @@ function ImageSource({ api, form, set, sourceTypes, labelsLocked, preprocessLock
 }
 
 /** 資料集套用前處理步驟後的欄位；還不知道（沒選資料集、載入中、失敗）時為 null。 */
+const NO_STEPS: FormState['steps'] = [];
+
 function useProcessedColumns(api: TrainingApi, datasetId: string, steps: FormState['steps']): ColumnInfo[] | null {
   const [columns, setColumns] = useState<{ key: string; columns: ColumnInfo[] } | null>(null);
   const key = `${datasetId}:${JSON.stringify(steps)}`;
@@ -766,8 +811,10 @@ function TabularSource({ api, form, setForm, catalogue, processed, onRows, disab
     if (processed && JSON.stringify(normalised) !== JSON.stringify(form.features)) setForm((f) => ({ ...f, features: normalised }));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [processed, JSON.stringify(normalised)]);
+  // 型別以套用前處理步驟後為準（已「轉為數值」的欄位不是文字）
+  const processedKind = new Map((processed ?? []).map((c) => [c.name, c.kind]));
   const textFeatures = (detail.data?.columns ?? [])
-    .filter((c) => form.features.includes(c.name) && ['categorical', 'text', 'boolean'].includes(c.kind))
+    .filter((c) => form.features.includes(c.name) && ['categorical', 'text', 'boolean'].includes(processedKind.get(c.name) ?? c.kind))
     .filter((c) => !form.steps.some((st) => st.id === 'onehot' && (st.columns ?? []).includes(c.name)))
     .map((c) => c.name);
   const encoded = choices.filter((c) => c.encoded && choiceChecked(c, form.features));

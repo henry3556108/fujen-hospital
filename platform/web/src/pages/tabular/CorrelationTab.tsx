@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import { Link } from 'react-router-dom';
 import { withQuery } from '../../api/client';
 import { useSession } from '../../auth/SessionContext';
@@ -7,7 +7,8 @@ import { Heatmap } from '../../components/charts/Heatmap';
 import { ScatterChart } from '../../components/charts/ScatterChart';
 import { formatNumber } from '../../components/format';
 import { useDataset } from './DatasetLayout';
-import type { Correlation, Scatter } from './types';
+import { stepSummary } from './StepsEditor';
+import type { ColumnInfo, Correlation, PipelinePreview, Scatter } from './types';
 
 const METHODS: [string, string][] = [
   ['pearson', 'Pearson'],
@@ -34,8 +35,29 @@ export function pairCoefficient(m: Correlation | null, x: string, y: string): nu
 /** TC-B04-05 Correlation Matrix 與 Scatter Chart（B10）：左邊 Correlation Matrix（三種方法），右邊 Scatter Chart，下方接醫學統計分析。 */
 export function CorrelationTab() {
   const { api } = useSession();
-  const { dataset, base } = useDataset();
-  const numeric = dataset.columns.filter((c) => c.kind === 'numeric').map((c) => c.name);
+  const { dataset, base, steps, catalogue } = useDataset();
+  // 「先套用前處理步驟」：例如「轉為數值」後的欄位才是數值、One-Hot 產生的 0／1 欄位也可以選
+  const [useSteps, setUseSteps] = useState(false);
+  const [processed, setProcessed] = useState<ColumnInfo[] | null>(null);
+  const [processedError, setProcessedError] = useState<unknown>(null);
+  const applied = useSteps ? steps : [];
+  useEffect(() => {
+    if (!useSteps || steps.length === 0) {
+      setProcessed(null);
+      return;
+    }
+    let cancelled = false;
+    setProcessedError(null);
+    api.post<PipelinePreview>(`${base}/preprocess/preview`, { steps, limit: 1 }).then(
+      (r) => !cancelled && setProcessed(r.columns),
+      (err) => !cancelled && (setProcessedError(err), setProcessed(null)),
+    );
+    return () => {
+      cancelled = true;
+    };
+  }, [api, base, useSteps, JSON.stringify(steps)]); // eslint-disable-line react-hooks/exhaustive-deps
+  const columns = processed ?? dataset.columns;
+  const numeric = columns.filter((c) => c.kind === 'numeric' || c.kind === 'boolean').map((c) => c.name);
   const [picked, setPicked] = useState<string[]>(numeric);
   const [method, setMethod] = useState('pearson');
   const [matrix, setMatrix] = useState<Correlation | null>(null);
@@ -45,13 +67,25 @@ export function CorrelationTab() {
   const [points, setPoints] = useState<Scatter | null>(null);
   const [scatterError, setScatterError] = useState<unknown>(null);
   const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    // 換了欄位來源（勾選／取消先套用步驟）：預設全選目前的數值欄
+    setPicked(numeric);
+    setMatrix(null);
+    setPoints(null);
+    setX(numeric[0] ?? '');
+    setY(numeric[1] ?? numeric[0] ?? '');
+  }, [processed]); // eslint-disable-line react-hooks/exhaustive-deps
 
   async function runMatrix(e: FormEvent) {
     e.preventDefault();
     setBusy(true);
     setMatrixError(null);
     try {
-      setMatrix(await api.get<Correlation>(withQuery(`${base}/correlation`, { columns: picked, method })));
+      setMatrix(
+        applied.length
+          ? await api.post<Correlation>(`${base}/correlation`, { columns: picked, method, steps: applied })
+          : await api.get<Correlation>(withQuery(`${base}/correlation`, { columns: picked, method })),
+      );
     } catch (err) {
       setMatrixError(err);
       setMatrix(null);
@@ -65,7 +99,11 @@ export function CorrelationTab() {
     setBusy(true);
     setScatterError(null);
     try {
-      setPoints(await api.get<Scatter>(withQuery(`${base}/scatter`, { x, y, limit: 2000 })));
+      setPoints(
+        applied.length
+          ? await api.post<Scatter>(`${base}/scatter`, { x, y, limit: 2000, steps: applied })
+          : await api.get<Scatter>(withQuery(`${base}/scatter`, { x, y, limit: 2000 })),
+      );
     } catch (err) {
       setScatterError(err);
       setPoints(null);
@@ -74,12 +112,24 @@ export function CorrelationTab() {
     }
   }
 
-  const all = dataset.columns.map((c) => c.name);
+  const all = columns.map((c) => c.name);
   const r = points ? pairCoefficient(matrix, points.x, points.y) : null;
   const methodLabel = METHODS.find(([v]) => v === matrix?.method)?.[1] ?? matrix?.method;
 
   return (
     <>
+      <div className="card section">
+        <label className="checkbox">
+          <input type="checkbox" checked={useSteps} disabled={steps.length === 0} onChange={(e) => setUseSteps(e.target.checked)} />
+          先套用前處理步驟（{steps.length ? steps.map((st) => stepSummary(st, catalogue)).join(' → ') : '目前沒有步驟'}）
+        </label>
+        <p className="field__hint">
+          {steps.length
+            ? '勾選後以處理後的資料計算：例如「轉為數值」過的欄位、One-Hot 產生的 0／1 欄位都可以選；不改動資料集。'
+            : <>內容是數字的文字欄位，請先到 <Link to="../prepare">資料清洗</Link> 加「轉為數值」步驟並儲存，回到這裡勾選「先套用前處理步驟」。</>}
+        </p>
+        <ApiErrorAlert error={processedError} />
+      </div>
       <div className="rd-two-col">
         <form aria-label="Correlation Matrix" className="card" onSubmit={runMatrix} noValidate>
           <h3>Correlation Matrix</h3>
