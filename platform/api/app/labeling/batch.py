@@ -231,28 +231,37 @@ def run_pending(state, max_items: int | None = None) -> int:
     client = _client(state)
     if client is None:
         return 0
-    with state.sessionmaker() as lock_session:
-        postgres = lock_session.get_bind().dialect.name == "postgresql"
-        if postgres and not lock_session.execute(text("SELECT pg_try_advisory_lock(:k)"), {"k": LOCK_KEY}).scalar():
+    with state.sessionmaker() as probe:
+        bind = probe.get_bind()
+    postgres = bind.dialect.name == "postgresql"
+    if not postgres:
+        return _drain(state, client, max_items)
+    # advisory lock 是「連線層級」的：取鎖、處理、解鎖必須在同一條連線上。
+    # 不能用 Session 取鎖後 commit——commit 會把連線還回連線池，之後解鎖跑在別條連線上解不掉，
+    # 鎖就留在池裡的閒置連線，背景執行緒從此拿不到鎖，新批次永遠停在「等待中」。
+    with bind.connect().execution_options(isolation_level="AUTOCOMMIT") as lock_conn:
+        if not lock_conn.execute(text("SELECT pg_try_advisory_lock(:k)"), {"k": LOCK_KEY}).scalar():
             return 0
-        lock_session.commit()   # 鎖是連線層級的；結束交易，避免整段處理期間留著閒置交易
         try:
-            with state.sessionmaker() as session:
-                _recover(session)
-            count = 0
-            while max_items is None or count < max_items:
-                with state.sessionmaker() as session:
-                    item = _claim(session)
-                    item_id = item.id if item is not None else None
-                if item_id is None:
-                    break
-                _process(state, client, item_id)
-                count += 1
-            return count
+            return _drain(state, client, max_items)
         finally:
-            if postgres:
-                lock_session.execute(text("SELECT pg_advisory_unlock(:k)"), {"k": LOCK_KEY})
-                lock_session.commit()
+            lock_conn.execute(text("SELECT pg_advisory_unlock(:k)"), {"k": LOCK_KEY})
+
+
+def _drain(state, client: AutolabelClient, max_items: int | None) -> int:
+    """（已持有處理鎖）接手中斷的項目，再逐張處理直到沒有或達 max_items。"""
+    with state.sessionmaker() as session:
+        _recover(session)
+    count = 0
+    while max_items is None or count < max_items:
+        with state.sessionmaker() as session:
+            item = _claim(session)
+            item_id = item.id if item is not None else None
+        if item_id is None:
+            break
+        _process(state, client, item_id)
+        count += 1
+    return count
 
 
 def kick(state) -> None:
