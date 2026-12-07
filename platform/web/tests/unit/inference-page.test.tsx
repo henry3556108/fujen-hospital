@@ -74,7 +74,7 @@ describe('inference page', () => {
     }
   });
 
-  it('DICOM results are titled with Accession and patient id; the file name moves to a second line', async () => {
+  it('dataset batch results are titled with Accession and patient id, not the SOP UID (manual 七-1)', async () => {
     const { user } = await openModel('modality-cnn-run2');
     await user.click(screen.getByRole('button', { name: '多張影像一起預測' }));
     const grid = await screen.findByRole('list', { name: '影像推論結果' });
@@ -82,7 +82,8 @@ describe('inference page', () => {
     expect(cards).toHaveLength(20);
     expect(within(cards[0]).getByTestId('result-title')).toHaveTextContent('#1 Accession ACC0001・病歷號 P0001');
     expect(within(cards[19]).getByTestId('result-title')).toHaveTextContent('#20 Accession ACC0020・病歷號 P0020');
-    expect(within(cards[0]).getByTestId('result-file')).toHaveTextContent('檔名 IM0001.dcm');
+    expect(within(cards[0]).getByTestId('result-title')).not.toHaveTextContent('2.25.');
+    expect(within(cards[0]).getByTestId('result-file')).toHaveTextContent('影像 UID 2.25.10000001');
   });
 
   it('detection results draw boxes scaled to the model input size', async () => {

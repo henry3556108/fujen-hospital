@@ -195,7 +195,9 @@ const inferenceHandlers = [
     if (model.kind.startsWith('image_')) {
       const results = Array.from({ length: 20 }, (_, i) => {
         const n = String(i + 1).padStart(4, '0');
-        return imageResult(model, 'IM0001.dcm', i, { accession_number: `ACC${n}`, patient_id: `P${n}`, modality: 'CT' });
+        // 照 batch._identify：資料集批次預測的影像名稱是 SOP UID，Accession／病歷號由平台影像索引補上
+        const sop = `2.25.1000${n}`;
+        return imageResult(model, sop, i, { accession_number: `ACC${n}`, patient_id: `P${n}`, modality: 'CT', sop_instance_uid: sop });
       });
       return json(view(store(ctx, model, 'batch', { results, label_names: model.card.label_names ?? [] })), 202);
     }

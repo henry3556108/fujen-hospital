@@ -17,10 +17,12 @@ import secrets
 import tarfile
 from typing import Any
 
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.audit import AuditCategory, record
 from app.deps import ProjectContext
+from app.imaging.models import ImagingInstance, ImagingSeries, ImagingStudy
 from app.models import Project, utcnow
 from app.scheduling import service as scheduling
 from app.scheduling.backend import JobBackend, Workload
@@ -280,9 +282,36 @@ def _result(session: Session, store: ObjectStore, row: InferenceRecord, answer: 
     results = answer.get("results")
     if not isinstance(results, list):
         raise InferenceError("批次推論工作沒有回傳影像結果")
+    _identify(session, row.project_id, results)
     body = {"model_id": model.id, "kind": model.kind, "label_names": model.card.get("label_names", []),
             "results": results, "blocked": []}
     return json.dumps(body, ensure_ascii=False).encode("utf-8"), "json", len(results), {}
+
+
+def _identify(session: Session, project_id: int, results: list) -> None:
+    """資料集批次預測的影像名稱是 SOP Instance UID；用本專案的影像索引補上 Accession、病歷號等識別欄位，
+    結果卡才能用 Accession／病歷號辨識（與上傳推論相同）。推論服務已從檔頭讀到的欄位優先，不覆蓋。"""
+    entries = [r for r in results if isinstance(r, dict)]
+    for position, r in enumerate(entries):
+        r["index"] = position         # 推論服務分批（每批從 0 起算）；整份結果重新編號
+    sops = {str(r.get("name", "")).split("#")[0] for r in entries if r.get("name")}
+    if not sops:
+        return
+    rows = session.execute(
+        select(ImagingInstance.sop_instance_uid, ImagingStudy.accession_number, ImagingStudy.patient_id,
+               ImagingStudy.study_date, ImagingSeries.modality)
+        .join(ImagingSeries, ImagingInstance.series_id == ImagingSeries.id)
+        .join(ImagingStudy, ImagingSeries.study_id == ImagingStudy.id)
+        .where(ImagingInstance.project_id == project_id, ImagingInstance.sop_instance_uid.in_(list(sops)))).all()
+    found = {}
+    for sop, accession, patient, date, modality in rows:
+        found[sop] = {k: v for k, v in (("accession_number", accession), ("patient_id", patient),
+                                        ("study_date", date), ("modality", modality)) if v}
+    for r in entries:
+        sop = str(r.get("name", "")).split("#")[0]
+        if sop in found:
+            current = r.get("dicom") if isinstance(r.get("dicom"), dict) else {}
+            r["dicom"] = {**found[sop], **current, "sop_instance_uid": sop}
 
 
 def _job_reported(session: Session, job_batch: InferenceBatch, status: str, message: str) -> None:

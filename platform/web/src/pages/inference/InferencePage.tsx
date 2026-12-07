@@ -548,7 +548,7 @@ function ImageResults({ results, size }: { results: ImageResult[]; size: number[
               </strong>
               {r.dicom?.accession_number || r.dicom?.patient_id ? (
                 <span className="text-muted inference-file" data-testid="result-file">
-                  檔名 {r.name}
+                  {r.dicom?.sop_instance_uid === r.name ? `影像 UID ${r.name}` : `檔名 ${r.name}`}
                 </span>
               ) : null}
               {r.slice > 0 ? <span className="text-muted">切片 {r.slice + 1}</span> : null}

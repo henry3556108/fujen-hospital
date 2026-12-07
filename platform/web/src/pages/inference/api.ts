@@ -67,6 +67,8 @@ export interface DicomIdentity {
   modality?: string;
   series_description?: string;
   instance_number?: string;
+  /** 資料集批次預測：影像名稱就是 SOP Instance UID */
+  sop_instance_uid?: string;
 }
 
 export interface ImageResult {

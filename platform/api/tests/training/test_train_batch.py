@@ -75,6 +75,27 @@ def test_tc_b06_01_image_batch_runs_on_the_project_gpu_group(client, pi, project
     assert all(r["label"] in ("CT", "MR") and r["preview"] for r in done["result"]["results"])
 
 
+def test_image_batch_results_carry_accession_and_patient_id(client, pi, project, backend, image_model, session,
+                                                            tmp_path):
+    """資料集批次預測的影像名稱是 SOP UID；結果要帶 Accession／病歷號，結果卡才能辨識（手冊七-1）。"""
+    from app.imaging.models import ImagingInstance, ImagingSeries, ImagingStudy
+
+    record = batch(client, pi, project.id, image_model["id"], "all")
+    results = run_batch(client, backend, pi, record, tmp_path / "job")["result"]["results"]
+    expected = {sop: (acc, pid) for sop, acc, pid in session.query(
+        ImagingInstance.sop_instance_uid, ImagingStudy.accession_number, ImagingStudy.patient_id)
+        .join(ImagingSeries, ImagingInstance.series_id == ImagingSeries.id)
+        .join(ImagingStudy, ImagingSeries.study_id == ImagingStudy.id)
+        .filter(ImagingInstance.project_id == project.id)}
+    assert [r["index"] for r in results] == list(range(len(results)))
+    for r in results:
+        identity = r["dicom"]
+        assert identity["sop_instance_uid"] == r["name"]
+        acc, pid = expected[r["name"]]
+        assert identity.get("accession_number", "") == acc and identity.get("patient_id", "") == pid
+    assert any(r["dicom"].get("accession_number") for r in results)
+
+
 def test_tc_b06_03_download_waits_for_the_result(client, pi, project, backend, tabular_model, tmp_path):
     record = batch(client, pi, project.id, tabular_model["id"], "all")
     early = client.get(f"/api/projects/{project.id}/inference/{record['id']}/download", headers=pi)
