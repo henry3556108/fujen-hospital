@@ -149,6 +149,7 @@ function AutoLabel({ labeling }: { labeling: LabelingApi }) {
           models={models.data ?? []}
           studies={summary.data?.studies ?? []}
           runs={runs.data ?? undefined}
+          batches={batches.data ?? undefined}
           onCreated={(b) => {
             setActiveBatch(b.id);
             batches.reload();

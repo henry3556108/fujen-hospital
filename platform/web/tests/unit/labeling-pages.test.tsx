@@ -559,6 +559,11 @@ describe('auto labeling', () => {
     expect(mod.MAX_BATCH).toBe(500);
     expect(mod.estimateText(600, [])).toBe('約 30 分鐘');
     expect(mod.estimateText(10, [])).toBe('不到 1 分鐘');
+    // 有完成的批次時用批次的實際每張平均（60 張 12 秒 → 每張 0.2 秒），不用偏慢的單張紀錄
+    const slowRuns = [{ duration_ms: 3000 }] as never;
+    const batch = { finished_at: '2026-12-07T09:19:12Z', created_at: '2026-12-07T09:19:00Z', processed: 60 } as never;
+    expect(mod.estimateText(600, slowRuns)).toBe('約 30 分鐘');
+    expect(mod.estimateText(600, slowRuns, [batch])).toBe('約 2 分鐘');
   });
 
   it('TC-B03-01 / TC-B03-03 submits, stores, and opens the result for editing', async () => {

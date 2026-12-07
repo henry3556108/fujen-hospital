@@ -26,9 +26,23 @@ export const MAX_BATCH = 500;
 type SeriesEntry = { info: SeriesInfo; images: InstanceInfo[] };
 
 /** 預估時間：最近的執行紀錄平均耗時（沒有就每張 3 秒） */
-export function estimateText(count: number, runs: AutolabelRun[] | undefined): string {
+/**
+ * 每張預估秒數：優先用最近完成的批次（實際每張平均，含同一研究共用 AI 結果的加速）；
+ * 沒有批次紀錄才用單張執行紀錄（單張會重跑整個序列的推論，偏慢），都沒有就用預設值。
+ */
+export function secondsPerImage(runs: AutolabelRun[] | undefined, batches?: AutolabelBatch[]): number {
+  const done = (batches ?? [])
+    .filter((b) => b.finished_at && b.processed > 0)
+    .slice(0, 10)
+    .map((b) => (Date.parse(b.finished_at as string) - Date.parse(b.created_at)) / 1000 / b.processed)
+    .filter((x) => Number.isFinite(x) && x > 0);
+  if (done.length) return done.reduce((a, b) => a + b, 0) / done.length;
   const recent = (runs ?? []).slice(0, 20).filter((r) => r.duration_ms > 0);
-  const perImage = recent.length ? recent.reduce((s, r) => s + r.duration_ms, 0) / recent.length / 1000 : DEFAULT_SECONDS_PER_IMAGE;
+  return recent.length ? recent.reduce((s, r) => s + r.duration_ms, 0) / recent.length / 1000 : DEFAULT_SECONDS_PER_IMAGE;
+}
+
+export function estimateText(count: number, runs: AutolabelRun[] | undefined, batches?: AutolabelBatch[]): string {
+  const perImage = secondsPerImage(runs, batches);
   const minutes = Math.ceil((count * perImage) / 60);
   return count * perImage < 60 ? '不到 1 分鐘' : `約 ${minutes} 分鐘`;
 }
@@ -44,12 +58,14 @@ export function AutoLabelBatchForm({
   models,
   studies,
   runs,
+  batches,
   onCreated,
 }: {
   labeling: LabelingApi;
   models: AutolabelModel[];
   studies: StudySummary[];
   runs: AutolabelRun[] | undefined;
+  batches?: AutolabelBatch[];
   onCreated: (b: AutolabelBatch) => void;
 }) {
   const [model, setModel] = useState('');
@@ -247,7 +263,7 @@ export function AutoLabelBatchForm({
         </Alert>
       ) : null}
       <p data-testid="batch-estimate" className="lb-batch-estimate">
-        {loading ? '正在讀取影像清單…' : `將處理 ${items.length} 張，預估${estimateText(items.length, runs)}`}
+        {loading ? '正在讀取影像清單…' : `將處理 ${items.length} 張，預估${estimateText(items.length, runs, batches)}`}
       </p>
       <button type="submit" className="btn btn--primary" disabled={busy || loading || !chosenModel || !items.length || tooMany || rangeBad}>
         {busy ? '送出中…' : `送出批次（${items.length} 張）`}
