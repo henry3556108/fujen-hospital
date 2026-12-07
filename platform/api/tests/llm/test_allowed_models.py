@@ -15,11 +15,17 @@ class Client(OllamaClient):
         return self.names
 
 
-def run(client):
+def run(client, default=None):
     settings = SimpleNamespace(chat_model="gemma", embed_model="embed")
-    # 外部模型（llm_external_models）另外查，這裡沒有
-    session = SimpleNamespace(scalars=lambda q: [] if "llm_external_models" in str(q) else ["embed", "gemma", "stale", "real"])
-    return allowed_models(session, SimpleNamespace(settings=settings, client=client))
+
+    def scalars(q):
+        sql = str(q)
+        if "llm_external_models" in sql:      # 外部模型另外查，這裡沒有
+            return []
+        if "llm_platform_settings" in sql:    # 管理者指定的預設模型
+            return [SimpleNamespace(value=default)] if default else []
+        return ["embed", "gemma", "stale", "real"]
+    return allowed_models(SimpleNamespace(scalars=scalars), SimpleNamespace(settings=settings, client=client))
 
 
 def test_lists_only_models_the_runtime_has():
@@ -32,3 +38,11 @@ def test_keeps_the_list_when_the_runtime_cannot_answer():
 
 def test_other_clients_are_not_filtered():
     assert run(object()) == ["gemma", "real", "stale"]
+
+
+def test_admin_default_model_comes_first():
+    assert run(Client(["gemma", "real", "embed"]), default="real") == ["real", "gemma"]
+
+
+def test_admin_default_that_is_not_available_is_ignored():
+    assert run(Client(["gemma", "real", "embed"]), default="stale") == ["gemma", "real"]

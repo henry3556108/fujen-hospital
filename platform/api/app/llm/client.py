@@ -178,6 +178,7 @@ def hashed_embedding(text: str, dim: int = 384) -> list[float]:
 class InMemoryLlmClient:
     """單元測試用：回覆格式與 platform/fakes 的 fake-llm 相同，可注入逾時與中斷。"""
     fail: str | None = None            # None | "timeout" | "down"
+    finish: str = "stop"               # 測試可設成 "length" 模擬回答因長度上限被截斷
     chat_calls: list[dict] = field(default_factory=list)
     embed_calls: list[list[str]] = field(default_factory=list)
     chat_model: str = "fake-llm-small"
@@ -205,10 +206,10 @@ class InMemoryLlmClient:
         usage = {"prompt_tokens": sum(len((m.get("content") or "").split()) for m in messages),
                  "completion_tokens": len(content.split())}
         usage["total_tokens"] = usage["prompt_tokens"] + usage["completion_tokens"]
-        response = {"model": model, "choices": [{"index": 0, "finish_reason": "stop",
+        response = {"model": model, "choices": [{"index": 0, "finish_reason": self.finish,
                                                    "message": {"role": "assistant", "content": content}}],
                     "usage": usage}
-        return ChatResult(content=content, finish_reason="stop", usage=usage, request=request, response=response)
+        return ChatResult(content=content, finish_reason=self.finish, usage=usage, request=request, response=response)
 
     def embed(self, *, model, texts) -> list[list[float]]:
         self._check()

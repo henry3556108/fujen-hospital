@@ -21,9 +21,11 @@ def require_client(services: LlmServices):
 
 
 def allowed_models(session: Session, services: LlmServices) -> list[str]:
-    """可用來對話的模型：部署設定的預設模型、已載入的白名單模型，最後是已啟用的外部模型（OpenAI 相容 API）。"""
+    """可用來對話的模型：部署設定的預設模型、已載入的白名單模型，最後是已啟用的外部模型（OpenAI 相容 API）。
+    管理者在「LLM 模型管理」指定了預設模型（且目前可用）時，它排第一個，成為各頁面的預設。"""
+    from app.llm.defaults import ordered
     from app.llm.external import enabled_names
-    return [*_local_models(session, services), *enabled_names(session)]
+    return ordered(session, [*_local_models(session, services), *enabled_names(session)])
 
 
 def _local_models(session: Session, services: LlmServices) -> list[str]:

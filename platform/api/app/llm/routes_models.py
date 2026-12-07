@@ -3,7 +3,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.orm import Session
 
 from app.deps import ProjectContext, client_ip, get_session, require_admin
-from app.llm import external, registry, resources
+from app.llm import defaults, external, registry, resources
 from app.scheduling.router import optional_backend
 from app.scheduling.service import gpu_products
 from app.llm.http import coding, errors, is_admin
@@ -93,6 +93,33 @@ class ExternalPatch(BaseModel):
 
 
 # ---------------------------------------------------------------- Admin
+
+class DefaultModelIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    model: str = Field(min_length=1, max_length=256)
+
+
+@router.get("/api/admin/llm/default-model")
+def get_default_model(admin: User = Depends(require_admin), session: Session = Depends(get_session),
+                      services: LlmServices = Depends(get_services)) -> dict:
+    with errors():
+        return defaults.describe(session, services)
+
+
+@router.put("/api/admin/llm/default-model")
+def put_default_model(body: DefaultModelIn, request: Request, admin: User = Depends(require_admin),
+                      session: Session = Depends(get_session), services: LlmServices = Depends(get_services)) -> dict:
+    with errors():
+        return defaults.set_default(session, services, actor=admin.username, source_ip=client_ip(request),
+                                    model=body.model)
+
+
+@router.delete("/api/admin/llm/default-model")
+def delete_default_model(request: Request, admin: User = Depends(require_admin),
+                         session: Session = Depends(get_session), services: LlmServices = Depends(get_services)) -> dict:
+    with errors():
+        return defaults.clear_default(session, services, actor=admin.username, source_ip=client_ip(request))
+
 
 @router.get("/api/admin/llm/external-models")
 def admin_external(admin: User = Depends(require_admin), session: Session = Depends(get_session)) -> list[dict]:

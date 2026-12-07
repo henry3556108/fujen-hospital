@@ -34,6 +34,7 @@ class VectorStore(Protocol):
     def search(self, session: Session, kb_id: int, vector: list[float], k: int) -> list[Hit]: ...
     def delete_document(self, session: Session, kb_id: int, document_id: int) -> None: ...
     def delete_kb(self, session: Session, kb_id: int) -> None: ...
+    def chunks_of(self, session: Session, kb_id: int, document_id: int) -> list[str]: ...
     def count(self, session: Session, kb_id: int) -> int: ...
 
 
@@ -79,6 +80,9 @@ class InMemoryVectorStore:
     def delete_kb(self, session, kb_id) -> None:
         self.rows.pop(kb_id, None)
 
+    def chunks_of(self, session, kb_id, document_id) -> list[str]:
+        return [r[2] for r in sorted((r for r in self.rows.get(kb_id, []) if r[0] == document_id), key=lambda r: r[1])]
+
     def count(self, session, kb_id) -> int:
         return len(self.rows.get(kb_id, []))
 
@@ -103,6 +107,10 @@ class SqlVectorStore:
 
     def delete_kb(self, session, kb_id) -> None:
         session.execute(delete(KbChunk).where(KbChunk.kb_id == kb_id))
+
+    def chunks_of(self, session, kb_id, document_id) -> list[str]:
+        return list(session.scalars(select(KbChunk.content).where(KbChunk.kb_id == kb_id, KbChunk.document_id == document_id)
+                                    .order_by(KbChunk.chunk_index)))
 
     def count(self, session, kb_id) -> int:
         return session.scalar(select(func.count()).select_from(KbChunk).where(KbChunk.kb_id == kb_id)) or 0
@@ -157,6 +165,10 @@ class PgVectorStore:
 
     def delete_kb(self, session, kb_id) -> None:
         session.execute(text(f"DELETE FROM {self.TABLE} WHERE kb_id = :kb"), {"kb": kb_id})
+
+    def chunks_of(self, session, kb_id, document_id) -> list[str]:
+        return list(session.scalars(text(f"SELECT content FROM {self.TABLE} WHERE kb_id = :kb AND document_id = :doc "
+                                         "ORDER BY chunk_index"), {"kb": kb_id, "doc": document_id}))
 
     def count(self, session, kb_id) -> int:
         return session.scalar(text(f"SELECT count(*) FROM {self.TABLE} WHERE kb_id = :kb"), {"kb": kb_id}) or 0

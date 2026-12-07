@@ -78,6 +78,8 @@ ADDED_COLUMNS = (
     ("llm_model_whitelist", "files", "JSON NOT NULL DEFAULT '[]'"),
     ("llm_model_downloads", "progress", "JSON"),
     ("llm_call_records", "prompt_id", "INTEGER"),
+    # 知識庫文件的解析全文（改分段設定重建索引用）；舊資料為 NULL
+    ("llm_kb_documents", "text", "TEXT"),
     # 標註狀態：舊資料一律視為已確認
     ("label_annotations", "status", "VARCHAR(16) NOT NULL DEFAULT 'confirmed'"),
     ("label_annotations", "confirmed_by", "VARCHAR(64)"),

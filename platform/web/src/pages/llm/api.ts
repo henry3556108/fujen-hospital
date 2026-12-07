@@ -44,7 +44,25 @@ export interface ChatReply {
   message: ChatMessage;
   call_id: number;
   latency_ms: number;
+  /** 模型停止的原因；length＝達到「最大長度」被截斷 */
+  finish_reason?: string;
+  truncated?: boolean;
 }
+
+/** 管理者指定的預設模型（LLM 模型管理）：Playground、Prompt、服務沒選模型時用它 */
+export interface DefaultModelSetting {
+  configured: string | null;
+  effective: string | null;
+  /** 設定的模型目前是否可用（被卸載時改用 effective） */
+  available: boolean;
+  models: string[];
+  updated_by: string | null;
+  updated_at: string | null;
+}
+
+/** 知識庫分段建議值：中文指引一條規定常超過 500 字，800 字＋前後重疊 200 字較不會把同一條規定切成兩半 */
+export const KB_CHUNK_DEFAULTS = { chunk_size: 800, chunk_overlap: 200 } as const;
+export const KB_CHUNK_LIMITS = { min: 200, max: 2000 } as const;
 
 /** 可用來對話的模型：預設對話模型在第一個，後面是已載入的其他對話模型（不含向量模型），最後是已啟用的外部模型。 */
 export interface AvailableModels {
@@ -118,6 +136,8 @@ export interface KnowledgeBase {
   embed_model: string;
   documents: number;
   chunks: number;
+  chunk_size?: number;
+  chunk_overlap?: number;
 }
 
 export interface KbDocument {
@@ -376,7 +396,11 @@ export function llmApi(api: ApiClient, projectId: number, options: { auth?: Auth
     putParams: (p: GenerationParams) => api.put<GenerationParams>(`${base}/generation-params`, p),
     // 知識庫
     knowledgeBases: () => api.get<KnowledgeBase[]>(`${base}/knowledge-bases`),
-    createKb: (name: string, description: string) => api.post<KnowledgeBase>(`${base}/knowledge-bases`, { name, description }),
+    createKb: (name: string, description: string, chunk: { chunk_size: number; chunk_overlap: number } = KB_CHUNK_DEFAULTS) =>
+      api.post<KnowledgeBase>(`${base}/knowledge-bases`, { name, description, ...chunk }),
+    updateKb: (id: number, body: { description?: string; chunk_size?: number; chunk_overlap?: number }) =>
+      api.patch<KnowledgeBase & { reindexed: { documents: number; chunks: number } | null }>(`${base}/knowledge-bases/${id}`, body),
+    reindexKb: (id: number) => api.post<KnowledgeBase & { reindexed: { documents: number; chunks: number } }>(`${base}/knowledge-bases/${id}/reindex`, {}),
     deleteKb: (id: number) => api.delete(`${base}/knowledge-bases/${id}`),
     documents: (id: number) => api.get<KbDocument[]>(`${base}/knowledge-bases/${id}/documents`),
     deleteDocument: (id: number, documentId: number) => api.delete(`${base}/knowledge-bases/${id}/documents/${documentId}`),
@@ -428,6 +452,9 @@ export function llmApi(api: ApiClient, projectId: number, options: { auth?: Auth
     proposals: () => api.get<ModelProposal[]>(`${base}/models/proposals`),
     proposeModel: (repo: string, token: string, files: string[], note: string) =>
       api.post<ModelProposal>(`${base}/models/proposals`, { repo, token: token || null, files, note }),
+    defaultModel: () => api.get<DefaultModelSetting>('/api/admin/llm/default-model'),
+    setDefaultModel: (model: string) => api.put<DefaultModelSetting>('/api/admin/llm/default-model', { model }),
+    clearDefaultModel: () => api.delete<DefaultModelSetting>('/api/admin/llm/default-model'),
     adminDownloads: () => api.get<Download[]>('/api/admin/llm/downloads'),
     review: (id: number, approve: boolean) => api.post<Download>(`/api/admin/llm/downloads/${id}/${approve ? 'approve' : 'reject'}`, {}),
     inspectModel: (repo: string, token: string, files: string[]) =>

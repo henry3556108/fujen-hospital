@@ -18,8 +18,16 @@ class KbIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
     name: str = Field(min_length=1, max_length=128)
     description: str = Field(default="", max_length=512)
-    chunk_size: int = Field(default=500, ge=100, le=4000)
-    chunk_overlap: int = Field(default=50, ge=0, le=1000)
+    # 預設 800／200：中文指引一條規定常超過 500 字，500 字無重疊會把同一條規定切成兩半（例如隔離天數）
+    chunk_size: int = Field(default=800, ge=knowledge.MIN_CHUNK, le=knowledge.MAX_CHUNK)
+    chunk_overlap: int = Field(default=200, ge=0, le=knowledge.MAX_CHUNK // 2)
+
+
+class KbPatch(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    description: str | None = Field(default=None, max_length=512)
+    chunk_size: int | None = Field(default=None, ge=knowledge.MIN_CHUNK, le=knowledge.MAX_CHUNK)
+    chunk_overlap: int | None = Field(default=None, ge=0, le=knowledge.MAX_CHUNK // 2)
 
 
 class SearchIn(BaseModel):
@@ -56,6 +64,24 @@ def create_kb(body: KbIn, request: Request, ctx: ProjectContext = Depends(coding
 def get_kb(kb_id: int, ctx: ProjectContext = Depends(coding)) -> dict:
     with errors():
         return knowledge.describe(ctx.session, knowledge.get_kb(ctx.session, project_id=ctx.project.id, kb_id=kb_id))
+
+
+@router.patch("/knowledge-bases/{kb_id}")
+def update_kb(kb_id: int, body: KbPatch, request: Request, ctx: ProjectContext = Depends(coding),
+              services: LlmServices = Depends(get_services)) -> dict:
+    """改說明或分段設定；分段設定改了且已有文件時，立即重新切段並重建索引。"""
+    with errors():
+        kb = knowledge.get_kb(ctx.session, project_id=ctx.project.id, kb_id=kb_id)
+        return knowledge.update_kb(ctx.session, services, kb=kb, actor=ctx.user.username,
+                                   source_ip=client_ip(request), **body.model_dump(exclude_none=True))
+
+
+@router.post("/knowledge-bases/{kb_id}/reindex")
+def reindex_kb(kb_id: int, request: Request, ctx: ProjectContext = Depends(coding),
+               services: LlmServices = Depends(get_services)) -> dict:
+    with errors():
+        kb = knowledge.get_kb(ctx.session, project_id=ctx.project.id, kb_id=kb_id)
+        return knowledge.reindex(ctx.session, services, kb=kb, actor=ctx.user.username, source_ip=client_ip(request))
 
 
 @router.delete("/knowledge-bases/{kb_id}", status_code=204)

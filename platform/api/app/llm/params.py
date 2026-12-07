@@ -5,7 +5,8 @@ from pydantic import BaseModel, ConfigDict, Field
 class GenerationParams(BaseModel):
     model_config = ConfigDict(extra="forbid")
     temperature: float = Field(default=0.7, ge=0.0, le=2.0)
-    max_new_tokens: int = Field(default=512, ge=1, le=8192)
+    # 預設 2048：512 會把衛教單、摘要類的長回答截斷
+    max_new_tokens: int = Field(default=2048, ge=1, le=8192)
     repetition_penalty: float = Field(default=1.0, ge=0.1, le=2.0)
     length_penalty: float = Field(default=1.0, ge=-2.0, le=2.0)
     top_k: int = Field(default=50, ge=1, le=1000)
