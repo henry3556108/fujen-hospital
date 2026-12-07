@@ -8,6 +8,8 @@ import type { Permission } from '../api/types';
 import type {
   Annotation,
   AnnotationKind,
+  AutolabelBatch,
+  AutolabelBatchItem,
   AutolabelModel,
   AutolabelRun,
   CsvRowResult,
@@ -58,9 +60,14 @@ export const MOCK_STUDIES: MockStudy[] = Array.from({ length: MOCK_STUDY_COUNT }
   };
 });
 
+interface MockBatch extends AutolabelBatch {
+  items: AutolabelBatchItem[];
+}
+
 interface State {
   annotations: Annotation[];
   runs: AutolabelRun[];
+  batches?: MockBatch[];
   nextAnnotationId: number;
   nextRunId: number;
   autolabelOffline: boolean;
@@ -909,6 +916,109 @@ const labelingHandlers = [
     ensureDefaultDatasets(ctx.projectId, ctx.username);
     save();
     return json({ run: runOut(s, run), annotation, replaced_annotation_ids: replaced.map((a) => a.id) }, 201);
+  }),
+
+  // ---- 批次自動影像標注（模擬：建立當下就處理完） ----
+  http.post(`${LABELS}/autolabel/batches`, async ({ request, params }) => {
+    const ctx = authorize(request, params.pid, 'labeling');
+    if (ctx instanceof Response) return ctx;
+    const b = await bodyOf(request);
+    const items = (Array.isArray(b.items) ? b.items : []) as { study_instance_uid: string; sop_instance_uid: string; label?: string }[];
+    if (!items.length) return detail(422, '請至少選一張影像');
+    if (items.length > 500) return detail(422, `一次最多 500 張，這次選了 ${items.length} 張；請縮小範圍或分批送出`);
+    for (const it of items) {
+      const study = findStudy(ctx.projectId, String(it.study_instance_uid));
+      if (!study || !study.sop_instance_uids.includes(String(it.sop_instance_uid))) return detail(404, '找不到影像，或影像不屬於這個研究與序列');
+    }
+    const s = load();
+    if (s.autolabelOffline) return detail(503, '自動影像標注服務目前無法連線，請稍後再試');
+    const model = MOCK_MODELS.find((m) => m.name === b.model);
+    if (!model) return detail(404, `自動影像標注服務沒有模型 ${String(b.model)}`);
+    s.batches ??= [];
+    const id = s.batches.length + 1;
+    const created = now();
+    const out: AutolabelBatchItem[] = items.map((it, n) => {
+      const study = findStudy(ctx.projectId, it.study_instance_uid)!;
+      const replaced = b.replace === false ? [] : untouchedDrafts(s, ctx.projectId, it.sop_instance_uid, model.name);
+      const run: AutolabelRun = {
+        id: s.nextRunId++, project_id: ctx.projectId, model: model.name, model_type: model.type,
+        study_instance_uid: study.study_instance_uid, sop_instance_uid: it.sop_instance_uid, annotation_id: s.nextAnnotationId,
+        duration_ms: 12, created_by: ctx.username, created_at: created,
+      };
+      const annotation: Annotation = {
+        id: s.nextAnnotationId++, project_id: ctx.projectId, study_instance_uid: study.study_instance_uid,
+        series_instance_uid: study.series_instance_uid, sop_instance_uid: it.sop_instance_uid, kind: model.type,
+        payload: autolabelPayload(model, it.sop_instance_uid), source: 'autolabel', status: 'draft', confirmed_by: null,
+        confirmed_at: null, rating: null, version: 1, autolabel_run_id: run.id, created_by: ctx.username,
+        updated_by: ctx.username, created_at: created, updated_at: created,
+      };
+      for (const old of replaced) Object.assign(old, { status: 'superseded', superseded_by: annotation.id, superseded_at: created });
+      s.runs.push(run);
+      s.annotations.push(annotation);
+      return {
+        id: n + 1, position: n + 1, study_instance_uid: it.study_instance_uid, sop_instance_uid: it.sop_instance_uid,
+        label: it.label ?? '', status: 'succeeded', reason: replaced.length ? `取代舊草稿 #${replaced.map((a) => a.id).join('、#')}` : '',
+        run_id: run.id, annotation_id: annotation.id, annotation_status: 'draft', duration_ms: 12,
+      };
+    });
+    const batch: MockBatch = {
+      id, project_id: ctx.projectId, model: model.name, replace: b.replace !== false, scope: String(b.scope ?? ''),
+      status: 'done', total: out.length, processed: out.length, succeeded: out.length, skipped: 0, failed: 0,
+      created_by: ctx.username, created_at: created, updated_at: created, finished_at: created, cancelled_by: null, items: out,
+    };
+    s.batches.push(batch);
+    ensureDefaultDatasets(ctx.projectId, ctx.username);
+    save();
+    const { items: _items, ...head } = batch;
+    void _items;
+    return json(head, 201);
+  }),
+
+  http.get(`${LABELS}/autolabel/batches`, ({ request, params }) => {
+    const ctx = authorize(request, params.pid, 'project');
+    if (ctx instanceof Response) return ctx;
+    return json((load().batches ?? []).filter((x) => x.project_id === ctx.projectId).reverse().map(({ items: _i, ...head }) => (void _i, head)));
+  }),
+
+  http.get(`${LABELS}/autolabel/batches/:id`, ({ request, params }) => {
+    const ctx = authorize(request, params.pid, 'project');
+    if (ctx instanceof Response) return ctx;
+    const s = load();
+    const batch = (s.batches ?? []).find((x) => x.id === Number(params.id) && x.project_id === ctx.projectId);
+    if (!batch) return detail(404, '找不到這個批次');
+    const status = (id: number | null) => s.annotations.find((a) => a.id === id)?.status ?? null;
+    return json({ ...batch, items: batch.items.map((i) => ({ ...i, annotation_status: status(i.annotation_id) })) });
+  }),
+
+  http.post(`${LABELS}/autolabel/batches/:id/cancel`, ({ request, params }) => {
+    const ctx = authorize(request, params.pid, 'labeling');
+    if (ctx instanceof Response) return ctx;
+    const batch = (load().batches ?? []).find((x) => x.id === Number(params.id) && x.project_id === ctx.projectId);
+    if (!batch) return detail(404, '找不到這個批次');
+    if (batch.status !== 'queued' && batch.status !== 'running') return detail(409, '這個批次已經結束，不能取消');
+    Object.assign(batch, { status: 'cancelled', cancelled_by: ctx.username, finished_at: now() });
+    save();
+    const { items: _items, ...head } = batch;
+    void _items;
+    return json(head);
+  }),
+
+  http.post(`${LABELS}/autolabel/batches/:id/confirm`, ({ request, params }) => {
+    const ctx = authorize(request, params.pid, 'labeling');
+    if (ctx instanceof Response) return ctx;
+    const s = load();
+    const batch = (s.batches ?? []).find((x) => x.id === Number(params.id) && x.project_id === ctx.projectId);
+    if (!batch) return detail(404, '找不到這個批次');
+    const confirmed: number[] = [];
+    for (const i of batch.items) {
+      const a = s.annotations.find((x) => x.id === i.annotation_id);
+      if (a && a.status === 'draft') {
+        Object.assign(a, { status: 'confirmed', confirmed_by: ctx.username, confirmed_at: now() });
+        confirmed.push(a.id);
+      }
+    }
+    save();
+    return json({ confirmed });
   }),
 
   http.post(`${LABELS}/annotations/:id/confirm`, ({ request, params }) => {

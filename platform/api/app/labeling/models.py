@@ -86,3 +86,46 @@ class AutolabelRun(Base):
     duration_ms: Mapped[int] = mapped_column(default=0)
     created_by: Mapped[str] = mapped_column(String(64))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class AutolabelBatch(Base):
+    """批次自動影像標注：一次送出多張影像，由背景逐張處理（一次只送一張給自動影像標注服務）。
+    status：queued（等待）→ running（處理中）→ done（完成，含略過與失敗）｜cancelled（已取消）。"""
+    __tablename__ = "label_autolabel_batches"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    project_id: Mapped[int] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"), index=True)
+    model: Mapped[str] = mapped_column(String(128))
+    replace: Mapped[bool] = mapped_column(default=True)
+    scope: Mapped[str] = mapped_column(String(500), default="")       # 範圍說明，例如「ZZCT0019 第 1～51 張」
+    status: Mapped[str] = mapped_column(String(16), default="queued")
+    total: Mapped[int] = mapped_column(default=0)
+    succeeded: Mapped[int] = mapped_column(default=0)
+    skipped: Mapped[int] = mapped_column(default=0)
+    failed: Mapped[int] = mapped_column(default=0)
+    created_by: Mapped[str] = mapped_column(String(64))
+    source_ip: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    cancelled_by: Mapped[str | None] = mapped_column(String(64), nullable=True)
+
+
+class AutolabelBatchItem(Base):
+    """批次中的一張影像。status：pending｜running｜succeeded｜skipped｜failed｜cancelled。
+    略過＝這張影像不適用（沒偵測到任何類別、切面不足等）；失敗＝服務或資料問題。"""
+    __tablename__ = "label_autolabel_batch_items"
+    __table_args__ = (Index("ix_label_autolabel_batch_items_batch", "batch_id", "status"),)
+    id: Mapped[int] = mapped_column(primary_key=True)
+    batch_id: Mapped[int] = mapped_column(ForeignKey("label_autolabel_batches.id", ondelete="CASCADE"))
+    project_id: Mapped[int] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"), index=True)
+    position: Mapped[int] = mapped_column()
+    study_instance_uid: Mapped[str] = mapped_column(String(64))
+    sop_instance_uid: Mapped[str] = mapped_column(String(64))
+    label: Mapped[str] = mapped_column(String(128), default="")      # 畫面顯示用，例如「ZZCT0019 第 21 張」
+    status: Mapped[str] = mapped_column(String(16), default="pending")
+    reason: Mapped[str] = mapped_column(String(500), default="")
+    run_id: Mapped[int | None] = mapped_column(nullable=True)
+    annotation_id: Mapped[int | None] = mapped_column(nullable=True)
+    duration_ms: Mapped[int] = mapped_column(default=0)
+    started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)

@@ -11,6 +11,7 @@ from app import scanning
 from app.deps import ProjectContext, client_ip, require_project_permission
 from app.fhir.client import FhirClient, FhirError, FhirUnavailable
 from app.fhir.router import get_fhir
+from app.labeling import batch as autolabel_batch
 from app.labeling import datasets as label_datasets
 from app.labeling import service
 from app.labeling.autolabel import AutolabelClient, autolabel_from_env
@@ -316,6 +317,61 @@ def autolabel_drafts(sop_instance_uid: str = Query(pattern=_UID, max_length=64),
 @router.get("/autolabel/runs")
 def autolabel_runs(ctx: ProjectContext = Depends(can_read)) -> list[dict]:
     return service.runs_out(ctx.session, service.list_runs(ctx.session, ctx.project.id))
+
+
+class BatchItemIn(BaseModel):
+    study_instance_uid: str = Field(pattern=_UID, max_length=64)
+    sop_instance_uid: str = Field(pattern=_UID, max_length=64)
+    label: str = Field(default="", max_length=128)
+
+
+class AutolabelBatchIn(BaseModel):
+    model: str = Field(min_length=1, max_length=128, pattern=r"^[A-Za-z0-9_.-]+$")
+    items: list[BatchItemIn] = Field(min_length=1, max_length=autolabel_batch.MAX_ITEMS)
+    replace: bool = True
+    scope: str = Field(default="", max_length=500)
+
+
+@router.post("/autolabel/batches", status_code=201)
+def create_autolabel_batch(body: AutolabelBatchIn, request: Request, ctx: ProjectContext = Depends(can_label),
+                           client: AutolabelClient = Depends(get_autolabel)) -> dict:
+    """批次自動影像標注：檢查每張影像都在本專案、可存取後建立批次，立即回應；背景逐張處理。"""
+    with _errors():
+        b = autolabel_batch.create_batch(
+            ctx.session, client, project_id=ctx.project.id, actor=ctx.user.username, source_ip=client_ip(request),
+            model=body.model, items=[i.model_dump() for i in body.items], replace=body.replace, scope=body.scope)
+    out = autolabel_batch.batch_out(b)
+    autolabel_batch.kick(request.app.state)
+    return out
+
+
+@router.get("/autolabel/batches")
+def list_autolabel_batches(ctx: ProjectContext = Depends(can_read)) -> list[dict]:
+    return [autolabel_batch.batch_out(b) for b in autolabel_batch.list_batches(ctx.session, ctx.project.id)]
+
+
+@router.get("/autolabel/batches/{batch_id}")
+def get_autolabel_batch(batch_id: int, ctx: ProjectContext = Depends(can_read)) -> dict:
+    b = autolabel_batch.get_batch(ctx.session, ctx.project.id, batch_id)
+    return autolabel_batch.batch_out(b) | {"items": autolabel_batch.batch_items(ctx.session, b)}
+
+
+@router.post("/autolabel/batches/{batch_id}/cancel")
+def cancel_autolabel_batch(batch_id: int, request: Request, ctx: ProjectContext = Depends(can_label)) -> dict:
+    """取消：送出的人、計畫主持人或管理者（都需有 Labeling 權限）。"""
+    b = autolabel_batch.get_batch(ctx.session, ctx.project.id, batch_id)
+    if not (_can_manage_datasets(ctx) or b.created_by == ctx.user.username):
+        raise HTTPException(403, "只有送出的人、計畫主持人或管理者可以取消")
+    b = autolabel_batch.cancel_batch(ctx.session, b, actor=ctx.user.username, source_ip=client_ip(request))
+    return autolabel_batch.batch_out(b)
+
+
+@router.post("/autolabel/batches/{batch_id}/confirm")
+def confirm_autolabel_batch(batch_id: int, request: Request, ctx: ProjectContext = Depends(can_label)) -> dict:
+    """這一批產生、仍待確認的標註一次確認（權限與單筆確認相同：Labeling）。"""
+    b = autolabel_batch.get_batch(ctx.session, ctx.project.id, batch_id)
+    ids = autolabel_batch.confirm_batch(ctx.session, b, actor=ctx.user.username, source_ip=client_ip(request))
+    return {"confirmed": ids}
 
 
 @router.post("/annotations/{annotation_id}/restore")

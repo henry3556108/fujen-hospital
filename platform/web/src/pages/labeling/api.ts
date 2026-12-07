@@ -10,6 +10,8 @@ import type {
   AnnotationPayload,
   AnnotationSource,
   AutolabelModel,
+  AutolabelBatch,
+  AutolabelBatchItem,
   AutolabelRun,
   CsvKey,
   CsvResult,
@@ -18,6 +20,7 @@ import type {
   LabelDatasetVersion,
   LabelSummary,
   NewAnnotation,
+  NewAutolabelBatch,
   NewLabelDataset,
 } from './types';
 import { platformEnv } from '../../runtimeConfig';
@@ -110,6 +113,13 @@ export interface LabelingApi {
   autolabelDrafts(model: string, sopUid: string): Promise<Annotation[]>;
   /** 已取代的草稿還原成待確認；other_draft_ids＝同影像同模型目前其他未修改的草稿 */
   restore(id: number): Promise<Annotation & { other_draft_ids: number[] }>;
+  /** 批次自動影像標注：建立後立即回應，背景逐張處理 */
+  createBatch(body: NewAutolabelBatch): Promise<AutolabelBatch>;
+  batches(): Promise<AutolabelBatch[]>;
+  batch(id: number): Promise<AutolabelBatch & { items: AutolabelBatchItem[] }>;
+  cancelBatch(id: number): Promise<AutolabelBatch>;
+  /** 這一批仍待確認的標註一次確認 */
+  confirmBatch(id: number): Promise<{ confirmed: number[] }>;
   train(request: TrainingRequest): Promise<TrainingJob>;
 }
 
@@ -184,6 +194,11 @@ export function createLabelingApi(
     autolabelDrafts: (model, sopUid) =>
       api.get(`${root}/autolabel/drafts?${new URLSearchParams({ sop_instance_uid: sopUid, model })}`),
     restore: (id) => api.post(`${root}/annotations/${id}/restore`, {}),
+    createBatch: (body) => api.post(`${root}/autolabel/batches`, body),
+    batches: () => api.get(`${root}/autolabel/batches`),
+    batch: (id) => api.get(`${root}/autolabel/batches/${id}`),
+    cancelBatch: (id) => api.post(`${root}/autolabel/batches/${id}/cancel`, {}),
+    confirmBatch: (id) => api.post(`${root}/autolabel/batches/${id}/confirm`, {}),
     train: (request) => createTrainingJob(api, projectId, request),
     confirm: (id) => api.post(`${root}/annotations/${id}/confirm`, {}),
     datasets: () => api.get(`${root}/datasets`),

@@ -246,3 +246,63 @@ export function isDetection(a: Annotation): a is Annotation & { payload: Detecti
 export function isClassification(a: Annotation): a is Annotation & { payload: ClassificationPayload } {
   return a.kind === 'classification';
 }
+
+export type AutolabelBatchStatus = 'queued' | 'running' | 'done' | 'cancelled';
+export type AutolabelBatchItemStatus = 'pending' | 'running' | 'succeeded' | 'skipped' | 'failed' | 'cancelled';
+
+/** 批次自動影像標注（POST /labels/autolabel/batches）：背景逐張處理 */
+export interface AutolabelBatch {
+  id: number;
+  project_id: number;
+  model: string;
+  replace: boolean;
+  scope: string;
+  status: AutolabelBatchStatus;
+  total: number;
+  processed: number;
+  succeeded: number;
+  skipped: number;
+  failed: number;
+  created_by: string;
+  created_at: string;
+  updated_at: string;
+  finished_at: string | null;
+  cancelled_by: string | null;
+}
+
+export interface AutolabelBatchItem {
+  id: number;
+  position: number;
+  study_instance_uid: string;
+  sop_instance_uid: string;
+  label: string;
+  status: AutolabelBatchItemStatus;
+  reason: string;
+  run_id: number | null;
+  annotation_id: number | null;
+  annotation_status: AnnotationStatus | null;
+  duration_ms: number;
+}
+
+export interface NewAutolabelBatch {
+  model: string;
+  items: { study_instance_uid: string; sop_instance_uid: string; label: string }[];
+  replace: boolean;
+  scope: string;
+}
+
+export const BATCH_STATUS_LABELS: Record<AutolabelBatchStatus, string> = {
+  queued: '等待中',
+  running: '處理中',
+  done: '已完成',
+  cancelled: '已取消',
+};
+
+export const BATCH_ITEM_LABELS: Record<AutolabelBatchItemStatus, string> = {
+  pending: '等待中',
+  running: '處理中',
+  succeeded: '成功',
+  skipped: '略過',
+  failed: '失敗',
+  cancelled: '已取消',
+};

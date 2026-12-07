@@ -1,0 +1,470 @@
+// 批次自動影像標注：選研究（可多選）、序列、範圍 → 背景逐張處理，畫面顯示進度、可取消；批次紀錄與每張結果。
+import { useEffect, useMemo, useState, type FormEvent } from 'react';
+import { Link } from 'react-router-dom';
+import { useResource } from '../../api/useResource';
+import { Alert, ApiErrorAlert } from '../../components/Alert';
+import { Badge, SlideOver } from '../../components/ui';
+import { formatTime } from '../../components/format';
+import type { LabelingApi } from './api';
+import type { InstanceInfo, SeriesInfo } from './dicomweb';
+import { formatDate } from './parts';
+import {
+  BATCH_ITEM_LABELS,
+  BATCH_STATUS_LABELS,
+  KIND_LABELS,
+  STATUS_LABELS,
+  type AutolabelBatch,
+  type AutolabelModel,
+  type AutolabelRun,
+  type StudySummary,
+} from './types';
+
+const POLL_MS = 2000;
+const DEFAULT_SECONDS_PER_IMAGE = 3;
+export const MAX_BATCH = 500;
+
+type SeriesEntry = { info: SeriesInfo; images: InstanceInfo[] };
+
+/** 預估時間：最近的執行紀錄平均耗時（沒有就每張 3 秒） */
+export function estimateText(count: number, runs: AutolabelRun[] | undefined): string {
+  const recent = (runs ?? []).slice(0, 20).filter((r) => r.duration_ms > 0);
+  const perImage = recent.length ? recent.reduce((s, r) => s + r.duration_ms, 0) / recent.length / 1000 : DEFAULT_SECONDS_PER_IMAGE;
+  const minutes = Math.ceil((count * perImage) / 60);
+  return count * perImage < 60 ? '不到 1 分鐘' : `約 ${minutes} 分鐘`;
+}
+
+function studyName(s: StudySummary): string {
+  return s.accession_number || s.study_instance_uid;
+}
+
+const active = (b: AutolabelBatch) => b.status === 'queued' || b.status === 'running';
+
+export function AutoLabelBatchForm({
+  labeling,
+  models,
+  studies,
+  runs,
+  onCreated,
+}: {
+  labeling: LabelingApi;
+  models: AutolabelModel[];
+  studies: StudySummary[];
+  runs: AutolabelRun[] | undefined;
+  onCreated: (b: AutolabelBatch) => void;
+}) {
+  const [model, setModel] = useState('');
+  const [chosen, setChosen] = useState<string[]>(() => (studies[0] ? [studies[0].study_instance_uid] : []));
+  const [series, setSeries] = useState<Record<string, SeriesEntry[]>>({});
+  const [seriesUid, setSeriesUid] = useState('');
+  const [whole, setWhole] = useState(true);
+  const [from, setFrom] = useState(1);
+  const [to, setTo] = useState(1);
+  const [replace, setReplace] = useState(true);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<unknown>(null);
+  const [loadError, setLoadError] = useState<unknown>(null);
+  const chosenModel = model || models[0]?.name || '';
+
+  // 載入選到的研究的序列與影像（快取）
+  useEffect(() => {
+    let cancelled = false;
+    const missing = chosen.filter((uid) => !series[uid]);
+    if (!missing.length) return;
+    (async () => {
+      const loaded: Record<string, SeriesEntry[]> = {};
+      for (const uid of missing) {
+        const list = await labeling.dicomweb.series(uid);
+        loaded[uid] = await Promise.all(list.map(async (info) => ({ info, images: await labeling.dicomweb.instances(uid, info.seriesInstanceUid) })));
+      }
+      if (!cancelled) setSeries((prev) => ({ ...prev, ...loaded }));
+    })().catch((e: unknown) => !cancelled && setLoadError(e));
+    return () => {
+      cancelled = true;
+    };
+  }, [labeling, chosen, series]);
+
+  // 每個研究用哪個序列：只選一個研究時照「序列」選單；多個研究時各用張數最多的序列
+  const largest = (uid: string) =>
+    (series[uid] ?? []).reduce<SeriesEntry | undefined>((a, b) => (!a || b.images.length > a.images.length ? b : a), undefined);
+  const single = chosen.length === 1 ? chosen[0] : '';
+  const singleSeries = single ? series[single] ?? [] : [];
+  const pickedSeries = (uid: string) =>
+    uid === single && seriesUid ? singleSeries.find((s) => s.info.seriesInstanceUid === seriesUid) ?? largest(uid) : largest(uid);
+
+  useEffect(() => {
+    // 換研究時預設張數最多的序列、範圍為全部
+    if (single) {
+      const best = largest(single);
+      setSeriesUid(best?.info.seriesInstanceUid ?? '');
+      setTo(best?.images.length ?? 1);
+      setFrom(1);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [single, series[single]?.length]);
+
+  const items = useMemo(() => {
+    const out: { study_instance_uid: string; sop_instance_uid: string; label: string }[] = [];
+    for (const uid of chosen) {
+      const s = pickedSeries(uid);
+      if (!s) continue;
+      const name = studyName(studies.find((x) => x.study_instance_uid === uid) ?? ({ study_instance_uid: uid } as StudySummary));
+      s.images.forEach((img, n) => {
+        const no = n + 1;
+        if (!whole && (no < from || no > to)) return;
+        out.push({ study_instance_uid: uid, sop_instance_uid: img.sopInstanceUid, label: `${name} 第 ${no} 張` });
+      });
+    }
+    return out;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [chosen, series, seriesUid, whole, from, to, studies]);
+
+  const loading = chosen.some((uid) => !series[uid]);
+  const maxImages = single ? pickedSeries(single)?.images.length ?? 0 : 0;
+  const rangeBad = !whole && (from < 1 || to < from);
+  const tooMany = items.length > MAX_BATCH;
+  const scope = chosen
+    .map((uid) => {
+      const s = studies.find((x) => x.study_instance_uid === uid);
+      return `${s ? studyName(s) : uid}${whole ? ' 全部' : ` 第 ${from}～${to} 張`}`;
+    })
+    .join('、');
+
+  async function submit(e: FormEvent) {
+    e.preventDefault();
+    if (!chosenModel || !items.length || tooMany || rangeBad) return;
+    setBusy(true);
+    setError(null);
+    try {
+      onCreated(await labeling.createBatch({ model: chosenModel, items, replace, scope }));
+    } catch (err) {
+      setError(err);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <form className="ui-card lb-auto-form section" aria-label="批次自動影像標注" onSubmit={submit}>
+      <h2 className="ui-card__title">批次自動影像標注</h2>
+      <p className="text-muted">
+        一次選一個序列的全部切面或指定範圍（也可以勾選多個研究），送出後由平台在背景逐張處理，可以離開這個頁面。每張結果都存成「待確認」的草稿；沒有偵測到任何類別的切面會略過並記下原因。
+      </p>
+      <ApiErrorAlert error={error ?? loadError} />
+      <div className="form-grid">
+        <div className="field">
+          <label htmlFor="batch-model">模型</label>
+          <select id="batch-model" className="select" value={chosenModel} onChange={(e) => setModel(e.target.value)} disabled={!models.length}>
+            {models.map((m) => (
+              <option key={m.name} value={m.name}>
+                {m.name}（{KIND_LABELS[m.type]}：{m.labels.join('、')}）
+              </option>
+            ))}
+          </select>
+        </div>
+        <div className="field">
+          <label htmlFor="batch-series">序列</label>
+          <select
+            id="batch-series"
+            className="select"
+            value={seriesUid}
+            disabled={!single || singleSeries.length < 2}
+            aria-describedby="batch-series-hint"
+            onChange={(e) => {
+              setSeriesUid(e.target.value);
+              setTo(singleSeries.find((s) => s.info.seriesInstanceUid === e.target.value)?.images.length ?? 1);
+              setFrom(1);
+            }}
+          >
+            {singleSeries.map(({ info, images }) => (
+              <option key={info.seriesInstanceUid} value={info.seriesInstanceUid}>
+                {[info.modality, info.description].filter(Boolean).join(' ') || info.seriesInstanceUid}（{images.length} 張）
+              </option>
+            ))}
+          </select>
+          <span id="batch-series-hint" className="field__hint">
+            {chosen.length > 1 ? '選了多個研究：每個研究各用張數最多的序列' : '預設張數最多的序列'}
+          </span>
+        </div>
+      </div>
+      <fieldset className="field">
+        <legend>研究（可多選）</legend>
+        <div className="col-picker">
+          {studies.map((s) => (
+            <label key={s.study_instance_uid} className="checkbox">
+              <input
+                type="checkbox"
+                checked={chosen.includes(s.study_instance_uid)}
+                onChange={(e) =>
+                  setChosen(e.target.checked ? [...chosen, s.study_instance_uid] : chosen.filter((x) => x !== s.study_instance_uid))
+                }
+              />
+              {studyName(s)}　{formatDate(s.study_date)}　{s.study_description}
+            </label>
+          ))}
+        </div>
+      </fieldset>
+      <fieldset className="field">
+        <legend>範圍</legend>
+        <label className="checkbox">
+          <input type="radio" name="batch-range" checked={whole} onChange={() => setWhole(true)} />
+          序列的全部切面
+        </label>
+        <label className="checkbox">
+          <input type="radio" name="batch-range" checked={!whole} onChange={() => setWhole(false)} />
+          指定範圍：第
+          <input
+            aria-label="從第幾張"
+            className="input lb-range-input"
+            type="number"
+            min={1}
+            max={maxImages || undefined}
+            value={from}
+            disabled={whole}
+            onChange={(e) => setFrom(Number(e.target.value))}
+          />
+          ～
+          <input
+            aria-label="到第幾張"
+            className="input lb-range-input"
+            type="number"
+            min={1}
+            max={maxImages || undefined}
+            value={to}
+            disabled={whole}
+            onChange={(e) => setTo(Number(e.target.value))}
+          />
+          張
+        </label>
+      </fieldset>
+      <label className="checkbox">
+        <input type="checkbox" checked={replace} onChange={(e) => setReplace(e.target.checked)} />
+        同一張影像已有同模型、還沒修改過的草稿時，用這次結果取代（舊草稿標成「已取代」，可還原）
+      </label>
+      {rangeBad ? <Alert tone="warning">範圍不正確：起始張數要從 1 開始，且不能大於結束張數。</Alert> : null}
+      {tooMany ? (
+        <Alert tone="warning">
+          這次選了 {items.length} 張，一次最多 {MAX_BATCH} 張，請縮小範圍或分批送出。
+        </Alert>
+      ) : null}
+      <p data-testid="batch-estimate" className="lb-batch-estimate">
+        {loading ? '正在讀取影像清單…' : `將處理 ${items.length} 張，預估${estimateText(items.length, runs)}`}
+      </p>
+      <button type="submit" className="btn btn--primary" disabled={busy || loading || !chosenModel || !items.length || tooMany || rangeBad}>
+        {busy ? '送出中…' : `送出批次（${items.length} 張）`}
+      </button>
+    </form>
+  );
+}
+
+export function BatchProgress({ b }: { b: AutolabelBatch }) {
+  return (
+    <div className="lb-batch-progress">
+      <progress max={b.total} value={b.processed} aria-label={`批次 #${b.id} 進度`} />
+      <span>
+        已完成 {b.processed}／{b.total}（成功 {b.succeeded}、略過 {b.skipped}、失敗 {b.failed}）
+      </span>
+    </div>
+  );
+}
+
+/** 進行中的批次：每 2 秒更新進度，可取消 */
+export function ActiveBatch({ labeling, id, onChange, onOpen }: { labeling: LabelingApi; id: number; onChange: () => void; onOpen: (id: number) => void }) {
+  const [b, setB] = useState<AutolabelBatch | null>(null);
+  const [error, setError] = useState<unknown>(null);
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    let stop = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const tick = async () => {
+      try {
+        const next = await labeling.batch(id);
+        if (stop) return;
+        setB(next);
+        if (active(next)) timer = setTimeout(tick, POLL_MS);
+        else onChange();
+      } catch (err) {
+        if (!stop) setError(err);
+      }
+    };
+    void tick();
+    return () => {
+      stop = true;
+      if (timer) clearTimeout(timer);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [labeling, id]);
+
+  async function cancel() {
+    setBusy(true);
+    try {
+      setB(await labeling.cancelBatch(id));
+      onChange();
+    } catch (err) {
+      setError(err);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div data-testid="batch-active" className="section">
+      <ApiErrorAlert error={error} />
+      {b ? (
+        <Alert
+          tone={b.status === 'done' ? 'success' : b.status === 'cancelled' ? 'warning' : 'info'}
+          title={`批次 #${b.id}：${BATCH_STATUS_LABELS[b.status]}`}
+        >
+          <BatchProgress b={b} />
+          <div className="row-actions">
+            <button type="button" className="btn btn--secondary btn--small" onClick={() => onOpen(b.id)}>
+              查看每張結果
+            </button>
+            {active(b) ? (
+              <button type="button" className="btn btn--danger btn--small" onClick={cancel} disabled={busy}>
+                {busy ? '取消中…' : '取消批次'}
+              </button>
+            ) : null}
+          </div>
+        </Alert>
+      ) : null}
+    </div>
+  );
+}
+
+export function BatchRecords({ batches, onOpen }: { batches: AutolabelBatch[]; onOpen: (id: number) => void }) {
+  if (!batches.length) return <p className="text-muted lb-card-note">還沒有批次紀錄。</p>;
+  return (
+    <div className="table-wrap">
+      <table aria-label="批次自動影像標注紀錄">
+        <thead>
+          <tr>
+            <th scope="col">批次</th>
+            <th scope="col">時間</th>
+            <th scope="col">送出者</th>
+            <th scope="col">範圍</th>
+            <th scope="col">模型</th>
+            <th scope="col">狀態</th>
+            <th scope="col">結果</th>
+            <th scope="col">操作</th>
+          </tr>
+        </thead>
+        <tbody>
+          {batches.map((b) => (
+            <tr key={b.id} data-batch={b.id}>
+              <th scope="row">#{b.id}</th>
+              <td>{formatTime(b.created_at)}</td>
+              <td>{b.created_by}</td>
+              <td>{b.scope || `${b.total} 張`}</td>
+              <td>{b.model}</td>
+              <td>
+                <Badge tone={b.status === 'done' ? 'success' : b.status === 'cancelled' ? 'neutral' : 'info'}>{BATCH_STATUS_LABELS[b.status]}</Badge>
+              </td>
+              <td>
+                {b.processed}／{b.total}（成功 {b.succeeded}、略過 {b.skipped}、失敗 {b.failed}）
+              </td>
+              <td>
+                <button type="button" className="btn btn--secondary btn--small" onClick={() => onOpen(b.id)} aria-label={`查看批次 #${b.id} 的結果`}>
+                  查看結果
+                </button>
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+/** 一個批次的每張結果：成功的可開啟工作台、略過與失敗列出原因；待確認的可一次確認 */
+export function BatchPanel({ labeling, id, onClose, onChange }: { labeling: LabelingApi; id: number; onClose: () => void; onChange: () => void }) {
+  const detail = useResource(() => labeling.batch(id), [labeling, id]);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<unknown>(null);
+  const [confirmed, setConfirmed] = useState<number | null>(null);
+  const b = detail.data;
+  const drafts = (b?.items ?? []).filter((i) => i.annotation_status === 'draft').length;
+
+  async function confirmAll() {
+    setBusy(true);
+    setError(null);
+    try {
+      const r = await labeling.confirmBatch(id);
+      setConfirmed(r.confirmed.length);
+      detail.reload();
+      onChange();
+    } catch (err) {
+      setError(err);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <SlideOver
+      open
+      title={`批次自動影像標注 #${id}`}
+      onClose={onClose}
+      footer={
+        <>
+          <button type="button" className="btn btn--secondary" onClick={onClose}>
+            關閉
+          </button>
+          {drafts > 0 ? (
+            <button type="button" className="btn btn--primary" onClick={confirmAll} disabled={busy}>
+              {busy ? '確認中…' : `全部確認（${drafts} 筆待確認）`}
+            </button>
+          ) : null}
+        </>
+      }
+    >
+      <ApiErrorAlert error={detail.error ?? error} />
+      {confirmed !== null ? <Alert tone="success">已確認 {confirmed} 筆。確認後的標註才會用在訓練。</Alert> : null}
+      {b ? (
+        <>
+          <p>
+            {b.scope}・{b.model}・{BATCH_STATUS_LABELS[b.status]}
+          </p>
+          <BatchProgress b={b} />
+          {drafts > 0 ? (
+            <p className="text-muted">建議先在標註工作台抽看幾張，確認無誤再按「全部確認」。</p>
+          ) : null}
+          <div className="table-wrap">
+            <table aria-label={`批次 #${id} 每張結果`}>
+              <thead>
+                <tr>
+                  <th scope="col">#</th>
+                  <th scope="col">影像</th>
+                  <th scope="col">結果</th>
+                  <th scope="col">說明</th>
+                  <th scope="col">標註</th>
+                </tr>
+              </thead>
+              <tbody>
+                {b.items.map((i) => (
+                  <tr key={i.id} data-item={i.position}>
+                    <th scope="row">{i.position}</th>
+                    <td>{i.label || i.sop_instance_uid}</td>
+                    <td>
+                      <Badge tone={i.status === 'succeeded' ? 'success' : i.status === 'failed' ? 'error' : i.status === 'skipped' ? 'warning' : 'neutral'}>{BATCH_ITEM_LABELS[i.status]}</Badge>
+                    </td>
+                    <td>{i.reason}</td>
+                    <td>
+                      {i.annotation_id && i.annotation_status && i.annotation_status !== 'superseded' ? (
+                        <Link to={`/labeling/studies/${i.study_instance_uid}?annotation=${i.annotation_id}`}>
+                          #{i.annotation_id}（{STATUS_LABELS[i.annotation_status]}）
+                        </Link>
+                      ) : i.annotation_id ? (
+                        `#${i.annotation_id}${i.annotation_status ? `（${STATUS_LABELS[i.annotation_status]}）` : '（已刪除）'}`
+                      ) : null}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </>
+      ) : null}
+    </SlideOver>
+  );
+}
