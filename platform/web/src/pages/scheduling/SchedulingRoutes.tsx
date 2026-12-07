@@ -5,6 +5,7 @@ import { NotFoundPage } from '../SimplePages';
 import { ClusterNodesPage } from './ClusterNodesPage';
 import { GpuDashboardPage } from './GpuDashboardPage';
 import { GpuGroupsPage } from './GpuGroupsPage';
+import { JobResourcesPage } from './JobResourcesPage';
 import { JobsPage } from './JobsPage';
 import { QueueOrderPage } from './QueueOrderPage';
 import { SharedSchedulingPage } from './SharedSchedulingPage';
@@ -19,6 +20,7 @@ const TABS = [
   { to: '/admin/compute/shared', label: '共享排程設定' },
   { to: '/admin/compute/groups', label: 'GPU 群組' },
   { to: '/admin/compute/nodes', label: '節點' },
+  { to: '/admin/compute/resources', label: '工作資源設定' },
   { to: '/admin/compute/jobs', label: '測試工作' },
 ];
 
@@ -61,6 +63,7 @@ export function computeRoutes() {
       <Route path="shared" element={<SharedSchedulingPage />} />
       <Route path="groups" element={<GpuGroupsPage />} />
       <Route path="nodes" element={<ClusterNodesPage />} />
+      <Route path="resources" element={<JobResourcesPage />} />
       {/* 原「專案工作」：送出示範工作看排程（研究者的訓練紀錄不再列出這些工作） */}
       <Route path="jobs" element={<JobsPage />} />
       <Route path="*" element={<NotFoundPage />} />

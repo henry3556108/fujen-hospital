@@ -25,10 +25,11 @@ function sizeText(bytes?: number): string {
 }
 
 /**
- * 四-1「另提供程式」：匯入資料面板裡的「下載批次匯入程式」。登入的使用者都能下載（下載不需要專案權限；
- * 用程式匯入時才檢查該專案的 Labeling 權限）。檔案經 API 帶登入權杖下載，存成 zip。
+ * 四-1「另提供程式」：「資訊人員工具」頁的「下載批次匯入程式」。只給資訊人員（Admin 或專案的資訊助理；API 也檢查），
+ * 用程式匯入時另外檢查該專案的 Labeling 權限。檔案經 API 帶登入權杖下載，存成 zip。
+ * README 由「資訊人員工具」頁直接顯示，這裡不重複。
  */
-export function ImporterDownload() {
+export function ImporterDownload({ showReadme = true }: { showReadme?: boolean } = {}) {
   const { api, auth } = useSession();
   const info = useResource(() => api.get<ImporterInfo>('/api/tools/importer'), []);
   const [busy, setBusy] = useState(false);
@@ -83,7 +84,7 @@ export function ImporterDownload() {
             Linux（Ubuntu／Debian）：Python 3.12 以上，另需 venv 模組：<code>sudo apt install python3-venv</code>
             （已安裝 uv 的電腦可省略，安裝程式會自動改用 uv）。
           </li>
-          <li>平台使用院內憑證：先下載下方的院內 CA 憑證（ca.crt），安裝後設定 SSL_CERT_FILE 指到這個檔案。</li>
+          <li>平台使用院內憑證：先下載院內 CA 憑證（ca.crt），安裝後設定 SSL_CERT_FILE 指到這個檔案。</li>
         </ul>
       </div>
       <ApiErrorAlert error={info.error ?? error} />
@@ -101,7 +102,7 @@ export function ImporterDownload() {
             </button>
           </div>
           {data.sha256 && <p className="field__hint">SHA-256：{data.sha256}</p>}
-          <CaCertDownload />
+          {showReadme && <CaCertDownload />}
           <details className="importer-download__help">
             <summary>使用說明</summary>
             <ol>
@@ -118,7 +119,7 @@ export function ImporterDownload() {
               </li>
               <li>匯入：importer upload --project 專案名稱 資料夾。</li>
             </ol>
-            {data.readme && (
+            {showReadme && data.readme && (
               <>
                 <p className="field__hint">完整說明（與 zip 裡的 README.md 相同）：</p>
                 <pre className="importer-download__readme">{data.readme}</pre>

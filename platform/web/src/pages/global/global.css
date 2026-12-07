@@ -515,3 +515,9 @@
 .gp-token-new {
   max-width: 56rem;
 }
+
+.it-tools__readme pre,
+.it-tools__readme code {
+  white-space: pre-wrap;
+  word-break: break-word;
+}

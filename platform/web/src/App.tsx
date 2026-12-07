@@ -13,6 +13,7 @@ import { LegacyFhirRedirect } from './pages/fhir/FhirLayout';
 import { AccountPage, CatalogPage, NoProjectPage, ProjectSelectPage } from './pages/global/GlobalPages';
 import { HomePage } from './pages/home/HomePage';
 import { ApiTokensPage } from './pages/global/ApiTokensPage';
+import { ItToolsPage } from './pages/global/ItToolsPage';
 import { ProjectSettingsPage } from './pages/global/ProjectSettingsPage';
 import { applyStoredTheme } from './pages/global/theme';
 import { dataRoutes } from './pages/data/routes';
@@ -118,6 +119,7 @@ export function App({ auth, apiBase }: { auth: AuthAdapter; apiBase: string }) {
             <Route path="projects" element={<ProjectSelectPage />} />
             <Route path="account" element={<AccountPage />} />
             <Route path="api-tokens" element={<ApiTokensPage />} />
+            <Route path="it-tools" element={<ItToolsPage />} />
             <Route path="project-settings" element={<ProjectSettingsPage />} />
             <Route path="catalog" element={<CatalogPage />} />
 

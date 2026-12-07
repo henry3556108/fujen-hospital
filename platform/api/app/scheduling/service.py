@@ -12,6 +12,7 @@ from app.models import Project, User, utcnow
 from app.permissions import AccountType
 from collections.abc import Callable
 
+from app.scheduling import resources
 from app.scheduling.backend import BackendJob, JobBackend, JobSpec, NotWaiting, PartialReorder, Workload
 from app.scheduling.models import GpuGroup, Job, JobHold, NodeSetting, SharedSchedulingSettings
 from app.scheduling.states import TERMINAL, InvalidTransition, JobStatus, check_transition, path_to
@@ -370,6 +371,8 @@ def update_shared_settings(session: Session, backend: JobBackend, *, actor: str,
 JOB_KINDS = {"training": True, "data-cleaning": False, "inference": True, "inference-cpu": False}
 CPU_POOLS = {"data-cleaning": "cpu-data", "inference-cpu": "cpu-data"}
 TRAINING_KINDS = {"training"}
+# 測試工作（假工作）套用的工作資源設定
+RESOURCE_PROFILE_OF_TEST_KIND = {"data-cleaning": "data-cleaning"}
 INFERENCE_KINDS = {"inference", "inference-cpu"}
 
 
@@ -432,15 +435,26 @@ def submit_job(session: Session, backend: JobBackend, *, project: Project, actor
     # 共享池是大家輪流用的卡，加上執行時限；獨占池的長時間訓練不設限
     timeout = settings.job_timeout_minutes * 60 if group and group.mode == "shared" else None
     if workload is None:
+        # 假工作（測試工作分頁）：資料清洗套用工作資源設定的 CPU 與記憶體上限，可在 Pod 上驗證設定生效
+        extra = {}
+        if kind in RESOURCE_PROFILE_OF_TEST_KIND:
+            res = resources.resolve(session, RESOURCE_PROFILE_OF_TEST_KIND[kind])
+            extra = {"cpu_request": res.cpu_request, "cpu_limit": res.cpu_limit, "memory_limit_mb": res.memory_mb}
         spec = JobSpec(name=job.k8s_name, queue=pool, pool=pool, gpus=1 if uses_gpu else 0,
                        duration_seconds=duration_seconds, fail=fail, memory_mb=memory_mb,
-                       labels=job_labels(job), timeout_seconds=timeout)
+                       labels=job_labels(job), timeout_seconds=timeout, **extra)
     else:
+        env, cpu_request, cpu_limit, mem = dict(workload.env), workload.cpu_request, None, workload.memory_mb
+        if workload.profile:
+            res = resources.resolve(session, workload.profile)
+            cpu_request, cpu_limit, mem = res.cpu_request, res.cpu_limit, res.memory_mb
+            if "TRAIN_THREADS" in env:
+                env["TRAIN_THREADS"] = str(res.threads)
         spec = JobSpec(name=job.k8s_name, queue=pool, pool=pool, gpus=1 if uses_gpu else 0,
-                       duration_seconds=workload.expected_seconds, memory_mb=workload.memory_mb,
+                       duration_seconds=workload.expected_seconds, memory_mb=mem,
                        labels=job_labels(job, workload.training_id), timeout_seconds=timeout,
                        image=workload.image, command=tuple(workload.command),
-                       env=tuple(sorted(workload.env.items())), cpu_request=workload.cpu_request)
+                       env=tuple(sorted(env.items())), cpu_request=cpu_request, cpu_limit=cpu_limit)
     if on_created is not None:
         on_created(job)
     record(session, actor=actor, category=_category(kind), action="job.submit", target=f"job:{job.id}",

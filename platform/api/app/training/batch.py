@@ -96,7 +96,7 @@ def _workload(state, row: InferenceRecord, model: TrainedModel, token: str) -> W
            "JOB_IO_TOKEN": token, "TRAIN_THREADS": "1"}
     return Workload(image=image, command=("python", "-m", "trainer.batch"), env=env,
                     memory_mb=MEMORY_MB["image" if _image(model) else "tabular"], cpu_request="250m",
-                    expected_seconds=30)
+                    expected_seconds=30, profile="inference-image" if _image(model) else "inference-tabular")
 
 
 def submit(ctx: ProjectContext, state, backend: JobBackend, *, model: TrainedModel, subset: Any,

@@ -303,8 +303,10 @@ def _workload(state, run: TrainingRun, token: str, *, timeout: int | None = None
            "TRAIN_THREADS": "1"}
     if timeout:
         env["JOB_TIMEOUT_SECONDS"] = str(timeout)     # runner 在時限到時停止使用者程式（匯入的環節程式）
+    # 實際 CPU／記憶體由「工作資源設定」決定（scheduling/resources.py）；fake 執行器（測試用）不套用
     return Workload(image=image, command=("python", "-m", "trainer.runner"), env=env, memory_mb=MEMORY_MB[size],
-                    cpu_request="250m", expected_seconds=60, training_id=run.id)
+                    cpu_request="250m", expected_seconds=60, training_id=run.id,
+                    profile=None if size == "fake" else f"training-{size}")
 
 
 def _start(ctx: ProjectContext, state, backend: JobBackend, *, run: TrainingRun, version: DatasetVersion,

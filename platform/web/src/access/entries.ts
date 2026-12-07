@@ -146,6 +146,7 @@ export const ADMIN_NAV: readonly AdminNavItem[] = [
   { key: 'dicom-receive', label: 'DICOM 接收', path: '/admin/dicom-receive', icon: 'download' },
   { key: 'integration', label: '院方介接', path: '/admin/integration', icon: 'lock' },
   { key: 'audit', label: '稽核與審核', path: '/admin/audit', icon: 'doc', match: ['/admin/approvals'] },
+  { key: 'it-tools', label: '資訊人員工具', path: '/admin/it-tools', icon: 'download' },
 ];
 
 /** 目前路徑是否在某一區（側欄標示目前位置） */

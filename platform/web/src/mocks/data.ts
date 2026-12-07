@@ -113,6 +113,7 @@ export function meFor(db: MockDb, username: string): Me | null {
       username,
       account_type: 'admin',
       projects: db.projects.map((p) => ({ id: p.id, name: p.name, role: null, permissions: sortPerms([...PERMISSIONS]) })),
+      it_tools: true,
     };
   }
   return {
@@ -125,6 +126,8 @@ export function meFor(db: MockDb, username: string): Me | null {
         const p = db.projects.find((x) => x.id === m.project_id)!;
         return { id: p.id, name: p.name, role: m.role, permissions: sortPerms(m.permissions) };
       }),
+    // 與後端相同：在任一專案擔任資訊助理才能用「資訊人員工具」
+    it_tools: db.memberships.some((m) => m.user_id === user.id && m.role === 'coder_assistant'),
   };
 }
 

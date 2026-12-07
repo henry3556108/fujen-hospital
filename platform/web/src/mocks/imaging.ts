@@ -554,15 +554,24 @@ const THUMBNAIL_SVG =
 const MOCK_CA_SHA256 = 'D8:C0:86:27:18:18:F8:75:5D:09:79:7B:E8:75:A8:D2:F0:20:0A:38:0A:7C:B7:45:B3:69:99:C2:1D:B8:5D:0E';
 const MOCK_CA_PEM = '-----BEGIN CERTIFICATE-----\nTU9DSw==\n-----END CERTIFICATE-----\n';
 
+/** 與後端相同：批次匯入程式只給 Admin 或在任一專案擔任資訊助理的帳號 */
+function itStaff(request: Request) {
+  const u = authUser(request);
+  if (u instanceof Response) return u;
+  const db = mockDb();
+  const ok = u.account_type === 'admin' || db.memberships.some((m) => m.user_id === u.id && m.role === 'coder_assistant');
+  return ok ? u : detail(403, '批次匯入程式只提供資訊人員（Admin 或專案的資訊助理）下載');
+}
+
 export const imagingHandlers = [
   // 下載批次匯入程式（API 映像建置時打包；見 platform/api/app/routers/tools.py）
   http.get(`${API}/tools/importer`, ({ request }) => {
-    const u = authUser(request);
+    const u = itStaff(request);
     if (u instanceof Response) return u;
     return json({ available: true, ...MOCK_IMPORTER, size: MOCK_IMPORTER_ZIP.length, readme: '# 批次匯入程式（importer）\n\n開發用模擬說明。' });
   }),
   http.get(`${API}/tools/importer/download`, ({ request }) => {
-    const u = authUser(request);
+    const u = itStaff(request);
     if (u instanceof Response) return u;
     return new HttpResponse(MOCK_IMPORTER_ZIP, {
       headers: { 'Content-Type': 'application/zip', 'Content-Disposition': `attachment; filename="${MOCK_IMPORTER.filename}"` },

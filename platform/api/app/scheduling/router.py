@@ -11,7 +11,7 @@ from app.deps import ProjectContext, client_ip, get_session, require_admin, requ
 from app.models import User
 from app.permissions import Permission
 from app.audit import AuditCategory, record
-from app.scheduling import alert_routing, alert_test, service
+from app.scheduling import alert_routing, alert_test, resources, service
 from app.scheduling.backend import JobBackend, backend_from_env
 from app.scheduling.models import GpuGroup
 
@@ -326,3 +326,45 @@ def put_shared_settings(body: SharedSettingsIn, request: Request, admin: User = 
         s = service.update_shared_settings(session, backend, actor=admin.username, source_ip=client_ip(request),
                                            **body.model_dump())
     return service.settings_out(s)
+
+
+# ---------- 工作資源設定（每種工作的 CPU／記憶體，Admin） ----------
+
+class JobResourceIn(BaseModel):
+    cpu_request: float = Field(gt=0, le=1024)
+    cpu_limit: float | None = Field(default=None, gt=0, le=1024)
+    memory_mb: int = Field(ge=1, le=10 * 1024 * 1024)
+
+
+@contextmanager
+def _profile_errors() -> Iterator[None]:
+    try:
+        yield
+    except resources.ProfileError as exc:
+        raise HTTPException(exc.status_code, str(exc))
+
+
+@router.get("/api/admin/cluster/job-resources")
+def list_job_resources(admin: User = Depends(require_admin), session: Session = Depends(sched_session),
+                       backend: JobBackend | None = Depends(optional_backend)) -> list[dict]:
+    """各工作種類目前的 CPU 需求／上限、記憶體上限（含預設值與所屬佇列配額）。"""
+    return resources.list_profiles(session, backend)
+
+
+@router.put("/api/admin/cluster/job-resources/{key}")
+def save_job_resources(key: str, body: JobResourceIn, request: Request, admin: User = Depends(require_admin),
+                       session: Session = Depends(sched_session),
+                       backend: JobBackend | None = Depends(optional_backend)) -> dict:
+    """儲存後只影響之後新送出的工作；已在排隊或執行中的不變。"""
+    with _profile_errors():
+        return resources.save_profile(session, backend, key=key, actor=admin.username, source_ip=client_ip(request),
+                                      **body.model_dump())
+
+
+@router.delete("/api/admin/cluster/job-resources/{key}")
+def reset_job_resources(key: str, request: Request, admin: User = Depends(require_admin),
+                        session: Session = Depends(sched_session),
+                        backend: JobBackend | None = Depends(optional_backend)) -> dict:
+    """恢復預設值。"""
+    with _profile_errors():
+        return resources.reset_profile(session, backend, key=key, actor=admin.username, source_ip=client_ip(request))

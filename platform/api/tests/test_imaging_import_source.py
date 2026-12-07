@@ -7,6 +7,7 @@ from sqlalchemy import select
 from app.db_init import ADDED_COLUMNS
 from app.imaging.service import source_of
 from app.models import AuditLog
+from app.permissions import AccountType
 from imaging_support import make_nifti, member, orthanc, project, study_files  # noqa: F401
 
 IMPORTER = {"X-Import-Client": "importer/0.1.0"}
@@ -73,17 +74,43 @@ def _dist(tmp_path, monkeypatch, *, readme="# 批次匯入程式"):
     return data, sha
 
 
-def test_importer_info_and_download_for_logged_in_user(client, add_user, tmp_path, monkeypatch):
+def _coder(session, add_user, name="coder01", role="coder_assistant"):
+    from app.models import Membership, Project
+    user, h = add_user(name)
+    project = Project(name=f"P-{name}", description="")
+    session.add(project)
+    session.flush()
+    session.add(Membership(user_id=user.id, project_id=project.id, role=role, permissions=["project"]))
+    session.commit()
+    return h
+
+
+def test_importer_info_and_download_for_it_staff(client, session, add_user, tmp_path, monkeypatch):
     data, sha = _dist(tmp_path, monkeypatch)
-    _, h = add_user("someone")          # 不屬於任何專案也可以下載
-    info = client.get("/api/tools/importer", headers=h).json()
-    assert info == {"available": True, "version": "0.1.0", "filename": "importer-0.1.0.zip", "size": len(data),
-                    "sha256": sha, "readme": "# 批次匯入程式"}
-    r = client.get("/api/tools/importer/download", headers=h)
-    assert r.status_code == 200 and r.content == data
-    assert r.headers["content-type"] == "application/zip"
-    assert 'filename="importer-0.1.0.zip"' in r.headers["content-disposition"]
-    assert r.headers["x-content-sha256"] == sha
+    _, admin = add_user("admin-it", AccountType.ADMIN)
+    coder = _coder(session, add_user)
+    for h in (admin, coder):
+        info = client.get("/api/tools/importer", headers=h).json()
+        assert info == {"available": True, "version": "0.1.0", "filename": "importer-0.1.0.zip", "size": len(data),
+                        "sha256": sha, "readme": "# 批次匯入程式"}
+        r = client.get("/api/tools/importer/download", headers=h)
+        assert r.status_code == 200 and r.content == data
+        assert r.headers["content-type"] == "application/zip"
+        assert 'filename="importer-0.1.0.zip"' in r.headers["content-disposition"]
+        assert r.headers["x-content-sha256"] == sha
+    assert client.get("/api/me", headers=coder).json()["it_tools"] is True
+    assert client.get("/api/me", headers=admin).json()["it_tools"] is True
+
+
+def test_importer_forbidden_for_other_roles(client, session, add_user, tmp_path, monkeypatch):
+    _dist(tmp_path, monkeypatch)
+    _, nobody = add_user("someone")                                   # 不屬於任何專案
+    ra = _coder(session, add_user, "ra-x", role="research_assistant")  # 研究助理不是資訊人員
+    for h in (nobody, ra):
+        assert client.get("/api/tools/importer", headers=h).status_code == 403
+        r = client.get("/api/tools/importer/download", headers=h)
+        assert r.status_code == 403 and "資訊人員" in r.json()["detail"]
+        assert client.get("/api/me", headers=h).json()["it_tools"] is False
 
 
 def test_importer_download_requires_login(client, tmp_path, monkeypatch):
@@ -94,7 +121,7 @@ def test_importer_download_requires_login(client, tmp_path, monkeypatch):
 
 def test_importer_not_packaged_is_safe_default(client, add_user, tmp_path, monkeypatch):
     monkeypatch.setenv("IMPORTER_DIST_DIR", str(tmp_path / "missing"))
-    _, h = add_user("someone")
+    _, h = add_user("someone", AccountType.ADMIN)
     assert client.get("/api/tools/importer", headers=h).json() == {"available": False}
     r = client.get("/api/tools/importer/download", headers=h)
     assert r.status_code == 404 and "沒有附批次匯入程式" in r.json()["detail"]
@@ -104,6 +131,6 @@ def test_importer_manifest_cannot_point_outside_folder(client, add_user, tmp_pat
     _dist(tmp_path, monkeypatch)
     (tmp_path / "secret.zip").write_bytes(b"x")
     (tmp_path / "importer-dist" / "importer.json").write_text(json.dumps({"version": "x", "filename": "../secret.zip"}))
-    _, h = add_user("someone")
+    _, h = add_user("someone", AccountType.ADMIN)
     assert client.get("/api/tools/importer", headers=h).json() == {"available": False}
     assert client.get("/api/tools/importer/download", headers=h).status_code == 404

@@ -13,7 +13,7 @@ import type {
   SharedSchedulingSettings,
 } from '../pages/scheduling/types';
 import type { User } from '../api/types';
-import { NODE_POOLS, NODE_PURPOSES, POOL_MODES, type NodeSetting, type RoutingItem } from '../pages/scheduling/types';
+import { NODE_POOLS, NODE_PURPOSES, POOL_MODES, type JobResourceProfile, type NodeSetting, type RoutingItem } from '../pages/scheduling/types';
 import { mockDb } from './handlers';
 import { API, detail, json, jsonBody, moduleState, noContent, requireAdmin, requireProject, validation } from './support';
 
@@ -561,6 +561,37 @@ export const schedulingHandlers = [
       labels: { alertname: 'PlatformTestAlert', category: b.category, test: 'true', test_id: testId },
       starts_at: '2026-12-03T08:00:00Z', ends_at: '2026-12-03T08:10:00Z' });
   }),
+  // 工作資源設定（platform/api/app/scheduling/resources.py）
+  http.get(`${API}/admin/cluster/job-resources`, ({ request }) => {
+    const a = requireAdmin(request);
+    if (a instanceof Response) return a;
+    return json(jobResources().map(profileOut));
+  }),
+  http.put(`${API}/admin/cluster/job-resources/:key`, async ({ request, params }) => {
+    const a = requireAdmin(request);
+    if (a instanceof Response) return a;
+    const row = jobResources().find((r) => r.key === params.key);
+    if (!row) return detail(404, `沒有工作種類 ${String(params.key)}`);
+    const b = (await jsonBody(request)) as { cpu_request?: number; cpu_limit?: number | null; memory_mb?: number };
+    const req = Number(b.cpu_request), lim = b.cpu_limit == null ? null : Number(b.cpu_limit), mem = Number(b.memory_mb);
+    const q = row.queues[0];
+    if (!(req >= 0.1)) return detail(422, 'CPU 需求最少 0.1 核');
+    if (lim != null && lim < req) return detail(422, 'CPU 上限不能小於 CPU 需求');
+    if (!(mem >= 256)) return detail(422, '記憶體上限最少 256 MB');
+    if (q?.cpu_quota != null && req > q.cpu_quota)
+      return detail(422, `CPU 需求 ${req} 核超過佇列 ${q.queue} 的配額 ${q.cpu_quota} 核，這種工作會永遠排不進去`);
+    Object.assign(row, { cpu_request: req, cpu_limit: lim, memory_mb: mem, customized: true, updated_by: a.username,
+      updated_at: new Date().toISOString() });
+    return json(profileOut(row));
+  }),
+  http.delete(`${API}/admin/cluster/job-resources/:key`, ({ request, params }) => {
+    const a = requireAdmin(request);
+    if (a instanceof Response) return a;
+    const row = jobResources().find((r) => r.key === params.key);
+    if (!row) return detail(404, `沒有工作種類 ${String(params.key)}`);
+    Object.assign(row, { ...row.default, customized: false, updated_by: '', updated_at: null });
+    return json(profileOut(row));
+  }),
   http.get(`${API}/admin/cluster/shared-scheduling`, ({ request }) => {
     const a = requireAdmin(request);
     if (a instanceof Response) return a;
@@ -584,6 +615,30 @@ export const schedulingHandlers = [
 ];
 
 let testAlertSeq = 0;
+
+const GPU_Q = [
+  { queue: 'gpu-exclusive', cpu_quota: 16, memory_quota_mb: 32768 },
+  { queue: 'gpu-shared', cpu_quota: 16, memory_quota_mb: 32768 },
+];
+const CPU_Q = [{ queue: 'cpu-data', cpu_quota: 16, memory_quota_mb: 24576 }];
+
+function seedJobResources(): JobResourceProfile[] {
+  const mk = (key: string, label: string, description: string, gpu: boolean, cpu: number, memory: number): JobResourceProfile => ({
+    key, label, description, queue_kind: gpu ? 'gpu' : 'cpu', queues: gpu ? GPU_Q : CPU_Q,
+    cpu_request: cpu, cpu_limit: null, memory_mb: memory,
+    default: { cpu_request: cpu, cpu_limit: null, memory_mb: memory }, customized: false, updated_by: '', updated_at: null,
+  });
+  return [
+    mk('training-image', '影像訓練', '影像分類、物件偵測、分割的 No-code 訓練', true, 0.25, 8192),
+    mk('training-tabular', '結構式資料訓練', 'CSV 分類、迴歸模型訓練', true, 0.25, 4096),
+    mk('inference-image', '影像批次推論', '從資料集批次預測（影像模型）', true, 0.25, 4096),
+    mk('inference-tabular', '結構式資料批次推論', '從資料集批次預測（CSV 模型），不占 GPU', false, 0.25, 2048),
+    mk('data-cleaning', '資料清洗（CPU）', '資料清洗類 CPU 工作（含「測試工作」送出的資料清洗）', false, 0.1, 512),
+  ];
+}
+
+const jobResources = () => moduleState('job-resources', seedJobResources);
+const profileOut = (r: JobResourceProfile) => ({ ...r, queues: r.queues.map((q) => ({ ...q })), default: { ...r.default } });
 
 /** Dashboard 模擬用：GPU 群組數。 */
 export function mockGpuGroupCount(): number {

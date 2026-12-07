@@ -67,3 +67,15 @@ class NodeSetting(Base):
     note: Mapped[str] = mapped_column(String(500), default="")
     updated_by: Mapped[str] = mapped_column(String(64), default="")
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+
+
+class JobResourceProfile(Base):
+    """工作資源設定：每種工作（影像訓練、批次推論、資料清洗…）的 CPU 需求／上限與記憶體上限，Admin 在網頁上調整。
+    沒有列＝用程式內的預設值（環境變數 TRAINING_MEMORY_MB_* 等）。新表由 db-init 建立；只影響之後新送出的工作。"""
+    __tablename__ = "job_resource_profiles"
+    key: Mapped[str] = mapped_column(String(32), primary_key=True)
+    cpu_request_m: Mapped[int] = mapped_column(Integer)                       # 毫核（1000＝1 核）
+    cpu_limit_m: Mapped[int | None] = mapped_column(Integer, default=None)     # None＝不設 CPU 上限
+    memory_mb: Mapped[int] = mapped_column(Integer)
+    updated_by: Mapped[str] = mapped_column(String(64), default="")
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)

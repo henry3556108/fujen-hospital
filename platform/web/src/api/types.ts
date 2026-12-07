@@ -25,6 +25,8 @@ export interface Me {
   username: string;
   account_type: AccountType;
   projects: MeProject[];
+  /** 可以使用「資訊人員工具」（批次匯入程式）：Admin，或在任一專案擔任資訊助理（舊後端沒有這個欄位，視為 Admin 才有） */
+  it_tools?: boolean;
 }
 
 export interface Project {

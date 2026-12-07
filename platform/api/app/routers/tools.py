@@ -1,7 +1,8 @@
 """/api/tools/importer：下載批次匯入程式（platform/tools/importer）。
 
 API 映像建置時把匯入程式打包成 zip（安裝檔、相依套件、README），放在 IMPORTER_DIST_DIR（映像內 /app/importer-dist），
-並寫一份 importer.json（版本、檔名、大小、SHA-256）。登入的使用者都可以下載；沒有打包檔的環境回 available=false。
+並寫一份 importer.json（版本、檔名、大小、SHA-256）。只給資訊人員：Admin，或在任一專案擔任資訊助理
+（coder_assistant）的帳號（先驗身分→再驗角色→才回資料）；其他登入者回 403。沒有打包檔的環境回 available=false。
 
 /api/tools/ca-cert：院內 CA 憑證（公開檔案，不需登入）。批次匯入程式（SSL_CERT_FILE）、curl、grpcurl 連平台時
 要信任這張 CA。檔案由部署時的 ConfigMap ai-platform-ca 掛在 PLATFORM_CA_CERT_FILE（預設 /etc/ai-platform/ca/ca.crt）；
@@ -17,9 +18,12 @@ from pathlib import Path
 
 from fastapi import APIRouter, Depends, HTTPException, Response
 from fastapi.responses import FileResponse
+from sqlalchemy import select
+from sqlalchemy.orm import Session
 
-from app.deps import current_user
-from app.models import User
+from app.deps import current_user, get_session
+from app.models import Membership, User
+from app.permissions import AccountType, Role
 
 router = APIRouter(prefix="/api/tools", tags=["tools"])
 log = logging.getLogger(__name__)
@@ -43,8 +47,22 @@ def _manifest() -> dict | None:
     return data
 
 
+def it_tools_allowed(session: Session, user: User) -> bool:
+    """資訊人員工具（批次匯入程式）：Admin，或在任一專案擔任資訊助理。"""
+    if user.account_type == AccountType.ADMIN:
+        return True
+    return session.scalar(select(Membership.id).where(Membership.user_id == user.id,
+                                                      Membership.role == Role.CODER_ASSISTANT.value).limit(1)) is not None
+
+
+def require_it_tools(user: User = Depends(current_user), session: Session = Depends(get_session)) -> User:
+    if not it_tools_allowed(session, user):
+        raise HTTPException(403, "批次匯入程式只提供資訊人員（Admin 或專案的資訊助理）下載")
+    return user
+
+
 @router.get("/importer")
-def importer_info(user: User = Depends(current_user)) -> dict:
+def importer_info(user: User = Depends(require_it_tools)) -> dict:
     data = _manifest()
     if data is None:
         return {"available": False}
@@ -55,7 +73,7 @@ def importer_info(user: User = Depends(current_user)) -> dict:
 
 
 @router.get("/importer/download")
-def importer_download(user: User = Depends(current_user)) -> FileResponse:
+def importer_download(user: User = Depends(require_it_tools)) -> FileResponse:
     data = _manifest()
     if data is None:
         raise HTTPException(404, "這個環境沒有附批次匯入程式，請洽系統管理者")

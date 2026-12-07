@@ -105,7 +105,7 @@ def is_waiting(job) -> bool:
 def _workload_pod(spec: JobSpec, tolerations: list, gpu: dict, extra_env: tuple = ()) -> dict:
     """真實工作的 Pod：不掛 ServiceAccount token、不注入叢集服務的環境變數、以非 root 執行。
     容器拿到的只有 spec.env（由提交者列舉），所以不會帶到任何平台憑證。"""
-    limits = {"memory": f"{spec.memory_mb}Mi"} | gpu
+    limits = {"memory": f"{spec.memory_mb}Mi"} | ({"cpu": spec.cpu_limit} if spec.cpu_limit else {}) | gpu
     requests = {"cpu": spec.cpu_request, "memory": f"{max(spec.memory_mb // 2, 64)}Mi"} | gpu
     return {
         "restartPolicy": "Never",
@@ -158,8 +158,10 @@ def build_job_manifest(spec: JobSpec, *, namespace: str, image: str, pinned: "Pi
     # 假工作：在記憶體型 emptyDir 寫入 memory_mb 的資料（算進 Pod 記憶體），睡 duration 秒，再以 0 或 1 結束
     script = (f"dd if=/dev/zero of=/scratch/alloc bs=1M count={spec.memory_mb} 2>/dev/null; "
               f"sleep {spec.duration_seconds}; exit {1 if spec.fail else 0}")
-    requests = {"cpu": "10m", "memory": f"{spec.memory_mb + 16}Mi"}
-    limits = {"memory": f"{spec.memory_mb + 48}Mi"}
+    requests = {"cpu": spec.cpu_request, "memory": f"{spec.memory_mb + 16}Mi"}
+    limits = {"memory": f"{max(spec.memory_mb + 48, spec.memory_limit_mb or 0)}Mi"}
+    if spec.cpu_limit:
+        limits["cpu"] = spec.cpu_limit
     tolerations = []
     if spec.gpus:
         requests[resource] = limits[resource] = str(spec.gpus)

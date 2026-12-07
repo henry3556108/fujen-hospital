@@ -289,3 +289,19 @@ export function residentLabel(k: number, reserved: number): string {
   if (reserved === 1) return '常駐服務：LLM／自動影像標注';
   return RESIDENT_NAMES[k] ?? '常駐服務';
 }
+
+/** GET /api/admin/cluster/job-resources：每種工作的 CPU／記憶體（工作資源設定） */
+export interface JobResourceProfile {
+  key: string;
+  label: string;
+  description: string;
+  queue_kind: 'gpu' | 'cpu';
+  queues: { queue: string; cpu_quota: number | null; memory_quota_mb: number | null }[];
+  cpu_request: number;
+  cpu_limit: number | null;
+  memory_mb: number;
+  default: { cpu_request: number; cpu_limit: number | null; memory_mb: number };
+  customized: boolean;
+  updated_by: string;
+  updated_at: string | null;
+}

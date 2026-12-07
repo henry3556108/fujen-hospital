@@ -6,6 +6,7 @@ import { server } from '../../src/mocks/server';
 import { parseDicom } from '../../src/mocks/imaging';
 import { fixtureBytes, fixtureFile } from '../fixtures';
 import { renderData as renderApp } from './imaging-render';
+import { renderApp as renderFull } from '../render';
 import { bodyRows, cellsOf } from '../table';
 
 const STUDY1 = [1, 2, 3].map((s) => `imaging/study_0001/series_001/IM000${s}.dcm`);
@@ -287,39 +288,57 @@ describe('匯入資料（改版）', () => {
 });
 
 describe('批次匯入程式（四-1）', () => {
-  it('匯入資料面板有「下載批次匯入程式」、版本與使用說明', async () => {
-    const { user } = await renderApp('/data/imaging/import', 'ra01');
+  it('匯入資料頁不再出現批次匯入程式（移到「資訊人員工具」）', async () => {
+    await renderApp('/data/imaging/import', 'ra01');
+    expect(await screen.findByRole('heading', { level: 1 })).toBeInTheDocument();
+    await waitFor(() => expect(screen.queryByRole('region', { name: '批次匯入程式' })).toBeNull());
+    expect(screen.queryByRole('button', { name: '下載批次匯入程式' })).toBeNull();
+  });
+
+  it('資訊人員工具（Admin）：下載批次匯入程式、版本、README 與院內 CA 憑證', async () => {
+    const { user } = await renderFull('/admin/it-tools', 'admin01');
+    expect(await screen.findByRole('heading', { level: 1, name: '資訊人員工具' })).toBeInTheDocument();
     const section = await screen.findByRole('region', { name: '批次匯入程式' });
     expect(await within(section).findByText('0.1.0')).toBeInTheDocument();
     expect(section).toHaveTextContent('ai-platform-importer-0.1.0.zip');
+    const prereq = await within(section).findByRole('note', { name: '安裝前置需求' });
+    expect(prereq).toHaveTextContent('sudo apt install python3-venv');
     const button = within(section).getByRole('button', { name: '下載批次匯入程式' });
     await user.click(button);
     await waitFor(() => expect(button).toBeEnabled());
     expect(within(section).queryByRole('alert')).toBeNull();
-    await user.click(within(section).getByText('使用說明'));
-    expect(section).toHaveTextContent('importer login --api-token');
-    expect(section).toHaveTextContent('開發用模擬說明');
-  });
-
-  it('安裝前置需求寫明 python3-venv，並提供院內 CA 憑證下載（公開網址）與 SHA-256 指紋', async () => {
-    await renderApp('/data/imaging/import', 'ra01');
-    const section = await screen.findByRole('region', { name: '批次匯入程式' });
-    const prereq = await within(section).findByRole('note', { name: '安裝前置需求' });
-    expect(prereq).toHaveTextContent('sudo apt install python3-venv');
-    expect(prereq).toHaveTextContent('uv');
-    const ca = await within(section).findByRole('group', { name: '院內 CA 憑證' });
+    const readme = await screen.findByLabelText('批次匯入程式使用說明');
+    expect(readme).toHaveTextContent('開發用模擬說明');
+    const ca = await screen.findByRole('group', { name: '院內 CA 憑證' });
     const link = within(ca).getByRole('link', { name: '下載院內 CA 憑證（ca.crt）' });
     expect(link.getAttribute('href')).toMatch(/\/api\/tools\/ca-cert\/download$/);
-    expect(link).toHaveAttribute('download', 'ca.crt');
     expect(ca).toHaveTextContent('SHA-256 指紋：D8:C0:86:27');
+    expect(screen.getByRole('link', { name: '前往 API 存取權杖' })).toHaveAttribute('href', '/api-tokens');
+  });
+
+  it('資訊人員工具（專案的資訊助理）：從帳號選單進入 /it-tools', async () => {
+    await renderFull('/it-tools', 'ca01');
+    expect(await screen.findByRole('heading', { level: 1, name: '資訊人員工具' })).toBeInTheDocument();
+    const section = await screen.findByRole('region', { name: '批次匯入程式' });
+    expect(await within(section).findByText('0.1.0')).toBeInTheDocument();
+  });
+
+  it('其他角色看不到資訊人員工具，API 也拒絕（403）', async () => {
+    await renderFull('/it-tools', 'ra01');
+    expect(await screen.findByText(/只開放給資訊人員/)).toBeInTheDocument();
+    expect(screen.queryByRole('region', { name: '批次匯入程式' })).toBeNull();
+    const res = await fetch(new URL('/api/tools/importer', window.location.origin), {
+      headers: { Authorization: 'Bearer test-token:ra01' },
+    });
+    expect(res.status).toBe(403);
   });
 
   it('環境沒有設定院內 CA 憑證時不顯示下載連結', async () => {
     server.use(http.get('*/api/tools/ca-cert', () => HttpResponse.json({ available: false })));
-    await renderApp('/data/imaging/import', 'ra01');
+    await renderFull('/admin/it-tools', 'admin01');
     const section = await screen.findByRole('region', { name: '批次匯入程式' });
     expect(await within(section).findByText('0.1.0')).toBeInTheDocument();
-    expect(within(section).queryByRole('link', { name: '下載院內 CA 憑證（ca.crt）' })).toBeNull();
+    expect(screen.queryByRole('link', { name: '下載院內 CA 憑證（ca.crt）' })).toBeNull();
   });
 
   it('批次匯入程式送來的工作，匯入紀錄的來源顯示「批次匯入程式」，網頁上傳照舊', async () => {

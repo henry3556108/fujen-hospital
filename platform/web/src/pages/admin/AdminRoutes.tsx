@@ -1,4 +1,5 @@
 import { Navigate, Outlet, Route } from 'react-router-dom';
+import { ItToolsPage } from '../global/ItToolsPage';
 import { PageHeader, Tabs } from '../../components/ui';
 import { fhirRoutes } from '../fhir/FhirLayout';
 import { LlmApprovalsPanel } from '../llm/routes';
@@ -45,6 +46,7 @@ export function adminRoutes() {
       <Route path="fhir">{fhirRoutes()}</Route>
       <Route path="dicom-receive" element={<DicomReceivePage />} />
       <Route path="integration">{integrationRoutes()}</Route>
+      <Route path="it-tools" element={<ItToolsPage />} />
       <Route element={<ReviewLayout />}>
         <Route path="audit" element={<AuditPage />} />
         <Route path="approvals" element={<LlmApprovalsPanel />} />

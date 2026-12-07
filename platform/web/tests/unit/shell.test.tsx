@@ -108,6 +108,7 @@ describe('app shell', () => {
       'DICOM 接收',
       '院方介接',
       '稽核與審核',
+      '資訊人員工具',
       '功能目錄',
     ]);
     expect(within(screen.getByRole('navigation', { name: '管理後台選單' })).getByRole('link', { name: '回研究區' })).toHaveAttribute('href', '/projects');

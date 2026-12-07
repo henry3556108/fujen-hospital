@@ -8,7 +8,6 @@ import { formatDicomDate } from '../../components/format';
 import { Icon, type IconName } from '../../components/Icon';
 import { ProgressBar } from '../../components/ui';
 import { useProjectAccess } from '../data/access';
-import { ImporterDownload } from './ImporterDownload';
 import {
   buildPlan,
   endpointOfName,
@@ -575,7 +574,7 @@ export function AddDataPanel({ source, onSource }: { source: Source; onSource: (
       </ul>
       <p className="text-muted">
         網頁可以直接上傳大量檔案（含整個資料夾），會自動分批並顯示進度。單一檔案失敗不影響其他檔案；同一專案內以 SOP Instance UID
-        判斷重複，重複的影像不會再存一份。下方的批次匯入程式供資訊人員自動化或排程使用。
+        判斷重複，重複的影像不會再存一份。
       </p>
       {source === 'upload' && <UploadForm key="upload" />}
       {source === 'pacs' && (
@@ -584,7 +583,6 @@ export function AddDataPanel({ source, onSource }: { source: Source; onSource: (
           <PacsPage embedded />
         </section>
       )}
-      <ImporterDownload />
     </>
   );
 }

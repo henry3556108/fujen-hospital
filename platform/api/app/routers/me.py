@@ -32,7 +32,10 @@ def me(user: User = Depends(current_user), session: Session = Depends(get_sessio
              "permissions": sorted(x.value for x in split_permissions(m.permissions)[0])}
             for p, m in rows
         ]
-    return {"username": user.username, "account_type": user.account_type, "projects": projects}
+    from app.routers.tools import it_tools_allowed
+
+    return {"username": user.username, "account_type": user.account_type, "projects": projects,
+            "it_tools": it_tools_allowed(session, user)}
 
 
 # ---------- 登入／登出稽核（招標二-3：多人同時上線時查得到誰在何時、從哪裡登入） ----------

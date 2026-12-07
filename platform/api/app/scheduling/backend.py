@@ -34,6 +34,8 @@ class JobSpec:
     command: tuple[str, ...] | None = None
     env: tuple[tuple[str, str], ...] = ()
     cpu_request: str = "10m"
+    cpu_limit: str | None = None        # 工作資源設定的 CPU 上限；None＝不設
+    memory_limit_mb: int | None = None  # 假工作：工作資源設定的記憶體上限（與 memory_mb 取大者）
 
 
 @dataclass(frozen=True)
@@ -46,6 +48,7 @@ class Workload:
     cpu_request: str = "250m"
     expected_seconds: int = 60          # 記憶體版後端用來推進時間；Kubernetes 後端不使用
     training_id: int | None = None      # 標籤 platform/training-id（GPU Dashboard 顯示）
+    profile: str | None = None          # 工作資源設定的鍵（resources.py）；有值時送出前以設定值覆蓋 CPU／記憶體
 
 
 @dataclass(frozen=True)

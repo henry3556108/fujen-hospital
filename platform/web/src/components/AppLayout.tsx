@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type MouseEvent } from 'react';
 import { Link, Outlet, useLocation } from 'react-router-dom';
+import { canUseItTools } from '../pages/global/ItToolsPage';
 import { canManageProject } from '../pages/global/ProjectSettingsPage';
 import { ADMIN_NAV, AREAS, isActive, visibleNav, type AdminNavItem, type NavArea } from '../access/entries';
 import { ACCOUNT_TYPE_LABELS, ACCOUNT_TYPE_NAMES_ZH, ROLE_LABELS, ROLE_NAMES_ZH, type Me, type MeProject } from '../api/types';
@@ -122,6 +123,12 @@ function UserMenu({ showRole }: { showRole: boolean }) {
             <Icon name="lock" />
             API 存取權杖
           </Link>
+          {canUseItTools(me) && (
+            <Link to={me.account_type === 'admin' ? '/admin/it-tools' : '/it-tools'} className="usermenu__item" onClick={guardClick}>
+              <Icon name="download" />
+              資訊人員工具
+            </Link>
+          )}
         </div>
       )}
     </div>
