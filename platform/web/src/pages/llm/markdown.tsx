@@ -1,4 +1,5 @@
-// Wiki 知識庫的 Markdown 預覽與編輯工具列。只處理常用語法（標題、粗體、斜體、程式碼、清單、連結），
+// Wiki 知識庫的 Markdown 預覽與編輯工具列；LLM Playground 的模型回答也用這裡顯示。
+// 只處理常用語法（標題、粗體、斜體、程式碼、清單、表格、連結），
 // 一律產生 React 元素，不用 innerHTML。
 import type { ReactNode, RefObject } from 'react';
 import { Icon } from '../../components/Icon';
@@ -28,6 +29,10 @@ function inline(text: string, key: string): ReactNode[] {
   return out;
 }
 
+const TABLE_ROW = /^\s*\|.*\|\s*$/;
+const TABLE_SEP = /^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?\s*$/;
+const cells = (row: string) => row.trim().replace(/^\|/, '').replace(/\|$/, '').split('|').map((c) => c.trim());
+
 export function renderMarkdown(source: string): ReactNode[] {
   const lines = source.replace(/\r\n/g, '\n').split('\n');
   const blocks: ReactNode[] = [];
@@ -56,10 +61,40 @@ export function renderMarkdown(source: string): ReactNode[] {
       i++;
       continue;
     }
+    if (TABLE_ROW.test(line) && i + 1 < lines.length && TABLE_SEP.test(lines[i + 1])) {
+      const head = cells(line);
+      i += 2;
+      const rows: string[][] = [];
+      while (i < lines.length && TABLE_ROW.test(lines[i])) rows.push(cells(lines[i++]));
+      blocks.push(
+        <div key={key} className="md-table">
+          <table>
+            <thead>
+              <tr>{head.map((c, j) => <th key={j} scope="col">{inline(c, `${key}-h${j}`)}</th>)}</tr>
+            </thead>
+            <tbody>
+              {rows.map((r, ri) => (
+                <tr key={ri}>{head.map((_, j) => <td key={j}>{inline(r[j] ?? '', `${key}-${ri}-${j}`)}</td>)}</tr>
+              ))}
+            </tbody>
+          </table>
+        </div>,
+      );
+      continue;
+    }
     if (/^\s*([-*•])\s+/.test(line)) {
-      const items: string[] = [];
-      while (i < lines.length && /^\s*([-*•])\s+/.test(lines[i])) items.push(lines[i++].replace(/^\s*([-*•])\s+/, ''));
-      blocks.push(<ul key={key}>{items.map((t, j) => <li key={j}>{inline(t, `${key}-${j}`)}</li>)}</ul>);
+      const items: { text: string; depth: number }[] = [];
+      while (i < lines.length && /^\s*([-*•])\s+/.test(lines[i])) {
+        const raw = lines[i++];
+        items.push({ text: raw.replace(/^\s*([-*•])\s+/, ''), depth: Math.min(Math.ceil(raw.search(/\S/) / 4), 3) });
+      }
+      blocks.push(
+        <ul key={key}>
+          {items.map((t, j) => (
+            <li key={j} style={t.depth ? { marginInlineStart: `${t.depth * 1.25}em` } : undefined}>{inline(t.text, `${key}-${j}`)}</li>
+          ))}
+        </ul>,
+      );
       continue;
     }
     if (/^\s*\d+[.)]\s+/.test(line)) {
@@ -69,7 +104,7 @@ export function renderMarkdown(source: string): ReactNode[] {
       continue;
     }
     const para: string[] = [];
-    while (i < lines.length && lines[i].trim() && !/^(#{1,6}\s|```|\s*[-*•]\s|\s*\d+[.)]\s)/.test(lines[i])) para.push(lines[i++]);
+    while (i < lines.length && lines[i].trim() && !/^(#{1,6}\s|```|\s*[-*•]\s|\s*\d+[.)]\s)/.test(lines[i]) && !(TABLE_ROW.test(lines[i]) && TABLE_SEP.test(lines[i + 1] ?? ''))) para.push(lines[i++]);
     blocks.push(<p key={key}>{para.flatMap((t, j) => (j ? [<br key={`br${j}`} />, ...inline(t, `${key}-${j}`)] : inline(t, `${key}-${j}`)))}</p>);
   }
   return blocks;

@@ -433,6 +433,46 @@ textarea.input {
   margin: 0;
   white-space: pre-wrap;
 }
+.chat-log__md {
+  overflow-wrap: anywhere;
+}
+.chat-log__md > * {
+  margin: 0 0 var(--space-2);
+}
+.chat-log__md > :last-child {
+  margin-bottom: 0;
+}
+.chat-log__md p {
+  white-space: normal;
+}
+.chat-log__md ul,
+.chat-log__md ol {
+  padding-inline-start: 1.4em;
+}
+.chat-log__md h2,
+.chat-log__md h3,
+.chat-log__md h4 {
+  font-size: var(--font-size-body);
+  font-weight: 600;
+}
+.md-table {
+  overflow-x: auto;
+}
+.md-table table {
+  border-collapse: collapse;
+  font-size: var(--font-size-small);
+}
+.md-table th,
+.md-table td {
+  padding: var(--space-1) var(--space-2);
+  border: 1px solid var(--color-border-default);
+  text-align: start;
+  vertical-align: top;
+}
+.md-table th {
+  background: var(--color-bg-surface);
+  font-weight: 600;
+}
 .chat-log__meta {
   margin: var(--space-1) 0 0;
   color: var(--color-text-muted);

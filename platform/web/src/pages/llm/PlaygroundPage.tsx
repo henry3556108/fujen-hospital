@@ -7,6 +7,7 @@ import { Alert, ApiErrorAlert, Card, Icon, SegmentedTabs, SidePanel, SlideOver, 
 import { PARAM_FIELDS, externalHost, isRetryable, modelLabel, type ChatMessage, type GenerationParams, type KnowledgeBase, type LlmApi, type PromptTemplate } from './api';
 import { LlmHeader } from './LlmLayout';
 import { DocumentList, DocumentUpload, FileBadge, fmtDateTime } from './parts';
+import { renderMarkdown } from './markdown';
 import { useLlm } from './useLlm';
 
 type Mode = 'free' | 'kb';
@@ -446,7 +447,7 @@ export function PlaygroundPage() {
                   <div className="chat-log__body">
                     <div className="chat-log__bubble">
                       <span className="visually-hidden">{t.role === 'user' ? '你：' : '模型：'}</span>
-                      <p>{t.content}</p>
+                      {t.role === 'assistant' ? <div className="chat-log__md">{renderMarkdown(t.content)}</div> : <p>{t.content}</p>}
                       {t.role === 'assistant' && <SourceCards sources={t.sources} />}
                     </div>
                     {t.truncated && (
