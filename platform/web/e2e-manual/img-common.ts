@@ -15,7 +15,7 @@ export const DICOM_DIR = `${process.env.MANUAL_DATA || '/home/manager/fujen-prod
 /** 診斷結果 CSV（accession_number,diagnosis；與上面 20 個研究對應） */
 export const DIAG_CSV = `${process.env.MANUAL_DATA || '/home/manager/fujen-prod/manual/資料'}/胸部影像診斷.csv`;
 /**
- * B5 自動標註用的合成軀幹 CT 假體（ACC8001，60 張切面，資料夾旁的「自動標註CT-產生.py」產生）。
+ * B5 自動影像標注用的合成軀幹 CT 假體（ACC8001，60 張切面，資料夾旁的「自動標註CT-產生.py」產生）。
  * 正式機的 MONAI Label 要 3D 體積（至少 8 張切面），上面 5 張一組的示範影像會被拒絕（HTTP 422）。
  */
 export const AUTOLABEL_CT_DIR = `${process.env.MANUAL_DATA || '/home/manager/fujen-prod/manual/資料'}/自動標註CT`;
@@ -26,16 +26,31 @@ export async function uploadDicom(browser: Browser, user: string, project: strin
   const u = await userPage(browser, user);
   await useProject(u.page, project);
   await u.page.goto('/data/imaging/import');
-  const dicom = u.page.getByRole('form', { name: '從電腦上傳' });
-  await dicom.getByRole('checkbox', { name: '選擇整個資料夾（保留資料夾路徑）' }).check();
-  await dicom.locator('input[type=file]').setInputFiles(dir);
-  await dicom.getByRole('button', { name: /^上傳到「/ }).click();
-  await expect(dicom.getByRole('region', { name: 'DICOM 匯入結果' })).toContainText(/新增 \d+、重複 \d+、失敗 \d+/, { timeout: 5 * 60_000 });
+  await uploadPanel(u.page.getByRole('form', { name: '從電腦上傳' }), { folders: [dir] });
   await u.ctx.close();
 }
 
 export const status = (page: Page, text: string | RegExp) => page.getByRole('status').filter({ hasText: text });
 export const flat = (s: string) => s.replace(/\s+/g, ' ').trim();
+
+/** 「從電腦上傳」（2026-12-06 改版）：加入資料夾／檔案（可多次、累加）→ 等預檢 →「開始上傳（N 個檔案，分 M 批）」→ 等匯入結果。回傳結果文字。 */
+export async function uploadPanel(form: import('@playwright/test').Locator, add: { folders?: string[]; files?: string[] }) {
+  for (const d of add.folders ?? []) await form.locator('#upload-folder').setInputFiles(d);
+  if (add.files?.length) await form.locator('#upload-files').setInputFiles(add.files);
+  const start = form.getByRole('button', { name: /^開始上傳（/ });
+  await expect(start).toBeVisible({ timeout: 5 * 60_000 });
+  if (await start.isDisabled()) {
+    // 全部已在專案（重跑）：不必再上傳
+    const plan = flat(await form.getByRole('region', { name: '預檢結果' }).innerText().catch(() => ''));
+    return `（全部已在專案，未上傳）${plan.slice(0, 200)}`;
+  }
+  await start.click();
+  const result = form.getByRole('region', { name: /匯入結果$/ }).last();
+  await expect(result).toContainText(/新增 \d+/, { timeout: 10 * 60_000 });
+  await expect(form.getByRole('region', { name: '上傳進度' })).toHaveCount(0, { timeout: 10 * 60_000 });
+  return flat((await form.innerText()).match(/匯入工作 \d+[^\n]*/g)?.join(' / ') ?? '');
+}
+
 
 /** B6 第 1 次訓練的設定名稱（B7 套用同一份設定再跑） */
 export const RUN1 = '胸部CT分類-第1次';
@@ -82,11 +97,7 @@ export async function prepareProject(
   const u = await userPage(browser, data.uploader);
   await useProject(u.page, name);
   await u.page.goto('/data/imaging/import');
-  const dicom = u.page.getByRole('form', { name: '從電腦上傳' });
-  await dicom.getByRole('checkbox', { name: '選擇整個資料夾（保留資料夾路徑）' }).check();
-  await dicom.locator('input[type=file]').setInputFiles(data.dicom);
-  await dicom.getByRole('button', { name: /^上傳到「/ }).click();
-  await expect(dicom.getByRole('region', { name: 'DICOM 匯入結果' })).toContainText(/新增 \d+、重複 \d+、失敗 \d+/, { timeout: 5 * 60_000 });
+  await uploadPanel(u.page.getByRole('form', { name: '從電腦上傳' }), { folders: [data.dicom] });
   if (data.csv) {
     await u.page.goto('/labeling/datasets');
     const c = u.page.getByRole('form', { name: '匯入診斷結果' });
@@ -97,4 +108,44 @@ export async function prepareProject(
     await expect(u.page.getByTestId('csv-result')).toBeVisible({ timeout: 60_000 });
   }
   await u.ctx.close();
+}
+
+// ---------- 2026-12-06 上傳改版：鏡頭前的「加入檔案／加入資料夾 → 預檢 → 開始上傳」步驟 ----------
+type Sc = import('./kit').Scenario;
+type StepOpt = Parameters<Sc['step']>[3];
+/** 按「加入資料夾」或「加入檔案」選取；截「已加入 N 個檔案」那一行與按鈕區 */
+export async function addStep(s: Sc, form: import('@playwright/test').Locator, kind: 'folder' | 'files', caption: string, paths: string | string[], o?: StepOpt) {
+  const p = s.page;
+  const ch = p.waitForEvent('filechooser');
+  await form.getByRole('button', { name: kind === 'folder' ? '加入資料夾' : '加入檔案', exact: true }).click();
+  await (await ch).setFiles(paths);
+  await expect(form.getByRole('status').filter({ hasText: /已加入 \d+ 個檔案/ })).toBeVisible();
+  await p.waitForTimeout(500);
+  await s.step(caption, form.locator('.rd-upload-pickers'), undefined, o);
+}
+/** 等預檢完成、截預檢結果，再按「開始上傳（N 個檔案，分 M 批）」並等結果；回傳結果文字 */
+export async function planAndStart(s: Sc, form: import('@playwright/test').Locator, planCaption: string, o?: StepOpt) {
+  const start = form.getByRole('button', { name: /^開始上傳（/ });
+  await expect(start).toBeVisible({ timeout: 5 * 60_000 });
+  const plan = form.getByRole('region', { name: '預檢結果' });
+  if (await start.isDisabled()) {
+    // 重拍時影像已在專案：勾「已在專案的檔案也送出」，結果會是「重複」（不會再存一份）
+    console.log('[upload] 全部已在專案，勾選「已在專案的檔案也送出」');
+    await plan.getByRole('checkbox').first().check();
+    await expect(start).toBeEnabled();
+  }
+  console.log(`[upload] 預檢：${flat(await plan.innerText()).slice(0, 300)}`);
+  await s.step(planCaption, plan, undefined, o ?? {
+    detail: '預檢只讀每個檔案的開頭，還沒有上傳。列出病人、檢查、序列與張數；已在專案的影像預設不再上傳；不是影像的雜檔（例如 Thumbs.db、.txt）會略過、不算失敗。',
+  });
+  const label = await start.innerText();
+  await s.step(`按「${flat(label)}」`, start, 'click', {
+    detail: '檔案多時會自動分批送出，畫面顯示進度；同一次上傳的所有批次合成一筆匯入紀錄（DICOM 與標註檔各一筆）。上傳完成前請不要關閉頁面。',
+  });
+  const result = form.getByRole('region', { name: /匯入結果$/ }).last();
+  await s.wait('等待上傳與匯入完成', () => expect(result).toContainText(/新增 \d+/, { timeout: 10 * 60_000 }));
+  await expect(form.getByRole('region', { name: '上傳進度' })).toHaveCount(0, { timeout: 10 * 60_000 });
+  const text = flat((await form.innerText()).match(/匯入工作 \d+[^\n]*/g)?.join(' / ') ?? '');
+  console.log(`[upload] 結果：${text}`);
+  return text;
 }

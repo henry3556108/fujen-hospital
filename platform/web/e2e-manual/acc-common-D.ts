@@ -283,3 +283,35 @@ export async function openFhir(s: Scenario, p: Page, tab?: string) {
   await expect(p.getByText(`目前租戶：${FHIR_PROJECT}`)).toBeVisible();
   if (tab) await s.step(`按「${tab}」分頁`, p.getByRole('navigation', { name: 'FHIR 分頁' }).getByRole('link', { name: tab, exact: true }), 'click');
 }
+
+// ---------------------------------------------------------------- 告警通知（十-4、十一-9）
+
+/** Mailpit（告警信收件匣）與告警 Webhook 記錄器。帳號 ops，密碼由執行者以環境變數 MONITOR_UI_PASSWORD 帶入
+ *（從 Secret monitoring/monitoring-ui-password 取出，不落地、不印出）。 */
+export const MAILPIT = 'https://192.168.1.97:8025';
+export const HOOKLOG = 'https://192.168.1.97:8026';
+const MON_PW = process.env.MONITOR_UI_PASSWORD || '';
+
+/** 瀏覽器連 Mailpit／Webhook 記錄器時自動帶 Basic 認證（不出現在畫面上） */
+export async function monitorAuth(p: Page) {
+  if (!MON_PW) throw new Error('請以環境變數 MONITOR_UI_PASSWORD 帶入 Mailpit／Webhook 記錄器密碼');
+  const basic = 'Basic ' + Buffer.from(`ops:${MON_PW}`).toString('base64');
+  for (const base of [MAILPIT, HOOKLOG]) {
+    await p.route(`${base}/**`, (route) => route.continue({ headers: { ...route.request().headers(), authorization: basic } }));
+  }
+}
+
+/** Node 端查 Mailpit API（回傳 JSON） */
+export async function mailpitSearch(query: string): Promise<{ total: number; messages: { ID: string; Subject: string; Created: string }[] }> {
+  const basic = 'Basic ' + Buffer.from(`ops:${MON_PW}`).toString('base64');
+  const r = await fetch(`${MAILPIT}/api/v1/search?query=${encodeURIComponent(query)}&limit=20`, { headers: { authorization: basic } });
+  return (await r.json()) as never;
+}
+
+/** Node 端查 Webhook 記錄器收到的訊息 */
+export async function hookMessages(): Promise<{ received_at: string; path: string; source: string; summary: string }[]> {
+  const basic = 'Basic ' + Buffer.from(`ops:${MON_PW}`).toString('base64');
+  const r = await fetch(`${HOOKLOG}/api/messages`, { headers: { authorization: basic } });
+  const j = (await r.json()) as unknown;
+  return (Array.isArray(j) ? j : ((j as { messages?: unknown[] }).messages ?? [])) as never;
+}

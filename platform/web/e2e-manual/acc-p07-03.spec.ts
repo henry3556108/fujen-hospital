@@ -2,19 +2,23 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import { expect, test } from '@playwright/test';
-import { C_CSV_NEW, C_PROJECT, MANUAL, RUN_TCLS, evidPath, flat, modelTabs, openModel } from './acc-common-C';
+import { C_CSV_NEW, C_PROJECT, MANUAL, evidPath, flat, modelTabs } from './acc-common-C';
+import { TCLS_MODEL, openModelB } from './acc-common-B2';
+import { uploadStep } from './acc-common-BR3';
 import { startScenario } from './kit';
+import { before, sample } from './acc-common-BR6';
 
 // 七-3（ra01）：結構式分類模型上傳 CSV 推論，結果表與下載的 CSV 自動加上預測欄位（prediction…），原欄位保留。
 test('P07-03 CSV 推論結果加預測欄位', async ({ browser }) => {
   test.setTimeout(20 * 60_000);
   const s = await startScenario(browser, { id: 'P07-03', title: 'CSV 推論結果自動新增預測欄位', role: 'ra01', manual: MANUAL, project: C_PROJECT });
   const p = s.page;
-  await openModel(s, RUN_TCLS);
+  before(s, { user: 'ra01', project: C_PROJECT, files: [sample('七-3', 'cohort_02.csv')] });
+  await openModelB(s, TCLS_MODEL);
   await s.step('點「推論」分頁', modelTabs(p).getByRole('link', { name: '推論', exact: true }), 'click');
   const up = p.getByRole('form', { name: '上傳 CSV 推論' });
   await up.scrollIntoViewIfNeeded();
-  await s.step('「上傳 CSV 推論」選 cohort_02.csv', up.getByRole('button', { name: '選擇檔案' }), { upload: C_CSV_NEW }, { detail: 'CSV 的欄位與訓練資料相同（100 位病人）。' });
+  await uploadStep(s, '「CSV 檔」按「選擇檔案」選 cohort_02.csv', up.getByRole('button', { name: '選擇檔案' }), C_CSV_NEW, { detail: '選範例檔 `範例檔/七-3/cohort_02.csv`：欄位與訓練資料相同（100 位病人）。' });
   await s.step('按「上傳並推論」', up.getByRole('button', { name: '上傳並推論' }), 'click');
   const res = p.getByRole('region', { name: /^預測結果 #\d+（100 筆）/ });
   await s.wait('等待預測完成', () => expect(res).toBeVisible({ timeout: 180_000 }), { manual: false });
@@ -25,7 +29,7 @@ test('P07-03 CSV 推論結果加預測欄位', async ({ browser }) => {
   const hint = res.getByText(/下載的 CSV 保留英文欄名/).first();
   if (await hint.count()) await s.step('說明下載的 CSV 欄名', hint, undefined);
   const dl = p.waitForEvent('download');
-  await s.step('按「下載推論結果」', res.getByRole('button', { name: '下載推論結果' }), 'click');
+  await s.step('按「下載推論結果」', res.getByRole('button', { name: '下載推論結果' }), 'click', { detail: `檔名是 inference-<編號>.csv，編號就是結果標題「預測結果 #編號」的編號，每次推論遞增（本例 inference-${/預測結果 #(\d+)/.exec(flat(await res.innerText()))?.[1] ?? ''}.csv）。` });
   const d = await dl;
   const file = evidPath('07', `p07-03_F1-${d.suggestedFilename()}`);
   await d.saveAs(file);

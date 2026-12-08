@@ -1,6 +1,8 @@
 import { expect, test } from '@playwright/test';
 import { startScenario } from './kit';
-import { FHIR_DATA, MANUAL, SRC, addSource, ensureFhirZZ, ensureRules, openFhir, withApi, type FhirObj } from './acc-common-D';
+import { fillStep, openFhir, selectStep } from './acc-common-CR3';
+import { FHIR_DATA, MANUAL, SRC, addSource, ensureFhirZZ, ensureRules, withApi, type FhirObj } from './acc-common-D';
+import { before } from './acc-common-CR6';
 
 // 十一-5 排程任務（ETL Job）：新增每 1 分鐘的排程 → 自動執行成功 → 停用 → 刪除（只動 ZZ素材_FHIR）。
 const NAME = 'ZZ素材_門診定時轉換';
@@ -25,14 +27,18 @@ test('P11-05 排程任務自動轉換', async ({ browser }) => {
   });
   const s = await startScenario(browser, { id: 'P11-05', title: '設定排程任務定時轉換', role: 'admin01', manual: MANUAL });
   const p = s.page;
+  before(s, {
+    user: 'admin01', admin: true,
+    prep: [`先完成十一-3：來源 ${SRC.csv}（範例檔 \`範例檔/十一-3/zz_encounters.csv\`）已新增、內建規則 csv-encounter 已加入。`, '排程每 1 分鐘執行一次；示範完依本節最後兩步停用並刪除，不要留著。'],
+  });
   await openFhir(s, p, '排程任務');
   await expect(p.getByRole('heading', { level: 1, name: 'FHIR 排程任務' })).toBeVisible();
   const sch = p.getByRole('form', { name: '新增排程' });
   if (!(await sch.isVisible())) await s.step('按「新增排程」', p.getByRole('button', { name: /新增排程/ }).first(), 'click');
-  await s.step(`「排程名稱」輸入 ${NAME}`, sch.getByLabel('排程名稱（必填）'), { fill: NAME });
-  await s.step(`「來源」選 ${SRC.csv}`, sch.locator('#sch-source'), { select: { label: SRC.csv } });
-  await s.step('「對應規則」選 csv-encounter', sch.locator('#sch-mapping'), { select: { label: 'csv-encounter' } });
-  await s.step('「間隔」輸入 1（每 1 分鐘）', sch.locator('#sch-interval'), { fill: '1' }, { detail: '間隔可設 1～10080 分鐘。' });
+  await fillStep(s, `「排程名稱」輸入 ${NAME}`, sch.getByLabel('排程名稱（必填）'), NAME);
+  await selectStep(s, `「來源」選 ${SRC.csv}`, sch.locator('#sch-source'), { label: SRC.csv });
+  await selectStep(s, '「對應規則」選 csv-encounter', sch.locator('#sch-mapping'), { label: 'csv-encounter' });
+  await fillStep(s, '「間隔」輸入 1（每 1 分鐘）', sch.locator('#sch-interval'), '1', { detail: '間隔可設 1～10080 分鐘。' });
   await s.step('按「新增排程」', sch.getByRole('button', { name: '新增排程' }), 'click');
   await expect(p.getByText(`已新增排程「${NAME}」`)).toBeVisible();
   const row = p.getByRole('table', { name: '排程列表' }).getByRole('row', { name: new RegExp(NAME) });

@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test';
 import { SIDE, sideNav } from '../e2e-acceptance/helpers';
-import { DICOM_DIR, IMG_PROJECT, flat } from './img-common';
+import { DICOM_DIR, IMG_PROJECT, addStep, flat, planAndStart } from './img-common';
 import { startScenario } from './kit';
 
 // B1（ra01）：把 20 個合成 DICOM 研究（整個資料夾）上傳到「手冊-胸部影像研究」，看匯入結果與匯入紀錄。
@@ -8,7 +8,7 @@ test('B1 把影像帶進專案', async ({ browser }) => {
   const s = await startScenario(browser, { id: 'B1', title: '把影像帶進專案', role: 'ra01', manual: '04-研究助理', project: IMG_PROJECT });
   const p = s.page;
   s.section('目的', '把研究要用的 DICOM 影像上傳到專案，之後才能標註與訓練。');
-  s.section('開始前準備', `確認頂端「目前專案」是「${IMG_PROJECT}」。把要上傳的 DICOM 放在同一個資料夾（可以有子資料夾）。本手冊示範用的是 20 個合成研究、共 100 張影像。`);
+  s.section('開始前準備', `確認頂端「目前專案」是「${IMG_PROJECT}」。把要上傳的 DICOM 放在資料夾裡（可以有子資料夾，也可以分成好幾個資料夾，一次加入）。本手冊示範用的是 20 個合成研究、共 100 張影像。`);
 
   await s.step(`頂端「目前專案」是 ${IMG_PROJECT}`, p.locator('select#project-switcher'), undefined, {
     detail: '影像只會進到目前專案。要加到別的專案，請先在這裡切換。',
@@ -17,15 +17,11 @@ test('B1 把影像帶進專案', async ({ browser }) => {
   await s.step('按「匯入資料」', p.getByRole('link', { name: '匯入資料', exact: true }), 'click');
   const form = p.getByRole('form', { name: '從電腦上傳' });
   await expect(form).toBeVisible();
-  await s.step('勾選「選擇整個資料夾」', form.getByRole('checkbox', { name: '選擇整個資料夾（保留資料夾路徑）' }), 'click');
-  await s.step('按「選擇資料夾」，選影像資料夾', form.getByRole('button', { name: '選擇資料夾' }), { upload: DICOM_DIR }, {
-    detail: '瀏覽器會詢問是否上傳整個資料夾，按「上傳」。',
+  await addStep(s, form, 'folder', '按「加入資料夾」，選影像資料夾', DICOM_DIR, {
+    detail: '瀏覽器會詢問是否上傳整個資料夾，按「上傳」。資料夾內的子資料夾也會一起加入；要加別的資料夾，再按一次「加入資料夾」（會累加）。下方顯示「已加入 100 個檔案」。',
   });
-  await expect(form.getByText(/已選擇 \d+ 個檔案/)).toBeVisible();
-  await s.step('確認「已選擇 100 個檔案」', form.getByText(/已選擇 \d+ 個檔案/), undefined);
-  await s.step(`按「上傳到「${IMG_PROJECT}」」`, form.getByRole('button', { name: /^上傳到「/ }), 'click');
+  await planAndStart(s, form, '確認預檢結果：20 個檢查、100 張');
   const result = form.getByRole('region', { name: 'DICOM 匯入結果' });
-  await s.wait('等待上傳與匯入完成', () => expect(result).toContainText(/新增 \d+、重複 \d+、失敗 \d+/, { timeout: 5 * 60_000 }));
   console.log(`[B1] 匯入結果：${flat(await result.innerText()).slice(0, 160)}`);
   await s.step('看「新增成功」「重複已有」「匯入失敗」筆數', result.locator('dl.rd-import__stats'), undefined, { zoom: false });
   await s.step('按「查看匯入的影像」', form.getByRole('link', { name: '到影像清單查看' }), 'click');
@@ -46,6 +42,7 @@ test('B1 把影像帶進專案', async ({ browser }) => {
   s.section('常見問題', [
     '- 同一批影像再上傳一次：結果會顯示「重複已有」，並說明「重複的影像已經在專案裡，略過、沒有再存一份。」不會覆蓋原本的影像。',
     '- 有檔案匯入失敗：「失敗的檔案不影響其他檔案，原因見下表。」可按「下載失敗清單」，修正後按「重新上傳」。',
+    '- 上傳到一半想停：按「停止」，已送出的檔案會保留，其餘不上傳；上傳中關閉面板或離開頁面，會先詢問是否確定。',
     '- 影像傳到別的專案：上傳前先看「目標專案」與頂端「目前專案」，要加到別的專案請先切換。',
   ].join('\n'));
   await s.finish();

@@ -1,6 +1,8 @@
 import { expect, test } from '@playwright/test';
 import { SIDE, sideNav } from '../e2e-acceptance/helpers';
 import { MANUAL, P_TAB, TAB_DS, flat } from './acc-common-B';
+import { selectStep, checkStep } from './acc-common-A1R3';
+import { before } from './acc-common-A1R6';
 import { startScenario } from './kit';
 import { optionValue } from './tab-common';
 
@@ -8,6 +10,10 @@ import { optionValue } from './tab-common';
 test('P04-08 視覺化結構式資料', async ({ browser }) => {
   const s = await startScenario(browser, { id: 'P04-08', title: '結構式資料的統計、分布、預覽與欄位顯示', role: 'ra01', manual: MANUAL, project: P_TAB });
   const p = s.page;
+  before(s, [
+    '以 **ra01** 登入；頂端「目前專案」選 **ZZ素材_結構式**（請改成自己的專案；角色要有 Project 權限）。',
+    '事前準備：結構式資料集 **ZZ素材_代謝風險** 已在四-5 上傳到這個專案（若尚未上傳，先做四-5）。',
+  ]);
   await s.step('按左側選單的「數據管理」', sideNav(p).getByRole('link', { name: SIDE.data, exact: true }), 'click');
   await s.step('點上方分頁「結構式資料」', p.getByRole('navigation', { name: '數據管理分頁' }).getByRole('link', { name: '結構式資料', exact: true }), 'click');
   const list = p.getByRole('table', { name: '資料集列表' });
@@ -24,11 +30,11 @@ test('P04-08 視覺化結構式資料', async ({ browser }) => {
   // 分布直方圖
   const dist = p.locator('#dist-column');
   await dist.scrollIntoViewIfNeeded();
-  await s.step('在「分布」的「欄位」選 age', dist, { select: await optionValue(dist, 'age') });
+  await selectStep(s, '在「分布」的「欄位」選 age', dist, await optionValue(dist, 'age'));
   await p.getByRole('heading', { name: '分布', exact: true }).evaluate((e) => e.scrollIntoView({ block: 'start' }));
   await p.waitForTimeout(800);
   await s.note('「分布」以長條圖（直方圖）顯示 age 的分布');
-  await s.step('改選 glucose', dist, { select: await optionValue(dist, 'glucose') });
+  await selectStep(s, '改選 glucose', dist, await optionValue(dist, 'glucose'));
   await p.getByRole('heading', { name: '分布', exact: true }).evaluate((e) => e.scrollIntoView({ block: 'start' }));
   await p.waitForTimeout(800);
   await s.note('glucose 的直方圖');
@@ -52,8 +58,8 @@ test('P04-08 視覺化結構式資料', async ({ browser }) => {
 
   // 隱藏欄位
   await shown.scrollIntoViewIfNeeded();
-  await s.step('「顯示欄位」取消勾選 region', shown.getByRole('checkbox', { name: 'region', exact: true }), 'click');
-  await s.step('再取消勾選 record_id', shown.getByRole('checkbox', { name: 'record_id', exact: true }), 'click');
+  await checkStep(s, '「顯示欄位」取消勾選 region', shown.getByRole('checkbox', { name: 'region', exact: true }));
+  await checkStep(s, '再取消勾選 record_id', shown.getByRole('checkbox', { name: 'record_id', exact: true }));
   const hidden = p.getByText(/已隱藏 2 個/).first();
   await expect(hidden).toBeVisible();
   console.log(`[P04-08] ${flat(await hidden.innerText())}`);

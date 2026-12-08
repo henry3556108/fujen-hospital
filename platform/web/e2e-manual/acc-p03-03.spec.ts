@@ -1,8 +1,10 @@
 import { expect, test } from '@playwright/test';
 import { sideNav } from '../e2e-acceptance/helpers';
 import { status } from './img-common';
-import { MANUAL, PRJ_TMP, T_USER, addMember, dropProject, ensureUser } from './acc-common-A';
+import { MANUAL, PRJ_TMP, T_USER, dropProject, ensureUser } from './acc-common-A';
+import { before } from './acc-common-A1R6';
 import { startScenario } from './kit';
+import { fillStep, selectStep } from './acc-common-A1R3';
 
 // 招標三-3：Admin 新增、管理、刪除專案；建立標註群組；檢視帳號頁與 Dashboard。
 // 只動 ZZ素材_A刪除示範（本 spec 建立後刪除）與測試帳號 zz-sucai-a1（鏡頭外建立，後續三-5、三-7 使用）。
@@ -10,41 +12,57 @@ test('P03-03 Admin 管理專案與標註群組', async ({ browser }) => {
   test.setTimeout(8 * 60_000);
   const s = await startScenario(browser, { id: 'P03-03', title: 'Admin 新增、設定、刪除專案與建立標註群組', role: 'admin01', manual: MANUAL });
   const p = s.page;
+  before(s, [
+    '以 **admin01** 登入，進入管理後台（登入後若停在某個專案的首頁，按左側選單下方「管理後台」）。',
+    '要加入專案的測試帳號（本手冊用 **zz-sucai-a1**，帳號類型 User）要先建立：「帳號管理」→「新增帳號 ＋」。請換成自己的測試帳號。',
+    '本節新增的專案「ZZ素材_A刪除示範」最後會刪除；請用自己的示範名稱，不要刪除正在使用的專案。',
+  ]);
   await dropProject(p, PRJ_TMP); // 上一輪殘留（鏡頭外）
   await ensureUser(p); // 鏡頭外
   await p.goto('/admin');
   await p.waitForLoadState('networkidle').catch(() => undefined);
 
-  await s.note('管理後台「Dashboard」', { detail: '對應「可檢視 Dashboard 頁面」。' });
+  await s.note('管理後台「Dashboard」', { detail: '對應「可檢視 Dashboard 頁面」。「系統狀態」的「GPU 份數」說法見一-2「GPU 份數說明」；「失敗工作」含本手冊示範用的故意失敗工作。' });
   await s.step('按左側選單「帳號管理」', sideNav(p).getByRole('link', { name: '帳號管理', exact: true }), 'click');
   await s.note('「帳號管理」頁', { detail: '對應「可檢視帳號(Account)功能頁面」。' });
 
   // 新增專案
   await s.step('按左側選單「專案管理」', sideNav(p).getByRole('link', { name: '專案管理', exact: true }), 'click');
   const form = p.getByRole('form', { name: '新增專案' });
-  await s.step(`在「專案名稱」輸入 ${PRJ_TMP}`, form.getByLabel('專案名稱（必填）'), { fill: PRJ_TMP });
-  await s.step('在「說明」輸入用途', form.getByLabel('說明', { exact: true }), { fill: '招標逐點素材：新增與刪除專案示範' });
+  await fillStep(s, `在「專案名稱」輸入 ${PRJ_TMP}`, form.getByLabel('專案名稱（必填）'), PRJ_TMP);
+  await fillStep(s, '在「說明」輸入用途', form.getByLabel('說明', { exact: true }), '新增與刪除專案示範');
   const grp = form.getByLabel('GPU 群組');
   const opt = (await grp.locator('option').allInnerTexts()).find((t) => t.startsWith('gpu-shared'))!;
-  await s.step('「GPU 群組」選 gpu-shared', grp, { select: { label: opt } });
+  await selectStep(s, '「GPU 群組」選 gpu-shared', grp, { label: opt });
   await s.step('按「新增專案」', form.getByRole('button', { name: '新增專案' }), 'click');
   await expect(status(p, `已新增專案「${PRJ_TMP}」`)).toBeVisible();
-  await s.note('上方顯示「已新增專案」，列表出現新專案');
+  await s.step(`上方顯示「已新增專案「${PRJ_TMP}」」`, status(p, `已新增專案「${PRJ_TMP}」`), undefined);
 
   // 管理專案
   const table = p.getByRole('table', { name: '專案列表' });
+  const newRow = table.getByRole('row').filter({ has: p.getByRole('rowheader', { name: PRJ_TMP, exact: true }) });
+  await expect(newRow).toBeVisible();
+  await newRow.evaluate((e) => e.scrollIntoView({ block: 'center' }));
+  await s.step(`專案列表出現「${PRJ_TMP}」`, newRow, undefined, { zoom: false, detail: '列出說明、GPU 群組與成員數。' });
   await s.step(`在專案列表按「${PRJ_TMP}」`, table.getByRole('link', { name: PRJ_TMP, exact: true }), 'click');
   await expect(p.getByRole('form', { name: '基本資料與 GPU 群組' })).toBeVisible();
   await s.step('「基本資料與 GPU 群組」可修改名稱、說明與 GPU 群組', p.getByRole('form', { name: '基本資料與 GPU 群組' }), undefined, { zoom: false });
-  await addMember(p, PRJ_TMP, T_USER, 'Research Assistant'); // 鏡頭外：讓標註群組有成員可選
-  await p.getByRole('link', { name: '成員與權限', exact: true }).first().waitFor();
-  await s.step('「成員與權限」分頁列出專案成員與權限', p.getByRole('table', { name: '目前的專案成員' }), undefined, { zoom: false });
+  await s.step('按「成員與權限」分頁', p.locator('main').getByRole('link', { name: '成員與權限', exact: true }), 'click');
+  const mf = p.getByRole('form', { name: '設定專案成員' });
+  await selectStep(s, `右側「帳號」選 ${T_USER}`, mf.getByLabel('帳號'), { label: T_USER });
+  await selectStep(s, '「角色」選 Research Assistant', mf.getByLabel('角色'), { label: 'Research Assistant' }, {
+    detail: '選角色後，下方「功能權限」帶入該角色的預設權限。',
+  });
+  await s.step('按「加入專案」', mf.getByRole('button', { name: '加入專案' }), 'click');
+  await expect(p.getByRole('status').filter({ hasText: `已將「${T_USER}」設定為` })).toBeVisible();
+  await s.step('「專案成員」列出剛加入的成員與權限', p.getByRole('table', { name: '目前的專案成員' }), undefined, { zoom: false });
 
   // 標註群組
   await s.step('按「標註群組」分頁', p.locator('main').getByRole('link', { name: '標註群組', exact: true }), 'click');
   const g = p.getByRole('form', { name: '新增標註群組' });
-  await s.step('在「群組名稱」輸入 ZZ素材_標註A組', g.getByLabel('群組名稱（必填）'), { fill: 'ZZ素材_標註A組' });
-  await s.step(`勾選成員 ${T_USER}`, g.getByRole('checkbox', { name: new RegExp(T_USER) }), 'click', {
+  await fillStep(s, '在「群組名稱」輸入 ZZ素材_標註A組', g.getByLabel('群組名稱（必填）'), 'ZZ素材_標註A組');
+  await g.getByRole('checkbox', { name: new RegExp(T_USER) }).check();
+  await s.step(`勾選成員 ${T_USER}`, g.getByRole('checkbox', { name: new RegExp(T_USER) }), undefined, {
     detail: '只能從這個專案的成員中挑選。',
   });
   await s.step('按「新增群組」', g.getByRole('button', { name: '新增群組' }), 'click');
@@ -59,6 +77,6 @@ test('P03-03 Admin 管理專案與標註群組', async ({ browser }) => {
   await s.step('確認對話框內容後按「確認刪除」', dlg.getByRole('button', { name: '確認刪除' }), 'click');
   await expect(status(p, `已刪除專案「${PRJ_TMP}」`)).toBeVisible();
   await expect(table.getByRole('link', { name: PRJ_TMP, exact: true })).toHaveCount(0);
-  await s.note('上方顯示「已刪除專案」，列表不再有這個專案');
+  await s.step(`上方顯示「已刪除專案「${PRJ_TMP}」」`, status(p, `已刪除專案「${PRJ_TMP}」`), undefined, { detail: '專案列表不再有這個專案。' });
   await s.finish();
 });

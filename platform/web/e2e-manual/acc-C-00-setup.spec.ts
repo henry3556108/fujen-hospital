@@ -2,6 +2,7 @@ import { expect, test } from '@playwright/test';
 import { useProject } from '../e2e-acceptance/helpers';
 import { PROJECT_TABS, adminTab, projectTab, userPage } from '../e2e-acceptance/ops';
 import { uploadDatasetOffCamera } from './tab-common';
+import { uploadPanel } from './img-common';
 import { C_CSV, C_DIAG, C_DICOM, C_DS, C_MAKESENSE, C_NIFTI, C_PROJECT, flat } from './acc-common-C';
 
 // 組 C 前置（不是手冊情境）：admin01 建「ZZ素材_建模」並加成員；pi01 上傳 DICOM、makesense、NIfTI，匯入診斷 CSV；ra01 上傳結構式資料。可重跑。
@@ -55,19 +56,9 @@ test('組 C 前置', async ({ browser }) => {
   const u = await userPage(browser, 'pi01');
   await useProject(u.page, C_PROJECT);
   await u.page.goto('/data/imaging/import');
-  const up = u.page.getByRole('form', { name: '從電腦上傳' });
-  await up.getByRole('checkbox', { name: '選擇整個資料夾（保留資料夾路徑）' }).check();
-  await up.locator('input[type=file]').setInputFiles(C_DICOM);
-  await up.getByRole('button', { name: /^上傳到「/ }).click();
-  await expect(up.getByRole('region', { name: 'DICOM 匯入結果' })).toContainText(/新增 \d+、重複 \d+、失敗 \d+/, { timeout: 5 * 60_000 });
-  console.log(`[C0] DICOM：${flat(await up.getByRole('region', { name: 'DICOM 匯入結果' }).innerText()).slice(0, 200)}`);
-  await u.page.goto('/data/imaging/import');
-  const up2 = u.page.getByRole('form', { name: '從電腦上傳' });
-  await up2.locator('input[type=file]').setInputFiles([...C_MAKESENSE, ...C_NIFTI]);
-  await up2.getByRole('button', { name: /^上傳到「/ }).click();
-  await u.page.waitForTimeout(3000);
-  await expect(up2.getByRole('button', { name: /^上傳到「/ })).toBeEnabled({ timeout: 5 * 60_000 });
-  console.log(`[C0] 檔案：${flat(await up2.innerText()).slice(0, 600)}`);
+  // 2026-12-06 改版：DICOM 資料夾與 makesense／NIfTI 一次加入、一次上傳（分成 DICOM 與標註檔兩筆匯入工作）
+  const upr = await uploadPanel(u.page.getByRole('form', { name: '從電腦上傳' }), { folders: [C_DICOM], files: [...C_MAKESENSE, ...C_NIFTI] });
+  console.log(`[C0] 上傳：${upr.slice(0, 400)}`);
   // 診斷 CSV
   await u.page.goto('/labeling/datasets');
   const c = u.page.getByRole('form', { name: '匯入診斷結果' });

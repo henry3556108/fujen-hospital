@@ -1,23 +1,32 @@
 import { expect, test } from '@playwright/test';
-import { sideNav } from '../e2e-acceptance/helpers';
-import { MANUAL } from './acc-common-A';
+import { MANUAL, openCompute } from './acc-common-CR3';
 import { startScenario } from './kit';
+import { before as beforeStart } from './acc-common-CR6';
 
-// 招標九-01：「節點」清單現況（只看不改）。
+// 招標九-1：「節點」分頁：叢集摘要與叢集節點清單（只看不改）。第四輪重拍（20261203f：GPU 份數改列常駐服務）。
 test('P09-01 節點清單', async ({ browser }) => {
   test.setTimeout(4 * 60_000);
   const s = await startScenario(browser, { id: 'P09-01', title: '管理中的伺服器節點', role: 'admin01', manual: MANUAL });
   const p = s.page;
+  beforeStart(s, { user: 'admin01', admin: true });
   await p.goto('/admin');
   await p.waitForLoadState('networkidle').catch(() => undefined);
-  s.section('說明', '本案目前只有一台主機（maies）。');
-  await s.step('按左側選單「GPU／CPU 伺服器管理」', sideNav(p).getByRole('link', { name: 'GPU／CPU 伺服器管理', exact: true }), 'click');
-  const tabs = p.getByRole('navigation', { name: 'GPU／CPU 伺服器管理分頁' });
-  await s.step('按「節點」分頁', tabs.getByRole('link', { name: '節點', exact: true }), 'click');
+  s.section('說明', '平台可納管多台 GPU／CPU 伺服器。目前甲方環境為單台主機（MAIES），GPU 與 CPU 工作負載在同一台主機上，由節點池標籤與導向機制區分；附件冊 C-01 第 1 項的多台伺服器實測，待甲方提供第二台主機後補做。');
+  await openCompute(s, '節點');
+  const tiles = p.getByRole('list', { name: '叢集摘要' });
+  await expect(tiles).toContainText('常駐服務占用');
+  const tileText = (await tiles.locator('> li').allInnerTexts()).map((x) => x.replace(/\s+/g, ' ').trim());
+  console.log(`[P09-01] 叢集摘要：${tileText.join('、')}`);
+  await s.step('上方摘要：節點數、就緒節點、GPU 份數，以及 CPU、記憶體的使用中與總量', tiles, undefined, {
+    zoom: false,
+    settle: 2500,
+    detail: `畫面數字：${tileText.join('、')}。GPU 份數的算法見一-2 的說明（1 張實體 GPU 以時間片切成 4 份，常駐服務固定占 2 份）。「CPU 使用中／核心數」「記憶體使用中／總量」為全部節點的合計，使用中來自 Kubernetes 的 metrics-server 即時用量。`,
+  });
   await expect(p.getByRole('table', { name: '叢集節點列表' })).toBeVisible();
   await s.step('「叢集節點」列出叢集中的伺服器', p.getByRole('table', { name: '叢集節點列表' }), undefined, {
     zoom: false,
-    detail: '右上方註明「節點清單直接讀取叢集，不需另外設定」。',
+    settle: 2500,
+    detail: '每台伺服器列出節點池、用途、狀態、實體 GPU、總份數、常駐服務、排程工作使用中與可用份數，以及「CPU（使用中／核心）」「記憶體（使用中／總量）」；右上方註明「節點清單直接讀取叢集，不需另外設定」。之後加入 CPU 資料處理伺服器時，這張表多一列（GPU 欄為 0），GPU 伺服器與 CPU 伺服器在同一張表並列管理。',
   });
   await s.finish();
 });

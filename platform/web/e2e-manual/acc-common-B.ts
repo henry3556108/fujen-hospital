@@ -1,6 +1,7 @@
 import { expect, type Browser, type Page } from '@playwright/test';
 import { useProject } from '../e2e-acceptance/helpers';
 import { PROJECT_TABS, projectTab, userPage } from '../e2e-acceptance/ops';
+import { uploadPanel } from './img-common';
 
 // 招標逐點佐證 組 B（四、五）共用：ZZ素材_ 專案、合成資料位置、鏡頭外準備。
 // 資料由 資料/zz素材/產生-B.py 產生（全部合成，DICOM UID 一律 2.25.<UUID>）。
@@ -88,13 +89,8 @@ export async function uploadDicomB(browser: Browser, user: string, project: stri
   const u = await userPage(browser, user);
   await useProject(u.page, project);
   await u.page.goto('/data/imaging/import');
-  const form = u.page.getByRole('form', { name: '從電腦上傳' });
-  await form.getByRole('checkbox', { name: '選擇整個資料夾（保留資料夾路徑）' }).check();
-  await form.locator('input[type=file]').setInputFiles(dir);
-  await form.getByRole('button', { name: /^上傳到「/ }).click();
-  const r = form.getByRole('region', { name: 'DICOM 匯入結果' });
-  await expect(r).toContainText(/新增 \d+、重複 \d+、失敗 \d+/, { timeout: 5 * 60_000 });
-  console.log(`[B] 上傳 ${dir} → ${project}：${flat(await r.innerText()).slice(0, 120)}`);
+  const r = await uploadPanel(u.page.getByRole('form', { name: '從電腦上傳' }), { folders: [dir] });
+  console.log(`[B] 上傳 ${dir} → ${project}：${r.slice(0, 120)}`);
   await u.ctx.close();
 }
 
@@ -156,7 +152,8 @@ export async function withImporter(ctx: BrowserContext, fn: (run: (args: string)
   login.stdout.on('data', (d) => (out += d));
   login.stderr.on('data', (d) => (out += d));
   const exited = new Promise<number>((r) => login.on('exit', (c) => r(c ?? 1)));
-  const re = /請用瀏覽器開啟 (\S+?)，輸入代碼 (\S+) /;
+  // 20261204c 起網址單獨一行（「請用瀏覽器開啟下列網址：」換行、網址、換行「輸入代碼 X 完成登入。」）；舊格式同一行用全形逗號隔開
+  const re = /請用瀏覽器開啟(?:下列網址：)?\s*(\S+?)[，\s]+輸入代碼 (\S+) /;
   for (let i = 0; i < 120 && !re.test(out); i++) await new Promise((r) => setTimeout(r, 500));
   const m = re.exec(out);
   if (!m) throw new Error(`importer login 沒有印出網址：${out}`);
@@ -203,4 +200,78 @@ export async function openWorkbench(s: import('./kit').Scenario, acc: string) {
   await s.wait('等待影像載入', () => expect(vp).toHaveAttribute('data-ready', '1', { timeout: 60_000 }), { manual: false });
   await p.waitForTimeout(500);
   return vp;
+}
+
+// ---------- 2026-12-03 重拍用：瀏覽器內呼叫 API、API 存取權杖（不落地）、新 UID 合成 DICOM、docker 執行批次匯入程式 ----------
+import type { Page as PPage } from '@playwright/test';
+
+/** 用網頁目前登入者的身分呼叫平台 API（權杖留在瀏覽器裡，不印出） */
+export async function pageFetch(page: PPage, method: string, url: string, body?: unknown) {
+  return page.evaluate(
+    async ({ method, url, body }) => {
+      const key = Object.keys(sessionStorage).find((k) => k.startsWith('oidc.user:'));
+      const tok = key ? JSON.parse(sessionStorage.getItem(key)!).access_token : null;
+      const r = await fetch(url, {
+        method,
+        headers: { Authorization: `Bearer ${tok}`, 'Content-Type': 'application/json' },
+        body: body ? JSON.stringify(body) : undefined,
+      });
+      const text = await r.text();
+      let parsed: unknown = text;
+      try { parsed = JSON.parse(text); } catch { /* 非 JSON */ }
+      return { status: r.status, body: parsed as any };
+    },
+    { method, url, body },
+  );
+}
+/** 網頁登入者的存取權杖（只交給子程序環境變數，不寫檔、不印） */
+export async function pageBearer(page: PPage): Promise<string> {
+  return page.evaluate(() => {
+    const key = Object.keys(sessionStorage).find((k) => k.startsWith('oidc.user:'));
+    return key ? JSON.parse(sessionStorage.getItem(key)!).access_token : '';
+  });
+}
+export async function projectIdOf(page: PPage, name: string): Promise<number> {
+  const me = await pageFetch(page, 'GET', '/api/me');
+  const hit = (me.body.projects as { id: number; name: string }[]).find((x) => x.name === name);
+  if (!hit) throw new Error(`帳號不在專案 ${name}`);
+  return hit.id;
+}
+
+/**
+ * 「API 存取權杖」頁按「產生權杖」時，攔下 API 回應：完整權杖只留在記憶體，畫面上改顯示遮蔽字樣（截圖、錄影都不會出現權杖）。
+ * 回傳取值函式：{ raw, id }。
+ */
+export async function maskNewToken(page: PPage) {
+  const got: { raw?: string; id?: number } = {};
+  await page.route('**/api/me/api-tokens', async (route) => {
+    if (route.request().method() !== 'POST') return route.fallback();
+    const res = await route.fetch();
+    const json = await res.json();
+    if (json?.token) {
+      got.raw = json.token;
+      got.id = json.api_token?.id;
+      json.token = 'fjp_********（手冊截圖已遮蔽）';
+    }
+    await route.fulfill({ response: res, json });
+  });
+  return () => got;
+}
+
+export const GEN_B2 = '/home/manager/fujen-prod/manual/資料/zz素材/產生-B2.py';
+/** 產生新 UID（2.25.<uuid4>）的合成 DICOM 研究 */
+export function genDicom(out: string, acc: string, n: number, desc = 'CHEST CT', date = '20261203', pid = ''): Cmd {
+  return sh(`uv run -q --no-project --with pydicom --with numpy python ${GEN_B2} dicom '${out}' ${acc} ${n} '${desc}' ${date} ${pid}`, process.env);
+}
+/** HHMMSS（台北時間），用在合成 Accession Number 後綴，重跑不撞號 */
+export const hhmm = () => new Date().toLocaleString('sv-SE', { timeZone: 'Asia/Taipei' }).slice(11, 19).replace(/:/g, '');
+
+/** 用 docker python:3.12-slim 執行批次匯入程式（工作資料夾掛在 /w，HOME=/w/home；資料夾唯讀掛在 /data） */
+export function dockerImp(work: string, data?: string) {
+  const uid = `${os.userInfo().uid}:${os.userInfo().gid}`;
+  return [
+    `docker run --rm -i --network host -u ${uid} -e HOME=/w/home`,
+    '-e GATEWAY_URL=https://192.168.1.97 -e KEYCLOAK_URL=https://192.168.1.97:9443 -e SSL_CERT_FILE=/w/ca.crt',
+    `-v ${work}:/w${data ? ` -v ${data}:/data:ro` : ''} python:3.12-slim`,
+  ].join(' ');
 }

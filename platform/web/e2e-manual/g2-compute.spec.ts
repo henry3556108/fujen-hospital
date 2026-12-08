@@ -173,7 +173,7 @@ test('G2 管算力與排隊', async ({ browser }) => {
   );
   await s.step('「GPU Dashboard」三張卡都在使用中', board, undefined, {
     zoom: false,
-    detail: '每張卡片列出時間片與正在執行的工作（工作編號與使用者）。共享池的工作排在 GPU 0 的時間片上；獨占池的工作各占 GPU 1、GPU 2 一整張。GPU 0 卡片前 2 份標「常駐服務（LLM、自動標註）」，是大型語言模型與 MONAI Label 固定占用的份數，訓練工作排在第 3、4 份。',
+    detail: '每張卡片列出時間片與正在執行的工作（工作編號與使用者）。共享池的工作排在 GPU 0 的時間片上；獨占池的工作各占 GPU 1、GPU 2 一整張。GPU 0 卡片前 2 份標「常駐服務（LLM、自動影像標注）」，是大型語言模型與 MONAI Label 固定占用的份數，訓練工作排在第 3、4 份。',
   });
   await s.step('下方表格列出每件工作所在的 GPU 編號與時間片', running, undefined, {
     zoom: false,

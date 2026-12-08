@@ -1,64 +1,187 @@
-import { expect, test } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
 import { sideNav } from '../e2e-acceptance/helpers';
-import { submitJob } from '../e2e-acceptance/ops';
 import { MANUAL, PRJ_EXCL, PRJ_SHARED, ensureProject } from './acc-common-A';
+import { fillStep, selectStep } from './acc-common-A1R3';
+import { before } from './acc-common-A1R6';
 import { startScenario } from './kit';
+import { psql } from '../e2e-acceptance/ops';
 
-// 招標二-4：獨占與共享兩種 GPU 使用方式同時執行。用「測試工作」（只占 GPU、不計算）在 ZZ素材_A獨占（gpu-exclusive）
-// 與 ZZ素材_A共享（gpu-shared）各送 1 件訓練（GPU）工作，兩件同時執行時截 GPU Dashboard。共享排程設定只看不存。
-// 本機只有 1 張 GPU，time-slicing 4 份：Ollama 1、MONAI Label 1、獨占池 1、共享池 1。
-export const RUN_SEC = Number(process.env.ACC_RUN_SEC || 480);
+// 招標二-4：獨占與共享兩種 GPU 使用方式。附件冊 A-02-3：獨占 1 件＋共享 2 件，3 件都執行完成、狀態流轉正確。
+// 用「測試工作」（只占 GPU 時間片、不做計算）：ZZ素材_A獨占（gpu-exclusive）1 件、ZZ素材_A共享（gpu-shared）2 件。
+// 共享排程設定只看不存。份數說法依一-2「GPU 份數說明」。
+export const RUN_SEC = Number(process.env.ACC_RUN_SEC || 90);
+const flat = (t: string) => t.replace(/\s+/g, ' ').trim();
+
+/** 工作列表中某工作的狀態文字 */
+async function jobStatus(p: Page, id: string) {
+  const row = p.getByRole('table', { name: '工作列表' }).getByRole('row').filter({ has: p.getByRole('rowheader', { name: id, exact: true }) });
+  return flat(await row.locator('td').nth(1).innerText({ timeout: 3000 }).catch(() => ''));
+}
 
 test('P02-04 獨占與共享 GPU', async ({ browser }) => {
-  test.setTimeout(20 * 60_000);
+  test.setTimeout(55 * 60_000);
+  // 鏡頭外：等 GPU 佇列沒有別組的工作（只讀資料庫），避免示範工作排在別人的訓練後面
+  for (let i = 0; i < 90; i++) {
+    const busy = psql("select count(*) from jobs where queue in ('gpu-shared','gpu-exclusive') and status in ('queued','running')");
+    if (busy === '0') break;
+    console.log(`[P02-04] GPU 佇列仍有 ${busy} 件，等 20 秒`);
+    await new Promise((r) => setTimeout(r, 20_000));
+  }
   const s = await startScenario(browser, { id: 'P02-04', title: '獨占與共享兩種方式使用 GPU', role: 'admin01', manual: MANUAL });
   const p = s.page;
-  await ensureProject(p, PRJ_EXCL, 'gpu-exclusive', '招標逐點素材：獨占 GPU（組 A）');
-  await ensureProject(p, PRJ_SHARED, 'gpu-shared', '招標逐點素材：共享 GPU（組 A）');
+  before(s, [
+    '以 **admin01** 登入，進入管理後台（登入後若停在某個專案的首頁，按左側選單下方「管理後台」）。',
+    '事前準備：兩個示範專案，**ZZ素材_A獨占** 的 GPU 群組為 gpu-exclusive、**ZZ素材_A共享** 的 GPU 群組為 gpu-shared（「專案管理」→「新增專案」時在「GPU 群組」選，操作見三-3）。',
+    '「測試工作」會實際占用 GPU 時間片（本例每件 90 秒）；若有訓練正在使用同一個群組，測試工作會排在後面。',
+  ]);
+  await ensureProject(p, PRJ_EXCL, 'gpu-exclusive', '示範專案：獨占 GPU');
+  await ensureProject(p, PRJ_SHARED, 'gpu-shared', '示範專案：共享 GPU');
   await p.goto('/admin');
   await p.waitForLoadState('networkidle').catch(() => undefined);
-  s.section('說明', '本案目前只有一台主機、一張 GPU（NVIDIA RTX PRO 6000 Blackwell），以 time-slicing 切成 4 份：大型語言模型與 MONAI Label 常駐各 1 份，獨占池（gpu-exclusive）1 份、共享池（gpu-shared）1 份。');
+  s.section('說明', [
+    'GPU 依契約附件冊第 5 節「C-01 補充：GPU 群組配置」：共 3 張，獨占池 2 張、共享池 1 張。目前甲方環境安裝 1 張（NVIDIA RTX PRO 6000 Blackwell），GPU 份數的分配見一-2「GPU 份數說明」：常駐服務 2 份，排程工作 2 份（獨占池群組 gpu-exclusive 1 份、共享池群組 gpu-shared 1 份）。',
+    `依附件冊 A-02-3，本節送出獨占 1 件、共享 2 件，3 件都執行到完成。示範用「測試工作」：只占用 GPU 時間片、不做計算，執行 ${RUN_SEC} 秒後結束；實際訓練走同一個佇列與群組（訓練操作見六）。`,
+  ].join('\n\n'));
 
   await s.step('按左側選單「GPU／CPU 伺服器管理」', sideNav(p).getByRole('link', { name: 'GPU／CPU 伺服器管理', exact: true }), 'click');
   const tabs = p.getByRole('navigation', { name: 'GPU／CPU 伺服器管理分頁' });
   await s.step('按「GPU 群組」分頁', tabs.getByRole('link', { name: 'GPU 群組', exact: true }), 'click');
   const groups = p.getByRole('table', { name: 'GPU 群組列表' });
   await expect(groups.getByRole('rowheader', { name: 'gpu-shared', exact: true })).toBeVisible();
-  await s.step('gpu-exclusive 為「獨占」、gpu-shared 為「共享（時間片）」', groups, undefined, { zoom: false });
+  await s.step('gpu-exclusive 為「獨占」、gpu-shared 為「共享（時間片）」', groups, undefined, {
+    zoom: false,
+    detail: '兩個群組的「GPU 數量」各為 1，是排程工作可用的 2 份中各 1 份（見一-2「GPU 份數說明」）。',
+  });
   await s.step('按「共享排程設定」分頁', tabs.getByRole('link', { name: '共享排程設定' }), 'click');
   await expect(p.getByRole('region', { name: '目前設定' })).toBeVisible();
   await s.step('「目前設定」顯示時間片份數與工作時限', p.getByRole('region', { name: '目前設定' }), undefined, { detail: '本步只查看，未修改設定。' });
 
   await s.step('按「測試工作」分頁', tabs.getByRole('link', { name: '測試工作' }), 'click', {
-    detail: '「測試工作」送出只占用 GPU、不做計算的示範工作，執行指定秒數後結束。',
+    detail: '「測試工作」送出只占用 GPU 時間片、不做計算的示範工作，執行指定秒數後結束。',
   });
   const picker = p.locator('#jobs-project');
   const jform = p.getByRole('form', { name: '送出工作' });
-  await s.step(`「送出到專案」選 ${PRJ_EXCL}（綁 gpu-exclusive）`, picker, { select: { label: PRJ_EXCL } });
-  await s.step('「工作種類」選 訓練（GPU）', jform.getByLabel('工作種類'), { select: { label: '訓練（GPU）' } });
-  await s.step(`「執行秒數」輸入 ${RUN_SEC}`, jform.getByLabel('執行秒數（1–3600）'), { fill: String(RUN_SEC) });
-  await s.step('按「送出工作」', jform.getByRole('button', { name: '送出工作' }), 'click');
-  await expect(p.getByRole('status').filter({ hasText: /已送出工作 \d+，進入佇列 gpu-exclusive/ })).toBeVisible();
-  await s.note('畫面顯示已送出、進入佇列 gpu-exclusive');
-  await p.waitForTimeout(2000);
-  await s.step(`改選 ${PRJ_SHARED}（綁 gpu-shared），同樣送出`, picker, { select: { label: PRJ_SHARED } });
-  await expect(p.getByText(`專案「${PRJ_SHARED}」的排程工作`)).toBeVisible();
-  const sh = await submitJob(p, { seconds: RUN_SEC });
-  expect(sh.queue).toBe('gpu-shared');
-  await s.note('畫面顯示已送出、進入佇列 gpu-shared');
+  const lastSent = async (queue: string, not?: string) => {
+    let id = '';
+    await expect(async () => {
+      const all = await p.getByRole('status').filter({ hasText: new RegExp(`已送出工作 \\d+，進入佇列 ${queue}`) }).allInnerTexts();
+      const ids = all.map((t) => /已送出工作 (\d+)/.exec(t)?.[1] ?? '').filter((x) => x && x !== not);
+      expect(ids.length).toBeGreaterThan(0);
+      id = ids[ids.length - 1];
+    }).toPass({ timeout: 20_000 });
+    return id;
+  };
+  await selectStep(s, `「送出到專案」選 ${PRJ_EXCL}（綁 gpu-exclusive）`, picker, { label: PRJ_EXCL });
+  await selectStep(s, '「工作種類」選 訓練（GPU）', jform.getByLabel('工作種類'), { label: '訓練（GPU）' });
+  await fillStep(s, `「執行秒數」輸入 ${RUN_SEC}`, jform.getByLabel('執行秒數（1–3600）'), String(RUN_SEC));
+  await s.step('按「送出工作」（獨占第 1 件）', jform.getByRole('button', { name: '送出工作' }), 'click');
+  const jE = await lastSent('gpu-exclusive');
+  await s.note(`畫面顯示「已送出工作 ${jE}，進入佇列 gpu-exclusive」`);
+  await p.waitForTimeout(1500);
 
-  await tabs.getByRole('link', { name: 'GPU Dashboard' }).click();
+  await selectStep(s, `「送出到專案」改選 ${PRJ_SHARED}（綁 gpu-shared）`, picker, { label: PRJ_SHARED });
+  await expect(p.getByText(`專案「${PRJ_SHARED}」的排程工作`)).toBeVisible();
+  await expect(jform.getByLabel('執行秒數（1–3600）')).toHaveValue(String(RUN_SEC));
+  await s.step('「工作種類」「執行秒數」不變，按「送出工作」（共享第 1 件）', jform.getByRole('button', { name: '送出工作' }), 'click');
+  const jS1 = await lastSent('gpu-shared');
+  await s.note(`畫面顯示「已送出工作 ${jS1}，進入佇列 gpu-shared」`);
+  await p.waitForTimeout(1500);
+  await s.step('再按一次「送出工作」（共享第 2 件）', jform.getByRole('button', { name: '送出工作' }), 'click');
+  const jS2 = await lastSent('gpu-shared', jS1);
+  await s.note(`畫面顯示「已送出工作 ${jS2}，進入佇列 gpu-shared」`);
+  console.log(`[P02-04] 工作：獨占 ${jE}、共享 ${jS1}、${jS2}`);
+
+  // 共享兩件：一件執行、一件等待
+  const jobs = p.getByRole('table', { name: '工作列表' });
+  const rowsOf = (...ids: string[]) => jobs.locator('tbody tr').filter({ has: p.getByRole('rowheader', { name: new RegExp(`^(${ids.join('|')})$`) }) });
+  await s.wait(`等共享第 1 件（工作 ${jS1}）開始執行`, () =>
+    expect(async () => {
+      await p.getByRole('button', { name: '重新整理' }).last().click();
+      expect(await jobStatus(p, jS1)).toBe('執行中');
+    }).toPass({ timeout: 8 * 60_000, intervals: [3000] }), { manual: false });
+  const st2 = await jobStatus(p, jS2);
+  console.log(`[P02-04] 共享：${jS1} 執行中、${jS2} ${st2}`);
+  await jobs.evaluate((e) => e.scrollIntoView({ block: 'center' }));
+  await s.step(`「工作列表」：工作 ${jS1}「執行中」、工作 ${jS2}「${st2}」`, rowsOf(jS1, jS2), undefined, {
+    zoom: false,
+    detail: st2 === '等待中'
+      ? 'gpu-shared 群組只有 1 份：第 1 件執行時，第 2 件在佇列中「等待中」，第 1 件結束後才開始執行。'
+      : `第 2 件的狀態為「${st2}」。`,
+  });
+
+  // GPU Dashboard
+  await s.step('按「GPU Dashboard」分頁', tabs.getByRole('link', { name: 'GPU Dashboard' }), 'click');
   const running = p.getByRole('table', { name: '執行中的 GPU 工作' });
-  await s.wait('等兩件工作都開始執行', () =>
+  await s.wait(`等獨占工作 ${jE} 與共享工作 ${jS1} 都在執行`, () =>
     expect(async () => {
       await p.getByRole('button', { name: '重新整理' }).first().click();
       await expect(running.getByRole('cell', { name: PRJ_EXCL, exact: true })).toHaveCount(1, { timeout: 3000 });
       await expect(running.getByRole('cell', { name: PRJ_SHARED, exact: true })).toHaveCount(1, { timeout: 3000 });
-    }).toPass({ timeout: 8 * 60_000, intervals: [5000] }),
-  );
-  await s.step('「GPU Dashboard」：GPU 0 的時間片同時有兩件工作', p.getByRole('list', { name: 'GPU Dashboard' }), undefined, { zoom: false });
-  await s.step('「執行中的 GPU 工作」列出兩件工作的專案與時間片', running, undefined, { zoom: false });
+      // 只有本節的兩件工作在執行（別組同時送的測試工作會讓畫面與說明對不上）
+      const ids = await running.locator('tbody tr').evaluateAll((rs) => rs.map((r) => (r.children[5] as HTMLElement)?.innerText.trim()).sort());
+      expect(ids).toEqual([jE, jS1].sort());
+    }).toPass({ timeout: 8 * 60_000, intervals: [3000] }), { manual: false });
+  await p.waitForTimeout(1500);
+  const share = p.getByLabel('GPU 份數', { exact: true });
+  const shareText = flat(await share.innerText()).replace(/^GPU 份數\s*/, '');
+  console.log(`[P02-04] GPU 份數：${shareText}`);
+  const card = p.getByRole('list', { name: 'GPU Dashboard' }).locator(':scope > li').first();
+  console.log(`[P02-04] 卡片：${flat(await card.innerText())}`);
+  const cTitle = flat(await card.locator('.sch-gpu__title').innerText());
+  const cNode = flat(await card.locator('.sch-gpu__node').innerText());
+  await s.step('GPU 卡片：常駐服務 2 格，另 2 格是兩件排程工作', card, undefined, {
+    zoom: false,
+    detail: `卡片標題「${cTitle}」（卡號與型號），下一行「${cNode}」。上方「GPU 份數」顯示「${shareText}」。4 格時間片：常駐服務（LLM、自動影像標注）2 格，獨占工作 ${jE} 與共享工作 ${jS1} 各 1 格，4 份全部使用中；共享第 2 件（工作 ${jS2}）在佇列等待。`,
+  });
+  await running.evaluate((e) => e.scrollIntoView({ block: 'center' }));
+  const grpCells = (await running.locator('tbody tr').evaluateAll((rs) => rs.map((r) => (r.children[8] as HTMLElement)?.innerText.trim()))).join('、');
+  console.log(`[P02-04] 群組／佇列：${grpCells}`);
+  await s.step('「執行中的 GPU 工作」列出兩件工作的專案、Job ID、時間片與「群組／佇列」', running, undefined, {
+    zoom: false,
+    detail: `「群組／佇列」欄顯示每件工作所屬的 GPU 群組與排程佇列（${grpCells}）。`,
+  });
   await s.step('按「佇列排程」分頁', tabs.getByRole('link', { name: '佇列排程' }), 'click');
-  await s.note('「佇列排程」：獨占池與共享池各有 1 件執行中');
+  const qShared = p.getByRole('table', { name: '佇列 gpu-shared' });
+  await expect(qShared).toBeVisible();
+  const qsText = flat(await qShared.innerText());
+  // 佇列裡不可有別組的工作
+  const qIds = [...qsText.matchAll(/(?:執行中|第 \d+ 位) (\d+) /g)].map((m) => m[1]);
+  if (qIds.some((x) => ![jS1, jS2].includes(x))) throw new Error(`gpu-shared 佇列有別的工作：${qIds.join(',')}，請等別組結束後重拍`);
+  console.log(`[P02-04] 佇列 gpu-shared：${qsText}`);
+  const qEx = p.getByRole('table', { name: '佇列 gpu-exclusive' });
+  if (await qEx.count()) console.log(`[P02-04] 佇列 gpu-exclusive：${flat(await qEx.innerText())}`);
+  await s.note('「佇列排程」：gpu-exclusive 1 件執行中；gpu-shared 1 件執行中、1 件等待中', {
+    detail: '執行中的工作固定在佇列前面；等待中的工作依先後放行。',
+  });
+
+  // 等三件都完成
+  await s.step('按「測試工作」分頁', tabs.getByRole('link', { name: '測試工作' }), 'click');
+  await picker.selectOption({ label: PRJ_SHARED });
+  await expect(p.getByText(`專案「${PRJ_SHARED}」的排程工作`)).toBeVisible();
+  await s.wait(`等共享第 2 件（工作 ${jS2}）執行完成`, () =>
+    expect(async () => {
+      await p.getByRole('button', { name: '重新整理' }).last().click();
+      expect(await jobStatus(p, jS1)).toBe('已完成');
+      expect(await jobStatus(p, jS2)).toBe('已完成');
+    }).toPass({ timeout: 12 * 60_000, intervals: [5000] }), { manual: false });
+  await jobs.evaluate((e) => e.scrollIntoView({ block: 'center' }));
+  console.log(`[P02-04] 共享完成：${(await rowsOf(jS1, jS2).allInnerTexts()).map(flat).join(' / ')}`);
+  await s.step(`${PRJ_SHARED}：工作 ${jS1}、${jS2} 都「已完成」`, rowsOf(jS1, jS2), undefined, {
+    zoom: false,
+    detail: `工作 ${jS2} 的開始時間在工作 ${jS1} 結束之後：同一群組的工作依序使用該群組的份數（等待中 → 執行中 → 已完成）。`,
+  });
+  await selectStep(s, `「送出到專案」改選 ${PRJ_EXCL}`, picker, { label: PRJ_EXCL });
+  await expect(p.getByText(`專案「${PRJ_EXCL}」的排程工作`)).toBeVisible();
+  await expect(async () => {
+    await p.getByRole('button', { name: '重新整理' }).last().click();
+    expect(await jobStatus(p, jE)).toBe('已完成');
+  }).toPass({ timeout: 5 * 60_000, intervals: [3000] });
+  const rowE = rowsOf(jE);
+  console.log(`[P02-04] 獨占完成：${flat(await rowE.innerText())}`);
+  await jobs.evaluate((e) => e.scrollIntoView({ block: 'center' }));
+  await s.step(`${PRJ_EXCL}：工作 ${jE}「已完成」`, rowE, undefined, {
+    zoom: false,
+    detail: `獨占 1 件、共享 2 件，3 件都執行完成（工作 ${jE}、${jS1}、${jS2}）。`,
+  });
   await s.finish();
 });
