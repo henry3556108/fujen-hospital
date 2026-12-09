@@ -3,7 +3,7 @@ import { SIDE, sideNav } from '../e2e-acceptance/helpers';
 import { IMG_PROJECT, flat } from './img-common';
 import { startScenario } from './kit';
 
-// B3（md01）：B4 匯入診斷後還剩 5 個研究待處理（ACC0016–ACC0020）。醫師在工作台調窗位、逐筆分類標註、打信心分數。
+// B3（md01）：B4 匯入診斷後還剩 5 個研究待處理（ACC0016–ACC0020）。醫師在工作台調 WW/WC、逐筆分類標註、評分。
 // 判讀答案：合成資料 Accession 編號單數為 abnormal、雙數為 normal（與診斷 CSV 同一規則）。
 const answerOf = (acc: string) => (Number(acc.replace(/\D/g, '')) % 2 === 1 ? 'abnormal' : 'normal');
 
@@ -11,7 +11,7 @@ test('B3 醫師逐張判讀與標註', async ({ browser }) => {
   test.setTimeout(20 * 60_000);
   const s = await startScenario(browser, { id: 'B3', title: '逐張判讀與標註', role: 'md01', manual: '03-醫師', project: IMG_PROJECT });
   const p = s.page;
-  s.section('目的', '在標註工作台看影像、調整窗寬窗位，把判讀結果存成分類標註，並給每筆標註打信心分數。');
+  s.section('目的', '在標註工作台看影像、調整窗寬窗位，把判讀結果存成分類標註，並給每筆標註評分（1–5 分）。');
   s.section('開始前準備', '專案裡已有影像，且有待處理（還沒確認標註）的研究。分類用的類別本專案是 normal（正常）與 abnormal（異常）。');
 
   await s.step('按左側選單的「影像標註」', sideNav(p).getByRole('link', { name: SIDE.labeling, exact: true }), 'click');
@@ -23,14 +23,16 @@ test('B3 醫師逐張判讀與標註', async ({ browser }) => {
   await expect(p).toHaveURL(/\/labeling\/studies\//);
   const viewport = p.getByTestId('viewport').first();
   await s.wait('等待影像載入', () => expect(viewport).toHaveAttribute('data-ready', '1', { timeout: 60_000 }), { manual: false });
-  await s.note('左邊是切片，中間是影像，右邊是標註');
+  await s.note('左邊是影像序列，中間是影像，右邊是標註');
 
   // 檢視：窗位、器官窗、換張
   const toolbar = p.getByRole('toolbar', { name: '檢視工具列' });
-  await s.step('在工具列按「窗位」', toolbar.getByRole('button', { name: '窗位' }), 'click');
-  await s.step('在「器官窗」選「肺窗」', p.getByTestId('window-menu').getByRole('button', { name: '肺窗' }), 'click');
-  await expect(p.getByTestId('workbench-status')).toContainText('窗寬');
-  await s.step('上方顯示目前的窗寬與窗位', p.getByTestId('workbench-status'), undefined);
+  await s.step('在工具列按「WW/WC」', toolbar.getByRole('button', { name: 'WW/WC' }), 'click', {
+    detail: 'WW 是窗寬（Window Width）、WC 是窗位（Window Center，也稱 WL）。選了「WW/WC」後，也可以在影像上左右拖曳調 WW、上下拖曳調 WC。',
+  });
+  await s.step('在「預設器官數值」選「肺窗」', p.getByTestId('window-menu').getByRole('button', { name: '肺窗' }), 'click');
+  await expect(p.getByTestId('workbench-status')).toContainText('WW 1500');
+  await s.step('上方顯示目前的 WW 與 WC', p.getByTestId('workbench-status'), undefined);
   await s.step('按「軟組織窗」換回一般檢視', p.getByTestId('window-menu').getByRole('button', { name: '軟組織窗' }), 'click');
   await s.step('按影像下方的「下一張」看下一張切片', p.getByRole('button', { name: '下一張', exact: true }), 'click');
 
@@ -52,8 +54,10 @@ test('B3 醫師逐張判讀與標註', async ({ browser }) => {
   await s.step('按「只儲存」', p.getByRole('button', { name: '只儲存', exact: true }), 'click');
   await expect(p.getByTestId('workbench-status')).toContainText('已儲存');
   await s.step('影像左上角顯示剛標的類別', p.getByRole('list', { name: '這張影像的分類標註' }).first(), undefined);
-  await s.step('在「標註信心」按 4 分', p.getByRole('group', { name: /的標註信心$/ }).getByRole('button', { name: '4 分' }), 'click');
-  await expect(p.getByRole('group', { name: /的標註信心$/ }).getByRole('button', { name: '4 分' })).toHaveAttribute('aria-pressed', 'true');
+  await s.step('在「標註評分」按 4 分', p.getByRole('group', { name: /的標註評分$/ }).getByRole('button', { name: '4 分' }), 'click', {
+    detail: '評分（1–5 分）表示這筆標註有多確定，儲存後才能評分；再按一次同一分數可取消。',
+  });
+  await expect(p.getByRole('group', { name: /的標註評分$/ }).getByRole('button', { name: '4 分' })).toHaveAttribute('aria-pressed', 'true');
   console.log(`[B3] ${acc} → ${answerOf(acc)}（4 分）`);
   // 存過後類別沒有再改，主要按鈕變成「開啟下一筆」，直接開下一筆待處理研究（不會重複存）
   const uid1 = uidNow();
@@ -92,7 +96,7 @@ test('B3 醫師逐張判讀與標註', async ({ browser }) => {
   s.section('常見問題', [
     '- 「只儲存」按不下去：還沒輸入類別。畫面提示「先在「標註類別」輸入類別（例如 normal、abnormal），才能儲存。」',
     '- 換張或離開時被擋下：畫面顯示「目前影像有尚未儲存的標註，請先儲存或捨棄草稿再換張。」請先儲存或按「捨棄草稿」。',
-    '- 窗寬窗位輸入錯誤：畫面顯示「窗寬必須是大於 0 的數字，窗位必須是數字。」也可以直接選「器官窗」的預設值。',
+    '- WW／WC 輸入錯誤：畫面顯示「WW 必須是大於 0 的數字，WC 必須是數字。」也可以直接選「預設器官數值」（軟組織窗、肺窗、骨窗、腦窗、腹部窗；鍵盤 1–5）。',
   ].join('\n'));
   await s.finish();
 });

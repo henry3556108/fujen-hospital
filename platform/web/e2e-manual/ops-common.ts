@@ -1,30 +1,65 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { psql, q } from '../e2e-acceptance/ops';
+import type { Page } from '@playwright/test';
+import { psql } from '../e2e-acceptance/ops';
 
 // OPS 情境（F1、F2、G1～G4、V1）共用：示範租戶專案與 FHIR 來源檔。
 
 export const FHIR_PROJECT = '手冊-FHIR資料交換';
-const SAMPLE = '/mnt/c/Users/skyland/Desktop/workspace/sample-data/M2/clinical';
-const KC = 'http://localhost:38180/realms/ai-platform/protocol/openid-connect/token';
-const GW = 'http://localhost:38980';
+const SAMPLE = `${process.env.MANUAL_DATA || '/home/manager/fujen-prod/manual/資料'}/synth/clinical`;
+/** 每個頁面最近一次看到的 Authorization（只放記憶體，不印出、不落地） */
+const seen = new WeakMap<Page, string>();
+const watching = new WeakSet<Page>();
 
-/** admin01 的存取權杖（給鏡頭外的 API 前置作業用） */
-export function adminToken(): string {
-  return q(
-    `curl -s -X POST ${KC} -d grant_type=password -d client_id=ai-platform-web -d username=admin01 --data-urlencode 'password=Admin01-dev!' | sed -n 's/.*"access_token":"\\([^"]*\\)".*/\\1/p'`,
-  );
+/**
+ * 從已登入的瀏覽器攔帶 Authorization 的平台 API 請求，取出 Bearer token。
+ * 正式機關閉 password grant，鏡頭外前置一律用這個方式呼叫 API。第一次呼叫時開始監聽，之後沿用最近一次看到的 token；
+ * 還沒看過時重新載入目前頁面（不在 /admin 底下時改開 /admin）。
+ */
+export async function browserToken(page: Page): Promise<string> {
+  if (!watching.has(page)) {
+    watching.add(page);
+    page.on('request', (r) => {
+      const h = r.headers()['authorization'];
+      if (h && /\/api\//.test(r.url())) seen.set(page, h);
+    });
+  }
+  if (!seen.get(page)) {
+    const req = page.waitForRequest((r) => /\/api\//.test(r.url()) && !!r.headers()['authorization'], { timeout: 30_000 });
+    if (/\/admin/.test(page.url())) await page.reload();
+    else await page.goto('/admin');
+    seen.set(page, (await req).headers()['authorization']);
+  }
+  return String(seen.get(page)).replace(/^Bearer\s+/i, '');
 }
 
-/** 確保示範租戶專案存在（沒有就建立），回傳專案編號 */
-export function ensureFhirProject(): number {
+/** 以瀏覽器取得的 token 呼叫平台 API（鏡頭外前置）；回傳 HTTP 狀態與 JSON（若有） */
+export async function adminApi(page: Page, method: string, url: string, data?: unknown): Promise<{ status: number; body: unknown }> {
+  const token = await browserToken(page);
+  const res = await page.request.fetch(url, {
+    method,
+    headers: { Authorization: `Bearer ${token}`, ...(data === undefined ? {} : { 'Content-Type': 'application/json' }) },
+    data: data === undefined ? undefined : JSON.stringify(data),
+    failOnStatusCode: false,
+  });
+  const text = await res.text();
+  let body: unknown = text;
+  try {
+    body = JSON.parse(text);
+  } catch {
+    /* 非 JSON */
+  }
+  return { status: res.status(), body };
+}
+
+/** 確保示範租戶專案存在（沒有就用 admin01 的瀏覽器身分建立），回傳專案編號 */
+export async function ensureFhirProject(page: Page): Promise<number> {
   let id = psql(`select id from projects where name='${FHIR_PROJECT}'`);
   if (!id) {
-    const t = adminToken();
-    q(
-      `curl -s -X POST ${GW}/api/admin/projects -H "Authorization: Bearer ${t}" -H 'Content-Type: application/json' -d '{"name":"${FHIR_PROJECT}","description":"操作手冊 FHIR 示範租戶"}'`,
-    );
+    const r = await adminApi(page, 'POST', '/api/admin/projects', { name: FHIR_PROJECT, description: '操作手冊 FHIR 示範租戶' });
+    if (r.status >= 300) throw new Error(`建立示範租戶專案失敗：HTTP ${r.status}`);
     id = psql(`select id from projects where name='${FHIR_PROJECT}'`);
+    await page.reload();
   }
   if (!id) throw new Error('建立示範租戶專案失敗');
   return Number(id);
@@ -55,9 +90,18 @@ export function fhirData() {
 }
 
 /** 模擬外部系統在 60 秒內大量查詢示範租戶（只讀 GET），觸發流量告警；回傳 HTTP 狀態碼統計 */
-export function fhirBurst(projectId: number, n = 140): string {
-  const t = adminToken();
-  return q(
-    `for i in $(seq 1 ${n}); do curl -s -o /dev/null -w '%{http_code}\\n' "${GW}/fhir/projects/${projectId}/Patient?_count=1" -H "Authorization: Bearer ${t}"; done | sort | uniq -c`,
-  );
+export async function fhirBurst(page: Page, projectId: number, n = 140): Promise<string> {
+  const token = await browserToken(page);
+  const gw = process.env.GATEWAY || '';
+  const counts: Record<number, number> = {};
+  for (let i = 0; i < n; i++) {
+    const r = await page.request.get(`${gw}/fhir/projects/${projectId}/Patient?_count=1`, {
+      headers: { Authorization: `Bearer ${token}` },
+      failOnStatusCode: false,
+    });
+    counts[r.status()] = (counts[r.status()] ?? 0) + 1;
+  }
+  return Object.entries(counts)
+    .map(([k, v]) => `${v} 次 HTTP ${k}`)
+    .join('、');
 }

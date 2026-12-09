@@ -2,7 +2,7 @@ import { expect, test } from '@playwright/test';
 import { login } from '../e2e-acceptance/helpers';
 import { PROJECT_TABS, adminTab, projectTab } from '../e2e-acceptance/ops';
 
-// 結構式資料主線（C1～C4）的前置，不是手冊情境：admin01 建立專案「手冊-臨床表格研究」並加入成員。可重跑（已存在就沿用）。
+// 結構式資料主線（C1～C5）的前置，不是手冊情境：admin01 建立專案「手冊-臨床表格研究」並加入成員。可重跑（已存在就沿用）。
 const TAB_PROJECT = '手冊-臨床表格研究';
 const MEMBERS: [string, string][] = [
   ['pi01', 'Principal Investigator'],

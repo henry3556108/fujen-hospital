@@ -7,7 +7,7 @@ import { login as kcLogin, useProject } from '../e2e-acceptance/helpers';
 // 每一步同時產出：手冊截圖（紅框）＋Markdown 步驟、影片時間軸（字幕＝同一句話）。用法見同目錄 README.md。
 
 /** 產出根目錄（WSL 路徑）。測試時可用 MANUAL_ROOT 指到暫存資料夾。 */
-export const ROOT = process.env.MANUAL_ROOT || '/mnt/c/Users/skyland/Desktop/workspace/結案-操作手冊與影片';
+export const ROOT = process.env.MANUAL_ROOT || '/home/manager/fujen-prod/manual/輸出';
 const W = 1440;
 const H = 900;
 
@@ -169,7 +169,7 @@ function overlayScript() {
       #__kit_term pre{margin:0;padding:14px 18px;white-space:pre-wrap;word-break:break-all}
       #__kit_term .cmd{color:#7ee787}#__kit_term .cmd::before{content:"$ ";color:#8b949e}
       #__kit_term .mark{outline:3px solid #ff5252;outline-offset:3px;border-radius:4px;background:rgba(255,82,82,.16)}
-      #__kit_card{position:fixed;inset:0;z-index:2147483644;display:flex;flex-direction:column;align-items:center;
+      #__kit_card{position:fixed;inset:0;z-index:2147483644;pointer-events:none;display:flex;flex-direction:column;align-items:center;
         justify-content:center;background:linear-gradient(135deg,#0f172a,#1e3a8a);color:#fff;font-family:"Noto Sans TC",sans-serif}
       #__kit_card h1{font-size:46px;margin:0 0 18px}#__kit_card p{font-size:24px;margin:6px 0;color:#cbd5e1;max-width:1000px;text-align:center}`;
     document.documentElement.appendChild(style);
@@ -381,6 +381,14 @@ export class Scenario {
     fs.mkdirSync(this.imgDir, { recursive: true });
     const ids = ['__kit_cursor', '__kit_caption', '__kit_role', '__kit_term'];
     await this.page.evaluate((list) => list.forEach((id) => document.getElementById(id)?.style.setProperty('visibility', 'hidden')), ids).catch(() => undefined);
+    if (process.env.RAW_SHOTS) {
+      // 佐證素材要原圖（不畫紅框）：另存一張 PNG 到 手冊/raw/<manual>/，檔名同手冊圖
+      const rawDir = path.join(ROOT, '手冊/raw', this.opts.manual);
+      fs.mkdirSync(rawDir, { recursive: true });
+      await this.page.evaluate(() => document.querySelectorAll<HTMLElement>('.__kit_hl').forEach((e) => e.style.setProperty('visibility', 'hidden'))).catch(() => undefined);
+      await this.page.screenshot({ path: path.join(rawDir, name.replace(/\.jpg$/, '.png')), type: 'png' });
+      await this.page.evaluate(() => document.querySelectorAll<HTMLElement>('.__kit_hl').forEach((e) => e.style.removeProperty('visibility'))).catch(() => undefined);
+    }
     await this.page.screenshot({ path: path.join(this.imgDir, name), type: 'jpeg', quality: 80 });
     await this.page.evaluate((list) => list.forEach((id) => document.getElementById(id)?.style.removeProperty('visibility')), ids).catch(() => undefined);
     return `../../img/${this.opts.manual}/${name}`;
@@ -517,15 +525,17 @@ export class Scenario {
 
   /** 在鏡頭前登入（startScenario 設 login: false 時使用） */
   async login() {
-    const pw = this.opts.role === 'admin01' ? 'Admin01-dev!' : 'Dev-Passw0rd!';
+    // 甲方環境的密碼由 KIT_PASSWORDS（admin01=…,pi01=…）帶入；沒有時用本機開發密碼
+    const env = Object.fromEntries((process.env.KIT_PASSWORDS ?? '').split(',').filter(Boolean).map((kv) => [kv.slice(0, kv.indexOf('=')), kv.slice(kv.indexOf('=') + 1)]));
+    const pw = env[this.opts.role] ?? (this.opts.role === 'admin01' ? 'Admin01-dev!' : 'Dev-Passw0rd!');
     const p = this.page;
     if (!/\/realms\//.test(p.url())) {
       await p.goto('/');
       await p.waitForLoadState('networkidle').catch(() => undefined);
-      await this.step('按「登入」前往登入頁', p.getByRole('button', { name: '登入' }), 'click');
+      await this.step('按「前往登入」', p.getByRole('button', { name: '登入' }), 'click');
     }
-    await this.step(`在「帳號」欄輸入 ${this.opts.role}`, p.locator('#username'), { fill: this.opts.role });
-    await this.step('在「密碼」欄輸入密碼', p.locator('#password'), { fill: pw });
+    await this.step(`在「使用者名稱或電子郵件」輸入 ${this.opts.role}`, p.locator('#username'), { fill: this.opts.role });
+    await this.step('在「密碼」輸入密碼', p.locator('#password'), { fill: pw });
     await this.step('按「登入」', p.locator('#kc-login'), 'click');
     await expect(p.locator('.topbar__username')).toHaveText(this.opts.role, { timeout: 20_000 });
   }

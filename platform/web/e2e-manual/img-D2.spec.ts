@@ -3,7 +3,7 @@ import { SIDE, sideNav } from '../e2e-acceptance/helpers';
 import { IMG_PROJECT, RUN1, flat } from './img-common';
 import { startScenario } from './kit';
 
-// D2（ca01）：在「流程程式碼」檢視訓練環節的 train.py，先示範格式不符被擋下，再加一行輸出訊息後套用，送出訓練並在訓練輸出看到這行。
+// D2（ca01）：在「各階段處理程式碼」檢視訓練階段的 train.py，先示範格式不符被擋下，再加一行輸出訊息後套用，送出訓練並在訓練輸出看到這行。
 const MARK = '[手冊] 這次使用修改過的訓練程式';
 
 test('D2 改程式碼再跑', async ({ browser }) => {
@@ -15,9 +15,9 @@ test('D2 改程式碼再跑', async ({ browser }) => {
   const mine0 = p.getByRole('checkbox', { name: '只看我建立的' });
   await mine0.waitFor();
   if (await mine0.isChecked()) await mine0.uncheck();
-  await p.getByRole('link', { name: `流程程式碼「${RUN1}」`, exact: true }).click();
+  await p.getByRole('link', { name: `各階段處理程式碼「${RUN1}」`, exact: true }).first().click();
   const unlock = p.getByRole('button', { name: '改回用介面設定「訓練」', exact: true });
-  await p.getByRole('table', { name: '流程環節' }).waitFor();
+  await p.getByRole('table', { name: '流程階段' }).waitFor();
   if (await unlock.count()) {
     await unlock.click();
     await p.getByRole('dialog').getByRole('button', { name: '刪除匯入檔並改回介面設定' }).click();
@@ -25,26 +25,27 @@ test('D2 改程式碼再跑', async ({ browser }) => {
   }
   await p.goto('/');
   await p.waitForLoadState('networkidle').catch(() => undefined);
-  s.section('目的', '畫面上調不到的地方，由會寫程式的人直接修改訓練環節的 Python 程式，套用後在平台上再跑一次，結果一樣記在訓練紀錄。');
+  s.section('目的', '畫面上調不到的地方，由會寫程式的人直接修改訓練階段的 Python 程式，套用後在平台上再跑一次，結果一樣記在訓練紀錄。');
   s.section('開始前準備', `專案裡已有存好的訓練設定（本手冊用「${RUN1}」）。帳號要有 Coding 與 Training 權限。修改時要保留平台呼叫的函式名稱與參數。`);
 
-  await s.step('按左側選單的「建立模型」', sideNav(p).getByRole('link', { name: SIDE.training, exact: true }), 'click');
-  const tabs = p.getByRole('navigation', { name: '建立模型分頁' });
-  await s.step('點「已存設定」分頁', tabs.getByRole('link', { name: '已存設定' }), 'click');
+  await s.step('按左側選單的「建模管理」', sideNav(p).getByRole('link', { name: SIDE.training, exact: true }), 'click');
+  const tabs = p.getByRole('navigation', { name: '建模管理分頁' });
+  await s.step('點「訓練設定」分頁', tabs.getByRole('link', { name: '訓練設定' }), 'click');
   const mine = p.getByRole('checkbox', { name: '只看我建立的' });
+  await mine.waitFor();
   if (await mine.isChecked()) {
     await s.step('取消勾選「只看我建立的」', mine, 'click', { detail: '設定是計畫主持人建立的；預設只列出自己建立的設定。' });
   }
-  await s.step(`按「${RUN1}」的「流程程式碼」`, p.getByRole('link', { name: `流程程式碼「${RUN1}」`, exact: true }), 'click');
-  const panel = p.getByRole('region', { name: `流程程式碼「${RUN1}」` });
-  await expect(panel.getByRole('table', { name: '流程環節' })).toBeVisible();
+  await s.step(`按「${RUN1}」的「各階段處理程式碼」`, p.getByRole('link', { name: `各階段處理程式碼「${RUN1}」`, exact: true }).first(), 'click');
+  const panel = p.getByRole('region', { name: `各階段處理程式碼「${RUN1}」` });
+  await expect(panel.getByRole('table', { name: '流程階段' })).toBeVisible();
   await s.step('在「訓練」按「檢視程式碼」', panel.getByRole('button', { name: '檢視程式碼「訓練」', exact: true }), 'click');
   const code = panel.getByLabel('train.py', { exact: true });
   await expect(code).toBeVisible();
   const original = await code.inputValue();
   console.log(`[D2] train.py ${original.split('\n').length} 行；開頭：${flat(original.slice(0, 300))}`);
   await s.step('左邊顯示 train.py 與 train.json', code, undefined, {
-    detail: 'train.json 是這個環節的設定值，train.py 是程式。下方「平台預設程式（對照用）」可以對照原本的內容。',
+    detail: 'train.json 是這個階段的設定值，train.py 是程式（必須保留平台呼叫的函式名稱與參數）。下方「平台預設程式（對照用）」可以對照原本的內容。',
   });
 
   // 1. 格式不符：把函式名稱改掉
@@ -76,11 +77,11 @@ print("少了右括號"
   await expect(ok).toBeVisible({ timeout: 60_000 });
   console.log(`[D2] ${flat(await ok.innerText())}`);
   await s.step('顯示「已套用「訓練」」', ok, undefined);
-  const row = panel.getByRole('table', { name: '流程環節' }).getByRole('row').filter({ has: p.getByRole('rowheader', { name: '訓練', exact: true }) });
+  const row = panel.getByRole('table', { name: '流程階段' }).getByRole('row').filter({ has: p.getByRole('rowheader', { name: '訓練', exact: true }) });
   await s.step('「訓練」改成「匯入檔控制」、程式已修改', row, undefined);
 
   // 3. 送出訓練
-  await s.step('點「已存設定」分頁', tabs.getByRole('link', { name: '已存設定' }), 'click');
+  await s.step('點「訓練設定」分頁', tabs.getByRole('link', { name: '訓練設定' }), 'click');
   await mine.waitFor();
   if (await mine.isChecked()) await s.step('取消勾選「只看我建立的」', mine, 'click');
   await s.step('在這份設定按「送出訓練」', p.getByRole('button', { name: `送出訓練「${RUN1}」`, exact: true }), 'click');
@@ -95,11 +96,11 @@ print("少了右括號"
   await expect(log).toContainText(MARK, { timeout: 30_000 });
   await s.step('輸出裡有剛加的那一行', log, undefined);
 
-  s.section('完成後的樣子', '「流程環節」表格的「訓練」顯示「匯入檔控制」與「程式已修改」；送出的訓練完成後，訓練紀錄的任務欄註明使用匯入的程式，訓練輸出裡看得到修改後程式印出的訊息。');
+  s.section('完成後的樣子', '「各階段目前由誰控制」表格的「訓練」顯示「匯入檔控制」與「程式已修改」；送出的訓練完成後，訓練紀錄的任務欄註明使用匯入的程式，訓練輸出裡看得到修改後程式印出的訊息。');
   s.section('常見問題', [
     '- 按「檢查並套用」後出現「檔案不符合平台的流程框架，未套用：」與原因（例如「train.py 第 78 行語法錯誤」「缺少函式」），設定不會改變。改正後再按一次，或按「train.py 還原成平台預設程式」重來。',
-    '- 要改回用畫面設定：在「流程環節」按「改回用介面設定「訓練」」。匯入的檔案會從平台刪除，不能復原，需要保留請先按「下載 Python 與設定檔」。',
-    '- 「已存設定」顯示「沒有符合條件的設定。」：預設勾選「只看我建立的」，取消勾選才看得到其他成員的設定。',
+    '- 要改回用畫面設定：在「各階段目前由誰控制」按「改回用介面設定「訓練」」。匯入的檔案會從平台刪除，不能復原，需要保留請先在確認視窗按「下載匯入檔」。',
+    '- 「訓練設定」清單看不到別人建的設定：預設勾選「只看我建立的」，取消勾選才看得到其他成員的設定。',
   ].join('\n'));
   await s.finish();
 });
