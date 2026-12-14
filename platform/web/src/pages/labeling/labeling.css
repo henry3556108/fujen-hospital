@@ -1043,6 +1043,8 @@
 
 .lb-organ-filter__item[aria-pressed='true'] .lb-organ-filter__count {
   color: inherit;
+}
+
 /* 自動影像標注被拒絕的說明：不允許什麼（粗體）／為什麼／怎麼辦／技術代碼（小字） */
 .lb-reject__line {
   display: block;
