@@ -225,20 +225,20 @@ def aggregate(anchors: pd.DataFrame, events: pd.DataFrame, spec: WindowSpec) -> 
                        "order": np.arange(len(events))})
     if spec.long_layout:
         item_text = events[spec.item_column].astype("string").str.strip()
-        long = ev.assign(item=item_text, raw=events[spec.value_column])
-        long = long[long["item"].isin(spec.items)]
+        long_rows = ev.assign(item=item_text, raw=events[spec.value_column])
+        long_rows = long_rows[long_rows["item"].isin(spec.items)]
         items = list(spec.items)
     else:
-        long = pd.concat([ev.assign(item=c, raw=events[c]) for c in value_columns], ignore_index=True)
+        long_rows = pd.concat([ev.assign(item=c, raw=events[c]) for c in value_columns], ignore_index=True)
         items = value_columns
-    selected = len(long)
-    long = long.assign(value=pd.to_numeric(long["raw"], errors="coerce"))
-    raw_missing = long["raw"].isna() | (long["raw"].astype("string").str.strip() == "")
-    non_numeric = int((long["value"].isna() & ~raw_missing).sum())
-    bad_event_time = int(long["t"].isna().sum())
-    long = long[long["value"].notna() & long["t"].notna() & long["key"].notna()]
+    selected = len(long_rows)
+    long_rows = long_rows.assign(value=pd.to_numeric(long_rows["raw"], errors="coerce"))
+    raw_missing = long_rows["raw"].isna() | (long_rows["raw"].astype("string").str.strip() == "")
+    non_numeric = int((long_rows["value"].isna() & ~raw_missing).sum())
+    bad_event_time = int(long_rows["t"].isna().sum())
+    long_rows = long_rows[long_rows["value"].notna() & long_rows["t"].notna() & long_rows["key"].notna()]
 
-    anchored = long.merge(base.dropna(subset=["key"]), on="key", how="left")
+    anchored = long_rows.merge(base.dropna(subset=["key"]), on="key", how="left")
     unmatched = int(anchored["t0"].isna().sum())
     anchored = anchored[anchored["t0"].notna()]
     anchored = anchored.assign(offset=(anchored["t"] - anchored["t0"]).dt.total_seconds() / 3600)
