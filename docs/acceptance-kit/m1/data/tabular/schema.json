@@ -2,7 +2,7 @@
   "columns": [
     {
       "name": "patient_id",
-      "pattern": "^P\\d{5}$",
+      "pattern": "^SYN-\\d+-\\d{4}$",
       "required": true,
       "type": "str",
       "unique": true

@@ -1,7 +1,7 @@
 {
   "accession_allowlist": [
-    "ACC0001",
-    "ACC0002"
+    "ACC0021",
+    "ACC0022"
   ],
   "counts": {
     "instances": 10,
@@ -16,10 +16,14 @@
     "StudyDescription": "study_description"
   },
   "kind": "dicom",
+  "patients": {
+    "first": 21,
+    "seed": 42
+  },
   "seed": 7,
   "studies": [
     {
-      "accession_number": "ACC0001",
+      "accession_number": "ACC0021",
       "files": [
         "study_0001/series_001/IM0001.dcm",
         "study_0001/series_001/IM0002.dcm",
@@ -28,9 +32,9 @@
         "study_0001/series_001/IM0005.dcm"
       ],
       "modality": "CT",
-      "patient_birth_date": "19540124",
-      "patient_id": "SYN-7-0001",
-      "patient_name": "HSU^CHEN",
+      "patient_birth_date": "19970425",
+      "patient_id": "SYN-42-0021",
+      "patient_name": "YANG^EMMA",
       "patient_sex": "M",
       "series_description": "AXIAL 5MM SOFT TISSUE",
       "series_instance_uid": "1.2.826.0.1.3680043.10.9999.7.2.1.1",
@@ -46,7 +50,7 @@
       "study_instance_uid": "1.2.826.0.1.3680043.10.9999.7.1.1"
     },
     {
-      "accession_number": "ACC0002",
+      "accession_number": "ACC0022",
       "files": [
         "study_0002/series_001/IM0001.dcm",
         "study_0002/series_001/IM0002.dcm",
@@ -55,9 +59,9 @@
         "study_0002/series_001/IM0005.dcm"
       ],
       "modality": "MR",
-      "patient_birth_date": "19751102",
-      "patient_id": "SYN-7-0002",
-      "patient_name": "WU^YU",
+      "patient_birth_date": "19600718",
+      "patient_id": "SYN-42-0022",
+      "patient_name": "CHENG^JACK",
       "patient_sex": "F",
       "series_description": "AX T1",
       "series_instance_uid": "1.2.826.0.1.3680043.10.9999.7.2.2.1",

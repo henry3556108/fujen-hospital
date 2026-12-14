@@ -250,22 +250,22 @@ test('TC-B01-07 PACS 查詢與取像', async () => {
   note(tc, `查詢 PACS 到畫面顯示回覆：${((Date.now() - t0) / 1000).toFixed(1)} 秒`);
   await shot(ra, tc, '01-匯入資料-影像儲傳系統-回覆2個研究');
   t0 = Date.now();
-  await ra.getByRole('button', { name: '取回 ACC0001' }).click();
+  await ra.getByRole('button', { name: '取回 ACC0021' }).click();
   const pacsResult = ra.getByRole('region', { name: 'PACS 取像結果' });
   await expect(pacsResult).toContainText(/全部成功/, { timeout: 30_000 });
   // 判定：新增＋重複＝5、失敗 0。Orthanc 已有這 5 張影像時（例如之前的驗收輪次取過），平台會記為「重複」，但仍歸入本專案
   await expect(pacsResult).toContainText(/匯入工作 \d+：新增 \d+、重複 \d+、失敗 0/);
   const pm = /新增 (\d+)、重複 (\d+)、失敗 0/.exec(await pacsResult.innerText())!;
   const [added, dup] = [Number(pm[1]), Number(pm[2])];
-  note(tc, `取回 ACC0001：新增 ${added}、重複 ${dup}、失敗 0${dup ? '（重複是因 Orthanc 已存在這些影像，例如先前輪次取過；判定改看新增＋重複＝5 且本專案看得到 5 張）' : ''}`);
+  note(tc, `取回 ACC0021：新增 ${added}、重複 ${dup}、失敗 0${dup ? '（重複是因 Orthanc 已存在這些影像，例如先前輪次取過；判定改看新增＋重複＝5 且本專案看得到 5 張）' : ''}`);
   expect(added + dup).toBe(5);
   const visible = psql(`select count(*) from imaging_instances i join projects p on p.id=i.project_id where p.name='${M1.pacs}'`);
   note(tc, `專案 ${M1.pacs} 的影像張數（資料庫）：${visible}`);
   expect(visible).toBe('5');
-  note(tc, `取回 ACC0001 到畫面顯示結果：${((Date.now() - t0) / 1000).toFixed(1)} 秒`);
-  await shot(ra, tc, '02-取回ACC0001-匯入5張');
+  note(tc, `取回 ACC0021 到畫面顯示結果：${((Date.now() - t0) / 1000).toFixed(1)} 秒`);
+  await shot(ra, tc, '02-取回ACC0021-匯入5張');
   await ra.getByRole('link', { name: '到影像清單查看' }).click();
-  await ra.getByRole('link', { name: '預覽 ACC0001', exact: true }).click();
+  await ra.getByRole('link', { name: '預覽 ACC0021', exact: true }).click();
   await expect(ra.getByRole('region', { name: '研究資訊' }).getByText('CT CHEST WO CONTRAST')).toBeVisible();
   await shot(ra, tc, '03-取回後預覽-中繼資料');
   const r = sh(tc, '04-PACS比對', `uv run python "${KIT}/tools/kit_check.py" pacs --project ${M1.pacs}`);

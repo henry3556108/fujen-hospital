@@ -4,8 +4,12 @@
 # 同一個 seed 產出的檔案逐位元相同；重跑前會先刪除本資料夾內產生的子資料夾。
 set -euo pipefail
 
-SEED=42          # 主資料（DICOM 20 個研究、NIfTI、ITK、makesense、CSV）
-PACS_SEED=7      # 放進 PACS 的 2 個研究（UID 與主資料不同）
+SEED=42          # 主資料（DICOM 20 個研究、NIfTI、ITK、makesense、CSV）與病人名冊
+PACS_SEED=7      # 放進 PACS 的 2 個研究（UID 與主資料不同；病人是名冊 SEED 的第 21、22 號）
+# 病歷號全部同一種格式 SYN-42-NNNN（與 HL7／FHIR 測試資料相同），同一個號碼在各份資料是同一個人：
+#   0001～0020  DICOM 20 個研究、HL7／FHIR；結構式資料各有 1 列（study_accession 指向自己的研究）
+#   0021～0022  PACS 的 2 個研究
+#   0101～0400  結構式資料 cohort_01～03 其餘病人；0901～0930  bad.csv
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
 SYNTH="$(cd "$HERE/../../../../platform/tools/synth" && pwd)"
@@ -19,7 +23,7 @@ run nifti     --out "$HERE/nifti"     --seed $SEED --count 3
 run itk       --out "$HERE/itk"       --seed $SEED --count 3
 run makesense --out "$HERE/makesense" --seed $SEED --count 3
 run tabular   --out "$HERE/tabular"   --seed $SEED
-run dicom     --out "$HERE/pacs"      --seed $PACS_SEED --studies 2
+run dicom     --out "$HERE/pacs"      --seed $PACS_SEED --studies 2 --patient-seed $SEED --first-patient 21
 
 # 2. Accession 清單（取自 dicom/manifest.json 的 accession_allowlist，一行一筆）
 python3 - "$HERE" <<'PY'

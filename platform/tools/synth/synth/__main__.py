@@ -39,6 +39,10 @@ def main(argv=None) -> int:
             p.add_argument(f"--{flag}", type=int, default=default)
 
     add("dicom", "CT/MR DICOM studies", studies=20)
+    sub.choices["dicom"].add_argument("--patient-seed", type=int, default=None,
+                                      help="病人名冊的 seed（預設與 --seed 相同）")
+    sub.choices["dicom"].add_argument("--first-patient", type=int, default=1,
+                                      help="從名冊第幾號病人開始（預設 1）")
     add("nifti", "NIfTI image/label pairs", count=3)
     add("itk", "ITK .mha image/label pairs", count=3)
     add("makesense", "makesense.ai COCO exports", count=3)
@@ -53,7 +57,10 @@ def main(argv=None) -> int:
     if a.seed < 0:
         parser.error("--seed must be >= 0")
     if a.command == "dicom":
-        m = dicom.generate(a.out, a.seed, studies=a.studies)
+        if a.first_patient < 1:
+            parser.error("--first-patient must be >= 1")
+        m = dicom.generate(a.out, a.seed, studies=a.studies, patient_seed=a.patient_seed,
+                           first_patient=a.first_patient)
     elif a.command == "nifti":
         m = nifti.generate(a.out, a.seed, count=a.count)
     elif a.command == "itk":

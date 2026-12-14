@@ -20,7 +20,7 @@ suite('mock tabular API matches the real API', () => {
     const { report, frame } = cohort();
     expect(report).toMatchObject({ total_rows: 100, valid_rows: 100, rejected_row_count: 0, errors: [] });
     expect(frame.rows).toHaveLength(100);
-    expect(frame.rows[0]).toEqual(['P10001', 38, 'M', 23.1, 90, 50, 78.6, 'current', 0, 2180, 0, null]);
+    expect(frame.rows[0]).toEqual(['SYN-42-0101', 38, 'M', 23.1, 90, 50, 78.6, 'current', 0, 2180, 0, null]);
   });
 
   it('TC-B01-10 bad.csv: exactly the rows listed in bad_rows.json are rejected, with the API wording', () => {
@@ -30,7 +30,7 @@ suite('mock tabular API matches the real API', () => {
     expect(report).toMatchObject({ total_rows: 30, valid_rows: 20, rejected_row_count: 10 });
     expect(report.rejected.map((r) => r.reason)).toEqual([
       '必填欄位為空值',
-      '值「P90001」重複（與第 1 列相同），此欄位不可重複',
+      '值「SYN-42-0901」重複（與第 1 列相同），此欄位不可重複',
       '「12O」不是整數',
       '「unknown」不在允許值（M、F）之內',
       '「95.0」大於最大值 60',
@@ -38,7 +38,7 @@ suite('mock tabular API matches the real API', () => {
       '「sometimes」不在允許值（never、former、current）之內',
       '必填欄位為空值',
       '「forty」不是整數',
-      '值「P90001」重複（與第 1 列相同），此欄位不可重複',
+      '值「SYN-42-0901」重複（與第 1 列相同），此欄位不可重複',
     ]);
   });
 
@@ -55,7 +55,7 @@ suite('mock tabular API matches the real API', () => {
       { name: 'age', dtype: 'Int64', kind: 'numeric', missing: 0, unique: 51 },
       { name: 'sex', dtype: 'category', kind: 'categorical', missing: 0, unique: 2 },
       { name: 'glucose', dtype: 'float64', kind: 'numeric', missing: 5, unique: 88 },
-      { name: 'study_accession', dtype: 'object', kind: 'categorical', missing: 88, unique: 8 },
+      { name: 'study_accession', dtype: 'object', kind: 'categorical', missing: 94, unique: 6 },
     ]);
   });
 
@@ -69,7 +69,7 @@ suite('mock tabular API matches the real API', () => {
     expect(by.bmi.mean).toBeCloseTo(25.152, 10);
     expect(by.bmi.std).toBeCloseTo(4.237411063993265, 10);
     expect(by.sex).toMatchObject({ count: 100, unique: 2, top: 'M', freq: 51 });
-    expect(by.study_accession).toMatchObject({ count: 12, missing: 88, unique: 8, top: 'ACC0010', freq: 3 });
+    expect(by.study_accession).toMatchObject({ count: 6, missing: 94, unique: 6, top: 'ACC0010', freq: 1 });
   });
 
   it('TC-B04-04 mean imputation and One Hot Encoding give the reference result', () => {
@@ -122,7 +122,7 @@ suite('mock histogram', () => {
     const inferred = inferFromTable(parseCsv(text));
     const pick = (c: Record<string, unknown>) => [c.type, c.required, c.min, c.max, c.allowed, c.unique, c.pattern];
     expect(Object.fromEntries(inferred.schema.columns.map((c) => [c.name, pick(c as unknown as Record<string, unknown>)]))).toEqual({
-      patient_id: ['str', true, null, null, null, true, '^P\\d{5}$'],
+      patient_id: ['str', true, null, null, null, true, '^SYN-\\d{2}-\\d{4}$'],
       age: ['int', true, 0, 120, null, false, null],
       sex: ['category', true, null, null, ['F', 'M'], false, null],
       bmi: ['float', true, 10, 80, null, false, null],
@@ -133,7 +133,7 @@ suite('mock histogram', () => {
       diagnosis: ['int', true, 0, null, null, false, null],
       time_to_event: ['int', true, 0, null, null, false, null],
       event: ['int', true, 0, null, null, false, null],
-      study_accession: ['str', false, null, null, null, false, '^ACC\\d{4}$'],
+      study_accession: ['str', false, null, null, null, false, null], // bad.csv 的病人都沒有影像，這欄全空
     });
     const { report } = validateCsv(text, inferred.schema);
     expect(report.rejected.map((r) => [r.row, r.column])).toEqual([

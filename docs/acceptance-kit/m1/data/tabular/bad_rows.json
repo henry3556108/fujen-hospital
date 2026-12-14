@@ -13,7 +13,7 @@
       "column": "patient_id",
       "reason": "duplicate_id",
       "row": 10,
-      "value": "P90001"
+      "value": "SYN-42-0901"
     },
     {
       "column": "sbp",
@@ -61,7 +61,7 @@
       "column": "patient_id",
       "reason": "duplicate_id",
       "row": 29,
-      "value": "P90001"
+      "value": "SYN-42-0901"
     }
   ]
 }

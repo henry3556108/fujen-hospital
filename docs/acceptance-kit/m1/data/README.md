@@ -27,15 +27,31 @@ bash docs/acceptance-kit/m1/data/regenerate.sh
 | `makesense/makesense_00{1,2,3}.json` | makesense（COCO 格式）標註 3 筆；第 i 份指向 `dicom/study_000i` 的 5 張影像，標註數 9、6、8 | 3 檔 | TC-B01-03、04 |
 | `pairing/makesense_with_dicom/` | makesense 3 份與它對應的 DICOM 研究 1–3（15 張），放在同一個資料夾，示範「同時匯入」與「個別匯入」 | 18 檔 | TC-B01-04 |
 | `bad-files/` | `good_01.dcm`、`good_02.dcm`（研究 1 的前 2 張，正常）、`truncated.dcm`（研究 1 第 3 張截掉一半）、`wrong_ext.dcm`（其實是 NIfTI 檔，副檔名卻是 .dcm）、`notes.txt`（不支援的副檔名） | 5 檔 | TC-B01-05 |
-| `pacs/` | 放進 PACS 的 2 個研究（seed 7，UID 與主資料不同）：ACC0001 CT、ACC0002 MR，各 5 張 | 研究 2、影像 10 | TC-B01-07 |
+| `pacs/` | 放進 PACS 的 2 個研究（seed 7，UID 與主資料不同）：ACC0021 CT（SYN-42-0021）、ACC0022 MR（SYN-42-0022），各 5 張 | 研究 2、影像 10 | TC-B01-07 |
 | `accession_allowlist.txt` | Accession 清單，一行一筆，取自 `dicom/manifest.json` | 10 筆 | TC-B01-08 |
-| `tabular/cohort_01.csv`、`cohort_02.csv`、`cohort_03.csv` | 3 份正常 CSV，各 100 列、12 欄；glucose 有缺值（cohort_01 缺 5 格），study_accession 大多空白 | 300 列 | TC-B01-10、TC-B04-01～07 |
+| `tabular/cohort_01.csv`、`cohort_02.csv`、`cohort_03.csv` | 3 份正常 CSV，各 100 列、12 欄；glucose 有缺值（cohort_01 缺 5 格）；20 列對應 DICOM 20 個研究（cohort_01 6 列、02 7 列、03 7 列），其餘 study_accession 空白 | 300 列 | TC-B01-10、TC-B04-01～07 |
 | `tabular/bad.csv` | 30 列，其中 10 列有錯 | 30 列（錯 10） | TC-B01-10 |
 | `tabular/bad_rows.json` | `bad.csv` 錯誤列的標準答案（列號從 0 起算、不含表頭） | 10 筆 | TC-B01-10 |
 | `tabular/schema.json` | CSV 欄位規則（型別、必填、範圍、允許值），可在上傳頁「進階：自行提供結構定義（JSON）」載入 | 12 欄 | TC-B01-10（進階做法） |
 | `tabular/cohort_01_empty_note.csv` | cohort_01.csv 多一欄 `note`，每列都是空白 | 100 列、13 欄 | TC-B04-08 |
 | `preprocessing_methods.csv` | 前處理方法文件清單（取自 `platform/libs/tabular/README.md`） | 66 種 | TC-B04-06 |
 | `*/manifest.json` | 各子資料夾的產生紀錄與筆數 | — | 核對用 |
+
+### 病歷號規則（2026-12-14 統一）
+
+全部資料用同一種病歷號格式 `SYN-42-NNNN`（與 HL7／FHIR 測試資料相同），**同一個號碼在每份資料都是同一個人**（姓名、性別、生日一致）。`SYN` 表示合成資料，不是真實病人。
+
+| 病歷號 | 是誰 | 出現在 |
+|---|---|---|
+| SYN-42-0001～0020 | DICOM 20 個研究的病人（ACC 號碼＝流水號，例：ACC0005 是 SYN-42-0005） | `dicom/`、HL7／FHIR 測試資料；結構式資料各 1 列（`study_accession` 指向自己的研究，性別、檢查當天年齡相同） |
+| SYN-42-0021～0022 | PACS 的 2 個研究（ACC0021、ACC0022） | `pacs/` |
+| SYN-42-0101～0400 | 只有結構式資料的病人（cohort_01 從 0101 起、02 從 0201 起、03 從 0301 起） | `tabular/cohort_0*.csv` |
+| SYN-42-0901～0930 | 錯誤示範檔的病人 | `tabular/bad.csv` |
+| SYN-42-1001～1025 | 演示用肝癌 CT（TCIA HCC-TACE-Seg 25 位，真實去識別化資料，不在 repo；ACC1001～1025） | repo 外 `~/demo-data/hcc-tace-seg/` |
+
+改版前：結構式資料用 `P10001`（與影像病人無關，`study_accession` 是隨機配的，性別會對不上），PACS 用 `SYN-7-0001`、ACC0001（與主資料的 ACC0001 撞號）。DICOM、NIfTI、ITK、makesense 與 HL7／FHIR 資料沒有變動。
+
+**需要重拍的截圖**（畫面上的病歷號或 Accession 改了）：TC-B01-07 全部（PACS 改為 ACC0021／0022）、TC-B01-10 拒絕列表（SYN-42-0901）、TC-B04-01 資料預覽與欄位摘要、TC-B04-04 補值與 One-Hot 預覽（缺值合計 94）。統計、訓練的數字不受影響（除病歷號、study_accession 外，只有 cohort_03 一列年齡 28→27 對齊影像病人）。
 
 ### DICOM 20 個研究（篩選答案）
 
@@ -74,7 +90,7 @@ bash docs/acceptance-kit/m1/data/regenerate.sh
 | 第幾列 | 欄位 | 值 | 原因 |
 |---|---|---|---|
 | 8 | sbp | （空白） | 必填欄位缺值 |
-| 11 | patient_id | P90001 | 與第 1 列重複 |
+| 11 | patient_id | SYN-42-0901 | 與第 1 列重複 |
 | 13 | sbp | 12O | 型別錯（字母 O，不是數字 0） |
 | 14 | sex | unknown | 不在允許值（F、M） |
 | 15 | bmi | 95.0 | 超出範圍 |
@@ -82,13 +98,13 @@ bash docs/acceptance-kit/m1/data/regenerate.sh
 | 18 | smoker | sometimes | 不在允許值（current、former、never） |
 | 26 | sbp | （空白） | 必填欄位缺值 |
 | 29 | age | forty | 型別錯 |
-| 30 | patient_id | P90001 | 與第 1 列重複 |
+| 30 | patient_id | SYN-42-0901 | 與第 1 列重複 |
 
 正確結果：共 30 列，通過 20 列，拒絕 10 列。平台自動判斷欄位時 sbp 預設為選填，要勾選「sbp 必填」才會攔下第 8、26 列（資料字典規定 sbp 必填）；改用 `schema.json` 則直接攔下 10 列。
 
 ### CSV 欄位（12 欄）
 
-`patient_id`（識別碼）、`age`、`sex`（F／M）、`bmi`、`sbp`、`dbp`、`glucose`（有缺值）、`smoker`（never／former／current）、`diagnosis`（0／1）、`time_to_event`（天）、`event`（0／1）、`study_accession`（對應 DICOM 的 Accession，大多空白）。統計參考值見 `../tools/expected_stats.py` 與 B-04 劇本。
+`patient_id`（識別碼）、`age`、`sex`（F／M）、`bmi`、`sbp`、`dbp`、`glucose`（有缺值）、`smoker`（never／former／current）、`diagnosis`（0／1）、`time_to_event`（天）、`event`（0／1）、`study_accession`（對應 DICOM 的 Accession；有值的列，病歷號、性別、年齡與該研究相同）。統計參考值見 `../tools/expected_stats.py` 與 B-04 劇本。
 
 ## 核對工具
 

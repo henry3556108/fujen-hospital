@@ -95,7 +95,7 @@ test('TC-B04-01 描述性統計、分布、預覽', async () => {
     await shot(page, tc, `03-${c}分布`);
   }
   await go('預覽');
-  for (const v of ['P10001', 'P10002', 'P10005', 'ACC0005']) await expect(page.getByText(v, { exact: true }).first()).toBeVisible();
+  for (const v of ['SYN-42-0101', 'SYN-42-0102', 'SYN-42-0010', 'ACC0010']) await expect(page.getByText(v, { exact: true }).first()).toBeVisible();
   await shot(page, tc, '04-資料視覺化-資料預覽前5列');
   note(tc, '描述性統計、age 分布、預覽數字與參考值相同');
 });
