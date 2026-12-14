@@ -14,14 +14,16 @@ ENV UV_COMPILE_BYTECODE=1 UV_LINK_MODE=copy UV_PYTHON_DOWNLOADS=never UV_NO_CACH
 COPY pyproject.toml uv.lock ./
 RUN uv sync --frozen --no-dev --no-install-project
 
-FROM python:3.12-alpine AS runtime
+FROM python:3.12-alpine AS base
 RUN apk upgrade --no-cache \
  && python -m pip uninstall -y -q pip && rm -rf /root/.cache \
  && adduser -D -u 10001 fakes
 WORKDIR /app
 ENV PYTHONUNBUFFERED=1 FAKE_SERVICE=llm
-COPY --from=build /app/.venv /app/.venv
 EXPOSE 8101 8102
+
+FROM base AS runtime
+COPY --from=build /app/.venv /app/.venv
 
 # 發行版（沒有 GPU 時的示範用自動標註／LLM）：編譯成機器碼（.so）。build context 是 platform/fakes，
 # 所以編譯腳本由 build-release.sh 以 --build-context releasetools=platform/release 帶入。
@@ -31,7 +33,7 @@ COPY --from=releasetools compile_py.py /tmp/compile_py.py
 COPY fakes /app/fakes
 RUN /app/.venv/bin/python /tmp/compile_py.py /app/fakes && uv pip uninstall --python /app/.venv/bin/python -q cython setuptools
 
-FROM runtime AS release
+FROM base AS release
 COPY --from=compile /app/.venv /app/.venv
 COPY --from=compile /app/fakes ./fakes
 USER fakes

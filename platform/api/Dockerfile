@@ -25,12 +25,14 @@ RUN uv export --frozen --no-dev --no-emit-project -q -o /tmp/requirements.txt \
       -r /tmp/requirements.txt -d /tmp/wheels \
  && python package.py --wheels /tmp/wheels --out /importer-dist
 
-FROM python:3.12-slim-trixie AS runtime
+FROM python:3.12-slim-trixie AS base
 RUN apt-get update && apt-get upgrade -y --no-install-recommends \
  && apt-get clean && rm -rf /var/lib/apt/lists/* /var/cache/apt/* /var/log/apt /var/log/dpkg.log \
  && python -m pip uninstall -y -q pip && rm -rf /root/.cache \
  && useradd --uid 10001 --no-create-home app && mkdir -p /data/objects && chown app /data/objects
 WORKDIR /app
+
+FROM base AS runtime
 COPY --from=build /app/.venv /app/.venv
 
 # 發行版（客戶安裝包）：平台程式與結構式資料函式庫編譯成機器碼（.so），映像內沒有 .py 原始檔。
@@ -44,7 +46,7 @@ RUN SITE=$(/app/.venv/bin/python -c "import tabular,os;print(os.path.dirname(tab
  && /app/.venv/bin/python /tmp/compile_py.py /app/app "$SITE" \
  && uv pip uninstall --python /app/.venv/bin/python -q cython setuptools
 
-FROM runtime AS release
+FROM base AS release
 COPY --from=compile /app/.venv /app/.venv
 COPY --from=compile /app/app ./app
 COPY training/trainer/templates /app/training-templates
