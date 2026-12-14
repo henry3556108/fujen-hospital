@@ -24,10 +24,10 @@ COPY --from=build /app/.venv /app/.venv
 EXPOSE 8101 8102
 
 # 發行版（沒有 GPU 時的示範用自動標註／LLM）：編譯成機器碼（.so）。build context 是 platform/fakes，
-# 所以編譯腳本由 build-release.sh 以 --build-context release=platform/release 帶入。
+# 所以編譯腳本由 build-release.sh 以 --build-context releasetools=platform/release 帶入。
 FROM build AS compile
 RUN apk add --no-cache gcc musl-dev && uv pip install --python /app/.venv/bin/python -q cython setuptools
-COPY --from=release compile_py.py /tmp/compile_py.py
+COPY --from=releasetools compile_py.py /tmp/compile_py.py
 COPY fakes /app/fakes
 RUN /app/.venv/bin/python /tmp/compile_py.py /app/fakes && uv pip uninstall --python /app/.venv/bin/python -q cython setuptools
 

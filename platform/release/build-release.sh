@@ -35,7 +35,7 @@ P="$WORK/platform"
 say "建置發行版映像"
 docker build -q -f "$P/api/Dockerfile" --target release -t ai-platform-api:latest "$P"
 docker build -q -f "$P/training/Dockerfile" --target release -t platform-trainer:dev "$P"
-docker build -q --target release --build-context release="$P/release" -t ai-platform-fakes:latest "$P/fakes"
+docker build -q --target release --build-context releasetools="$P/release" -t ai-platform-fakes:latest "$P/fakes"
 docker build -q -t ai-platform-web:latest "$P/web"
 
 say "檢查映像內沒有平台原始碼"
