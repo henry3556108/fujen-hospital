@@ -53,7 +53,7 @@ export const MOCK_STUDIES: MockStudy[] = Array.from({ length: MOCK_STUDY_COUNT }
     series_instance_uid: `${ROOT}.2.${no}.1`,
     sop_instance_uids: Array.from({ length: MOCK_SLICES }, (_, s) => `${ROOT}.3.${no}.${s + 1}`),
     accession_number: `ACC${String(no).padStart(4, '0')}`,
-    patient_id: `PAT${String(no).padStart(4, '0')}`,
+    patient_id: `SYN-42-${String(no).padStart(4, '0')}`, // 與 HL7／FHIR 測試資料同格式
     study_date: `2024${String(1 + (no % 12)).padStart(2, '0')}15`,
     study_description: ct ? 'CT CHEST WO CONTRAST' : 'MR BRAIN WWO CONTRAST',
     modality: ct ? 'CT' : 'MR',
@@ -925,7 +925,7 @@ const labelingHandlers = [
     const b = await bodyOf(request);
     const items = (Array.isArray(b.items) ? b.items : []) as { study_instance_uid: string; sop_instance_uid: string; label?: string }[];
     if (!items.length) return detail(422, '請至少選一張影像');
-    if (items.length > 500) return detail(422, `一次最多 500 張，這次選了 ${items.length} 張；請縮小範圍或分批送出`);
+    if (items.length > 5000) return detail(422, `一次最多 5000 張，這次選了 ${items.length} 張；請縮小範圍或分批送出`);
     for (const it of items) {
       const study = findStudy(ctx.projectId, String(it.study_instance_uid));
       if (!study || !study.sop_instance_uids.includes(String(it.sop_instance_uid))) return detail(404, '找不到影像，或影像不屬於這個研究與序列');

@@ -27,7 +27,7 @@ from app.models import utcnow
 
 log = logging.getLogger(__name__)
 
-MAX_ITEMS = 500
+MAX_ITEMS = 5000   # 約 25～50 位病人的 CT 序列；背景逐張處理
 ACTIVE = ("queued", "running")
 # 這些原因代表「這張影像不適用」而不是故障：記為略過
 SKIP_REASONS = {"empty", "rejected"}

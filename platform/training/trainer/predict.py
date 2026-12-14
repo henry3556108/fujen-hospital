@@ -207,6 +207,24 @@ def _png(image: np.ndarray) -> str:
     return "data:image/png;base64," + base64.b64encode(buffer.getvalue()).decode()
 
 
+# 分割遮罩疊圖的顏色（RGBA），依類別順序循環；背景透明
+OVERLAY_COLORS = [(255, 64, 64, 140), (64, 200, 255, 140), (255, 210, 0, 140), (120, 230, 90, 140), (200, 100, 255, 140)]
+
+
+def _overlay(mask: np.ndarray) -> str | None:
+    """分割結果疊圖：背景（0）透明，其他類別上色；沒有任何前景時回 None。"""
+    from PIL import Image
+
+    if not mask.any():
+        return None
+    rgba = np.zeros((*mask.shape, 4), dtype="uint8")
+    for c in range(1, int(mask.max()) + 1):
+        rgba[mask == c] = OVERLAY_COLORS[(c - 1) % len(OVERLAY_COLORS)]
+    buffer = io.BytesIO()
+    Image.fromarray(rgba, mode="RGBA").save(buffer, format="PNG")
+    return "data:image/png;base64," + base64.b64encode(buffer.getvalue()).decode()
+
+
 class ImagePredictor:
     def __init__(self, model_path: Path, card: dict):
         imagekit.keras_setup(0)
@@ -250,6 +268,9 @@ class ImagePredictor:
                 mask = out[i].argmax(axis=-1)
                 names = ["background", *self.names]
                 result["mask"] = {names[c]: round(float((mask == c).mean()), 4) for c in range(out.shape[-1])}
+                overlay = _overlay(mask)
+                if overlay:
+                    result["overlay"] = overlay
             else:
                 names = self.names if len(self.names) == out.shape[1] else [f"class_{k}" for k in range(out.shape[1])]
                 scores = {n: round(float(v), 6) for n, v in zip(names, out[i])}   # 6 位：接近 0／1 時仍看得出差距

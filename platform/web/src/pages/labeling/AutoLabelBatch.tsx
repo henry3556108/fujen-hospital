@@ -1,5 +1,5 @@
-// 批次自動影像標注：選研究（可多選）、序列、範圍 → 背景逐張處理，畫面顯示進度、可取消；批次紀錄與每張結果。
-import { useEffect, useMemo, useState, type FormEvent } from 'react';
+// 批次自動影像標注：依病歷號分組選研究（預設全選）、序列、範圍 → 背景逐張處理，畫面顯示進度、可取消；批次紀錄與每張結果。
+import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { Link } from 'react-router-dom';
 import { useResource } from '../../api/useResource';
 import { Alert, ApiErrorAlert } from '../../components/Alert';
@@ -21,7 +21,9 @@ import {
 
 const POLL_MS = 2000;
 const DEFAULT_SECONDS_PER_IMAGE = 3;
-export const MAX_BATCH = 500;
+export const MAX_BATCH = 5000;
+/** 同時讀取幾個研究的序列清單 */
+const LOAD_CONCURRENCY = 4;
 
 type SeriesEntry = { info: SeriesInfo; images: InstanceInfo[] };
 
@@ -51,6 +53,42 @@ function studyName(s: StudySummary): string {
   return s.accession_number || s.study_instance_uid;
 }
 
+export type PatientGroup = { patientId: string; studies: StudySummary[] };
+
+/** 依病歷號分組（病歷號排序，沒有病歷號的放最後）；組內依檢查日期排序 */
+export function groupByPatient(studies: StudySummary[]): PatientGroup[] {
+  const by = new Map<string, StudySummary[]>();
+  for (const s of studies) {
+    const key = s.patient_id || '';
+    by.set(key, [...(by.get(key) ?? []), s]);
+  }
+  return [...by.entries()]
+    .sort(([a], [b]) => (a === '' ? 1 : b === '' ? -1 : a.localeCompare(b)))
+    .map(([patientId, list]) => ({ patientId, studies: [...list].sort((a, b) => a.study_date.localeCompare(b.study_date)) }));
+}
+
+/** 一位病人的勾選框：全部研究都選＝勾、部分＝半勾、都沒選＝空 */
+function PatientCheckbox({ group, chosen, onChange }: { group: PatientGroup; chosen: string[]; onChange: (next: string[]) => void }) {
+  const ref = useRef<HTMLInputElement>(null);
+  const uids = group.studies.map((s) => s.study_instance_uid);
+  const picked = uids.filter((u) => chosen.includes(u)).length;
+  useEffect(() => {
+    if (ref.current) ref.current.indeterminate = picked > 0 && picked < uids.length;
+  }, [picked, uids.length]);
+  return (
+    <label className="checkbox lb-batch-patient">
+      <input
+        ref={ref}
+        type="checkbox"
+        checked={picked === uids.length}
+        onChange={(e) => onChange(e.target.checked ? [...new Set([...chosen, ...uids])] : chosen.filter((u) => !uids.includes(u)))}
+      />
+      <strong>病歷號 {group.patientId || '（無病歷號）'}</strong>
+      <span className="text-muted">（{uids.length} 個研究）</span>
+    </label>
+  );
+}
+
 const active = (b: AutolabelBatch) => b.status === 'queued' || b.status === 'running';
 
 export function AutoLabelBatchForm({
@@ -69,7 +107,18 @@ export function AutoLabelBatchForm({
   onCreated: (b: AutolabelBatch) => void;
 }) {
   const [model, setModel] = useState('');
-  const [chosen, setChosen] = useState<string[]>(() => (studies[0] ? [studies[0].study_instance_uid] : []));
+  // 預設全選；研究清單晚到時（第一次載入）也全選，使用者動過就不再自動改
+  const [chosen, setChosenState] = useState<string[]>(() => studies.map((s) => s.study_instance_uid));
+  const touched = useRef(false);
+  const setChosen = (next: string[]) => {
+    touched.current = true;
+    setChosenState(next);
+  };
+  useEffect(() => {
+    if (!touched.current) setChosenState(studies.map((s) => s.study_instance_uid));
+  }, [studies]);
+  const groups = useMemo(() => groupByPatient(studies), [studies]);
+  const chosenPatients = groups.filter((g) => g.studies.some((s) => chosen.includes(s.study_instance_uid))).length;
   const [series, setSeries] = useState<Record<string, SeriesEntry[]>>({});
   const [seriesUid, setSeriesUid] = useState('');
   const [whole, setWhole] = useState(true);
@@ -88,10 +137,14 @@ export function AutoLabelBatchForm({
     if (!missing.length) return;
     (async () => {
       const loaded: Record<string, SeriesEntry[]> = {};
-      for (const uid of missing) {
-        const list = await labeling.dicomweb.series(uid);
-        loaded[uid] = await Promise.all(list.map(async (info) => ({ info, images: await labeling.dicomweb.instances(uid, info.seriesInstanceUid) })));
-      }
+      const queue = [...missing];
+      const worker = async () => {
+        for (let uid = queue.shift(); uid; uid = queue.shift()) {
+          const list = await labeling.dicomweb.series(uid);
+          loaded[uid] = await Promise.all(list.map(async (info) => ({ info, images: await labeling.dicomweb.instances(uid, info.seriesInstanceUid) })));
+        }
+      };
+      await Promise.all(Array.from({ length: Math.min(LOAD_CONCURRENCY, missing.length) }, worker));
       if (!cancelled) setSeries((prev) => ({ ...prev, ...loaded }));
     })().catch((e: unknown) => !cancelled && setLoadError(e));
     return () => {
@@ -138,12 +191,16 @@ export function AutoLabelBatchForm({
   const maxImages = single ? pickedSeries(single)?.images.length ?? 0 : 0;
   const rangeBad = !whole && (from < 1 || to < from);
   const tooMany = items.length > MAX_BATCH;
-  const scope = chosen
-    .map((uid) => {
-      const s = studies.find((x) => x.study_instance_uid === uid);
-      return `${s ? studyName(s) : uid}${whole ? ' 全部' : ` 第 ${from}～${to} 張`}`;
-    })
-    .join('、');
+  const range = whole ? ' 全部' : ` 第 ${from}～${to} 張`;
+  const scope =
+    chosen.length > 3
+      ? `${chosenPatients} 位病人、${chosen.length} 個研究${range}`
+      : chosen
+          .map((uid) => {
+            const s = studies.find((x) => x.study_instance_uid === uid);
+            return `${s ? studyName(s) : uid}${range}`;
+          })
+          .join('、');
 
   async function submit(e: FormEvent) {
     e.preventDefault();
@@ -163,7 +220,7 @@ export function AutoLabelBatchForm({
     <form className="ui-card lb-auto-form section" aria-label="批次自動影像標注" onSubmit={submit}>
       <h2 className="ui-card__title">批次自動影像標注</h2>
       <p className="text-muted">
-        一次選一個序列的全部切面或指定範圍（也可以勾選多個研究），送出後由平台在背景逐張處理，可以離開這個頁面。每張結果都存成「待確認」的草稿；沒有偵測到任何類別的切面會略過並記下原因。
+        預設選取全部病人的全部研究，取消勾選不要的即可；每個研究處理一個序列的全部切面或指定範圍。送出後由平台在背景逐張處理，可以離開這個頁面。每張結果都存成「待確認」的草稿；沒有偵測到任何類別的切面會略過並記下原因。
       </p>
       <ApiErrorAlert error={error ?? loadError} />
       <div className="form-grid">
@@ -203,21 +260,43 @@ export function AutoLabelBatchForm({
         </div>
       </div>
       <fieldset className="field">
-        <legend>研究（可多選）</legend>
-        <div className="col-picker">
-          {studies.map((s) => (
-            <label key={s.study_instance_uid} className="checkbox">
-              <input
-                type="checkbox"
-                checked={chosen.includes(s.study_instance_uid)}
-                onChange={(e) =>
-                  setChosen(e.target.checked ? [...chosen, s.study_instance_uid] : chosen.filter((x) => x !== s.study_instance_uid))
-                }
-              />
-              {studyName(s)}　{formatDate(s.study_date)}　{s.study_description}
-            </label>
-          ))}
+        <legend>病人與研究（預設全選，取消勾選不要的）</legend>
+        <div className="lb-batch-bar">
+          <span data-testid="batch-chosen">
+            已選 {chosenPatients}／{groups.length} 位病人、{chosen.length}／{studies.length} 個研究
+          </span>
+          <button type="button" className="btn btn--ghost btn--small" onClick={() => setChosen(studies.map((s) => s.study_instance_uid))}>
+            全選
+          </button>
+          <button type="button" className="btn btn--ghost btn--small" onClick={() => setChosen([])}>
+            全部取消
+          </button>
         </div>
+        <ul className="lb-batch-patients" aria-label="病人與研究">
+          {groups.map((g) => (
+            <li key={g.patientId || '-'}>
+              <PatientCheckbox group={g} chosen={chosen} onChange={setChosen} />
+              <div className="lb-batch-studies">
+                {g.studies.map((s) => {
+                  const n = series[s.study_instance_uid] ? largest(s.study_instance_uid)?.images.length ?? 0 : null;
+                  return (
+                    <label key={s.study_instance_uid} className="checkbox">
+                      <input
+                        type="checkbox"
+                        checked={chosen.includes(s.study_instance_uid)}
+                        onChange={(e) =>
+                          setChosen(e.target.checked ? [...chosen, s.study_instance_uid] : chosen.filter((x) => x !== s.study_instance_uid))
+                        }
+                      />
+                      {studyName(s)}　{formatDate(s.study_date)}　{s.study_description}
+                      {n !== null ? <span className="text-muted">（{n} 張）</span> : null}
+                    </label>
+                  );
+                })}
+              </div>
+            </li>
+          ))}
+        </ul>
       </fieldset>
       <fieldset className="field">
         <legend>範圍</legend>

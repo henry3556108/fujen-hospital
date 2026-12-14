@@ -516,8 +516,8 @@ function cardTitle(r: ImageResult, i: number): string {
   return `#${i + 1} ${ids.length ? ids.join('・') : r.name}`;
 }
 
-/** 方框座標是模型輸入（Resize 後）的像素，換算成百分比疊在預覽圖上。 */
-function ImageResults({ results, size }: { results: ImageResult[]; size: number[] }) {
+/** 方框座標是模型輸入（Resize 後）的像素，換算成百分比疊在預覽圖上；分割結果的遮罩疊圖與預覽圖同大小，直接疊上。 */
+export function ImageResults({ results, size }: { results: ImageResult[]; size: number[] }) {
   const [h, w] = size;
   return (
     <ul className="inference-grid" aria-label="影像推論結果">
@@ -527,6 +527,7 @@ function ImageResults({ results, size }: { results: ImageResult[]; size: number[
           <figure>
             <div className="inference-preview">
               <img src={r.preview} alt={`${r.name} 切片 ${r.slice + 1}`} />
+              {r.overlay ? <img className="inference-overlay" src={r.overlay} alt="" data-testid="result-overlay" /> : null}
               {r.boxes?.map((b, i) => (
                 <span
                   key={i}

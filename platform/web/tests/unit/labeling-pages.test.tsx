@@ -42,7 +42,7 @@ describe('pending list', () => {
     await renderArea('/labeling', 'md01');
     const table = await screen.findByRole('table', { name: '研究清單' });
     expect(within(table).getAllByRole('row')).toHaveLength(MOCK_STUDY_COUNT + 1);
-    expect(within(table).getByRole('row', { name: /ACC0001.*PAT0001.*2024-02-15/ })).toBeInTheDocument();
+    expect(within(table).getByRole('row', { name: /ACC0001.*SYN-42-0001.*2024-02-15/ })).toBeInTheDocument();
     expect(screen.getByTestId('label-totals')).toHaveTextContent('共 10 個研究、0 筆標註');
   });
 
@@ -80,7 +80,7 @@ describe('pending list', () => {
     await user.selectOptions(screen.getByLabelText('標註狀態'), 'confirmed');
     await waitFor(() => expect(within(screen.getByRole('table', { name: '研究清單' })).getAllByRole('row')).toHaveLength(2));
     await user.selectOptions(screen.getByLabelText('標註狀態'), '');
-    await user.type(screen.getByLabelText('搜尋'), 'PAT0003');
+    await user.type(screen.getByLabelText('搜尋'), 'ACC0003');
     await waitFor(() => expect(within(screen.getByRole('table', { name: '研究清單' })).getAllByRole('row')).toHaveLength(2));
     expect(screen.queryByRole('button', { name: '下一頁' })).toBeNull();
   });
@@ -520,6 +520,12 @@ describe('auto labeling', () => {
     await screen.findByRole('heading', { level: 1, name: '影像標註' });
     await user.click(screen.getByRole('radio', { name: /批次/ }));
     const form = await screen.findByRole('form', { name: '批次自動影像標注' });
+    // 預設全選：10 個研究 × 3 張
+    await waitFor(() => expect(within(form).getByTestId('batch-estimate')).toHaveTextContent('將處理 30 張'));
+    expect(within(form).getByTestId('batch-chosen')).toHaveTextContent('已選 10／10 位病人、10／10 個研究');
+    // 全部取消後只勾一個研究
+    await user.click(within(form).getByRole('button', { name: '全部取消' }));
+    await user.click(within(form).getByRole('checkbox', { name: /ACC0001/ }));
     await waitFor(() => expect(within(form).getByTestId('batch-estimate')).toHaveTextContent('將處理 3 張，預估不到 1 分鐘'));
     // 指定範圍：第 2～3 張
     await user.click(within(form).getByRole('radio', { name: /指定範圍/ }));
@@ -554,9 +560,34 @@ describe('auto labeling', () => {
     expect(labelingMock().annotations.every((a) => a.status === 'confirmed')).toBe(true);
   });
 
+  it('batch mode: studies grouped by patient, all selected by default, uncheck a patient', async () => {
+    const { user } = await renderArea('/labeling/auto', 'md01');
+    await screen.findByRole('heading', { level: 1, name: '影像標註' });
+    await user.click(screen.getByRole('radio', { name: /批次/ }));
+    const form = await screen.findByRole('form', { name: '批次自動影像標注' });
+    const list = within(form).getByRole('list', { name: '病人與研究' });
+    expect(within(list).getAllByRole('listitem')).toHaveLength(10);
+    const patient = within(list).getByRole('checkbox', { name: /病歷號 SYN-42-0001/ });
+    expect(patient).toBeChecked();
+    await user.click(patient);
+    expect(within(form).getByTestId('batch-chosen')).toHaveTextContent('已選 9／10 位病人、9／10 個研究');
+    expect(within(list).getByRole('checkbox', { name: /ACC0001/ })).not.toBeChecked();
+    await waitFor(() => expect(within(form).getByTestId('batch-estimate')).toHaveTextContent('將處理 27 張'));
+    await user.click(within(form).getByRole('button', { name: '全選' }));
+    expect(within(form).getByTestId('batch-chosen')).toHaveTextContent('已選 10／10 位病人、10／10 個研究');
+  });
+
+  it('groupByPatient sorts patients and puts studies without a patient ID last', async () => {
+    const { groupByPatient } = await import('../../src/pages/labeling/AutoLabelBatch');
+    const st = (uid: string, patient_id: string, study_date: string) => ({ study_instance_uid: uid, patient_id, study_date }) as never;
+    const g = groupByPatient([st('a', 'SYN-42-0002', '20240301'), st('b', '', '20240101'), st('c', 'SYN-42-0001', '20240201'), st('d', 'SYN-42-0002', '20240101')]);
+    expect(g.map((x) => x.patientId)).toEqual(['SYN-42-0001', 'SYN-42-0002', '']);
+    expect(g[1].studies.map((x) => x.study_instance_uid)).toEqual(['d', 'a']);
+  });
+
   it('batch mode: too many images cannot be submitted', async () => {
     const mod = await import('../../src/pages/labeling/AutoLabelBatch');
-    expect(mod.MAX_BATCH).toBe(500);
+    expect(mod.MAX_BATCH).toBe(5000);
     expect(mod.estimateText(600, [])).toBe('約 30 分鐘');
     expect(mod.estimateText(10, [])).toBe('不到 1 分鐘');
     // 有完成的批次時用批次的實際每張平均（60 張 12 秒 → 每張 0.2 秒），不用偏慢的單張紀錄
