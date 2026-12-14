@@ -76,7 +76,9 @@ python3 "$HERE/release_compose.py" "$DEST/deploy/local"
 cp -r "$P/deploy/kind" "$DEST/deploy/kind"; rm -f "$DEST/deploy/kind/README.md"
 chmod +x "$DEST"/deploy/kind/*.sh "$DEST/deploy/local/platform-host.sh"
 curl -fsSL -o "$DEST/deploy/kueue-manifests.yaml" "https://github.com/kubernetes-sigs/kueue/releases/download/$KUEUE_VERSION/manifests.yaml"
-cp "$(command -v kind)" "$(command -v kubectl)" "$DEST/bin/"
+KIND_BIN=${KIND_BIN:-$(command -v kind || true)}; KUBECTL_BIN=${KUBECTL_BIN:-$(command -v kubectl || true)}
+[ -x "$KIND_BIN" ] && [ -x "$KUBECTL_BIN" ] || die "找不到 kind 或 kubectl：放進 PATH，或用 KIND_BIN=… KUBECTL_BIN=… 指定"
+cp "$KIND_BIN" "$KUBECTL_BIN" "$DEST/bin/"
 
 say "匯出映像（約 5 分鐘）"
 docker save ai-platform-api:latest ai-platform-web:latest ai-platform-fakes:latest | gzip -1 > "$DEST/images/platform.tar.gz"
