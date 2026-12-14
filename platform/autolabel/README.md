@@ -39,7 +39,7 @@ NVIDIA Clara 影像標註的開源後繼；Apache-2.0）。是否認定為「Cla
   3. 以 NIfTI 上傳 MONAI Label 推論，取回原影像空間的標籤體積；
   4. 依（模型, 序列）快取標籤體積（8 個、1 小時），同一序列的其他切面直接從快取回答；
   5. 回傳該切面的 RLE（row-major）與 `label_names`（含 background＝0）。
-- 錯誤：模型或影像不存在 404；序列不能組成 3D 體積 422；MONAI Label 或 Orthanc 連不到 503；
+- 錯誤：模型或影像不存在 404；序列不能組成 3D 體積 422（本文 `{"detail", "code"}`，代碼見規格 §1）；MONAI Label 或 Orthanc 連不到 503；
   推論超過 `INFER_WAIT_SECONDS`（22 秒，平台等 25 秒）先回 503，推論在背景繼續，再送一次就用快取。
 - 取像帳號：Orthanc 使用者 `autolabel`，Orthanc 端以 `deploy/local/orthanc/platform/autolabel-readonly.lua` 限制只能 `GET /dicom-web/…`
   （規格 §1「服務以自己的服務帳號向平台 DICOM 節點取像」）。
@@ -52,6 +52,7 @@ NVIDIA Clara 影像標註的開源後繼；Apache-2.0）。是否認定為「Cla
 | `INFER_WAIT_SECONDS` | 22 | |
 | `CACHE_SERIES`、`CACHE_TTL_SECONDS` | 8、3600 | |
 | `MIN_SLICES`、`MAX_SLICES` | 8、2000 | 3D 推論的切面數範圍 |
+| `AUTOLABEL_MODALITIES` | `CT` | 逗號分隔的允許 Modality；設為空字串不檢查 |
 
 ## 啟動（本機 compose）
 

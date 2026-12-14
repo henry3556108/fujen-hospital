@@ -8,6 +8,7 @@ import { formatTime } from '../../components/format';
 import type { LabelingApi } from './api';
 import type { InstanceInfo, SeriesInfo } from './dicomweb';
 import { formatDate } from './parts';
+import { MIN_SLICES, RejectionText, groupRejections, seriesWarnings } from './rejection';
 import {
   BATCH_ITEM_LABELS,
   BATCH_STATUS_LABELS,
@@ -188,6 +189,16 @@ export function AutoLabelBatchForm({
   }, [chosen, series, seriesUid, whole, from, to, studies]);
 
   const loading = chosen.some((uid) => !series[uid]);
+  // 送出前提醒：目前的模型是 3D CT 模型，切面太少或不是 CT 的序列會被服務拒絕（不擋送出）
+  const warnings = loading
+    ? []
+    : seriesWarnings(
+        chosen.flatMap((uid) => {
+          const s = pickedSeries(uid);
+          const study = studies.find((x) => x.study_instance_uid === uid);
+          return s ? [{ name: study ? studyName(study) : uid, modality: s.info.modality, images: s.images.length }] : [];
+        }),
+      );
   const maxImages = single ? pickedSeries(single)?.images.length ?? 0 : 0;
   const rangeBad = !whole && (from < 1 || to < from);
   const tooMany = items.length > MAX_BATCH;
@@ -341,6 +352,16 @@ export function AutoLabelBatchForm({
           這次選了 {items.length} 張，一次最多 {MAX_BATCH} 張，請縮小範圍或分批送出。
         </Alert>
       ) : null}
+      {warnings.length ? (
+        <Alert tone="warning" title="這些序列可能無法自動影像標注">
+          目前的自動影像標注模型是 3D CT 模型，需要把同一序列的連續切面（至少 {MIN_SLICES} 張）組成立體影像；下列序列送出後很可能被略過，建議改選切面數 ≥ {MIN_SLICES} 的 CT 序列：
+          <ul className="alert__list" aria-label="可能無法自動影像標注的序列">
+            {warnings.map((w) => (
+              <li key={w}>{w}</li>
+            ))}
+          </ul>
+        </Alert>
+      ) : null}
       <p data-testid="batch-estimate" className="lb-batch-estimate">
         {loading ? '正在讀取影像清單…' : `將處理 ${items.length} 張，預估${estimateText(items.length, runs, batches)}`}
       </p>
@@ -479,6 +500,8 @@ export function BatchPanel({ labeling, id, onClose, onChange }: { labeling: Labe
   const [confirmed, setConfirmed] = useState<number | null>(null);
   const b = detail.data;
   const drafts = (b?.items ?? []).filter((i) => i.annotation_status === 'draft').length;
+  // 同一種「資料格式不允許」只完整說明一次（整個序列被拒絕時每張原因都相同）
+  const rejected = groupRejections((b?.items ?? []).map((i) => i.reason));
 
   async function confirmAll() {
     setBusy(true);
@@ -524,6 +547,11 @@ export function BatchPanel({ labeling, id, onClose, onChange }: { labeling: Labe
           {drafts > 0 ? (
             <p className="text-muted">建議先在標註工作台抽看幾張，確認無誤再按「全部確認」。</p>
           ) : null}
+          {rejected.map((g) => (
+            <Alert key={g.text} tone="warning" title={`${g.count} 張因資料格式不允許而略過`}>
+              <RejectionText text={g.text} />
+            </Alert>
+          ))}
           <div className="table-wrap">
             <table aria-label={`批次 #${id} 每張結果`}>
               <thead>
@@ -543,7 +571,9 @@ export function BatchPanel({ labeling, id, onClose, onChange }: { labeling: Labe
                     <td>
                       <Badge tone={i.status === 'succeeded' ? 'success' : i.status === 'failed' ? 'error' : i.status === 'skipped' ? 'warning' : 'neutral'}>{BATCH_ITEM_LABELS[i.status]}</Badge>
                     </td>
-                    <td>{i.reason}</td>
+                    <td>
+                      <RejectionText text={i.reason} compact />
+                    </td>
                     <td>
                       {i.annotation_id && i.annotation_status && i.annotation_status !== 'superseded' ? (
                         <Link to={`/labeling/studies/${i.study_instance_uid}?annotation=${i.annotation_id}`}>

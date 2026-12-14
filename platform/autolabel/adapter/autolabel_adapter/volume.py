@@ -19,7 +19,20 @@ LPS_TO_RAS = np.diag([-1.0, -1.0, 1.0, 1.0])
 
 
 class VolumeError(ValueError):
-    """序列無法組成 3D 體積（缺欄位、切面大小或方向不一致、間距不均）。訊息為繁體中文。"""
+    """序列無法組成 3D 體積（缺欄位、切面大小或方向不一致、間距不均）。訊息為繁體中文。
+
+    code 是給平台對應白話說明用的原因代碼（422 回應本文的 code 欄位，見規格 §1）：
+      no_usable_images  沒有可用的單張影像（多影格、非影像物件）
+      missing_geometry  缺 ImagePositionPatient／ImageOrientationPatient／PixelSpacing
+      duplicate_slices  位置重複的切面
+      uneven_spacing    切面間距不均（缺片）
+      not_grayscale     不是單色（灰階）影像
+      too_few_slices、too_many_slices、not_ct、not_in_volume：app.py
+    """
+
+    def __init__(self, message: str, code: str = ""):
+        super().__init__(message)
+        self.code = code
 
 
 class LabelError(ValueError):
@@ -59,7 +72,7 @@ class Volume:
 def _floats(ds: Dataset, keyword: str, n: int) -> np.ndarray:
     value = ds.get(keyword)
     if value is None or len(value) != n:
-        raise VolumeError(f"影像缺少 {keyword}，無法組成 3D 體積")
+        raise VolumeError(f"影像缺少 {keyword}，無法組成 3D 體積", "missing_geometry")
     return np.array([float(v) for v in value], dtype=np.float64)
 
 
@@ -70,7 +83,7 @@ def build_volume(datasets: list[Dataset], *, max_gap_ratio: float = 0.2) -> Volu
     相鄰切面間距與中位數差超過 max_gap_ratio 時視為不均（缺片），拒絕（推論結果的位置會錯）。
     """
     if not datasets:
-        raise VolumeError("序列沒有影像")
+        raise VolumeError("序列沒有影像", "no_usable_images")
     groups: dict[tuple, list[Dataset]] = {}
     for ds in datasets:
         if int(ds.get("NumberOfFrames", 1) or 1) != 1 or "PixelData" not in ds:
@@ -78,7 +91,7 @@ def build_volume(datasets: list[Dataset], *, max_gap_ratio: float = 0.2) -> Volu
         iop = tuple(np.round(_floats(ds, "ImageOrientationPatient", 6), 4))
         groups.setdefault((int(ds.Rows), int(ds.Columns), iop), []).append(ds)
     if not groups:
-        raise VolumeError("序列沒有可用的單張影像")
+        raise VolumeError("序列沒有可用的單張影像（多影格或非影像物件）", "no_usable_images")
     (rows, cols, _), members = max(groups.items(), key=lambda kv: len(kv[1]))
     iop = _floats(members[0], "ImageOrientationPatient", 6)
     row_dir, col_dir = iop[:3], iop[3:]          # 行索引增加的方向、列索引增加的方向
@@ -89,10 +102,10 @@ def build_volume(datasets: list[Dataset], *, max_gap_ratio: float = 0.2) -> Volu
     if len(ordered) > 1:
         gaps = np.diff(depth)
         if np.any(gaps <= 1e-4):
-            raise VolumeError("序列有位置重複的切面，無法組成 3D 體積")
+            raise VolumeError("序列有位置重複的切面，無法組成 3D 體積", "duplicate_slices")
         median = float(np.median(gaps))
         if np.any(np.abs(gaps - median) > max_gap_ratio * median):
-            raise VolumeError("序列的切面間距不均（可能缺片），無法組成 3D 體積")
+            raise VolumeError("序列的切面間距不均（可能缺片），無法組成 3D 體積", "uneven_spacing")
     spacing = _floats(ordered[0], "PixelSpacing", 2)     # [列間距, 行間距]
     first = positions[ordered[0].SOPInstanceUID]
     if len(ordered) > 1:
@@ -107,9 +120,12 @@ def build_volume(datasets: list[Dataset], *, max_gap_ratio: float = 0.2) -> Volu
 
     slices = []
     for ds in ordered:
+        photometric = str(ds.get("PhotometricInterpretation") or "MONOCHROME2").upper()
+        if int(ds.get("SamplesPerPixel", 1) or 1) != 1 or photometric not in ("MONOCHROME1", "MONOCHROME2"):
+            raise VolumeError(f"只支援單色（灰階）影像，這個序列是 {photometric}", "not_grayscale")
         pixels = ds.pixel_array
         if pixels.ndim != 2:
-            raise VolumeError("只支援單色（灰階）影像")
+            raise VolumeError("只支援單色（灰階）影像", "not_grayscale")
         slope = float(ds.get("RescaleSlope", 1) or 1)
         intercept = float(ds.get("RescaleIntercept", 0) or 0)
         if slope == 1 and intercept == int(intercept):

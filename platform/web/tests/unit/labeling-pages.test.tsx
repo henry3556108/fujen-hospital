@@ -661,6 +661,71 @@ describe('auto labeling', () => {
     expect(screen.queryByText(/資料驗證失敗/)).not.toBeInTheDocument();
   });
 
+  it('a 3D CT format rejection explains what is not allowed, why, and what to do; the code is shown last', async () => {
+    const detail = [
+      '這份資料格式不允許：序列的切面太少，組不成 3D 立體影像（單張影像、X 光、只有幾張的定位片都屬於這種）',
+      '原因：目前的自動影像標注模型是 3D CT 模型，會把同一序列的連續切面依位置疊成立體影像再推論',
+      '建議做法：請改選切面數 ≥ 8 張的 CT 序列；X 光、超音波、彩色影像、單張影像不支援',
+      '技術代碼：too_few_slices（HTTP 422）；服務訊息：序列只有 3 張切面，至少要 8 張才能做 3D 推論',
+    ].join('\n');
+    server.use(http.post('*/api/projects/:pid/labels/autolabel', () => HttpResponse.json({ detail }, { status: 422 })));
+    const { user } = await renderArea('/labeling/auto', 'md01');
+    await waitFor(() => expect(screen.getByLabelText('影像')).not.toBeDisabled());
+    await user.click(screen.getByRole('button', { name: '送出自動影像標注' }));
+    const alert = (await screen.findByText(/這張影像沒有產生自動影像標注/)).closest('.alert') as HTMLElement;
+    expect(within(alert).getByText(/^這份資料格式不允許：序列的切面太少/)).toHaveClass('lb-reject__what');
+    expect(alert).toHaveTextContent('為什麼：目前的自動影像標注模型是 3D CT 模型');
+    expect(alert).toHaveTextContent('怎麼辦：請改選切面數 ≥ 8 張的 CT 序列');
+    expect(within(alert).getByText(/^技術代碼：too_few_slices/)).toHaveClass('lb-reject__tech');
+    expect(screen.queryByText(/資料驗證失敗/)).not.toBeInTheDocument();
+  });
+
+  it('batch results explain a format rejection once, rows keep the short version; the form warns about short / non-CT series', async () => {
+    const reason = (code: string, what: string) =>
+      [`這份資料格式不允許：${what}`, '原因：3D CT 模型', '建議做法：請改選 CT 序列', `技術代碼：${code}（HTTP 422）`].join('\n');
+    const created = '2026-12-15T01:00:00Z';
+    const item = (n: number, r: string) => ({
+      id: n, position: n, study_instance_uid: STUDY.study_instance_uid, sop_instance_uid: `1.2.${n}`, label: `第 ${n} 張`,
+      status: 'skipped' as const, reason: r, run_id: null, annotation_id: null, annotation_status: null, duration_ms: 0,
+    });
+    labelingMock().batches = [{
+      id: 1, project_id: 1, model: 'fake_segmentation', replace: true, scope: 'MR 全部', status: 'done', total: 3, processed: 3,
+      succeeded: 0, skipped: 3, failed: 0, created_by: 'md01', created_at: created, updated_at: created, finished_at: created,
+      cancelled_by: null,
+      items: [item(1, reason('not_ct', '影像不是 CT')), item(2, reason('not_ct', '影像不是 CT')), item(3, '自動影像標注在這張影像沒有偵測到任何類別')],
+    }];
+    const { user } = await renderArea('/labeling/auto', 'md01');
+    await screen.findByRole('heading', { level: 1, name: '影像標註' });
+    await user.click(screen.getByRole('radio', { name: /批次/ }));
+    // 送出前提醒：mock 的序列只有 3 張（不擋送出）
+    const form = await screen.findByRole('form', { name: '批次自動影像標注' });
+    const warnings = await within(form).findByRole('list', { name: '可能無法自動影像標注的序列' });
+    expect(warnings).toHaveTextContent('只有 3 張切面（至少要 8 張）');
+    expect(within(form).getByRole('button', { name: /送出批次/ })).not.toBeDisabled();
+
+    const records = await screen.findByRole('table', { name: '批次自動影像標注紀錄' });
+    await user.click(within(records).getByRole('button', { name: '查看批次 #1 的結果' }));
+    const panel = await screen.findByRole('dialog', { name: '批次自動影像標注 #1' });
+    expect(within(panel).getAllByText(/張因資料格式不允許而略過/)).toHaveLength(1);
+    expect(within(panel).getByText('2 張因資料格式不允許而略過：')).toBeInTheDocument();
+    const items = await within(panel).findByRole('table', { name: '批次 #1 每張結果' });
+    expect(within(items).getAllByText('為什麼？怎麼辦？')).toHaveLength(2);
+    expect(within(items).getByRole('row', { name: /第 3 張.*沒有偵測到任何類別/ })).toBeInTheDocument();
+  });
+
+  it('rejection helpers: parse, group by code, and pre-check series', async () => {
+    const mod = await import('../../src/pages/labeling/rejection');
+    expect(mod.parseRejection('自動影像標注服務目前無法連線')).toBeNull();
+    const text = '這份資料格式不允許：A\n原因：B\n建議做法：C\n技術代碼：not_grayscale（HTTP 422）；服務訊息：RGB';
+    expect(mod.parseRejection(text)).toEqual({ what: 'A', why: 'B', todo: 'C', tech: 'not_grayscale（HTTP 422）；服務訊息：RGB' });
+    expect(mod.groupRejections([text, text, 'x'])).toEqual([{ text, count: 2 }]);
+    expect(mod.seriesWarnings([
+      { name: 'ACC1', modality: 'CT', images: 120 },
+      { name: 'ACC2', modality: 'CR', images: 1 },
+      { name: 'ACC3', modality: '', images: 5 },
+    ])).toEqual(['ACC2：不是 CT（CR）、只有 1 張切面（至少要 8 張）', 'ACC3：只有 5 張切面（至少要 8 張）']);
+  });
+
   it('re-running warns first, supersedes the old draft (kept, not deleted), and it can be viewed and restored', async () => {
     const { user } = await renderArea('/labeling/auto', 'md01');
     await waitFor(() => expect(screen.getByLabelText('影像')).not.toBeDisabled());

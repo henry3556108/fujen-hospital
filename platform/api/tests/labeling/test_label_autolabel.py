@@ -217,25 +217,69 @@ def test_http_client_keeps_service_reject_reason():
             lambda request, kwargs=kwargs: httpx.Response(422, **kwargs))))
         with pytest.raises(AutolabelRejected) as info:
             c.infer("m", "1.2.3")
-        assert info.value.status == "HTTP 422" and info.value.reason == want
+        assert info.value.status == "HTTP 422" and info.value.reason == want and info.value.code == ""
+    for code, want in (("too_few_slices", "too_few_slices"), ("Bad Code!", ""), (7, "")):
+        c = HttpAutolabel("http://x", client=httpx.Client(base_url="http://x", transport=httpx.MockTransport(
+            lambda request, code=code: httpx.Response(422, json={"detail": reason, "code": code}))))
+        with pytest.raises(AutolabelRejected) as info:
+            c.infer("m", "1.2.3")
+        assert info.value.code == want
 
 
-def test_rejection_reason_reaches_api_error(client, lab, app, session):
-    """服務回 4xx 時，API 的錯誤訊息帶服務說的原因（畫面直接顯示 detail）。"""
-    reason = "序列只有 5 張切面，至少要 8 張才能做 3D 推論"
-
+def _rejecting_service(app, status, body):
     def handler(request):
         if request.url.path.rstrip("/").endswith("info"):
             return httpx.Response(200, json={"name": "m", "version": "1", "labels": ["lung"], "models": {
                 "seg3d": {"type": "segmentation", "labels": ["lung"], "dimension": 3, "description": ""}}})
-        return httpx.Response(422, json={"detail": reason})
+        return httpx.Response(status, json=body)
 
     app.state.autolabel = HttpAutolabel("http://x", client=httpx.Client(
         base_url="http://x", transport=httpx.MockTransport(handler)))
+
+
+def test_rejection_reason_reaches_api_error(client, lab, app, session):
+    """服務回 422（無法組成 3D 體積）時，API 的錯誤訊息說明不允許什麼、為什麼、怎麼辦，最後是技術代碼與服務原話。"""
+    reason = "序列只有 5 張切面，至少要 8 張才能做 3D 推論"
+    _rejecting_service(app, 422, {"detail": reason, "code": "too_few_slices"})
     r = _submit(client, lab, "seg3d")
     assert r.status_code == 422
-    assert r.json()["detail"] == f"自動影像標注服務拒絕這次請求（HTTP 422）：{reason}"
+    lines = r.json()["detail"].split("\n")
+    assert lines[0].startswith("這份資料格式不允許：序列的切面太少")
+    assert lines[1].startswith("原因：目前的自動影像標注模型是 3D CT 模型")
+    assert lines[2].startswith("建議做法：請改選切面數 ≥ 8 張的 CT 序列") and "X 光、超音波、彩色影像、單張影像不支援" in lines[2]
+    assert lines[3] == f"技術代碼：too_few_slices（HTTP 422）；服務訊息：{reason}"
     assert _counts(session) == (0, 0)
+    entry = session.scalars(select(AuditLog).where(AuditLog.action == "autolabel.submit")
+                            .order_by(AuditLog.id.desc())).first()
+    assert entry.result == "failure" and entry.detail["reject_code"] == "too_few_slices"
+
+
+def test_rejection_without_code_is_classified_from_the_message(client, lab, app):
+    """舊版服務沒有 code：依訊息推回原因；推不出來用一般說明。404 等其他拒絕照舊。"""
+    _rejecting_service(app, 422, {"detail": "序列只有 3 張切面，至少要 12 張才能做 3D 推論"})
+    detail = _submit(client, lab, "seg3d").json()["detail"]
+    assert "切面數 ≥ 12 張" in detail and "技術代碼：too_few_slices（HTTP 422）" in detail
+    _rejecting_service(app, 422, {"detail": "something else"})
+    detail = _submit(client, lab, "seg3d").json()["detail"]
+    assert detail.startswith("這份資料格式不允許：") and "技術代碼：unsupported（HTTP 422）；服務訊息：something else" in detail
+    _rejecting_service(app, 404, {"detail": "影像 1.2 不存在"})
+    r = _submit(client, lab, "seg3d")
+    assert r.status_code == 422 and r.json()["detail"] == "自動影像標注服務拒絕這次請求（HTTP 404）：影像 1.2 不存在"
+
+
+@pytest.mark.parametrize("code", ["too_few_slices", "too_many_slices", "not_ct", "no_usable_images",
+                                  "missing_geometry", "duplicate_slices", "uneven_spacing", "not_grayscale",
+                                  "not_in_volume"])
+def test_every_fake_service_rejection_has_an_explanation(client, lab, fake_service, monkeypatch, code):
+    """fake-autolabel 的每個拒絕代碼（與轉接服務相同）都有白話說明，且不超過批次 reason 欄位的 500 字。"""
+    monkeypatch.setenv("FAKE_AUTOLABEL_REJECT", code)
+    r = _submit(client, lab, "fake_segmentation")
+    assert r.status_code == 422
+    detail = r.json()["detail"]
+    lines = detail.split("\n")
+    assert [line.split("：")[0] for line in lines] == ["這份資料格式不允許", "原因", "建議做法", "技術代碼"]
+    assert lines[3].startswith(f"技術代碼：{code}（HTTP 422）；服務訊息：")
+    assert len(detail) <= 500
 
 
 # ---------- 格式規格（TC-B03-04） ----------

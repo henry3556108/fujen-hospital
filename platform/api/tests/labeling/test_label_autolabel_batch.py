@@ -96,6 +96,19 @@ def test_skipped_and_failed_are_counted_separately(client, lab, auto, app):
     assert "無法連線" in d["items"][0]["reason"]
 
 
+def test_format_rejection_is_skipped_with_an_explanation(client, lab, auto):
+    """轉接服務拒絕（例如切面不足無法組成 3D 體積）：記為略過，原因是白話說明＋技術代碼。"""
+    auto.reject = ("not_grayscale", "只支援單色（灰階）影像，這個序列是 RGB")
+    bid = _create(client, lab, _items((1, 1), (1, 2))).json()["id"]
+    d = client.get(f"{lab.base}/autolabel/batches/{bid}", headers=lab.doctor).json()
+    assert (d["succeeded"], d["skipped"], d["failed"]) == (0, 2, 0)
+    for i in d["items"]:
+        assert i["status"] == "skipped"
+        assert i["reason"].startswith("這份資料格式不允許：影像不是單色（灰階）影像")
+        assert "\n原因：" in i["reason"] and "\n建議做法：" in i["reason"]
+        assert i["reason"].endswith("技術代碼：not_grayscale（HTTP 422）；服務訊息：只支援單色（灰階）影像，這個序列是 RGB")
+
+
 def test_cancel_stops_pending_images(client, lab, auto, app, session):
     app.state.autolabel_batch_inline = False
     app.state.autolabel_batch_event = type("E", (), {"set": lambda self: None})()   # 不啟動背景執行緒

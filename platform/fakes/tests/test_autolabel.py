@@ -6,7 +6,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from fakes import faults
-from fakes.autolabel import app
+from fakes.autolabel import REJECTIONS, app
 
 client = TestClient(app)
 
@@ -15,6 +15,7 @@ client = TestClient(app)
 def clean_env(monkeypatch):
     monkeypatch.delenv("FAKE_AUTOLABEL_DELAY_MS", raising=False)
     monkeypatch.delenv("FAKE_AUTOLABEL_FAIL_RATE", raising=False)
+    monkeypatch.delenv("FAKE_AUTOLABEL_REJECT", raising=False)
     faults.reset_counter(app)
 
 
@@ -128,3 +129,25 @@ def test_env_fail_rate_and_delay(monkeypatch):
     r = infer("fake_detection", "img-A")
     assert r.status_code == 503
     assert time.perf_counter() - start >= 0.1
+
+
+# --- 3D CT rejections (same 422 body as the real adapter) -------------------
+
+@pytest.mark.parametrize("code", sorted(REJECTIONS))
+def test_reject_header_answers_422_with_detail_and_code(code):
+    r = infer("fake_segmentation", "1.2.3", headers={"X-Fake-Reject": code})
+    assert r.status_code == 422
+    body = r.json()
+    assert body["code"] == code and isinstance(body["detail"], str) and body["detail"]
+
+
+def test_reject_env_applies_to_every_infer_but_not_info(monkeypatch):
+    monkeypatch.setenv("FAKE_AUTOLABEL_REJECT", "too_few_slices")
+    r = infer("fake_detection", "1.2.3")
+    assert r.status_code == 422 and r.json()["code"] == "too_few_slices" and "至少要 8 張" in r.json()["detail"]
+    assert client.get("/info/").status_code == 200
+    assert infer("nope", "1.2.3").status_code == 404           # 模型不存在照舊
+
+
+def test_unknown_reject_code_is_400():
+    assert infer("fake_segmentation", "1.2.3", headers={"X-Fake-Reject": "bogus"}).status_code == 400

@@ -4,6 +4,7 @@ import { Link } from 'react-router-dom';
 import { useResource } from '../../api/useResource';
 import { Alert, ApiErrorAlert } from '../../components/Alert';
 import { ApiError } from '../../api/client';
+import { RejectionText } from './rejection';
 import { Badge, Card, PageHeader, SlideOver } from '../../components/ui';
 import { useLabelingApi, type LabelingApi } from './api';
 import type { InstanceInfo, SeriesInfo } from './dicomweb';
@@ -175,9 +176,10 @@ function AutoLabel({ labeling }: { labeling: LabelingApi }) {
           把影像送給自動影像標注服務，結果以「待確認」的草稿存回平台，並列入待處理清單。草稿要有人在標註工作台確認或修正後，才會用在訓練。
         </p>
         {error instanceof ApiError && error.status === 422 ? (
-          // 服務拒絕或沒有結果（全是背景、切面不足、不是 3D 影像）：不是使用者填錯資料，換影像或模型即可
+          // 服務拒絕或沒有結果（全是背景、切面不足、不是 3D 影像）：不是使用者填錯資料，換影像或模型即可。
+          // 資料格式不允許時分段說明不允許什麼、為什麼、怎麼辦，技術代碼放最後
           <Alert tone="warning" title="這張影像沒有產生自動影像標注">
-            {error.message.replace(/^資料驗證失敗：/, '')}
+            <RejectionText text={error.message.replace(/^資料驗證失敗：/, '')} />
           </Alert>
         ) : (
           <ApiErrorAlert error={error} />

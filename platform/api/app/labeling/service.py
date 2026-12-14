@@ -10,7 +10,7 @@ from app.admin_service import Conflict, NotFound
 from app.audit import AuditCategory
 from app.imaging.models import ImagingInstance, ImagingSeries, ImagingStudy
 from app.imaging.service import allowlist, find_accessible_study
-from app.labeling import csv_labels, formats
+from app.labeling import csv_labels, formats, rejections
 from app.labeling import datasets as label_datasets
 from app.labeling.autolabel import AutolabelClient, AutolabelRejected, AutolabelUnavailable
 from app.labeling.models import Annotation, AutolabelRun
@@ -451,9 +451,9 @@ def classify_from_fhir(session: Session, fhir, *, project_id: int, actor: str, s
 class AutolabelFailed(Exception):
     """自動影像標注沒有完成；status 決定回給用戶端的狀態碼。"""
 
-    def __init__(self, status: int, message: str, reason: str):
+    def __init__(self, status: int, message: str, reason: str, *, code: str = ""):
         super().__init__(message)
-        self.status, self.message, self.reason = status, message, reason
+        self.status, self.message, self.reason, self.code = status, message, reason, code
 
 
 def autolabel_models(client: AutolabelClient) -> list[dict]:
@@ -551,8 +551,12 @@ def submit_autolabel(session: Session, client: AutolabelClient, *, project_id: i
         except AutolabelUnavailable:
             raise AutolabelFailed(503, "自動影像標注服務目前無法連線，請稍後再試", "unavailable")
         except AutolabelRejected as exc:
-            reason = f"：{exc.reason}" if exc.reason else ""
             # 服務拒絕（例如切面不足、無法組成 3D 體積）是這張影像不適用，不是服務故障：回 422，畫面不顯示「服務暫時無法使用」
+            if rejections.is_format_rejection(exc.status, exc.code):
+                # 只吃 3D CT：說明不允許什麼、為什麼、怎麼辦，技術代碼放最後（rejections.py）
+                code, message = rejections.explain(exc.status, exc.code, exc.reason)
+                raise AutolabelFailed(422, message, "rejected", code=code)
+            reason = f"：{exc.reason}" if exc.reason else ""
             raise AutolabelFailed(422, f"自動影像標注服務拒絕這次請求（{exc.status}）{reason}", "rejected")
         try:
             payload = formats.to_payload(model_type, body, model=model, image=sop_uid)
@@ -564,7 +568,8 @@ def submit_autolabel(session: Session, client: AutolabelClient, *, project_id: i
         session.rollback()
         audit.record(session, actor=actor, category=AuditCategory.DATASET, action="autolabel.submit", target=target,
                      result="failure", source_ip=source_ip,
-                     detail={"model": model, "study_instance_uid": study_uid, "reason": failure.reason})
+                     detail={"model": model, "study_instance_uid": study_uid, "reason": failure.reason,
+                             **({"reject_code": failure.code} if failure.code else {})})
         session.commit()
         raise
     duration_ms = int((time.monotonic() - started) * 1000)

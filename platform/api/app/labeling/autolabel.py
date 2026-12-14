@@ -9,7 +9,7 @@ from typing import Protocol
 
 import httpx
 
-from app.labeling import formats
+from app.labeling import formats, rejections
 
 
 class AutolabelUnavailable(Exception):
@@ -17,30 +17,33 @@ class AutolabelUnavailable(Exception):
 
 
 class AutolabelRejected(Exception):
-    """服務拒絕這次請求（4xx）。reason 是服務回的說明（例如切面不足無法做 3D 推論），可能是空字串。"""
+    """服務拒絕這次請求（4xx）。reason 是服務回的說明（例如切面不足無法做 3D 推論），可能是空字串；
+    code 是服務回的原因代碼（規格 §1，例如 too_few_slices），沒有時是空字串。"""
 
-    def __init__(self, status: str, reason: str = ""):
+    def __init__(self, status: str, reason: str = "", code: str = ""):
         super().__init__(status)
-        self.status, self.reason = status, reason
+        self.status, self.reason, self.code = status, reason, code
 
 
 _REASON_MAX = 300
 
 
-def _reject_reason(response: httpx.Response) -> str:
-    """取出服務回的拒絕原因：FastAPI／MONAI Label 的 {"detail": str}（或 {"message"|"error": str}），否則空字串。"""
+def _reject_reason(response: httpx.Response) -> tuple[str, str]:
+    """取出服務回的（拒絕原因, 原因代碼）：FastAPI／MONAI Label 的 {"detail": str}（或 {"message"|"error": str}），
+    轉接服務另帶 {"code": str}（規格 §1）。沒有的部分是空字串。"""
     try:
         body = response.json()
     except ValueError:
-        return ""
+        return "", ""
     if not isinstance(body, dict):
-        return ""
+        return "", ""
+    code = rejections.clean_code(body.get("code"))
     for key in ("detail", "message", "error"):
         value = body.get(key)
         if isinstance(value, str) and value.strip():
             text = " ".join(value.split())
-            return text if len(text) <= _REASON_MAX else text[:_REASON_MAX] + "…"
-    return ""
+            return (text if len(text) <= _REASON_MAX else text[:_REASON_MAX] + "…"), code
+    return "", code
 
 
 class AutolabelClient(Protocol):
@@ -60,7 +63,7 @@ class HttpAutolabel:
         if response.status_code >= 500:
             raise AutolabelUnavailable(f"HTTP {response.status_code}")
         if response.status_code >= 400:
-            raise AutolabelRejected(f"HTTP {response.status_code}", _reject_reason(response))
+            raise AutolabelRejected(f"HTTP {response.status_code}", *_reject_reason(response))
         try:
             return response.json()
         except ValueError as exc:
@@ -88,6 +91,7 @@ class InMemoryAutolabel:
         self.corrupt = False        # 回傳不合規格的結果
         self.empty_detection = False
         self.empty_segmentation = False     # 分割結果全是背景
+        self.reject: tuple[str, str] | None = None      # （原因代碼, 說明）：模擬轉接服務 422 拒絕
         self.calls: list[tuple[str, str]] = []
 
     def info(self) -> dict:
@@ -102,6 +106,9 @@ class InMemoryAutolabel:
             raise AutolabelUnavailable("offline")
         if model not in self.MODELS:
             raise AutolabelRejected("HTTP 404")
+        if self.reject:
+            code, reason = self.reject
+            raise AutolabelRejected("HTTP 422", reason, code)
         seed = hashlib.sha256(f"{model}\x00{image_id}".encode()).digest()
         n = self.size
         base = {"model": model, "image": image_id, "shape": [n, n]}

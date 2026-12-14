@@ -1043,4 +1043,19 @@
 
 .lb-organ-filter__item[aria-pressed='true'] .lb-organ-filter__count {
   color: inherit;
+/* 自動影像標注被拒絕的說明：不允許什麼（粗體）／為什麼／怎麼辦／技術代碼（小字） */
+.lb-reject__line {
+  display: block;
+}
+.lb-reject__what {
+  font-weight: 600;
+}
+.lb-reject__tech {
+  margin-top: var(--space-1);
+  font-size: 0.8125rem;
+  color: var(--color-text-muted);
+  word-break: break-all;
+}
+.lb-reject__more summary {
+  cursor: pointer;
 }
