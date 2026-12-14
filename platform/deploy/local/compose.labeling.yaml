@@ -20,8 +20,9 @@ services:
   # OHIF 檢視器（靜態網頁）。不對主機開放，只經 Gateway 的 9081 埠
   ohif:
     image: ohif/app:v3.13.10
-    # 映像的 entrypoint 會把 app-config.js 壓成 .gz 再清空原檔，所以設定檔掛在別處、啟動時複製進去
-    entrypoint: ["/bin/sh", "-c", "cp /config/app-config.js /usr/share/nginx/html/app-config.js && exec /usr/src/entrypoint.sh nginx -g 'daemon off;'"]
+    # 映像的 entrypoint 會把 app-config.js 壓成 .gz 再清空原檔，所以設定檔掛在別處、啟動時複製進去。
+    # 複製時把 Keycloak 位址換成對外網址（區網使用時 platform-host.sh 在 .env 設定 KC_PUBLIC_URL）
+    entrypoint: ["/bin/sh", "-c", "sed 's#http://localhost:8080#${KC_PUBLIC_URL:-http://localhost:8080}#' /config/app-config.js > /usr/share/nginx/html/app-config.js && exec /usr/src/entrypoint.sh nginx -g 'daemon off;'"]
     volumes:
       - ./ohif/app-config.js:/config/app-config.js:ro
 

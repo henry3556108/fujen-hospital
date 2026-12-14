@@ -9,3 +9,5 @@ platform/api/reports/
 .superpowers/
 .claude/worktrees/
 platform/deploy/local/kubeconfig.kind
+# platform-host.sh 產生的憑證與設定（含私鑰）
+platform/deploy/local/generated/

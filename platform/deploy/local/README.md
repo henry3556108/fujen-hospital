@@ -89,6 +89,22 @@ cd ../../web && WEB_URL=http://localhost:9082 npm run test:e2e:real   # 真瀏�
 網址在容器啟動時寫成 `/config.js`（`WEB_OIDC_AUTHORITY`、`WEB_OHIF_BASE` 等），同一個映像用在每個環境。
 既有環境要重新匯入 realm（`ai-platform-web` 新增了 `http://localhost:9082`），見下方「已知狀況」。
 
+## 區網其他電腦使用（IP 設定、HTTPS）
+
+```bash
+./platform-host.sh auto            # 自動偵測 IP，寫 .env、產生自簽憑證與網址總覽頁，重啟相關服務、更新 Keycloak
+./platform-host.sh set 192.168.1.70   # 手動指定
+./platform-host.sh show            # 目前設定與各服務網址；IP 變了會提醒
+./platform-host.sh gui             # 圖形視窗（桌面圖示「變更平台 IP」）
+```
+
+- 區網電腦開 `https://<IP>:9443/services.html`（網址總覽）。網頁 9443、OHIF 9444、Keycloak 8443，都是自簽憑證，第一次要按「繼續前往」，**Keycloak 8443 也要先開一次**。
+- 一定要 HTTPS：網頁與 OHIF 的登入（PKCE）要用瀏覽器的 `crypto.subtle`，只在 HTTPS 或 localhost 才有。
+- 設定存在 `.env`（compose 自動讀，含 `COMPOSE_FILE` 完整疊加檔清單與 `compose.lan.yaml`）；憑證與產生的設定在 `generated/`，都不進版控。
+- Keycloak 的 issuer 變成 `https://<IP>:8443/realms/ai-platform`，API 的 `OIDC_ISSUER` 跟著同一個變數，原本的 http 埠照舊可用。
+- IP 變了要重新執行（憑證會重新產生，各電腦要再按一次繼續）。Keycloak 允許的轉址＝realm 檔的預設網址＋目前 IP，舊 IP 會被移除。
+- `.env` 設了 `COMPOSE_FILE` 後，在這個目錄直接 `docker compose up -d` 就是完整環境。
+
 ## 與共用環境並行啟動第二套
 
 主機連接埠可用環境變數改掉，搭配不同的 compose 專案名稱：

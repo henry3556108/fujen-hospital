@@ -5,6 +5,14 @@ apisix:
     - 9080
     - 9081
     - 9082
+  # 區網 HTTPS（compose.lan.yaml 才對主機開放）：9443 網頁、9444 OHIF。憑證由 platform-host.sh 產生；
+  # 瀏覽器以 IP 連線時不送 SNI，用 fallback_sni 選到該憑證
+  ssl:
+    enable: true
+    listen:
+      - port: 9443
+      - port: 9444
+    fallback_sni: platform.local
 deployment:
   role: data_plane
   role_data_plane:

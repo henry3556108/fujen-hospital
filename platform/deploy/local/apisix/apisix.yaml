@@ -22,7 +22,7 @@ routes:
     plugins:
       # WP5a：標註工作台（網頁，不同源）直接取 metadata 與 frame。開發環境放行 localhost 任意埠；甲方環境改成正式網域。
       cors:
-        allow_origins_by_regex: ["^http://(localhost|127\\.0\\.0\\.1)(:[0-9]+)?$"]
+        allow_origins_by_regex: ["^http://(localhost|127\\.0\\.0\\.1)(:[0-9]+)?$", "^https://[^/]+:(9443|9444)$"]
         allow_methods: "GET,HEAD,OPTIONS"
         allow_headers: "Authorization,Accept"
         expose_headers: "Content-Type"
@@ -76,7 +76,7 @@ routes:
     methods: ["GET", "POST", "OPTIONS"]
     plugins:
       cors:
-        allow_origins_by_regex: ["^http://(localhost|127\\.0\\.0\\.1)(:[0-9]+)?$"]
+        allow_origins_by_regex: ["^http://(localhost|127\\.0\\.0\\.1)(:[0-9]+)?$", "^https://[^/]+:(9443|9444)$"]
         allow_methods: "GET,POST,OPTIONS"
         allow_headers: "Authorization,Accept,Content-Type"
         expose_headers: "Content-Type"
@@ -94,7 +94,7 @@ routes:
     uri: /*
     priority: -10
     methods: ["GET", "HEAD"]
-    vars: [["server_port", "==", "9081"]]
+    vars: [["server_port", "in", ["9081", "9444"]]]   # 9444：區網 HTTPS（compose.lan.yaml）
     upstream:
       type: roundrobin
       nodes:
@@ -106,7 +106,7 @@ routes:
     uri: /*
     priority: -10
     methods: ["GET", "HEAD"]
-    vars: [["server_port", "==", "9082"]]
+    vars: [["server_port", "in", ["9082", "9443"]]]   # 9443：區網 HTTPS（compose.lan.yaml）
     upstream:
       type: roundrobin
       nodes:
