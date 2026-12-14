@@ -61,7 +61,7 @@ check ai-platform-fakes:latest "/app/fakes"
 check ai-platform-web:latest "/usr/share/nginx/html"
 
 say "冒煙測試：編譯後的模組可以載入"
-docker run --rm --entrypoint /app/.venv/bin/python ai-platform-api:latest -c "import app.asgi, app.seed, app.db_init, app.storage_init, app.fhir.worker, app.llm.wiki_setup; print('  api OK')"
+docker run --rm --entrypoint /app/.venv/bin/python ai-platform-api:latest -c "import app.main, app.seed, app.db_init, app.storage_init, app.fhir.worker, app.llm.wiki_setup; print('  api OK')"
 docker run --rm --entrypoint python platform-trainer:dev -c "import trainer.runner, trainer.serve, trainer.batch, trainer.predict; print('  trainer OK')"
 docker run --rm --entrypoint /app/.venv/bin/python ai-platform-fakes:latest -c "import fakes.autolabel, fakes.llm; print('  fakes OK')"
 
