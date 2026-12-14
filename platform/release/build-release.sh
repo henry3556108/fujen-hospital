@@ -2,7 +2,7 @@
 # 產生客戶安裝包（不含平台原始碼）。在我方開發機執行：
 #
 #   platform/release/build-release.sh [輸出目錄]        預設輸出到 ~/ai-platform-release
-#   DEMO_DATA=~/demo-data/hcc-tace-seg platform/release/build-release.sh   一併附上演示資料
+#   DEMO_DATA=~/demo-data/hcc-tace-seg platform/release/build-release.sh   一併附上演示資料（也可指向上一版安裝包的 demo-data/）
 #
 # 1. 從目前的 git commit 取出乾淨的原始碼（未提交的修改不會進安裝包）
 # 2. 建置發行版映像：API、trainer、假服務的 Python 程式編譯成機器碼（.so）；網頁是壓縮過的 JS，沒有 source map
@@ -86,7 +86,12 @@ cp "$HERE/測試手冊.md" "$DEST/docs/"
 cp "$REPO/docs/delivery/第三方授權清單.md" "$DEST/docs/" 2>/dev/null || true
 if [ -n "${DEMO_DATA:-}" ]; then
   say "附上演示資料"
-  D="$DEST/demo-data"; mkdir -p "$D/影像-訓練" "$D/影像-測試" "$D/專家標註-參考"
+  D="$DEST/demo-data"
+  if [ -d "$DEMO_DATA/影像-訓練" ]; then
+    # 已是安裝包裡的格式（例如上一版安裝包的 demo-data/）：原樣複製
+    cp -r "$DEMO_DATA" "$D"
+  else
+  mkdir -p "$D/影像-訓練" "$D/影像-測試" "$D/專家標註-參考"
   for split in train test; do
     t=$([ $split = train ] && echo 影像-訓練 || echo 影像-測試)
     for pdir in "$DEMO_DATA/dicom/$split"/*/; do
@@ -97,6 +102,7 @@ if [ -n "${DEMO_DATA:-}" ]; then
   done
   cp "$DEMO_DATA/clinical.csv" "$D/臨床資料.csv"
   cp "$DEMO_DATA/README.md" "$D/README.md"
+  fi
 fi
 
 (cd "$DEST" && find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS)
