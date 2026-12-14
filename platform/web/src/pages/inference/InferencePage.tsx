@@ -516,12 +516,21 @@ function cardTitle(r: ImageResult, i: number): string {
   return `#${i + 1} ${ids.length ? ids.join('・') : r.name}`;
 }
 
+/** DICOM 都有 Instance Number 時依「影像編號、切面順序」排列；上傳的檔名常是亂碼，照檔名排切面會前後跳。 */
+export function orderResults(results: ImageResult[]): ImageResult[] {
+  const n = (r: ImageResult) => Number(r.dicom?.instance_number);
+  if (!results.length || !results.every((r) => Number.isFinite(n(r)))) return results;
+  return [...results].sort(
+    (a, b) => (a.dicom?.accession_number ?? '').localeCompare(b.dicom?.accession_number ?? '') || n(a) - n(b),
+  );
+}
+
 /** 方框座標是模型輸入（Resize 後）的像素，換算成百分比疊在預覽圖上；分割結果的遮罩疊圖與預覽圖同大小，直接疊上。 */
 export function ImageResults({ results, size }: { results: ImageResult[]; size: number[] }) {
   const [h, w] = size;
   return (
     <ul className="inference-grid" aria-label="影像推論結果">
-      {results.map((r, i) => (
+      {orderResults(results).map((r, i) => (
         // key 用位置：多張同檔名（例如都叫 IM0001.dcm）也各自顯示
         <li key={i} className="inference-card" data-testid="image-result">
           <figure>

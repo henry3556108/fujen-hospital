@@ -197,3 +197,14 @@ describe('inference page', () => {
     expect(screen.queryByRole('table', { name: '模型清單' })).toBeNull();
   });
 });
+
+describe('推論結果依切面順序排列', () => {
+  it('DICOM 都有 Instance Number 時依影像編號、切面排序；缺任何一張就維持上傳順序', async () => {
+    const { orderResults } = await import('../../src/pages/inference/InferencePage');
+    const r = (name: string, acc: string, no?: string) => ({ name, slice: 0, preview: '', dicom: { accession_number: acc, instance_number: no } });
+    const sorted = orderResults([r('c.dcm', 'ACC2', '1'), r('a.dcm', 'ACC1', '10'), r('b.dcm', 'ACC1', '2')]);
+    expect(sorted.map((x) => x.name)).toEqual(['b.dcm', 'a.dcm', 'c.dcm']);
+    const mixed = [r('x.png', 'ACC1'), r('y.dcm', 'ACC1', '1')];
+    expect(orderResults(mixed)).toBe(mixed);
+  });
+});
