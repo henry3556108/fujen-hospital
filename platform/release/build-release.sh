@@ -26,6 +26,7 @@ DEST="$OUT_ROOT/$NAME"
 KUEUE_VERSION=v0.19.6
 
 say() { printf '\n== %s %s\n' "$(date '+%H:%M:%S')" "$*"; }
+die() { printf "\n!! %s\n" "$*" >&2; exit 1; }
 
 [ -z "$(git -C "$REPO" status --porcelain --untracked-files=no)" ] || echo "注意：有未提交的修改，安裝包只用 HEAD（$COMMIT）的內容"
 
