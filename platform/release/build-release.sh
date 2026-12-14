@@ -9,6 +9,11 @@
 # 3. 檢查映像內沒有平台原始碼（.py、Dockerfile、tests、source map）
 # 4. 組成安裝包：映像、設定、安裝啟動腳本、kind／kubectl、Kueue manifest、測試手冊、演示資料
 set -euo pipefail
+# 剛加入 docker 群組、還沒重新登入時：整支腳本改用 docker 群組身分重新執行一次
+if command -v docker >/dev/null && ! docker info >/dev/null 2>&1 && id -nG "$USER" | grep -qw docker \
+   && [ -z "${AI_PLATFORM_SG:-}" ] && [ "$(id -u)" -ne 0 ]; then
+  exec sg docker -c "AI_PLATFORM_SG=1 $(printf '%q ' "$(readlink -f "$0")" "$@")"
+fi
 HERE=$(cd "$(dirname "$0")" && pwd)
 REPO=$(cd "$HERE/../.." && pwd)
 OUT_ROOT=${1:-$HOME/ai-platform-release}
@@ -20,10 +25,6 @@ trap 'rm -rf "$WORK"' EXIT
 DEST="$OUT_ROOT/$NAME"
 KUEUE_VERSION=v0.19.6
 
-docker() {
-  if command docker info >/dev/null 2>&1; then command docker "$@"
-  else sg docker -c "$(printf '%q ' docker "$@")"; fi
-}
 say() { printf '\n== %s %s\n' "$(date '+%H:%M:%S')" "$*"; }
 
 [ -z "$(git -C "$REPO" status --porcelain --untracked-files=no)" ] || echo "注意：有未提交的修改，安裝包只用 HEAD（$COMMIT）的內容"

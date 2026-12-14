@@ -11,6 +11,11 @@
 #
 # 安裝包只有映像、設定與這支腳本，不含平台原始碼。
 set -euo pipefail
+# 剛加入 docker 群組、還沒重新登入時：整支腳本改用 docker 群組身分重新執行一次
+if command -v docker >/dev/null && ! docker info >/dev/null 2>&1 && id -nG "$USER" | grep -qw docker \
+   && [ -z "${AI_PLATFORM_SG:-}" ] && [ "$(id -u)" -ne 0 ]; then
+  exec sg docker -c "AI_PLATFORM_SG=1 $(printf '%q ' "$(readlink -f "$0")" "$@")"
+fi
 cd "$(dirname "$0")"
 PKG=$(pwd)
 LOCAL="$PKG/deploy/local"
@@ -23,11 +28,6 @@ export KUEUE_MANIFEST="$PKG/deploy/kueue-manifests.yaml"
 say() { printf '\n== %s %s\n' "$(date '+%H:%M:%S')" "$*"; }
 die() { printf '\n!! %s\n' "$*" >&2; exit 1; }
 
-# 剛加入 docker 群組、還沒重新登入時，用 sg 執行
-docker() {
-  if command docker info >/dev/null 2>&1; then command docker "$@"
-  else sg docker -c "$(printf '%q ' docker "$@")"; fi
-}
 compose() { (cd "$LOCAL" && docker compose -p ai-platform "$@"); }
 
 need_docker() {
