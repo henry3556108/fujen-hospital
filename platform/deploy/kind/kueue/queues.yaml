@@ -30,6 +30,7 @@ spec:
     platform/pool: cpu-data
 ---
 # 獨占池：2 張 GPU，一件工作一張卡（影像訓練、LLM serving）
+# 記憶體配額要大於單一工作的需求（影像訓練預設上限 8 GB、request 4 GB），否則工作會永遠排不進去
 apiVersion: kueue.x-k8s.io/v1beta2
 kind: ClusterQueue
 metadata:
@@ -43,7 +44,7 @@ spec:
         - name: gpu-exclusive
           resources:
             - { name: cpu, nominalQuota: "2" }
-            - { name: memory, nominalQuota: 2Gi }
+            - { name: memory, nominalQuota: 16Gi }
             - { name: nvidia.com/gpu, nominalQuota: "2" }
 ---
 # 共享池：1 張 GPU × 時間片 4 份（推論、自動標註、結構式訓練、小模型）；份數由平台的共享排程設定調整
@@ -60,7 +61,7 @@ spec:
         - name: gpu-shared
           resources:
             - { name: cpu, nominalQuota: "2" }
-            - { name: memory, nominalQuota: 2Gi }
+            - { name: memory, nominalQuota: 8Gi }
             - { name: nvidia.com/gpu, nominalQuota: "4" }
 ---
 # 資料清洗（CPU）
@@ -77,7 +78,7 @@ spec:
         - name: cpu-data
           resources:
             - { name: cpu, nominalQuota: "2" }
-            - { name: memory, nominalQuota: 2Gi }
+            - { name: memory, nominalQuota: 8Gi }
 ---
 apiVersion: kueue.x-k8s.io/v1beta2
 kind: LocalQueue
