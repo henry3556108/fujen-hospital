@@ -7,6 +7,7 @@
 #   ./ai-platform.sh stop             停止服務（資料保留）
 #   ./ai-platform.sh status           服務狀態與網址
 #   ./ai-platform.sh host [IP]        變更平台 IP（不給 IP 就自動偵測）
+#   ./ai-platform.sh demo-reject [代碼|off]  示範用自動標注服務模擬「資料格式不允許」（測試錯誤說明）
 #
 # 安裝包只有映像、設定與這支腳本，不含平台原始碼。
 set -euo pipefail
@@ -168,6 +169,17 @@ cmd_host() {
   if [ -n "${1:-}" ]; then (cd "$LOCAL" && ./platform-host.sh set "$1"); else (cd "$LOCAL" && ./platform-host.sh auto); fi
 }
 
+cmd_demo_reject() {
+  need_docker
+  local code=${1:-too_few_slices} env="$LOCAL/.env"
+  [ "$code" = off ] && code=""
+  touch "$env"; sed -i '/^FAKE_AUTOLABEL_REJECT=/d' "$env"
+  [ -z "$code" ] || echo "FAKE_AUTOLABEL_REJECT=$code" >> "$env"
+  compose up -d --no-build --wait autolabel
+  if [ -n "$code" ]; then echo "已開啟：之後每次自動影像標注都會被拒絕（$code）。恢復：./ai-platform.sh demo-reject off"
+  else echo "已恢復正常的自動影像標注。"; fi
+}
+
 case "${1:-}" in
   install-docker) cmd_install_docker ;;
   install) cmd_install ;;
@@ -175,5 +187,6 @@ case "${1:-}" in
   stop) cmd_stop ;;
   status) cmd_status ;;
   host) shift; cmd_host "$@" ;;
-  *) sed -n '2,10p' "$0" | sed 's/^# \{0,1\}//'; exit 1 ;;
+  demo-reject) shift; cmd_demo_reject "$@" ;;
+  *) sed -n '2,11p' "$0" | sed 's/^# \{0,1\}//'; exit 1 ;;
 esac

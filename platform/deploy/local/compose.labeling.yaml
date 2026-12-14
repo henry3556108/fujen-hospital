@@ -16,6 +16,8 @@ services:
       context: ../../fakes
     environment:
       FAKE_SERVICE: autolabel
+      # 只對假服務有效：模擬「資料格式不允許」（例如 too_few_slices），用來看平台的錯誤說明；空白＝正常
+      FAKE_AUTOLABEL_REJECT: ${FAKE_AUTOLABEL_REJECT:-}
 
   # OHIF 檢視器（靜態網頁）。不對主機開放，只經 Gateway 的 9081 埠
   ohif:
