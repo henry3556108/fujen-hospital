@@ -36,8 +36,9 @@ echo "== 假 GPU"
 ./fake-gpus.sh
 
 echo "== Kueue $KUEUE_VERSION"
+# 安裝包內附 manifest（KUEUE_MANIFEST），不必連 GitHub
 k apply --server-side --force-conflicts \
-  -f "https://github.com/kubernetes-sigs/kueue/releases/download/$KUEUE_VERSION/manifests.yaml" >/dev/null
+  -f "${KUEUE_MANIFEST:-https://github.com/kubernetes-sigs/kueue/releases/download/$KUEUE_VERSION/manifests.yaml}" >/dev/null
 k -n kueue-system rollout status deploy/kueue-controller-manager --timeout=300s
 
 echo "== Kueue 佇列（webhook 就緒前會重試）"

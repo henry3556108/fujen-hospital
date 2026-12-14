@@ -14,7 +14,7 @@ RUN uv sync --frozen --no-dev --no-editable --extra keras --no-install-project
 COPY training/trainer ./trainer
 RUN uv sync --frozen --no-dev --no-editable --extra keras
 
-FROM python:3.12-slim-trixie
+FROM python:3.12-slim-trixie AS runtime
 RUN apt-get update && apt-get upgrade -y --no-install-recommends \
  && apt-get clean && rm -rf /var/lib/apt/lists/* /var/cache/apt/* /var/log/apt /var/log/dpkg.log \
  && python -m pip uninstall -y -q pip && rm -rf /root/.cache \
@@ -22,8 +22,30 @@ RUN apt-get update && apt-get upgrade -y --no-install-recommends \
 WORKDIR /app
 ENV TF_CPP_MIN_LOG_LEVEL=2 CUDA_VISIBLE_DEVICES=""
 COPY --from=build /app/.venv /app/.venv
-COPY training/trainer ./trainer
 ENV PATH=/app/.venv/bin:$PATH
+
+# 發行版（客戶安裝包）：trainer 與結構式資料函式庫編譯成機器碼（.so）。
+# 訓練範本（trainer/templates）保持明文：契約要求使用者可匯出、修改後再執行。
+FROM build AS compile
+RUN apt-get update && apt-get install -y --no-install-recommends gcc libc6-dev && rm -rf /var/lib/apt/lists/* \
+ && uv pip install --python /app/.venv/bin/python -q cython setuptools
+COPY release/compile_py.py /tmp/compile_py.py
+RUN SITE=$(/app/.venv/bin/python -c "import site;print(site.getsitepackages()[0])") \
+ && /app/.venv/bin/python /tmp/compile_py.py "$SITE/trainer" --keep templates \
+ && /app/.venv/bin/python /tmp/compile_py.py "$SITE/tabular" \
+ && uv pip uninstall --python /app/.venv/bin/python -q cython setuptools \
+ && cp -r "$SITE/trainer" /app/trainer-compiled
+
+FROM runtime AS release
+COPY --from=compile /app/.venv /app/.venv
+COPY --from=compile /app/trainer-compiled ./trainer
+USER app
+WORKDIR /work
+CMD ["python", "-m", "trainer.runner"]
+
+# 開發版（預設）：原始碼
+FROM runtime
+COPY training/trainer ./trainer
 USER app
 WORKDIR /work
 CMD ["python", "-m", "trainer.runner"]

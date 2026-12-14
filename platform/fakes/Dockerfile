@@ -14,17 +14,32 @@ ENV UV_COMPILE_BYTECODE=1 UV_LINK_MODE=copy UV_PYTHON_DOWNLOADS=never UV_NO_CACH
 COPY pyproject.toml uv.lock ./
 RUN uv sync --frozen --no-dev --no-install-project
 
-FROM python:3.12-alpine
+FROM python:3.12-alpine AS runtime
 RUN apk upgrade --no-cache \
  && python -m pip uninstall -y -q pip && rm -rf /root/.cache \
  && adduser -D -u 10001 fakes
 WORKDIR /app
-ENV PYTHONUNBUFFERED=1
+ENV PYTHONUNBUFFERED=1 FAKE_SERVICE=llm
 COPY --from=build /app/.venv /app/.venv
+EXPOSE 8101 8102
+
+# 發行版（沒有 GPU 時的示範用自動標註／LLM）：編譯成機器碼（.so）。build context 是 platform/fakes，
+# 所以編譯腳本由 build-release.sh 以 --build-context release=platform/release 帶入。
+FROM build AS compile
+RUN apk add --no-cache gcc musl-dev && uv pip install --python /app/.venv/bin/python -q cython setuptools
+COPY --from=release compile_py.py /tmp/compile_py.py
+COPY fakes /app/fakes
+RUN /app/.venv/bin/python /tmp/compile_py.py /app/fakes && uv pip uninstall --python /app/.venv/bin/python -q cython setuptools
+
+FROM runtime AS release
+COPY --from=compile /app/.venv /app/.venv
+COPY --from=compile /app/fakes ./fakes
+USER fakes
+CMD ["sh", "-c", "exec /app/.venv/bin/python -m fakes.${FAKE_SERVICE} --host 0.0.0.0 ${PORT:+--port $PORT}"]
+
+FROM runtime
 COPY fakes ./fakes
 
 # FAKE_SERVICE: llm | autolabel. PORT (optional) defaults to 8101 (llm) / 8102 (autolabel).
-ENV FAKE_SERVICE=llm
-EXPOSE 8101 8102
 USER fakes
 CMD ["sh", "-c", "exec /app/.venv/bin/python -m fakes.${FAKE_SERVICE} --host 0.0.0.0 ${PORT:+--port $PORT}"]

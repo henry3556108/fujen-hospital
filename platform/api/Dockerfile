@@ -25,13 +25,37 @@ RUN uv export --frozen --no-dev --no-emit-project -q -o /tmp/requirements.txt \
       -r /tmp/requirements.txt -d /tmp/wheels \
  && python package.py --wheels /tmp/wheels --out /importer-dist
 
-FROM python:3.12-slim-trixie
+FROM python:3.12-slim-trixie AS runtime
 RUN apt-get update && apt-get upgrade -y --no-install-recommends \
  && apt-get clean && rm -rf /var/lib/apt/lists/* /var/cache/apt/* /var/log/apt /var/log/dpkg.log \
  && python -m pip uninstall -y -q pip && rm -rf /root/.cache \
  && useradd --uid 10001 --no-create-home app && mkdir -p /data/objects && chown app /data/objects
 WORKDIR /app
 COPY --from=build /app/.venv /app/.venv
+
+# 發行版（客戶安裝包）：平台程式與結構式資料函式庫編譯成機器碼（.so），映像內沒有 .py 原始檔。
+#   docker build -f api/Dockerfile --target release platform/      （見 platform/release/build-release.sh）
+FROM build AS compile
+RUN apt-get update && apt-get install -y --no-install-recommends gcc libc6-dev && rm -rf /var/lib/apt/lists/* \
+ && uv pip install --python /app/.venv/bin/python -q cython setuptools
+COPY release/compile_py.py /tmp/compile_py.py
+COPY api/app /app/app
+RUN SITE=$(/app/.venv/bin/python -c "import tabular,os;print(os.path.dirname(tabular.__file__))") \
+ && /app/.venv/bin/python /tmp/compile_py.py /app/app "$SITE" \
+ && uv pip uninstall --python /app/.venv/bin/python -q cython setuptools
+
+FROM runtime AS release
+COPY --from=compile /app/.venv /app/.venv
+COPY --from=compile /app/app ./app
+COPY training/trainer/templates /app/training-templates
+ENV TRAINING_TEMPLATES_DIR=/app/training-templates
+COPY --from=importer /importer-dist /app/importer-dist
+ENV IMPORTER_DIST_DIR=/app/importer-dist
+USER app
+CMD ["/app/.venv/bin/uvicorn", "app.asgi:app", "--host", "0.0.0.0", "--port", "8000", "--proxy-headers"]
+
+# 開發版（預設，compose build 用）：原始碼
+FROM runtime
 COPY api/app ./app
 # WP5b：匯出訓練原始碼時打包的範本
 COPY training/trainer/templates /app/training-templates

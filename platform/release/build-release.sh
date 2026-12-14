@@ -1,0 +1,104 @@
+#!/usr/bin/env bash
+# 產生客戶安裝包（不含平台原始碼）。在我方開發機執行：
+#
+#   platform/release/build-release.sh [輸出目錄]        預設輸出到 ~/ai-platform-release
+#   DEMO_DATA=~/demo-data/hcc-tace-seg platform/release/build-release.sh   一併附上演示資料
+#
+# 1. 從目前的 git commit 取出乾淨的原始碼（未提交的修改不會進安裝包）
+# 2. 建置發行版映像：API、trainer、假服務的 Python 程式編譯成機器碼（.so）；網頁是壓縮過的 JS，沒有 source map
+# 3. 檢查映像內沒有平台原始碼（.py、Dockerfile、tests、source map）
+# 4. 組成安裝包：映像、設定、安裝啟動腳本、kind／kubectl、Kueue manifest、測試手冊、演示資料
+set -euo pipefail
+HERE=$(cd "$(dirname "$0")" && pwd)
+REPO=$(cd "$HERE/../.." && pwd)
+OUT_ROOT=${1:-$HOME/ai-platform-release}
+COMMIT=$(git -C "$REPO" rev-parse --short HEAD)
+VERSION="$(date +%Y%m%d)-$COMMIT"
+NAME="ai-platform-$VERSION"
+WORK=$(mktemp -d)
+trap 'rm -rf "$WORK"' EXIT
+DEST="$OUT_ROOT/$NAME"
+KUEUE_VERSION=v0.19.6
+
+docker() {
+  if command docker info >/dev/null 2>&1; then command docker "$@"
+  else sg docker -c "$(printf '%q ' docker "$@")"; fi
+}
+say() { printf '\n== %s %s\n' "$(date '+%H:%M:%S')" "$*"; }
+
+[ -z "$(git -C "$REPO" status --porcelain --untracked-files=no)" ] || echo "注意：有未提交的修改，安裝包只用 HEAD（$COMMIT）的內容"
+
+say "取出 $COMMIT 的原始碼"
+git -C "$REPO" archive HEAD platform | tar -x -C "$WORK"
+P="$WORK/platform"
+
+say "建置發行版映像"
+docker build -q -f "$P/api/Dockerfile" --target release -t ai-platform-api:latest "$P"
+docker build -q -f "$P/training/Dockerfile" --target release -t platform-trainer:dev "$P"
+docker build -q --target release --build-context release="$P/release" -t ai-platform-fakes:latest "$P/fakes"
+docker build -q -t ai-platform-web:latest "$P/web"
+
+say "檢查映像內沒有平台原始碼"
+check() {  # $1 映像 $2 要檢查的目錄（空白分隔）
+  local found
+  found=$(docker run --rm --entrypoint sh "$1" -c "
+    for d in $2; do [ -d \"\$d\" ] || continue
+      find \"\$d\" \\( -name '*.py' -o -name '*.pyc' -o -name '*.c' -o -name '*.map' -o -name Dockerfile -o -name 'pyproject.toml' -o -name 'uv.lock' -o -name tests \\) -print
+    done" | while read -r f; do
+      case "$f" in
+        */trainer/templates/*|/app/training-templates/*) ;;   # 訓練範本：契約要求明文（使用者可匯出修改）
+        *) if docker run --rm --entrypoint sh "$1" -c "head -c 60 '$f' 2>/dev/null" | grep -q '入口檔（發行版自動產生）'; then :; else echo "$f"; fi ;;
+      esac
+    done)
+  if [ -n "$found" ]; then echo "$found" | head -20; echo "!! $1 內仍有原始碼，停止"; exit 1; fi
+  echo "  $1：沒有平台原始碼"
+}
+SITE=/app/.venv/lib/python3.12/site-packages
+check ai-platform-api:latest "/app/app $SITE/tabular"
+check platform-trainer:dev "/app/trainer $SITE/trainer $SITE/tabular"
+check ai-platform-fakes:latest "/app/fakes"
+check ai-platform-web:latest "/usr/share/nginx/html"
+
+say "冒煙測試：編譯後的模組可以載入"
+docker run --rm --entrypoint /app/.venv/bin/python ai-platform-api:latest -c "import app.asgi, app.seed, app.db_init, app.storage_init, app.fhir.worker, app.llm.wiki_setup; print('  api OK')"
+docker run --rm --entrypoint python platform-trainer:dev -c "import trainer.runner, trainer.serve, trainer.batch, trainer.predict; print('  trainer OK')"
+docker run --rm --entrypoint /app/.venv/bin/python ai-platform-fakes:latest -c "import fakes.autolabel, fakes.llm; print('  fakes OK')"
+
+say "組成安裝包 $DEST"
+rm -rf "$DEST"; mkdir -p "$DEST"/{images,bin,deploy,docs}
+echo "$VERSION" > "$DEST/VERSION"
+cp "$HERE/ai-platform.sh" "$DEST/"; chmod +x "$DEST/ai-platform.sh"
+# 設定：compose 的 build: 換成 image:（客戶端不建置）；不帶開發機的 .env、憑證、kubeconfig
+mkdir -p "$DEST/deploy/local"
+(cd "$P/deploy/local" && tar --exclude=.env --exclude=generated --exclude=kubeconfig.kind --exclude=README.md --exclude='compose.monai.yaml' --exclude='compose.ollama.yaml' -cf - .) | tar -x -C "$DEST/deploy/local"
+python3 "$HERE/release_compose.py" "$DEST/deploy/local"
+cp -r "$P/deploy/kind" "$DEST/deploy/kind"; rm -f "$DEST/deploy/kind/README.md"
+chmod +x "$DEST"/deploy/kind/*.sh "$DEST/deploy/local/platform-host.sh"
+curl -fsSL -o "$DEST/deploy/kueue-manifests.yaml" "https://github.com/kubernetes-sigs/kueue/releases/download/$KUEUE_VERSION/manifests.yaml"
+cp "$(command -v kind)" "$(command -v kubectl)" "$DEST/bin/"
+
+say "匯出映像（約 5 分鐘）"
+docker save ai-platform-api:latest ai-platform-web:latest ai-platform-fakes:latest | gzip -1 > "$DEST/images/platform.tar.gz"
+docker save platform-trainer:dev | gzip -1 > "$DEST/images/trainer.tar.gz"
+
+cp "$HERE/測試手冊.md" "$DEST/docs/"
+cp "$REPO/docs/delivery/第三方授權清單.md" "$DEST/docs/" 2>/dev/null || true
+if [ -n "${DEMO_DATA:-}" ]; then
+  say "附上演示資料"
+  D="$DEST/demo-data"; mkdir -p "$D/影像-訓練" "$D/影像-測試" "$D/專家標註-參考"
+  for split in train test; do
+    t=$([ $split = train ] && echo 影像-訓練 || echo 影像-測試)
+    for pdir in "$DEMO_DATA/dicom/$split"/*/; do
+      id=$(basename "$pdir")
+      cp -r "$pdir/CT" "$D/$t/$id"
+      cp -r "$pdir/SEG" "$D/專家標註-參考/$id"
+    done
+  done
+  cp "$DEMO_DATA/clinical.csv" "$D/臨床資料.csv"
+  cp "$DEMO_DATA/README.md" "$D/README.md"
+fi
+
+(cd "$DEST" && find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS)
+say "完成"
+du -sh "$DEST"
+echo "$DEST"
