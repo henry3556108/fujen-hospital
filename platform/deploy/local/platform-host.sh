@@ -7,11 +7,13 @@
 #   ./platform-host.sh set <IP>        手動指定 IP 並套用
 #   ./platform-host.sh check           比對目前偵測到的 IP 與已記錄的 IP（不同時結束碼 3）
 #   ./platform-host.sh sync-keycloak   只把目前 IP 的網址寫進 Keycloak（第一次安裝時，Keycloak 啟動後執行）
-#   ./platform-host.sh open            用瀏覽器開網址總覽頁（桌面圖示「平台服務網址」）
-#   ./platform-host.sh gui             圖形視窗：選擇或輸入 IP（桌面圖示「變更平台 IP」）
+#   ./platform-host.sh open            用瀏覽器開網址總覽頁（安裝包的「開啟平台.sh」、桌面圖示「AI 平台入口」使用）
+#   ./platform-host.sh pages           依目前 IP 重新產生網址總覽頁與 AI平台入口.html（不重啟服務）
+#   ./platform-host.sh gui             圖形視窗：選擇或輸入 IP
 #   選項：--no-restart                 只產生設定，不重啟服務（安裝流程在服務啟動前使用）
 #
-# 套用時：寫 .env（compose 會自動讀）→ 產生自簽憑證、Gateway 設定、網址總覽頁（generated/）
+# 套用時：寫 .env（compose 會自動讀）→ 產生自簽憑證、Gateway 設定、網址總覽頁、
+#        單檔入口頁 AI平台入口.html（寫死目前 IP，可複製給院內其他電腦；generated/）
 #        → 重啟受影響的服務 → 把新網址加進 Keycloak 允許的登入轉址。資料庫與種子資料不受影響。
 set -euo pipefail
 cd "$(dirname "$0")"
@@ -118,7 +120,8 @@ open(dst, 'w', encoding='utf-8').write('# 自動產生，請勿手動修改（�
 PY
 }
 
-gen_services_page() {
+gen_services_page() {  # generated/services.html：網址總覽（Gateway 9443 提供）
+  mkdir -p "$GEN"
   python3 - "$GEN/services.html" "$1" "$(env_get PLATFORM_HOST_SET_AT)" <<'PY'
 import sys, html
 dst, ip, at = sys.argv[1:]
@@ -167,6 +170,72 @@ open(dst, 'w', encoding='utf-8').write(f'''<!DOCTYPE html>
 </body></html>
 ''')
 PY
+}
+
+gen_portal_page() {  # generated/AI平台入口.html：單檔、寫死目前 IP、不引用外部檔案；Windows／Mac 點兩下用瀏覽器開
+  mkdir -p "$GEN"
+  python3 - "$GEN/AI平台入口.html" "$1" "$(env_get PLATFORM_HOST_SET_AT)" <<'PORTAL'
+import sys, html
+dst, ip, at = sys.argv[1:]
+e = html.escape
+entries = [  # (名稱, 網址, 用途, 可點開)
+    ("平台網頁（登入）", f"https://{ip}:9443", "從這裡登入，使用數據管理、影像標註、模型訓練、部署與推論等所有功能。", True),
+    ("登入服務（Keycloak）", f"https://{ip}:8443/realms/ai-platform/", "第一次使用請先開一次並接受憑證，否則平台登入會顯示「無法連線到登入服務」。", True),
+    ("帳號管理台（Keycloak）", f"https://{ip}:8443/admin", "系統管理員管理登入帳號；一般使用者不需要開。", True),
+    ("OHIF 影像檢視器", f"https://{ip}:9444", "瀏覽 DICOM 影像；通常從平台的影像標註頁直接開啟。", True),
+    ("網址總覽", f"https://{ip}:9443/services.html", "平台主機上的完整網址清單，含只能在主機上開的監控頁。", True),
+    ("API Gateway", f"https://{ip}:9443/api", "程式呼叫用（要帶平台 Token），與網頁同一個網址；呼叫方式見平台「模型部署」的「呼叫說明」分頁。", False),
+]
+host_only = [("Grafana 監控", "http://127.0.0.1:33000"), ("Prometheus", "http://127.0.0.1:39090"),
+             ("Alertmanager", "http://127.0.0.1:39093"), ("Mailpit 收信", "http://127.0.0.1:8025")]
+def card(name, url, desc, link):
+    action = (f'<a class="btn" href="{e(url)}" target="_blank" rel="noopener">開啟</a>' if link
+              else '<span class="tag">程式用</span>')
+    return f'<li class="entry"><div><h2>{e(name)}</h2><p>{e(desc)}</p><code>{e(url)}</code></div>{action}</li>'
+cards = "\n".join(card(*x) for x in entries)
+local = "".join(f"<li>{e(n)}：<code>{e(u)}</code></li>" for n, u in host_only)
+open(dst, "w", encoding="utf-8").write(f"""<!DOCTYPE html>
+<html lang="zh-Hant"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>AI 平台入口（{e(ip)}）</title>
+<style>
+ :root{{--fg:#1f2933;--muted:#52606d;--line:#e4e7eb;--bg:#fff;--card:#f8fafc;--accent:#0b63ce;--warn:#fffbea}}
+ @media (prefers-color-scheme:dark){{:root{{--fg:#e5e7eb;--muted:#9ca3af;--line:#374151;--bg:#111827;--card:#1f2937;--accent:#60a5fa;--warn:#2d2a1a}}}}
+ *{{box-sizing:border-box}}
+ body{{font-family:system-ui,"Noto Sans TC","Microsoft JhengHei","PingFang TC",sans-serif;background:var(--bg);color:var(--fg);max-width:860px;margin:2rem auto;padding:0 1rem;line-height:1.6}}
+ h1{{font-size:1.5rem;margin:0 0 .25rem}} .meta{{color:var(--muted);margin:0 0 1.25rem}}
+ ul.entries{{list-style:none;padding:0;margin:0 0 1.5rem;display:grid;gap:.75rem}}
+ .entry{{display:flex;gap:1rem;align-items:center;justify-content:space-between;background:var(--card);border:1px solid var(--line);border-radius:10px;padding:.9rem 1rem}}
+ .entry h2{{font-size:1.05rem;margin:0}} .entry p{{margin:.15rem 0;color:var(--muted)}} .entry code{{font-size:.85rem;word-break:break-all}}
+ .btn{{flex:none;background:var(--accent);color:#fff;text-decoration:none;padding:.45rem 1.1rem;border-radius:6px;font-weight:600}}
+ .tag{{flex:none;color:var(--muted);border:1px solid var(--line);border-radius:6px;padding:.35rem .8rem}}
+ .note{{background:var(--warn);border-left:4px solid #f0b429;padding:.75rem 1rem;margin:1rem 0;border-radius:4px}}
+ .note ol{{margin:.25rem 0 .25rem 1.25rem;padding:0}} h3{{font-size:1rem;margin:1.5rem 0 .25rem}} a{{color:var(--accent)}}
+ footer{{color:var(--muted);font-size:.9rem;margin-top:2rem;border-top:1px solid var(--line);padding-top:.75rem}}
+</style></head><body>
+<h1>AI 模型開發管理平台：入口</h1>
+<p class="meta">平台位址 <strong>{e(ip)}</strong>　產生時間 {e(at)}<br>這個檔案可以複製到院內其他電腦（Windows、Mac），點兩下就會用瀏覽器開啟。</p>
+<ul class="entries">
+{cards}
+</ul>
+<div class="note">
+ <strong>第一次開啟會出現「不安全」或「憑證無效」警告</strong>（平台使用自簽憑證）：
+ <ol>
+  <li>Chrome、Edge：按「進階」→「繼續前往 {e(ip)}（不安全）」。Firefox：「進階」→「接受風險並繼續」。Safari：「顯示詳細資訊」→「瀏覽此網站」。</li>
+  <li><strong>「登入服務（Keycloak）」也要先開一次並同樣按繼續</strong>，否則平台登入會失敗。</li>
+ </ol>
+ 不想每次都按：下載<a href="https://{e(ip)}:9443/platform.crt">平台憑證（platform.crt）</a>匯入電腦。
+ Windows：點兩下憑證 →「安裝憑證」→ 存放區選「受信任的根憑證授權單位」。Mac：用「鑰匙圈存取」加入「系統」鑰匙圈，再把這張憑證設為「永遠信任」。
+ 平台 IP 變更後憑證會重新產生，要重新匯入。
+</div>
+<h3>帳號</h3>
+<p>示範帳號：admin01（系統管理員）、pi01（計畫主持人）、md01（醫師）、ra01（研究助理）。密碼請向平台管理者索取。</p>
+<h3>只能在平台主機上開</h3>
+<ul>{local}</ul>
+<footer>開不了？請確認這台電腦與平台主機在同一個網路、平台已啟動（平台主機桌面的「AI 平台入口」），以及平台 IP 沒有變更。
+平台 IP 變更後請重新複製這個檔案（平台主機的安裝包目錄與桌面都有最新版）。</footer>
+</body></html>
+""")
+PORTAL
 }
 
 compose() {  # 在這個目錄執行 docker compose；COMPOSE_FILE 等由 .env 提供
@@ -227,7 +296,7 @@ apply_ip() {
   [ -n "$(env_get JOB_IO_BASE_URL)" ] || env_set JOB_IO_BASE_URL "http://ai-platform-api-1:8000"
 
   echo "== 產生自簽憑證、Gateway 設定、網址總覽頁（generated/）"
-  gen_cert "$ip"; gen_apisix "$ip"; gen_services_page "$ip"
+  gen_cert "$ip"; gen_apisix "$ip"; gen_services_page "$ip"; gen_portal_page "$ip"
 
   if [ "$restart" = 1 ] && keycloak_running; then
     echo "== 重啟受影響的服務（資料保留）"
@@ -240,6 +309,8 @@ apply_ip() {
   fi
   echo
   print_urls "$ip"
+  # 客戶安裝包（deploy/local 的上兩層有 ai-platform.sh）：更新桌面「AI 平台入口」與安裝包根目錄的 AI平台入口.html
+  if [ -x "$HERE/../../ai-platform.sh" ]; then "$HERE/../../ai-platform.sh" shortcuts >/dev/null 2>&1 || true; fi
 }
 
 restart=1
@@ -272,6 +343,10 @@ case "${1:-show}" in
     ip=$(env_get PLATFORM_HOST)
     url="https://${ip:-localhost}:9443/services.html"; [ -n "$ip" ] || url="http://localhost:9082"
     xdg-open "$url" >/dev/null 2>&1 || echo "$url" ;;
+  pages)
+    ip=$(env_get PLATFORM_HOST); [ -n "$ip" ] || die "還沒有設定平台 IP"
+    gen_services_page "$ip"; gen_portal_page "$ip"
+    echo "已產生 $GEN/services.html、$GEN/AI平台入口.html" ;;
   sync-keycloak)
     ip=$(env_get PLATFORM_HOST); [ -n "$ip" ] || die "還沒有設定平台 IP"
     wait_keycloak; update_keycloak_clients "$ip" ;;
@@ -298,5 +373,5 @@ case "${1:-show}" in
     if grep -q "^錯誤：" "$log"; then zenity --error --width 500 --text "$(grep "^錯誤：" "$log")"; exit 1; fi
     zenity --info --width 520 --title "完成" --text "平台 IP 已改成 $pick。\n區網電腦請開：https://$pick:9443/services.html"
     xdg-open "https://$pick:9443/services.html" >/dev/null 2>&1 || true ;;
-  *) sed -n '2,15p' "$0" | sed 's/^# \{0,1\}//'; exit 1 ;;
+  *) sed -n '2,17p' "$0" | sed 's/^# \{0,1\}//'; exit 1 ;;
 esac

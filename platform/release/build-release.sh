@@ -7,7 +7,7 @@
 # 1. 從目前的 git commit 取出乾淨的原始碼（未提交的修改不會進安裝包）
 # 2. 建置發行版映像：API、trainer、假服務的 Python 程式編譯成機器碼（.so）；網頁是壓縮過的 JS，沒有 source map
 # 3. 檢查映像內沒有平台原始碼（.py、Dockerfile、tests、source map）
-# 4. 組成安裝包：映像、設定、安裝啟動腳本、kind／kubectl、Kueue manifest、測試手冊、演示資料
+# 4. 組成安裝包：映像、設定、安裝啟動腳本（ai-platform.sh、開啟平台.sh）、kind／kubectl、Kueue manifest、測試手冊、演示資料
 set -euo pipefail
 # 剛加入 docker 群組、還沒重新登入時：整支腳本改用 docker 群組身分重新執行一次
 if command -v docker >/dev/null && ! docker info >/dev/null 2>&1 && id -nG "$USER" | grep -qw docker \
@@ -69,7 +69,7 @@ docker run --rm --entrypoint /app/.venv/bin/python ai-platform-fakes:latest -c "
 say "組成安裝包 $DEST"
 rm -rf "$DEST"; mkdir -p "$DEST"/{images,bin,deploy,docs}
 echo "$VERSION" > "$DEST/VERSION"
-cp "$HERE/ai-platform.sh" "$DEST/"; chmod +x "$DEST/ai-platform.sh"
+cp "$HERE/ai-platform.sh" "$HERE/開啟平台.sh" "$DEST/"; chmod +x "$DEST/ai-platform.sh" "$DEST/開啟平台.sh"   # 開啟平台.sh：點兩下啟動並開網址總覽
 # 設定：compose 的 build: 換成 image:（客戶端不建置）；不帶開發機的 .env、憑證、kubeconfig
 mkdir -p "$DEST/deploy/local"
 (cd "$P/deploy/local" && tar --exclude=.env --exclude=generated --exclude=kubeconfig.kind --exclude=README.md --exclude='compose.monai.yaml' --exclude='compose.ollama.yaml' -cf - .) | tar -x -C "$DEST/deploy/local"

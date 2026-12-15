@@ -8,6 +8,11 @@ services:
       KUBECONFIG: /etc/platform/kubeconfig.kind
       JOB_NAMESPACE: platform-jobs
       JOB_IMAGE: busybox:1.36
+      # GPU 區塊（docs/specs/gpu-ticket-vram.md 9.3）：與 overlays/kind 的 GPU_CARDS 相同的 3 張假卡，對上 kind/kind-config.yaml 的節點：
+      # GPU 0 在共享池節點 ai-platform-worker4（platform/gpu-physical=1），GPU 1、2 在獨佔池節點 ai-platform-worker3（=2）。
+      # 預設區塊：GPU 0 共享（扣常駐後任務上限 67,930 MiB）、GPU 1、2 各一塊獨佔（92,506 MiB）。
+      # worker4 接真 GPU（kind/gpu-node.sh）時在 .env 設 GPU_CARDS，把 GPU 0 的 UUID 換成 nvidia-smi -L 的值。
+      GPU_CARDS: ${GPU_CARDS:-0:GPU-00000000-0000-0000-0000-000000000000:97887@ai-platform-worker4,1:GPU-00000000-0000-0000-0000-000000000001:97887@ai-platform-worker3,2:GPU-00000000-0000-0000-0000-000000000002:97887@ai-platform-worker3}
     volumes:
       - ./kubeconfig.kind:/etc/platform/kubeconfig.kind:ro
     networks:
