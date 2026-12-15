@@ -1,0 +1,64 @@
+<!DOCTYPE html>
+<html lang="zh-Hant"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<!-- 正式機 MAIES（192.168.1.97）的入口頁：單檔、不引用外部檔案，可複製給院內其他電腦點兩下開啟。
+     網址來源：platform/deploy/k8s/overlays/production（ingress.yaml、kustomization.yaml、components/grpc-inference、
+     hl7-mllp、orthanc-dimse-nodeport）與 platform/deploy/production-monitoring（Grafana、Mailpit、告警 Webhook）；
+     2026-12-15 以 kubectl get ingress,svc -A（只讀）與 curl 核對。不寫任何密碼。 -->
+<title>AI 平台入口（192.168.1.97）</title>
+<style>
+ :root{--fg:#1f2933;--muted:#52606d;--line:#e4e7eb;--bg:#fff;--card:#f8fafc;--accent:#0b63ce;--warn:#fffbea}
+ @media (prefers-color-scheme:dark){:root{--fg:#e5e7eb;--muted:#9ca3af;--line:#374151;--bg:#111827;--card:#1f2937;--accent:#60a5fa;--warn:#2d2a1a}}
+ *{box-sizing:border-box}
+ body{font-family:system-ui,"Noto Sans TC","Microsoft JhengHei","PingFang TC",sans-serif;background:var(--bg);color:var(--fg);max-width:880px;margin:2rem auto;padding:0 1rem;line-height:1.6}
+ h1{font-size:1.5rem;margin:0 0 .25rem} h2.sec{font-size:1.1rem;margin:1.75rem 0 .5rem} .meta{color:var(--muted);margin:0 0 1.25rem}
+ ul.entries{list-style:none;padding:0;margin:0;display:grid;gap:.75rem}
+ .entry{display:flex;gap:1rem;align-items:center;justify-content:space-between;background:var(--card);border:1px solid var(--line);border-radius:10px;padding:.9rem 1rem}
+ .entry h3{font-size:1.05rem;margin:0} .entry p{margin:.15rem 0;color:var(--muted)} .entry code{font-size:.85rem;word-break:break-all}
+ .btn{flex:none;background:var(--accent);color:#fff;text-decoration:none;padding:.45rem 1.1rem;border-radius:6px;font-weight:600}
+ .tag{flex:none;color:var(--muted);border:1px solid var(--line);border-radius:6px;padding:.35rem .8rem;white-space:nowrap}
+ table{border-collapse:collapse;width:100%} td,th{border-bottom:1px solid var(--line);padding:.5rem;text-align:left;vertical-align:top} th{color:var(--muted);font-weight:600}
+ .note{background:var(--warn);border-left:4px solid #f0b429;padding:.75rem 1rem;margin:1rem 0;border-radius:4px}
+ .note ol{margin:.25rem 0 .25rem 1.25rem;padding:0} a{color:var(--accent)}
+ footer{color:var(--muted);font-size:.9rem;margin-top:2rem;border-top:1px solid var(--line);padding-top:.75rem}
+</style></head><body>
+<h1>AI 模型開發管理平台：入口</h1>
+<p class="meta">平台位址 <strong>192.168.1.97</strong>（院內網路）　更新日期 2026-12-15<br>這個檔案可以複製到院內其他電腦（Windows、Mac），點兩下就會用瀏覽器開啟。</p>
+
+<h2 class="sec">一般使用者</h2>
+<ul class="entries">
+ <li class="entry"><div><h3>平台網頁（登入）</h3><p>從這裡登入，使用數據管理、影像標註、模型訓練、部署與推論、大型語言模型等所有功能。</p><code>https://192.168.1.97</code></div><a class="btn" href="https://192.168.1.97/" target="_blank" rel="noopener">開啟</a></li>
+ <li class="entry"><div><h3>登入服務（Keycloak）</h3><p>個人帳號設定（例如修改自己的密碼）；平台登入時會自動轉到這裡。登入顯示「無法連線到登入服務」時先開一次這裡。</p><code>https://192.168.1.97:9443</code></div><a class="btn" href="https://192.168.1.97:9443/realms/ai-platform/account/" target="_blank" rel="noopener">開啟</a></li>
+ <li class="entry"><div><h3>OHIF 影像檢視器</h3><p>瀏覽 DICOM 影像；通常從平台的影像標註頁直接開啟。</p><code>https://192.168.1.97:8443</code></div><a class="btn" href="https://192.168.1.97:8443/" target="_blank" rel="noopener">開啟</a></li>
+</ul>
+
+<h2 class="sec">管理者</h2>
+<ul class="entries">
+ <li class="entry"><div><h3>帳號與權限管理</h3><p>帳號、專案、角色在平台網頁的「管理後台 → 帳號管理」處理（以系統管理員帳號 admin01 登入）。Keycloak 管理主控台不對外開放，資訊人員只在平台主機以 kubectl port-forward 開啟。</p><code>https://192.168.1.97/admin/users</code></div><a class="btn" href="https://192.168.1.97/admin/users" target="_blank" rel="noopener">開啟</a></li>
+ <li class="entry"><div><h3>Grafana 系統監控</h3><p>GPU、節點與服務狀態的監控儀表板；以 Grafana 自己的帳號登入。</p><code>https://192.168.1.97:3443</code></div><a class="btn" href="https://192.168.1.97:3443/" target="_blank" rel="noopener">開啟</a></li>
+ <li class="entry"><div><h3>Mailpit 告警信收件匣</h3><p>查看系統告警與 FHIR 流量告警寄出的信；需要另外的管理帳號密碼。</p><code>https://192.168.1.97:8025</code></div><a class="btn" href="https://192.168.1.97:8025/" target="_blank" rel="noopener">開啟</a></li>
+ <li class="entry"><div><h3>告警 Webhook 記錄器</h3><p>通訊軟體通知的示範接收端，確認告警有送出；需要另外的管理帳號密碼。</p><code>https://192.168.1.97:8026</code></div><a class="btn" href="https://192.168.1.97:8026/" target="_blank" rel="noopener">開啟</a></li>
+</ul>
+
+<h2 class="sec">程式與設備介接（不是網頁，瀏覽器打不開）</h2>
+<table>
+ <tr><th>入口</th><th>位址</th><th>用途</th></tr>
+ <tr><td>API Gateway</td><td><code>https://192.168.1.97/api/</code></td><td>平台 REST API，要帶平台 Token；呼叫方式見平台「模型部署」的「呼叫說明」分頁</td></tr>
+ <tr><td>DICOMweb</td><td><code>https://192.168.1.97/dicomweb/projects/{專案編號}/</code></td><td>查詢與取影像（QIDO-RS、WADO-RS），要帶 Token</td></tr>
+ <tr><td>FHIR R4</td><td><code>https://192.168.1.97/fhir/projects/{專案編號}/</code></td><td>臨床資料交換，要帶 Token</td></tr>
+ <tr><td>gRPC 推論</td><td><code>192.168.1.97:50051</code>（TLS）</td><td>已部署模型的 gRPC 推論介面，與 REST 推論同一套權限</td></tr>
+ <tr><td>DICOM 接收</td><td>AE Title <code>PLATFORM</code>，<code>192.168.1.97:30424</code></td><td>院內設備送入影像（只收不查：C-ECHO、C-STORE）</td></tr>
+ <tr><td>HL7 V2 MLLP 接收</td><td><code>192.168.1.97:30575</code></td><td>院方介面引擎送 HL7 V2；要先在「管理後台 → 院方介接」設定對應才會收</td></tr>
+</table>
+
+<div class="note">
+ <strong>出現「不安全」或「憑證無效」警告時</strong>：平台使用院內 CA 簽發的憑證，電腦還沒信任這張 CA 就會警告。
+ <ol>
+  <li>下載<a href="https://192.168.1.97/api/tools/ca-cert/download">院內 CA 憑證（ca.crt）</a>，核對 SHA-256 指紋：<br><code>D8:C0:86:27:18:18:F8:75:5D:09:79:7B:E8:75:A8:D2:F0:20:0A:38:0A:7C:B7:45:B3:69:99:C2:1D:B8:5D:0E</code></li>
+  <li>Windows：點兩下 ca.crt →「安裝憑證」→ 存放區選「受信任的根憑證授權單位」。Mac：用「鑰匙圈存取」加入「系統」鑰匙圈，再把它設為「永遠信任」。</li>
+  <li>重新開啟瀏覽器。暫時不匯入也可以：Chrome、Edge 按「進階」→「繼續前往」（443、8443、9443 三個埠都要各按一次）。</li>
+ </ol>
+</div>
+
+<footer>開不了？請確認這台電腦在院內網路，且防火牆允許連到 192.168.1.97 的 443、8443、9443（管理者另加 3443、8025、8026）。
+帳號由平台管理者建立；系統管理員為 admin01（第一次登入須改密碼）。本頁不記載任何密碼。</footer>
+</body></html>

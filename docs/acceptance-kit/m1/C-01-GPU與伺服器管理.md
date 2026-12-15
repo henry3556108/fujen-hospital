@@ -1,16 +1,37 @@
 # C-01 多台 GPU／CPU 伺服器管理：驗收操作劇本
 
-> 網頁步驟已於 2026-10-03 在乙方開發環境（kind 叢集 `ai-platform`、假 GPU）逐步操作驗證，截圖在 `shots/<TC-ID>/`。
-> 平台更新到 integration/wp5-8（1421f98 之後）後，同日 21:40–21:57 UTC 重新驗證 TC-C01-01、02、03、04、05、08（文字與截圖已更新）；TC-C01-06 與 TC-C01-07 沿用第一次演練（19:00 前）的結果，本次未重跑。數字以開發環境為例；甲方環境的節點名稱、GPU 數量不同，見每項的「開發環境與甲方環境的差異」。
+> **2026-12-15 改為「區塊模式」**（規格 `docs/specs/gpu-ticket-vram.md`）：GPU 不再以「整張卡／時間片份數」分配，而是切成「區塊」，每個區塊屬於獨佔池或共享池，工作送出時宣告 VRAM（MiB），平台發號碼牌、嚴格照號碼放行。TC-C01-01、02、04、05、08、09 的步驟與預期結果已改寫為甲方正式機的**驗收模式**；畫面文字以區塊模式網頁的實際文字為準，截圖待重拍（`shots/` 內 10/03 的舊截圖是時間片版，僅供參考）。
+> TC-C01-03、06、07 的操作不受影響，沿用 2026-10-03 在開發環境（kind 叢集 `ai-platform`、假 GPU）的驗證結果。
+
+## 區塊模式：驗收當天的數字
+
+正式機 MAIES 目前只有 1 張 RTX PRO 6000 Blackwell（97,887 MiB），以「驗收模式」切成 3 個區塊：
+
+| 項目 | 數值 |
+|---|---|
+| 驅動保留 | 512 MiB |
+| 安全緩衝 5% | 4,869 MiB |
+| GPU 0 任務空間 | 92,506 MiB |
+| 區塊 1：獨佔池 | 24,576 MiB（24 GB） |
+| 區塊 2：獨佔池 | 24,576 MiB（24 GB） |
+| 區塊 3：共享池（其餘） | 43,354 MiB |
+| 常駐服務保留（從區塊 3 扣） | Ollama 16,384 MiB＋MONAI Label 8,192 MiB |
+| **共享池任務上限** | **18,778 MiB（約 18.3 GB）**，同時執行上限 4 件 |
+
+- 「訓練（GPU）」測試工作預設宣告 **4,096 MiB**：獨佔池每件占 1 塊；共享池 18,778 MiB 最多同時放 4 件。
+- 切塊是**記帳＋框架層上限**（TensorFlow／PyTorch 的記憶體上限），不是硬體隔離：3 個區塊在同一張卡上，運算速度會互相影響（說明見 `docs/delivery/GPU-MIG說明.md`）。
+- **驗收期間不要改區塊設定**（只有 TC-A02-07 會改，且最後還原）；改設定會影響排隊中與之後送出的工作。
+- 日後 3 張卡（正式三卡）時：GPU 0 一塊共享（任務上限約 67,930 MiB＝66.3 GB）、GPU 1、2 各一塊獨佔整張（各 92,506 MiB）；本劇本的件數與預期不變，只有區塊所在的 GPU 編號不同。
 
 ## 共同前置條件
 
-1. 平台已部署並可登入（開發環境：網頁 http://localhost:38982，Gateway http://localhost:38980）。
-2. 操作電腦可執行 `kubectl`，context 指向平台叢集（開發環境：`kind-ai-platform`）。以下指令省略 `--context`。
+1. 平台已部署並可登入（甲方正式機：平台網址；開發環境：網頁 http://localhost:38982，Gateway http://localhost:38980）。
+2. 操作電腦可執行 `kubectl`，context 指向平台叢集。以下指令省略 `--context`。
 3. 叢集內沒有其他人的工作在跑（佇列順序與 GPU Dashboard 會被別人的工作影響）：`kubectl -n platform-jobs get pods --field-selector=status.phase=Running` 應無輸出。
-4. 「排程與叢集」各頁的進入方式：以 `admin01` 登入 → 左側「帳號管理」（上方分頁為「Dashboard 總覽｜Account 帳號｜專案｜專案成員｜標註群組｜稽核紀錄｜共享排程設定｜資料交換（FHIR）」）→ 上方分頁「共享排程設定」→ 頁內分頁「共享排程設定｜GPU 群組｜叢集節點｜GPU Dashboard｜監控儀表板」。
+4. 「運算資源」各頁的進入方式：以 `admin01` 登入 → 左側管理區「運算資源」→ 上方分頁「GPU Dashboard｜佇列排程｜共享排程設定｜GPU 群組｜節點｜工作資源設定｜測試工作」。區塊設定在「共享排程設定」分頁（分頁名稱以畫面為準）。
 5. 「專案工作」頁的進入方式：右上「目前專案」選專案 → 左側「建模管理」→ 卡片「專案工作」（網址 `/training/jobs`）。
 6. 網頁閒置一段時間（演練時約 10–15 分鐘）會回到登入頁，點「登入」重新登入即可，已送出的工作不受影響。
+7. 區塊設定為預設的驗收模式（上表）：「共享排程設定」分頁顯示區塊 1、2「獨佔池 24,576 MiB」、區塊 3「共享池 43,354 MiB（扣常駐後 18,778 MiB）」。
 
 **本劇本建立的物件（驗收後清除，見文末）**：GPU 群組 `KIT-C-high`、`KIT-C-low`；專案 `KIT-C-p1`、`KIT-C-p2`、`KIT-C-p3`。正式驗收時可改用甲方同意的名稱。
 
@@ -22,39 +43,30 @@
 
 **前置條件**：共同前置條件 1、2、4。
 
-**使用資料或帳號**：`admin01`（開發環境密碼 `Admin01-dev!`）。
+**使用資料或帳號**：`admin01`。
 
 **操作步驟**
 
-1. 以 `admin01` 登入，點左側「帳號管理」。
-2. 點上方分頁「共享排程設定」，再點頁內分頁「叢集節點」。
-3. 截圖整頁。
-4. 在操作電腦執行：
+1. 以 `admin01` 登入，左側「運算資源」→ 分頁「節點」。
+2. 截圖整頁。
+3. 在操作電腦執行：
    ```bash
-   kubectl get nodes -L platform/pool -o custom-columns='節點:.metadata.name,池:.metadata.labels.platform/pool,就緒:.status.conditions[?(@.type=="Ready")].status,GPU份數:.status.capacity.nvidia\.com/gpu,實體GPU:.metadata.labels.platform/gpu-physical' | tee C01-01-kubectl.txt
+   kubectl get nodes -o custom-columns='節點:.metadata.name,池:.metadata.labels.platform/pool,獨佔區塊:.metadata.labels.platform/gpu-exclusive,共享區塊:.metadata.labels.platform/gpu-shared,就緒:.status.conditions[?(@.type=="Ready")].status,獨佔塊數:.status.capacity.platform/gpu-block,共享VRAM:.status.capacity.platform/vram-mib,實體GPU:.metadata.labels.platform/gpu-physical' | tee C01-01-kubectl.txt
+   nvidia-smi -L | tee -a C01-01-kubectl.txt
    ```
-5. 逐列比對網頁表格與 kubectl 輸出：節點名稱、節點池、狀態、實體 GPU、GPU 份數。
+4. 逐列比對網頁表格與 kubectl 輸出：節點名稱、狀態、實體 GPU、區塊（獨佔塊數、共享 VRAM）。
 
-**預期結果**（`shots/TC-C01-01/01-叢集節點.png`）
+**預期結果**（甲方正式機，驗收模式；截圖待重拍）
 
-- 上方 4 格（同一高度對齊）：節點數 `5`、就緒節點 `5`、實體 GPU `3`、可排程 GPU 份數 `6`。
-- 表格 5 列：
-
-  | 節點 | 節點池 | 用途 | 狀態 | 實體 GPU | GPU 份數 | 可分配 |
-  |---|---|---|---|---|---|---|
-  | ai-platform-control-plane | — | 控制平面 | 就緒 | 0 | 0 | 0 |
-  | ai-platform-worker | cpu-web | 網頁服務 | 就緒 | 0 | 0 | 0 |
-  | ai-platform-worker2 | cpu-data | 資料清洗 | 就緒 | 0 | 0 | 0 |
-  | ai-platform-worker3 | gpu-exclusive | GPU 獨占 | 就緒 | 2 | 2 | 2 |
-  | ai-platform-worker4 | gpu-shared | GPU 共享 | 就緒 | 1 | 4 | 4 |
-
-- kubectl 輸出同樣 5 個節點，池、GPU 份數、實體 GPU 一致。差異 0。
+- 節點 1 個（`maies`，單節點：GPU 與 CPU 工作在同一台），就緒 1、實體 GPU `1`。
+- kubectl：`maies` 同時有 `platform/gpu-exclusive=true`、`platform/gpu-shared=true`；`platform/gpu-block`＝`2`、`platform/vram-mib`＝`18778`。
+- `nvidia-smi -L` 列出 1 張 `NVIDIA RTX PRO 6000 Blackwell Workstation Edition`，與網頁實體 GPU 數一致。差異 0。
 
 **留存證據**：網頁截圖；`C01-01-kubectl.txt`；比對表（一列一節點，「一致」欄）。
 
-**若結果不符**：網頁少節點或顯示錯誤訊息時，查平台 API 讀 Node 的權限：`kubectl auth can-i list nodes --as=system:serviceaccount:ai-platform:platform-api`；節點池顯示「—」表示節點沒有 `platform/pool` 標籤。
+**若結果不符**：網頁少節點或顯示錯誤訊息時，查平台 API 讀 Node 的權限：`kubectl auth can-i list nodes --as=system:serviceaccount:ai-platform:platform-api`；`platform/gpu-block` 或 `platform/vram-mib` 空白：kubelet 重啟後自訂資源被清掉，平台同步迴圈會在約 1 分鐘內補回，仍空白時到「共享排程設定」重新儲存一次（值不變）。
 
-**開發環境與甲方環境的差異**：開發環境 5 個 kind 節點、假 GPU（worker3 2 張獨占、worker4 1 張切 4 份）；甲方依實際主機與 GPU 數。
+**開發環境與甲方環境的差異**：開發環境為 kind 多節點、3 張假卡（GPU 0 共享、GPU 1、2 獨佔，即正式三卡的配置）；甲方正式機為單節點 1 張卡的驗收模式。
 
 ---
 
@@ -62,50 +74,34 @@
 
 **合約指標**：「GPU 群組：建立 2 個群組，依等級分群」，**重新載入一致 100%**。
 
-> **已知缺口**：「依等級分群」尚未實作。目前群組只有「群組名稱、GPU 池（獨占／共享）、模式、GPU 數量」，沒有 GPU 等級（例如 H100／A100、或高／低階）欄位，也無法依 GPU 型號分群。現場暫以「GPU 池」區分（獨占池＝高階、整張卡；共享池＝低階、時間片），並以群組名稱標示等級，須事先向甲方說明；功能補上後更新本步驟。
+> **說明**：群組以「GPU 池」分級（獨佔池＝高階：區塊獨用、不被其他訓練占用記憶體；共享池＝低階：多件共用一個區塊的 VRAM），群組名稱標示等級。群組的「GPU 數量」在區塊模式代表「區塊數」：獨佔池最多 2（驗收模式獨佔區塊數），共享池固定 1。須事先向甲方說明。
 
-**前置條件**：共同前置條件 1、4。
+**前置條件**：共同前置條件 1、4、7。
 
 **使用資料或帳號**：`admin01`。
 
 **操作步驟**
 
 1. 進入「GPU 群組」分頁（共同前置條件 4）。
-2. 在「新增 GPU 群組」區塊：「群組名稱（必填）」輸入 `KIT-C-high`；「GPU 池」選 `獨占池（gpu-exclusive）`；「GPU 數量」輸入 `2`。
-3. 點「新增群組」。
-4. 「群組名稱（必填）」輸入 `KIT-C-low`；「GPU 池」選 `共享池（gpu-shared）`；「GPU 數量」輸入 `1`。
-5. 點「新增群組」。
-6. 按瀏覽器的重新整理（F5）。
-7. 截圖群組列表。
-8. （比對後端）執行：
-   ```bash
-   TOKEN=$(curl -s http://localhost:38180/realms/ai-platform/protocol/openid-connect/token -d grant_type=password -d client_id=ai-platform-web -d username=admin01 --data-urlencode 'password=Admin01-dev!' | python3 -c 'import sys,json;print(json.load(sys.stdin)["access_token"])')
-   curl -s -H "Authorization: Bearer $TOKEN" http://localhost:38980/api/admin/gpu-groups | python3 -m json.tool | tee C01-02-api.txt
-   ```
-   （甲方環境 Keycloak 關閉密碼授權，改以瀏覽器開發者工具「Network」查看 `gpu-groups` 回應，或省略本步。）
+2. 新增群組：「群組名稱（必填）」輸入 `KIT-C-high`；「GPU 池」選 `獨占池（gpu-exclusive）`；「GPU 數量」輸入 `2`；儲存。
+3. 新增群組：「群組名稱（必填）」輸入 `KIT-C-low`；「GPU 池」選 `共享池（gpu-shared）`；「GPU 數量」輸入 `1`；儲存。
+4. 按瀏覽器的重新整理（F5）。
+5. 截圖群組列表。
+6. （比對後端）瀏覽器開發者工具「Network」查看 `gpu-groups` 回應，存成 `C01-02-api.txt`。
 
-**預期結果**（`shots/TC-C01-02/01-重新載入後群組列表.png`）
+**預期結果**（截圖待重拍）
 
-- 步驟 3、5 後頁面上方出現綠色「完成：已新增 GPU 群組「KIT-C-high」」、「完成：已新增 GPU 群組「KIT-C-low」」。
-- 重新整理後列表 4 列，與新增時相同：
-
-  | 群組名稱 | GPU 池 | 模式 | GPU 數量 | 佇列 |
-  |---|---|---|---|---|
-  | gpu-exclusive | gpu-exclusive | 獨占 | 2 | gpu-exclusive |
-  | gpu-shared | gpu-shared | 共享（時間片） | 1 | gpu-shared |
-  | KIT-C-high | gpu-exclusive | 獨占 | 2 | gpu-exclusive |
-  | KIT-C-low | gpu-shared | 共享（時間片） | 1 | gpu-shared |
-
-- 步驟 8 的 JSON 與畫面一致（`"name": "KIT-C-high", "pool": "gpu-exclusive", "gpu_count": 2, "mode": "exclusive", "queue": "gpu-exclusive"` 等）。一致 100%。
+- 步驟 2、3 後出現成功提示「已新增 GPU 群組「KIT-C-high」」、「已新增 GPU 群組「KIT-C-low」」。
+- 重新整理後列表 4 列，與新增時相同：預設 `gpu-exclusive`（獨占，2）、`gpu-shared`（共享，1），以及 `KIT-C-high`（gpu-exclusive，2）、`KIT-C-low`（gpu-shared，1）；佇列欄＝各自的 GPU 池。
+- 步驟 6 的 JSON 與畫面一致。一致 100%。
 
 **留存證據**：新增成功訊息截圖 2 張、重新整理後列表截圖；`C01-02-api.txt`。
 
-**若結果不符**：新增時出現紅色錯誤「群組名稱」已存在：換名稱或先刪除舊群組；重新整理後消失：平台 API 資料庫未保存，查 `kubectl -n ai-platform logs deploy/api --tail=50`。
+**若結果不符**：出現「群組名稱已存在」：換名稱或先刪除舊群組；重新整理後消失：平台 API 資料庫未保存，查 `kubectl -n ai-platform logs deploy/api --tail=50`。獨佔群組 GPU 數量輸入 3 被拒：驗收模式獨佔池只有 2 塊，屬正常。
 
-**開發環境與甲方環境的差異**：GPU 數量上限依甲方實際 GPU 數；預設群組 `gpu-exclusive`、`gpu-shared` 由部署建立，不可刪除或改名。
+**開發環境與甲方環境的差異**：預設群組 `gpu-exclusive`、`gpu-shared` 由部署建立，不可刪除或改名；正式三卡時獨佔池同樣是 2 塊（GPU 1、2）。
 
 ---
-
 ## TC-C01-03 專案綁定群組
 
 **合約指標**：「專案指定 GPU 群組：建立專案時選擇用哪一群 GPU 訓練」，**3 次，綁定差異 0**；測試案例另要求「Job 進入該群組的佇列」。
@@ -161,93 +157,94 @@
 
 ## TC-C01-04 GPU Dashboard
 
-**合約指標**：「GPU Dashboard：每張 GPU 顯示 Project ID、Training ID、使用者」，**抽查 3 組，差異 0**。
+**合約指標**：「GPU Dashboard：每張 GPU 顯示 Project ID、Training ID、使用者」，**抽查 3 組，差異 0**。區塊模式下以 3 個區塊各放 1 件工作，抽查 3 組。
 
-**前置條件**：TC-C01-03 已建立 3 個專案；把 3 個不同帳號加入 3 個專案（使用者欄才會不同）：左側「帳號管理」→ 分頁「專案成員」→ 上方「專案」選 `KIT-C-p1`（下方列出該專案目前成員）→ 在「新增或調整成員」區塊選「帳號」`ra01`、「角色」`Research Assistant` → 點「加入專案」；同法 `KIT-C-p2`／`ca01`／`Coder Assistant`、`KIT-C-p3`／`pi01`／`Principal Investigator`。出現「完成：已將「ra01」設定為「KIT-C-p1」的 Research Assistant（權限：Project、Labeling、Training、Prediction）」等訊息，成員列表多一列。
+**前置條件**：TC-C01-03 已建立 3 個專案（`KIT-C-p1`、`KIT-C-p3` 綁 `KIT-C-high`＝獨佔池，`KIT-C-p2` 綁 `KIT-C-low`＝共享池）；把 3 個不同帳號加入 3 個專案（使用者欄才會不同）：左側「帳號管理」→ 分頁「專案成員」→ 上方「專案」選 `KIT-C-p1` → 「帳號」`ra01`、「角色」`Research Assistant` → 「加入專案」；同法 `KIT-C-p2`／`ca01`／`Coder Assistant`、`KIT-C-p3`／`pi01`／`Principal Investigator`。共同前置條件 3、7。
 
-**使用資料或帳號**：`ra01`、`ca01`、`pi01`（開發環境密碼 `Dev-Passw0rd!`），各用一個瀏覽器視窗（或無痕視窗）登入；`admin01` 看 Dashboard。
+**使用資料或帳號**：`ra01`、`ca01`、`pi01`，各用一個瀏覽器視窗（或無痕視窗）登入；`admin01` 看 Dashboard。
 
 **操作步驟**
 
-1. 視窗 A 以 `ra01` 登入，右上「目前專案」選 `KIT-C-p1` → 左側「建模管理」→「專案工作」。「執行秒數」輸入 `150`，點「送出工作」。
+1. 視窗 A 以 `ra01` 登入，「目前專案」選 `KIT-C-p1` → 「建模管理」→「專案工作」。「工作種類」`訓練（GPU）`（VRAM 保留預設 4,096 MiB），「執行秒數」輸入 `150`，點「送出工作」。
 2. 視窗 B 以 `ca01` 登入，「目前專案」選 `KIT-C-p2`，同上送出 150 秒工作。
 3. 視窗 C 以 `pi01` 登入，「目前專案」選 `KIT-C-p3`，同上送出 150 秒工作。
-4. 在 `admin01` 視窗進入「GPU Dashboard」分頁，等 5 秒（頁面每 5 秒自動更新）。截圖。
+4. 在 `admin01` 視窗進入「運算資源」→「GPU Dashboard」，等 5 秒（頁面每 5 秒自動更新）。截圖。
 5. 在 2 分鐘內執行（叢集實際值）：
    ```bash
-   kubectl -n platform-jobs get pods -l platform/user --field-selector=status.phase=Running -o custom-columns='POD:.metadata.name,節點:.spec.nodeName,PROJECT:.metadata.labels.platform/project-id,JOB:.metadata.labels.platform/job-id,TRAINING:.metadata.labels.platform/training-id,使用者:.metadata.labels.platform/user' | tee C01-04-pods.txt
+   kubectl -n platform-jobs get pods -l platform/user --field-selector=status.phase=Running -o custom-columns='POD:.metadata.name,節點:.spec.nodeName,區塊:.metadata.annotations.platform/gpu-blocks,GPU:.metadata.annotations.platform/gpu-devices,PROJECT:.metadata.labels.platform/project-id,JOB:.metadata.labels.platform/job-id,TRAINING:.metadata.labels.platform/training-id,使用者:.metadata.labels.platform/user' | tee C01-04-pods.txt
+   nvidia-smi --query-compute-apps=pid,used_memory --format=csv | tee -a C01-04-pods.txt
    ```
-6. 逐列比對 Dashboard 表格與步驟 5：節點、Project ID、Training ID、使用者。
+6. 逐列比對 Dashboard 與步驟 5：區塊、GPU、Project ID、Training ID、使用者。
 
-**預期結果**（`shots/TC-C01-04/01-GPU-Dashboard-3件.png`）
+**預期結果**（甲方驗收模式；截圖待重拍）
 
-- 上方 3 張卡（同一高度對齊）：`gpu-exclusive · GPU 0`「使用中 1／1 份」`工作 121（ra01）`；`gpu-exclusive · GPU 1`「使用中 1／1 份」`工作 123（pi01）`；`gpu-shared · GPU 0`「使用中 1／4 份」`工作 122（ca01）`＋3 格「閒置」。
-- 表格（開發環境實測）：
+- GPU 0 一張卡、3 個區塊都「使用中」：
+  - 區塊 1（獨佔池 24,576 MiB）：`KIT-C-p1` 的工作（ra01），宣告 4,096 MiB
+  - 區塊 2（獨佔池 24,576 MiB）：`KIT-C-p3` 的工作（pi01），宣告 4,096 MiB
+  - 區塊 3（共享池，任務上限 18,778 MiB）：`KIT-C-p2` 的工作（ca01），已用 4,096／18,778 MiB；另顯示常駐保留 24,576 MiB（Ollama、MONAI Label）
+- 每件工作顯示 Project ID、Job ID、Training ID、使用者，與步驟 5 的 Pod 標籤一致；Pod 註記 `platform/gpu-blocks` 分別為 `b1`、`b2`、`b3`（獨佔的兩件依號碼牌順序取號碼最小的空區塊，ra01 先送出所以在區塊 1），`platform/gpu-devices` 都是 GPU 0 的 UUID。3 組差異 0。
 
-  | 節點 | GPU 編號 | 時間片 | 專案 | Project ID | Job ID | Training ID | 使用者 |
-  |---|---|---|---|---|---|---|---|
-  | ai-platform-worker3 | 0 | 0 | KIT-C-p1 | 76 | 121 | 121 | ra01 |
-  | ai-platform-worker3 | 1 | 0 | KIT-C-p3 | 78 | 123 | 123 | pi01 |
-  | ai-platform-worker4 | 0 | 0 | KIT-C-p2 | 77 | 122 | 122 | ca01 |
-
-- 步驟 5 的 Pod 標籤與節點和表格完全相同。3 組差異 0。
-
-**留存證據**：Dashboard 截圖；3 個送出成功截圖（`shots/TC-C01-04/00-ra01送出工作.png` 為例）；`C01-04-pods.txt`。
+**留存證據**：Dashboard 截圖；3 個送出成功截圖；`C01-04-pods.txt`。
 
 **若結果不符**
 
-- 第 3 件沒出現：GPU 被占用而排隊中，等前面工作結束或改用較短秒數重做。
+- 第 3 件沒出現：區塊被其他工作占用而排隊中（「佇列排程」頁可看等待原因），等前面工作結束或改用較短秒數重做。
 - 使用者都是 admin01：步驟 1–3 誤用 admin01 送出。
 - 「專案」欄顯示「專案 76」而不是名稱：admin01 的專案清單未更新，重新整理頁面。
 
-**開發環境與甲方環境的差異**：開發環境「GPU 編號／時間片」由工作開始時間推算（頁面上已註明）；甲方環境實際 GPU 編號以 `nvidia-smi` 對照（`kubectl exec <pod> -- nvidia-smi -L`，需 GPU 映像）。GPU 使用率需 DCGM，見 C-02。
+**開發環境與甲方環境的差異**：開發環境（kind）是正式三卡配置：區塊 1＝GPU 0 共享、區塊 2、3＝GPU 1、2 獨佔整張，所以 3 件分在 3 張假卡上。GPU 使用率需 DCGM，見 C-02。
 
 ---
 
 ## TC-C01-05 佇列排程
 
-**合約指標**：「佇列排程：忙碌時新任務自動排隊，依序或時間片共享執行」，**同時送 3 件，順序不符 0、遺失 0**；等候時間不列驗收。
+**合約指標**：「佇列排程：忙碌時新任務自動排隊，依序或時間片共享執行」，**同時送 3 件，順序不符 0、遺失 0**；等候時間不列驗收。區塊模式的驗收方式：**獨佔池全滿時再送 1 件要排隊（依序）；共享池同時 2 件都要直接執行（共享）**。
 
-**前置條件**：TC-C01-03 完成；獨占池沒有執行中工作。
+**前置條件**：TC-C01-03 完成；共同前置條件 3、7（3 個區塊都閒置）。
 
-**使用資料或帳號**：`admin01`，專案 `KIT-C-p1`（綁 `KIT-C-high`，獨占池 2 張卡）。
+**使用資料或帳號**：`admin01`，專案 `KIT-C-p1`（獨佔池）、`KIT-C-p2`（共享池）。
 
 **操作步驟**
 
+A. 獨佔池（依序）
+
 1. 「目前專案」選 `KIT-C-p1` → 「建模管理」→「專案工作」。
-2. 「工作種類」選 `訓練（GPU）`，「執行秒數」輸入 `30`。
-3. 連續點「送出工作」3 次（每次間隔約 1 秒）。
-4. 立即截圖工作列表。
-5. 等約 70 秒（列表每 2 秒自動更新），3 件都「已完成」後再截圖。列表上方註明「開始與結束時間是叢集實際啟動與結束工作的時間（不是畫面更新的時間），可與叢集紀錄比對。」，**畫面上的「開始時間」即可判斷順序**。
+2. 「工作種類」選 `訓練（GPU）`（VRAM 保留預設 4,096 MiB、GPU 區塊數 1），「執行秒數」輸入 `30`。
+3. 連續點「送出工作」3 次（每次間隔約 1 秒）。記下 3 件的工作編號與號碼牌。
+4. 立即截圖工作列表；切到「運算資源」→「佇列排程」，截圖獨佔池（第 3 件的等待原因）。
+5. 等約 70 秒（列表每 2 秒自動更新），3 件都「已完成」後再截圖。**畫面上的「開始時間」即可判斷順序**。
 6. （與叢集比對，選做）執行：
    ```bash
-   kubectl -n platform-jobs get pods -l 'platform/job-id in (<編號1>,<編號2>,<編號3>)' --sort-by=.metadata.creationTimestamp -o custom-columns='JOB:.metadata.labels.platform/job-id,節點:.spec.nodeName,容器開始:.status.containerStatuses[0].state.terminated.startedAt,狀態:.status.phase' | tee C01-05-order.txt
+   kubectl -n platform-jobs get pods -l 'platform/job-id in (<編號1>,<編號2>,<編號3>)' --sort-by=.metadata.creationTimestamp -o custom-columns='JOB:.metadata.labels.platform/job-id,區塊:.metadata.annotations.platform/gpu-blocks,容器開始:.status.containerStatuses[0].state.terminated.startedAt,狀態:.status.phase' | tee C01-05-order.txt
    kubectl -n platform-jobs get jobs -l 'platform/job-id in (<編號1>,<編號2>,<編號3>)' -o custom-columns='JOB:.metadata.name,完成:.status.completionTime' | tee -a C01-05-order.txt
    ```
 
-**預期結果**（`shots/TC-C01-05/01-第3件排隊中.png`、`02-3件依序完成.png`）
+B. 共享池（共享）
 
-- 步驟 4：前 2 件「執行中」，第 3 件「排隊中」。
-- 步驟 5：3 件都「已完成」，沒有消失或失敗。
-- 步驟 5 畫面（開發環境 21:53 重測，工作 124–126；畫面時間為瀏覽器時區，開發機為 UTC）：
+7. 「目前專案」改選 `KIT-C-p2` → 「專案工作」。
+8. 「工作種類」`訓練（GPU）`（VRAM 4,096 MiB），「執行秒數」`60`，連續點「送出工作」2 次。
+9. 立即截圖工作列表與「GPU Dashboard」區塊 3。
 
-  | 工作 ID | 狀態 | 建立時間 | 開始時間 | 結束時間 |
-  |---|---|---|---|---|
-  | 124 | 已完成 | 21:53:12 | 21:53:13 | 21:53:46 |
-  | 125 | 已完成 | 21:53:13 | 21:53:14 | 21:53:47 |
-  | 126 | 已完成 | 21:53:15 | 21:53:46 | 21:54:19 |
+**預期結果**（截圖待重拍）
 
-  開始時間依送出順序遞增；第 3 件在第 1 件結束（21:53:46）時才開始。順序不符 0、遺失 0。
-- 步驟 6：容器開始 `21:53:13Z`、`21:53:14Z`、`21:53:46Z`，Job 完成 `21:53:46Z`、`21:53:47Z`、`21:54:19Z`，與畫面一致（畫面的開始＝容器開始、結束＝Job 完成）。
+- 步驟 3：每次都出現「已送出工作 <編號>」，號碼牌依送出順序遞增（例：#1、#2、#3）。
+- 步驟 4：前 2 件「執行中」（各占區塊 1、區塊 2），第 3 件「排隊中」；佇列排程頁獨佔池顯示「使用中 2／2 塊」，第 3 件等待原因類似「需要 1 塊，目前空 0 塊（區塊 1 執行 #1、區塊 2 執行 #2）」。
+- 步驟 5：3 件都「已完成」，沒有消失或失敗；開始時間依號碼牌遞增，第 3 件在第 1 件（或第 2 件）結束、區塊空出時才開始。順序不符 0、遺失 0。
+- 步驟 6：容器開始時間與畫面一致；第 3 件的區塊＝先結束那件釋放的區塊。
+- 步驟 9：2 件都**直接「執行中」**（不排隊），都在區塊 3；共享池顯示已用 8,192／18,778 MiB、執行中 2 件（上限 4）。2 件都「已完成」。
 
-**留存證據**：兩張截圖；`C01-05-order.txt`。
+**留存證據**：步驟 4、5、9 截圖；`C01-05-order.txt`。
 
-**若結果不符**：第 3 件也立即執行：獨占池卡數大於 2（甲方環境），改為送出「卡數＋1」件；畫面時間與步驟 6 不一致時，以叢集時間為準並回報（10/3 第一次演練時曾有此缺陷，已修正）。
+**若結果不符**
 
-**開發環境與甲方環境的差異**：開發環境獨占池 2 張假 GPU；甲方送出件數＝獨占池卡數＋1。
+- 第 3 件也立即執行：獨佔區塊數大於 2（區塊設定被改過），到「共享排程設定」確認回到驗收模式。
+- 共享池的第 2 件排隊：區塊 3 被其他工作或常駐服務占滿（等待原因會寫「需要 4.0 GB，可用最多 … GB」），或同時執行上限被改成 1。
+- 送出即失敗、訊息含 `vram_exceeds_block`／`vram_exceeds_pool`：VRAM 宣告被改大，改回 4,096 MiB。
+- 畫面時間與步驟 6 不一致時，以叢集時間為準並回報。
+
+**開發環境與甲方環境的差異**：開發環境（三卡配置）獨佔池同樣 2 塊，件數不變；共享池在 GPU 0，任務上限較大，結果相同。
 
 ---
-
 ## TC-C01-06 負載平衡
 
 **合約指標**：「負載平衡：網頁功能與資料清洗分散到不同伺服器」，**路由各 5 次，錯誤 0**。
@@ -360,13 +357,15 @@
 
 **若結果不符**：C 已經開始執行才點取消（B 失敗得太快）：把 B 的秒數加長重做；D 等到 A 結束才開始：表示失敗工作沒有釋放 GPU，查 `kubectl -n platform-jobs describe job <B>`。
 
-**開發環境與甲方環境的差異**：無（假工作，與 GPU 型號無關）；甲方獨占卡數不同時，工作 A、B 的件數改為「卡數」件，使 C、D 一定排隊。
+**開發環境與甲方環境的差異**：甲方驗收模式獨佔池同樣是 2 塊（區塊 1、2），件數不變：A、B 各占一塊，C、D 一定排隊；D 在 B 失敗、區塊 2 釋放時接上。「訓練（GPU）」宣告 4,096 MiB 不變。
 
 ---
 
 ## TC-C01-09 GPU 偵測（甲方環境）
 
-**合約指標**：真實 GPU 偵測 3 次，全部偵測、驅動衝突 0。操作與 TC-A01-03 相同（`nvidia-smi` 3 次＋叢集內檢查 Job），另在平台「叢集節點」頁確認「實體 GPU」等於 `nvidia-smi -L` 的張數。〔待安裝腳本、待 GPU 映像〕
+**合約指標**：真實 GPU 偵測 3 次，全部偵測、驅動衝突 0。操作與 TC-A01-03 相同（`nvidia-smi` 3 次＋叢集內檢查 Job），另在平台「運算資源」→「節點」確認「實體 GPU」等於 `nvidia-smi -L` 的張數。
+
+**預期結果（驗收模式）**：`nvidia-smi -L` 每次都列出 **1 張** `NVIDIA RTX PRO 6000 Blackwell Workstation Edition`（97,887 MiB）；平台節點頁實體 GPU `1`；「共享排程設定」頁列出同一張卡（GPU 0）與其上的 3 個區塊。區塊是平台的分配方式，不是額外的實體卡，偵測張數仍是 1。
 
 ---
 
@@ -374,7 +373,7 @@
 
 1. 「帳號管理」→「專案成員」：上方「專案」選 `KIT-C-p1`，在成員列表 `ra01` 那列點「移除」→ 對話框點「確認移除」；同法 `KIT-C-p2`／`ca01`、`KIT-C-p3`／`pi01`。
 2. 「帳號管理」→「專案」：`KIT-C-p1`、`KIT-C-p2`、`KIT-C-p3` 各點「刪除」並確認。
-3. 「共享排程設定」→「GPU 群組」：`KIT-C-high`、`KIT-C-low` 各點「刪除」並確認（仍有專案綁定時無法刪除，所以先刪專案）。
+3. 「運算資源」→「GPU 群組」：`KIT-C-high`、`KIT-C-low` 各點「刪除」並確認（仍有專案綁定時無法刪除，所以先刪專案）。
 （失敗的測試 Job 不需手動刪除：新版告警規則每次失敗只寄一封、15 分鐘後自動解除；Job 保留 24 小時供查紀錄後自動清除。）
 
 ## 演練發現的問題
@@ -388,5 +387,6 @@
 
 仍未解決：
 
-5. 「GPU 群組依等級分群」未實作（已知缺口，見 TC-C01-02）。GPU 群組的「GPU 數量」目前只是記錄，不限制該群組可用的卡數（同池的群組共用同一個 Kueue 佇列與配額）。
+5. 「GPU 群組依等級分群」以 GPU 池區分（見 TC-C01-02 說明）。GPU 群組的「GPU 數量」目前只是記錄，不限制該群組可用的區塊數（同池的群組共用同一個 Kueue 佇列與配額；實際上限由區塊設定決定）。
 6. 叢集更新映像後，`web` Deployment 沒有自動重啟（映像標籤都是 `:dev`），重測時曾看到舊版網頁；現場部署後要確認 `kubectl -n ai-platform rollout restart deploy/web` 或映像改用版本標籤。
+7. （2026-12-15）改為區塊模式後，TC-C01-01、02、04、05、08、09 的截圖尚未在正式機重拍。
