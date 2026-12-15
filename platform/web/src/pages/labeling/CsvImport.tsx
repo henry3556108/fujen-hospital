@@ -4,6 +4,7 @@ import { Link } from 'react-router-dom';
 import { useSession } from '../../auth/SessionContext';
 import { Alert, ApiErrorAlert } from '../../components/Alert';
 import { FileInput } from '../../components/FileInput';
+import { usePaged } from '../../components/ui';
 import type { LabelingApi } from './api';
 import type { CsvKey, CsvResult, CsvRowStatus, LabelDataset, StudySummary } from './types';
 
@@ -129,6 +130,8 @@ export function CsvImport({
   }
 
   const problems = result?.results.filter((r) => r.status !== 'matched') ?? [];
+  // 未標註的資料列可能上千列：分頁顯示
+  const { rows: problemRows, pager } = usePaged(problems, { label: '未標註的資料列分頁' });
   return (
     <section className={bare ? 'stack' : 'ui-card lb-csv section'} aria-labelledby={bare ? undefined : 'csv-title'}>
       {bare ? null : (
@@ -139,7 +142,6 @@ export function CsvImport({
       <p className="text-muted">
         用醫師既有的診斷表（CSV）一次完成分類標註。第一列是欄名，需要有病歷號或影像編號一欄，以及診斷一欄。匯入的標註直接算已確認；重新匯入會更新，不會重複。
       </p>
-      <ApiErrorAlert error={error} />
       <form className="lb-csv-form" aria-label="匯入診斷結果" onSubmit={submit} noValidate>
         <div className="form-grid">
           <div className="field">
@@ -234,6 +236,8 @@ export function CsvImport({
             </div>
           ) : null}
         </fieldset>
+        {/* 錯誤放在匯入鈕旁邊 */}
+        <ApiErrorAlert error={error} />
         <button type="submit" className="btn btn--primary lb-csv-form__submit" disabled={busy}>
           {busy ? '處理中…' : '匯入'}
         </button>
@@ -276,7 +280,7 @@ export function CsvImport({
                   </tr>
                 </thead>
                 <tbody>
-                  {problems.map((r) => (
+                  {problemRows.map((r) => (
                     <tr key={r.row}>
                       <th scope="row">{r.row}</th>
                       <td>{r.key || '（空白）'}</td>
@@ -289,6 +293,7 @@ export function CsvImport({
               </table>
             </div>
           ) : null}
+          {pager}
         </div>
       ) : null}
     </section>

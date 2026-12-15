@@ -49,6 +49,10 @@ describe('admin audit view (read-only)', () => {
 
   it('a new admin action appears at the top with the browser source', async () => {
     const { user } = await renderApp('/admin/projects');
+    // 專案頁的新增表單可能在滑出面板裡（按「新增專案 ＋」打開）
+    await screen.findByRole('heading', { level: 1 });
+    const opener = await screen.findByRole('button', { name: /^新增專案( ＋)?$/ });
+    if (!screen.queryByRole('form', { name: '新增專案' })) await user.click(opener);
     const form = await screen.findByRole('form', { name: '新增專案' });
     await user.type(within(form).getByLabelText('專案名稱（必填）'), 'AUDIT-P');
     await user.click(within(form).getByRole('button', { name: '新增專案' }));
@@ -59,6 +63,18 @@ describe('admin audit view (read-only)', () => {
     expect(first).toHaveTextContent('專案');
     expect(first).toHaveTextContent('create');
     expect(first).toHaveTextContent('127.0.0.1');
+  });
+
+  it('clicking a row opens the detail in a slide-over (no inline JSON in the table)', async () => {
+    const { user, table } = await openPage();
+    expect(table.querySelector('pre')).toBeNull();
+    const row = within(table).getAllByRole('row')[1];
+    await user.click(row);
+    const panel = await screen.findByRole('dialog', { name: '操作詳情' });
+    expect(panel).toHaveTextContent('變更內容');
+    expect(panel).toHaveTextContent('admin01');
+    await user.keyboard('{Escape}');
+    expect(screen.queryByRole('dialog', { name: '操作詳情' })).not.toBeInTheDocument();
   });
 
   it('labels sources', () => {

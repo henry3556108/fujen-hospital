@@ -292,6 +292,14 @@
   gap: var(--space-3);
   margin-top: var(--space-4);
 }
+/* 匯入結果的動作放在摘要下、逐檔表格上方 */
+.rd-import__actions {
+  justify-content: flex-start;
+  margin: 0 0 var(--space-4);
+}
+.rd-import__actions:empty {
+  display: none;
+}
 
 /* ---------- 研究明細 ---------- */
 .rd-study-head {
@@ -404,12 +412,11 @@
   margin-bottom: var(--space-2);
   font-weight: 600;
 }
+/* 側欄本身限高、內容在欄內捲動，清單不再另開捲動框 */
 .rd-colpanel__list {
   display: flex;
   flex-direction: column;
   gap: var(--space-1);
-  max-height: 26rem;
-  overflow-y: auto;
 }
 .rd-colpanel__actions {
   display: flex;

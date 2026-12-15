@@ -1,10 +1,10 @@
-import { useState, type DragEvent, type FormEvent } from 'react';
+import { useState, type DragEvent, type FormEvent, type ReactNode } from 'react';
 import { useResource } from '../../api/useResource';
 import { useSession } from '../../auth/SessionContext';
 import { Alert, ApiErrorAlert } from '../../components/Alert';
 import { FileInput } from '../../components/FileInput';
 import { ConfirmDialog } from '../../components/ConfirmDialog';
-import { Badge, Icon } from '../../components/ui';
+import { Badge, Icon, Toast, usePaged } from '../../components/ui';
 import type { Allowlist, AllowlistImpact } from './types';
 import '../admin/admin.css';
 
@@ -44,28 +44,51 @@ export function diffAllowlist(current: string[], next: string[]): { added: strin
   return { added, removed, rows };
 }
 
-/** 目前清單（唯讀）：研究區與管理區共用 */
-export function AllowlistView({ items }: { items: string[] }) {
+/**
+ * 目前清單（唯讀）：研究區與管理區共用。清單可能有上千筆：只列一頁（可搜尋、分頁），不整串印出。
+ * hint：放在清單上方的說明（例如研究區「要修改請到管理區」）。
+ */
+export function AllowlistView({ items, hint }: { items: string[]; hint?: ReactNode }) {
+  const [query, setQuery] = useState('');
+  const q = query.trim().toLowerCase();
+  const shown = q ? items.filter((a) => a.toLowerCase().includes(q)) : items;
+  const { rows, pager, setPage } = usePaged(shown, { label: 'Accession Number 清單分頁', pageSize: 100, pageSizeOptions: [100, 200, 500] });
   return (
     <section className="card" aria-labelledby="allowlist-current">
       <h3 id="allowlist-current">目前清單</h3>
+      {hint}
       {items.length === 0 ? (
         <p>未設定清單：這個專案的影像不受限制。</p>
       ) : (
         <>
           <p>共 {items.length} 筆，只顯示清單內的影像。</p>
+          {items.length > 20 && (
+            <div className="field">
+              <label htmlFor="allowlist-search">搜尋 Accession Number</label>
+              <input
+                id="allowlist-search"
+                className="input"
+                type="search"
+                value={query}
+                onChange={(e) => {
+                  setQuery(e.target.value);
+                  setPage(1);
+                }}
+              />
+              {q && <span className="field__hint">符合 {shown.length} 筆</span>}
+            </div>
+          )}
           <ul aria-label="清單內的 Accession Number" className="col-picker mono">
-            {items.map((a) => (
+            {rows.map((a) => (
               <li key={a}>{a}</li>
             ))}
           </ul>
+          {pager}
         </>
       )}
     </section>
   );
 }
-
-const PREVIEW_LIMIT = 50;
 
 function StateBadge({ included, unlimited }: { included: boolean; unlimited?: boolean }) {
   if (unlimited) return <Badge tone="neutral">不限制</Badge>;
@@ -86,6 +109,7 @@ function AllowlistForm({ projectId, initial, onSaved }: { projectId: number; ini
   const bad = invalidAccessions(parsed);
   const { added, removed, rows } = diffAllowlist(initial, parsed);
   const changed = added.length > 0 || removed.length > 0;
+  const { rows: previewRows, pager: previewPager, page: previewPage } = usePaged(rows, { label: '變更預覽分頁', pageSize: 20 });
 
   function update(next: string) {
     setText(next);
@@ -155,7 +179,6 @@ function AllowlistForm({ projectId, initial, onSaved }: { projectId: number; ini
 
   return (
     <form aria-label="設定 Accession Number 清單" className="ui-card adm-allow" onSubmit={submit} noValidate>
-      <ApiErrorAlert error={error} />
       <div className="adm-allow__top">
         <div className="adm-allow__input">
           <h3 className="ui-card__title">上傳識別號或單號（Accession Number）清單</h3>
@@ -226,10 +249,12 @@ function AllowlistForm({ projectId, initial, onSaved }: { projectId: number; ini
       </div>
 
       {changed && (
-        <section aria-labelledby="allowlist-preview">
-          <h3 id="allowlist-preview" className="adm-subhead">
-            預覽（{rows.length > PREVIEW_LIMIT ? `前 ${PREVIEW_LIMIT} 筆，共 ${rows.length} 筆` : `${rows.length} 筆`}）
-          </h3>
+        <details open className="adm-allow__preview">
+          <summary>
+            <h3 id="allowlist-preview" className="adm-subhead">
+              預覽（{rows.length} 筆）
+            </h3>
+          </summary>
           <div className="table-wrap">
             <table aria-label="變更預覽">
               <thead>
@@ -242,9 +267,9 @@ function AllowlistForm({ projectId, initial, onSaved }: { projectId: number; ini
                 </tr>
               </thead>
               <tbody>
-                {rows.slice(0, PREVIEW_LIMIT).map((r, i) => (
+                {previewRows.map((r, i) => (
                   <tr key={r.accession}>
-                    <td>{i + 1}</td>
+                    <td>{(previewPage - 1) * 20 + i + 1}</td>
                     <th scope="row" className="mono">
                       {r.accession}
                     </th>
@@ -260,7 +285,8 @@ function AllowlistForm({ projectId, initial, onSaved }: { projectId: number; ini
               </tbody>
             </table>
           </div>
-        </section>
+          {previewPager}
+        </details>
       )}
 
       <Alert tone="info">
@@ -300,6 +326,8 @@ function AllowlistForm({ projectId, initial, onSaved }: { projectId: number; ini
         </ConfirmDialog>
       )}
 
+      {/* 儲存失敗的原因放在儲存鈕旁 */}
+      <ApiErrorAlert error={error} />
       <div className="adm-allow__foot">
         <label className="checkbox adm-allow__confirm">
           <input type="checkbox" checked={confirmed} disabled={!changed} onChange={(e) => setConfirmed(e.target.checked)} />
@@ -337,7 +365,7 @@ export function AllowlistEditor({ projectId, projectName, onSaved }: { projectId
         用 DICOM 影像中的識別號或單號（Accession Number，標籤 0008,0050）限制{projectName ? `專案「${projectName}」` : '這個專案'}能看的資料，與一般篩選分開。設定後網頁、API、DICOMweb 都只看得到清單內的影像。數據管理頁只能看，不能修改。
       </p>
       <ApiErrorAlert error={list.error} />
-      {notice && <Alert tone="success">{notice}</Alert>}
+      <Toast message={notice} onClose={() => setNotice(null)} />
       {list.loading && !list.data && <p role="status">載入中…</p>}
       {list.data && (
         <>

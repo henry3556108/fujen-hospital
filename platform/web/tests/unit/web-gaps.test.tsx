@@ -52,6 +52,7 @@ describe('選帳號（UserPicker）', () => {
 
   it('the LLM service grants use the same picker', async () => {
     const { user } = await renderApp('/llm/services', 'ca01');
+    await user.click(await screen.findByRole('button', { name: '發布為內部服務' }));
     const input = await screen.findByLabelText('授權帳號（以逗號分隔）');
     await user.type(input, 'v');
     await user.click(await screen.findByRole('button', { name: 'vw01' }));

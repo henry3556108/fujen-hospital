@@ -111,7 +111,7 @@ test.describe('預覽', () => {
     await expect(page.getByRole('table', { name: '資料預覽' }).getByRole('columnheader')).toHaveText(visible);
     for (const c of hidden) await expect(page.getByRole('checkbox', { name: c, exact: true })).not.toBeChecked();
     await expect(page.getByRole('checkbox', { name: 'age', exact: true })).toBeChecked();
-    await expect(page.getByText(/已隱藏 3 個：patient_id、bmi、smoker/)).toBeVisible();
+    await expect(page.getByText(/已隱藏 3 個$/)).toBeVisible();
 
     // 離開再回來（不同分頁）也一致
     await page.getByRole('link', { name: '描述性統計' }).click();

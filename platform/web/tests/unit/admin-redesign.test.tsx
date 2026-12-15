@@ -29,35 +29,37 @@ describe('B18 帳號管理', () => {
     await user.type(screen.getByRole('searchbox', { name: '搜尋帳號名稱或所屬專案' }), 'md');
     expect(within(table).getAllByRole('row').slice(1).map((r) => within(r).getByRole('rowheader').textContent)).toEqual(['md01']);
 
-    // 預設右側是新增帳號；點編輯換成該帳號
-    expect(screen.getByRole('form', { name: '新增帳號' })).toBeInTheDocument();
-    await user.click(within(table).getByRole('button', { name: '編輯 md01' }));
-    const panel = screen.getByRole('complementary', { name: 'md01' });
+    // 新增與編輯都改成點了才從右側滑出（2026-12-15）；平常不佔右欄
     expect(screen.queryByRole('form', { name: '新增帳號' })).toBeNull();
+    await user.click(within(table).getByRole('button', { name: '編輯 md01' }));
+    const panel = await screen.findByRole('dialog', { name: 'md01' });
     expect(await within(panel).findByRole('link', { name: 'P1-lung-ct' })).toBeInTheDocument();
     const save = within(panel).getByRole('button', { name: '儲存變更' });
     expect(save).toBeDisabled();
     await user.selectOptions(within(panel).getByLabelText('類型'), 'admin');
     expect(within(panel).getByText(/將帳號類型從 User 改為 Admin/)).toBeInTheDocument();
     await user.click(save);
-    expect(await screen.findByText('已將「md01」改為 Admin')).toBeInTheDocument();
+    expect(await screen.findByRole('status')).toHaveTextContent('已將「md01」改為 Admin');
   });
 });
 
 describe('B19 成員與權限', () => {
-  it('右側編輯成員顯示變更摘要（新增／移除權限）', async () => {
+  it('滑出面板編輯成員顯示變更摘要（新增／移除權限）', async () => {
     const { user } = await renderApp('/admin/projects/1/members');
     const table = await screen.findByRole('table', { name: '目前的專案成員' });
     await within(table).findByRole('row', { name: /ra01/ });
     expect(screen.getByRole('heading', { name: '專案成員（5 人）' })).toBeInTheDocument();
     await user.click(within(table).getByRole('button', { name: '編輯 ra01' }));
-    const form = screen.getByRole('form', { name: '設定專案成員' });
+    const form = within(await screen.findByRole('dialog', { name: '編輯成員' })).getByRole('form', { name: '設定專案成員' });
     await user.click(within(form).getByRole('checkbox', { name: /^Training/ }));
     await user.click(within(form).getByRole('checkbox', { name: /^Coding/ }));
     expect(within(form).getByText('新增權限：Coding')).toBeInTheDocument();
     expect(within(form).getByText('移除權限：Training')).toBeInTheDocument();
+    // 有修改時按「取消」先問；選「不儲存，關閉」才關閉面板
     await user.click(within(form).getByRole('button', { name: '取消' }));
-    expect(within(form).queryByText(/新增權限/)).toBeNull();
+    const ask = await screen.findByRole('dialog', { name: '還沒儲存，確定要關閉嗎？' });
+    await user.click(within(ask).getByRole('button', { name: '不儲存，關閉' }));
+    expect(screen.queryByRole('dialog', { name: '編輯成員' })).toBeNull();
     // 搜尋只影響表格
     await user.type(screen.getByRole('searchbox', { name: '搜尋成員帳號或角色' }), 'doctor');
     expect(within(table).getAllByRole('row').slice(1).map((r) => within(r).getByRole('rowheader').textContent)).toEqual(['md01']);
@@ -82,13 +84,13 @@ describe('B20 稽核紀錄詳情（F10）', () => {
     expect(flattenAuditDetail({})).toEqual({ changes: [], fields: [] });
   });
 
-  it('點一筆紀錄，右側顯示操作詳情與可展開的原始內容', async () => {
+  it('點一筆紀錄，從右滑出操作詳情與可展開的原始內容', async () => {
     const { user } = await renderApp('/admin/audit');
     const table = await screen.findByRole('table', { name: '稽核紀錄' });
     const rows = await within(table).findAllByRole('row', { name: /admin01/ });
-    expect(screen.getByText(/點選左側一筆紀錄/)).toBeInTheDocument();
+    expect(screen.queryByRole('dialog', { name: '操作詳情' })).not.toBeInTheDocument();
     await user.click(rows[0]);
-    const panel = screen.getByRole('complementary', { name: '操作詳情' });
+    const panel = await screen.findByRole('dialog', { name: '操作詳情' });
     expect(within(panel).getByText('操作者')).toBeInTheDocument();
     expect(within(panel).getByText('變更內容')).toBeInTheDocument();
     // 表格仍然沒有按鈕（唯讀）

@@ -2,7 +2,7 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { parseApiTime, taipeiParts } from '../../components/format';
 import { FileInput } from '../../components/FileInput';
-import { Alert, ApiErrorAlert, Badge, ConfirmDialog } from '../../components/ui';
+import { Alert, ApiErrorAlert, Badge, ConfirmDialog, usePaged } from '../../components/ui';
 import type { KbDocument, LlmApi, UploadResult } from './api';
 
 /** 文件的處理狀態：有片段＝可使用，否則未完成。 */
@@ -155,6 +155,8 @@ export function DocumentUpload({ llm, kbId, idPrefix = 'kb', onUploaded }: { llm
 /** 文件清單：格式、檔名、上傳日期與大小、狀態徽章、⋮（刪除文件）。 */
 export function DocumentList({ llm, kbId, docs, onChanged }: { llm: LlmApi; kbId: number; docs: KbDocument[]; onChanged: () => void }) {
   const [removing, setRemoving] = useState<KbDocument | null>(null);
+  // 文件多時分頁，不讓清單把版面拉長
+  const { rows, pager } = usePaged(docs, { pageSize: 10, label: '文件分頁' });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<unknown>(null);
   async function remove() {
@@ -179,7 +181,7 @@ export function DocumentList({ llm, kbId, docs, onChanged }: { llm: LlmApi; kbId
         <p className="text-muted">這個 RAG 知識庫還沒有文件，按「加入文件」上傳。</p>
       ) : (
         <ul aria-label="文件與處理狀態" className="llm-docs">
-          {docs.map((d) => (
+          {rows.map((d) => (
             <li key={d.id} className="llm-docs__item">
               <FileBadge name={d.filename} format={d.format} />
               <div className="llm-docs__text">
@@ -197,6 +199,7 @@ export function DocumentList({ llm, kbId, docs, onChanged }: { llm: LlmApi; kbId
           ))}
         </ul>
       )}
+      {pager}
       {removing && (
         <ConfirmDialog title="刪除文件" confirmLabel="刪除" busy={busy} onConfirm={() => void remove()} onCancel={() => setRemoving(null)}>
           刪除「{removing.filename}」後，Chat with Knowledge Base 不會再引用這份文件。

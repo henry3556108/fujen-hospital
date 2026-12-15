@@ -54,7 +54,15 @@ describe('LangGraph 工作流：流程圖', () => {
     expect(within(result).getByText('執行成功')).toBeInTheDocument();
     expect(within(result).getByText('答覆：…')).toBeInTheDocument();
     await user.click(screen.getByRole('tab', { name: '執行結果' }));
-    expect(within(screen.getByRole('list', { name: '逐節點結果' })).getAllByRole('listitem')).toHaveLength(3);
+    const nodes = within(screen.getByRole('list', { name: '逐節點結果' })).getAllByRole('listitem');
+    expect(nodes).toHaveLength(3);
+    // 節點輸出預設收合：不會每個節點各一個捲動框
+    const outputs = nodes.map((n) => within(n).getByText('節點輸出', { selector: 'summary' }).closest('details')!);
+    expect(outputs.every((d) => !d.open)).toBe(true);
+    expect(screen.getByText('最後的 state', { selector: 'summary' }).closest('details')!.open).toBe(false);
+    await user.click(within(nodes[0]).getByText('節點輸出', { selector: 'summary' }));
+    expect(outputs[0].open).toBe(true);
+    expect(within(nodes[0]).getByLabelText('節點輸出').getAttribute('style') ?? '').not.toContain('max-height');
   });
 });
 

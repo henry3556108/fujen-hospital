@@ -7,6 +7,7 @@ import { poolGroupsText } from '../../src/pages/scheduling/GpuDashboardPage';
 describe('GPU 等級', () => {
   it('新增群組設等級與型號，列表顯示、重新載入一致，GPU Dashboard 與專案下拉都看得到', async () => {
     const first = await renderApp('/admin/compute/groups', 'admin01');
+    await first.user.click(await screen.findByRole('button', { name: '新增 GPU 群組 ＋' }));
     const form = await screen.findByRole('form', { name: '新增 GPU 群組' });
     await first.user.type(within(form).getByLabelText('群組名稱（必填）'), 'rtx-high');
     await first.user.type(within(form).getByLabelText('GPU 型號（選填）'), 'NVIDIA RTX PRO 6000');
@@ -27,7 +28,9 @@ describe('GPU 等級', () => {
     expect(within(edit).getByLabelText('GPU 等級')).toHaveValue('高階');
     again.unmount();
 
-    await renderApp('/admin/projects', 'admin01');
+    const third = await renderApp('/admin/projects', 'admin01');
+    // 新增專案改為從右側滑出的面板：打開後才有 GPU 群組下拉
+    await third.user.click(await screen.findByRole('button', { name: '新增專案 ＋' }));
     await waitFor(() => expect(screen.getAllByRole('option', { name: 'rtx-high（高階・NVIDIA RTX PRO 6000，獨占，1 張）' }).length).toBeGreaterThan(0));
     // 沒設等級的群組維持原本的寫法
     expect(screen.getAllByRole('option', { name: 'gpu-exclusive（獨占，2 張）' }).length).toBeGreaterThan(0);

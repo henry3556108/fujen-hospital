@@ -8,6 +8,7 @@ import { Alert, ApiErrorAlert } from '../../components/Alert';
 import { ConfirmDialog } from '../../components/ConfirmDialog';
 import { formatTime } from '../../components/format';
 import { StatusBadge } from '../../components/StatusBadge';
+import { Toast, usePaged } from '../../components/ui';
 import { isActive, isOpen, JOB_KIND_LABELS, JOB_STATUS_LABELS, JOB_STATUS_TONE as STATUS_TONE, QUEUE_KIND_LABELS, type Job, type JobKind } from './types';
 
 const POLL_MS = 2000;
@@ -33,6 +34,8 @@ export function JobsPage() {
   const [cancelError, setCancelError] = useState<unknown>(null);
 
   const hasActive = (jobs.data ?? []).some((j) => isActive(j.status));
+  const list = [...(jobs.data ?? [])].sort((a, b) => b.id - a.id);
+  const { rows, pager } = usePaged(list, { label: '工作列表分頁' });
   useEffect(() => {
     if (!hasActive) return;
     const timer = window.setInterval(reload, POLL_MS);
@@ -93,8 +96,6 @@ export function JobsPage() {
     }
   }
 
-  const list = [...(jobs.data ?? [])].sort((a, b) => b.id - a.id);
-
   return (
     <SchedulingPage title="GPU／CPU 伺服器管理" subtitle="測試工作：送出示範工作，查看排隊與執行情形">
       <ProjectPicker id="jobs-project" label="送出到專案" />
@@ -102,13 +103,12 @@ export function JobsPage() {
         專案「{project.name}」的排程工作。訓練工作進入專案綁定 GPU 群組的佇列，資料清洗工作進入 CPU 佇列。
         研究者的訓練紀錄不會列出這裡送出的示範工作。
       </p>
-      {notice && <Alert tone="success">{notice}</Alert>}
+      <Toast message={notice} onClose={() => setNotice(null)} />
       <ApiErrorAlert error={cancelError} />
       <ApiErrorAlert error={jobs.error} />
 
       <form aria-label="送出工作" className="card section" onSubmit={submit} noValidate>
         <h2>送出工作</h2>
-        <ApiErrorAlert error={error} />
         <div className="form-grid">
           <div className="field">
             <label htmlFor="job-kind">工作種類</label>
@@ -153,6 +153,7 @@ export function JobsPage() {
           <input type="checkbox" checked={fail} onChange={(e) => setFail(e.target.checked)} />
           讓這件工作以失敗結束（測試佇列不會卡住）
         </label>
+        <ApiErrorAlert error={error} />
         <div className="row-actions">
           <button type="submit" className="btn btn--primary" disabled={busy}>
             送出工作
@@ -199,7 +200,7 @@ export function JobsPage() {
                   </td>
                 </tr>
               )}
-              {list.map((j) => (
+              {rows.map((j) => (
                 <tr key={j.id} data-status={j.status}>
                   <th scope="row" className="num">
                     {j.id}
@@ -268,6 +269,7 @@ export function JobsPage() {
             </tbody>
           </table>
         </div>
+        {pager}
       </section>
 
       {cancelling && (

@@ -7,6 +7,11 @@ import { advanceMockClock, mockJobs, setSchedulingAvailable } from '../../src/mo
 import { renderApp } from '../render';
 
 const groupTable = () => screen.findByRole('table', { name: 'GPU 群組列表' });
+/** 按頁首「新增 GPU 群組 ＋」打開滑出面板，回傳面板裡的表單 */
+async function openCreate(user: { click: (el: Element) => Promise<void> }) {
+  await user.click(screen.getByRole('button', { name: '新增 GPU 群組 ＋' }));
+  return within(await screen.findByRole('dialog', { name: '新增 GPU 群組' })).getByRole('form', { name: '新增 GPU 群組' });
+}
 const row = (table: HTMLElement, name: string | RegExp) => within(table).getByRole('row', { name: new RegExp(name) });
 
 describe('GPU 群組', () => {
@@ -25,14 +30,16 @@ describe('GPU 群組', () => {
       ['team-a', 'gpu-exclusive', '2'],
       ['team-b', 'gpu-shared', '1'],
     ]) {
-      const form = screen.getByRole('form', { name: '新增 GPU 群組' });
+      const form = await openCreate(user);
       await user.type(within(form).getByLabelText(/^群組名稱/), name);
       await user.selectOptions(within(form).getByLabelText('GPU 池'), pool);
       const c = within(form).getByLabelText('GPU 數量');
       await user.clear(c);
       await user.type(c, count);
       await user.click(within(form).getByRole('button', { name: '新增群組' }));
-      expect(await screen.findByText(`已新增 GPU 群組「${name}」`)).toBeInTheDocument();
+      expect(await screen.findByRole('status')).toHaveTextContent(`已新增 GPU 群組「${name}」`);
+      // 成功後面板直接關閉
+      await waitFor(() => expect(screen.queryByRole('dialog', { name: '新增 GPU 群組' })).not.toBeInTheDocument());
     }
     unmount();
     await renderApp('/admin/compute/groups');
@@ -61,12 +68,33 @@ describe('GPU 群組', () => {
   it('409 duplicate name and 422 empty name are shown inline', async () => {
     const { user } = await renderApp('/admin/compute/groups');
     await within(await groupTable()).findByRole('rowheader', { name: 'gpu-shared' });
-    const form = screen.getByRole('form', { name: '新增 GPU 群組' });
+    const form = await openCreate(user);
     await user.click(within(form).getByRole('button', { name: '新增群組' }));
     expect(await within(form).findByRole('alert')).toHaveTextContent('群組名稱：不可空白');
     await user.type(within(form).getByLabelText(/^群組名稱/), 'gpu-shared');
     await user.click(within(form).getByRole('button', { name: '新增群組' }));
     await waitFor(() => expect(within(form).getByRole('alert')).toHaveTextContent('GPU 群組「gpu-shared」已存在'));
+  });
+
+  it('closing the edit panel with unsaved changes asks first', async () => {
+    const { user } = await renderApp('/admin/compute/groups');
+    const table = await groupTable();
+    await within(table).findByRole('rowheader', { name: 'gpu-shared' });
+    await user.click(within(table).getByRole('button', { name: '編輯 gpu-shared' }));
+    const panel = await screen.findByRole('dialog', { name: '編輯 GPU 群組' });
+    // 沒改任何東西：直接關閉
+    await user.click(within(panel).getByRole('button', { name: '關閉' }));
+    expect(screen.queryByRole('dialog', { name: '編輯 GPU 群組' })).not.toBeInTheDocument();
+    await user.click(within(table).getByRole('button', { name: '編輯 gpu-shared' }));
+    const again = await screen.findByRole('dialog', { name: '編輯 GPU 群組' });
+    await user.selectOptions(within(again).getByLabelText('GPU 等級'), '高階');
+    await user.keyboard('{Escape}');
+    const ask = await screen.findByRole('dialog', { name: '還沒儲存，確定要關閉嗎？' });
+    await user.click(within(ask).getByRole('button', { name: '繼續編輯' }));
+    expect(within(screen.getByRole('dialog', { name: '編輯 GPU 群組' })).getByLabelText('GPU 等級')).toHaveValue('高階');
+    await user.click(screen.getByTestId('slideover-backdrop'));
+    await user.click(within(await screen.findByRole('dialog', { name: '還沒儲存，確定要關閉嗎？' })).getByRole('button', { name: '不儲存，關閉' }));
+    expect(screen.queryByRole('dialog', { name: '編輯 GPU 群組' })).not.toBeInTheDocument();
   });
 
   it('a group still bound to a project cannot be deleted (409); an unbound one can', async () => {

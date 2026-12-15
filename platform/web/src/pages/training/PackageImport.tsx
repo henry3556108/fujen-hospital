@@ -1,7 +1,9 @@
 // 各階段處理程式碼（錄製巨集）第二階段：匯入整個流程（專案包），建立新的訓練設定。
 // 步驟：選檔 → 檢查（列出全部問題）→ 對應資料（結構式選資料集；影像選研究範圍）→ 匯入。
+// 在右側滑出面板裡操作；選了檔還沒匯入就關閉時先確認。錯誤顯示在按鈕旁，匯入成功由呼叫端關閉面板並通知。
 import { useState } from 'react';
 import { Alert } from '../../components/Alert';
+import { SlideOver } from '../../components/ui';
 import { isImageKind, type PackageChoice, type PackageImported, type PackageMapping, type PackagePlan, type TrainingApi } from './api';
 import { StageErrors } from './StagesPanel';
 import { stageNames } from './stages';
@@ -87,13 +89,9 @@ export function PackageImport({ api, onImported, onClose }: Props) {
   const candidates = plan?.mapping?.candidates ?? [];
   const ok = plan && plan.errors.length === 0;
   return (
-    <section className="card section stack" aria-labelledby="package-import-title">
-      <div className="training-head">
-        <h2 id="package-import-title">匯入整個流程（專案包）</h2>
-        <button type="button" className="btn btn--secondary" onClick={onClose}>
-          關閉匯入專案包
-        </button>
-      </div>
+    <SlideOver open title="匯入整個流程（專案包）" width="40rem" onClose={onClose} dirty={file !== null}
+      dirtyMessage="選好的專案包還沒匯入。">
+      <div className="stack">
       <p className="field__hint">
         選擇從平台下載（或在自己電腦修改後）的專案包 zip。平台會先檢查，不符合時一次列出全部問題，不會建立任何東西；通過後選擇要對應的資料，再按「匯入」。
         匯入後會建立一份新的訓練設定，專案包內由匯入檔控制的階段在新設定同樣由匯入檔控制。模型與部署不隨專案包匯入。
@@ -191,6 +189,7 @@ export function PackageImport({ api, onImported, onClose }: Props) {
           </div>
         </div>
       ) : null}
-    </section>
+      </div>
+    </SlideOver>
   );
 }

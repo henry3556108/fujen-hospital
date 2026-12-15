@@ -5,7 +5,7 @@ import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { useResource } from '../../api/useResource';
 import { Alert, ApiErrorAlert } from '../../components/Alert';
 import { ConfirmDialog } from '../../components/ConfirmDialog';
-import { Badge, Card, ProgressBar, Toggle } from '../../components/ui';
+import { Badge, Card, ProgressBar, Toggle, usePaged } from '../../components/ui';
 import { ohifUrl, useLabelingApi, type LabelingApi } from './api';
 import { colorIndexes } from './colors';
 import type { InstanceInfo } from './dicomweb';
@@ -166,6 +166,8 @@ function Workbench({
   const [pan, setPan] = useState<[number, number]>([0, 0]);
   const [popover, setPopover] = useState<Popover>(null);
   const toolbarRef = useRef<HTMLDivElement>(null);
+  // 右側標註面板：在下方清單按「編輯」後捲到這裡（2026-12-15 版面規則：點了之後要看得到編輯的地方）
+  const panelRef = useRef<HTMLElement>(null);
 
   // ---------- 標註狀態 ----------
   const [mode, setMode] = useState<AnnotationKind>('classification');
@@ -418,6 +420,8 @@ function Workbench({
         });
         setTool('brush');
       }
+      // jsdom 沒有 scrollIntoView，用可選呼叫
+      panelRef.current?.scrollIntoView?.({ behavior: 'smooth', block: 'nearest' });
       setError(null);
       setMessage(`編輯標註 #${a.id}（${KIND_LABELS[a.kind]}，${SOURCE_LABELS[a.source]}${isDraft(a) ? '，待確認，存檔後即確認' : ''}）`);
     },
@@ -681,6 +685,8 @@ function Workbench({
 
   const cells = list.slice(index, index + layoutCells(layout));
   const shown = onlyCurrent && current ? all.filter((a) => a.sop_instance_uid === current.sopInstanceUid || a.sop_instance_uid === null) : all;
+  // 標註清單分頁（自動影像標注後一個研究可能有上百筆）
+  const { rows: shownRows, pager: shownPager } = usePaged(shown, { label: '標註清單分頁', pageSize: 10 });
   const imageNo = (a: Annotation) => {
     if (!a.sop_instance_uid) return '整個研究';
     const at = list.findIndex((i) => i.sopInstanceUid === a.sop_instance_uid);
@@ -781,7 +787,8 @@ function Workbench({
             {loadError instanceof Error ? loadError.message : '影像服務沒有回應'}
           </Alert>
         ) : null}
-        <ApiErrorAlert error={error ?? annotations.error} />
+        {/* 儲存、確認、刪除的錯誤顯示在右側面板的按鈕旁；這裡只放清單載入失敗 */}
+        <ApiErrorAlert error={annotations.error} />
         <p className="viewer-status" role="status" aria-live="polite" data-testid="workbench-status">
           {message}
         </p>
@@ -998,7 +1005,7 @@ function Workbench({
             </section>
           </div>
 
-          <section aria-label="標註" className="lb-panel">
+          <section aria-label="標註" className="lb-panel" ref={panelRef}>
             <div className="lb-panel__head">
               <h2 className="lb-panel__case">{caseName}</h2>
               <span className="text-muted">目前影像：{position}</span>
@@ -1163,6 +1170,11 @@ function Workbench({
               </div>
             </div>
 
+            {error ? (
+              <div className="lb-panel__error">
+                <ApiErrorAlert error={error} />
+              </div>
+            ) : null}
             {/* 主要動作：存完直接開下一筆待處理。DOM 先放主要按鈕，畫面上排在右邊 */}
             <div className="lb-panel__actions" data-testid="workbench-actions">
               <button type="button" className="btn btn--primary" disabled={busy} onClick={() => void saveAndNext()}>
@@ -1210,7 +1222,7 @@ function Workbench({
                 </tr>
               </thead>
               <tbody>
-                {shown.map((a) => (
+                {shownRows.map((a) => (
                   <tr key={a.id} data-annotation={a.id} data-kind={a.kind} data-source={a.source}>
                     <th scope="row">#{a.id}</th>
                     <td>{KIND_LABELS[a.kind]}</td>
@@ -1251,6 +1263,7 @@ function Workbench({
             </table>
           </div>
         )}
+        {shownPager}
       </Card>
 
       {deleting ? (

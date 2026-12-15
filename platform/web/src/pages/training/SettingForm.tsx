@@ -1,9 +1,9 @@
 // 訓練設定表單：5 種訓練；影像範圍、Label、Resize、切分、隨機種子、6 項資料增強、超參數；結構式的資料集、Target、Feature、演算法。
-import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
+import { useEffect, useId, useState, type FormEvent, type ReactNode } from 'react';
 import { useResource } from '../../api/useResource';
 import { Alert, ApiErrorAlert } from '../../components/Alert';
 import { Icon } from '../../components/Icon';
-import { SegmentBar, SidePanel, SplitLayout } from '../../components/ui';
+import { SegmentBar, SlideOver, SplitLayout } from '../../components/ui';
 import type { ParamSpec, StageLock, TrainingApi, TrainingKind, TrainingSetting, Catalogue } from './api';
 import { keepLocked, lockText } from './stages';
 import { isImageKind } from './api';
@@ -72,8 +72,12 @@ interface Props {
   onCancel: () => void;
   /** 由匯入檔控制的階段（各階段處理程式碼）：對應的欄位停用 */
   locks?: StageLock[];
-  /** 建立訓練任務精靈的第三步（設計稿 A06、B03）：不顯示種類（第一步已選），右側「送出前確認」放「開始訓練」與「儲存設定」，
-   * 影像範圍、資料增強與超參數收在「進階設定」。 */
+  /** 一般表單放在滑出面板裡：不顯示標題（面板已有）、不加卡片外框 */
+  inPanel?: boolean;
+  /** 使用者第一次修改欄位時通知（面板關閉前要確認） */
+  onDirty?: () => void;
+  /** 建立訓練任務精靈的第三步（設計稿 A06、B03）：不顯示種類（第一步已選）；表單最下面「確認設定」打開「送出前確認」面板，
+   * 面板裡放設定名稱、「開始訓練」與「儲存設定」。影像範圍、資料增強與超參數收在「進階設定」。 */
   wizard?: WizardOptions;
 }
 
@@ -83,8 +87,10 @@ export interface WizardOptions {
   check?: (form: FormState) => string | null;
   /** 表單前面的小節（1. 訓練種類、2. 確認資料） */
   lead?: ReactNode;
-  /** 右側欄：拿到目前的表單內容與按鈕區，自己排版 */
-  side?: (form: FormState, actions: ReactNode) => ReactNode;
+  /** 右側欄：只放目前選擇的摘要（不放按鈕） */
+  side?: (form: FormState) => ReactNode;
+  /** 「送出前確認」面板上方的摘要（設定名稱與按鈕由表單自己放） */
+  confirm?: (form: FormState) => ReactNode;
   /** 「儲存設定」：只存設定不送出 */
   onSavedOnly?: (setting: TrainingSetting) => void;
 }
@@ -260,13 +266,13 @@ function SplitFields({ ctx, seed, hints = true }: { ctx: FormCtx; seed: boolean;
 }
 
 function PlainSettingForm(props: Props) {
-  const { api, catalogue, editing, onCancel } = props;
+  const { api, catalogue, editing, onCancel, inPanel, onDirty } = props;
   const ctx = useSettingForm(props);
   const { form, setForm, set, error, busy, image, kindEntry, kfold, processed, setRows, save, locks, labelsLocked, preprocessLocked, trainLocked, sourceLocked } = ctx;
   return (
-    <form aria-label={editing ? `修改訓練設定「${editing.name}」` : '新增訓練設定'} className="card section stack" onSubmit={(e) => void save(e)} noValidate>
-      <h2>{editing ? `修改訓練設定「${editing.name}」` : '新增訓練設定'}</h2>
-      <ApiErrorAlert error={error} />
+    <form aria-label={editing ? `修改訓練設定「${editing.name}」` : '新增訓練設定'} className={inPanel ? 'stack' : 'card section stack'}
+      onSubmit={(e) => void save(e)} onChange={onDirty} noValidate>
+      {inPanel ? null : <h2>{editing ? `修改訓練設定「${editing.name}」` : '新增訓練設定'}</h2>}
       <LocksNote locks={locks} />
       <div className="form-grid">
         <div className="field">
@@ -303,6 +309,8 @@ function PlainSettingForm(props: Props) {
 
       <TrainingParams ctx={ctx} catalogue={catalogue} />
 
+      {/* 錯誤放在儲存鈕旁邊 */}
+      <ApiErrorAlert error={error} />
       <div className="row-actions">
         <button type="submit" className="btn btn--primary" disabled={Boolean(busy)}>
           {busy ? '儲存中…' : '儲存設定'}
@@ -354,7 +362,8 @@ function TrainingParams({ ctx, catalogue, extra }: { ctx: FormCtx; catalogue: Ca
 }
 
 /**
- * 精靈第三步（設計稿 A06、B03、B04）：左側編號小節，右側「送出前確認」放設定名稱、「開始訓練」（送出）與「儲存設定」。
+ * 精靈第三步（設計稿 A06、B03、B04）：左側編號小節，最下面「確認設定」；按下後從右側滑出「送出前確認」，
+ * 裡面是摘要、設定名稱、錯誤訊息與「開始訓練」（送出）、「儲存設定」。右欄只放摘要，不放按鈕（2026-12-15 版面規則）。
  * 影像：3. 設定資料分群比例；表格：2. 資料集、3. 目標、4. 特徵、5. 驗證方式、6. 演算法。其餘收在「進階設定」。
  */
 function WizardSettingForm(props: Props & { wizard: WizardOptions }) {
@@ -362,24 +371,18 @@ function WizardSettingForm(props: Props & { wizard: WizardOptions }) {
   const ctx = useSettingForm(props);
   const { form, setForm, set, error, busy, image, kfold, processed, setRows, save, saveAsNew, locks, labelsLocked, preprocessLocked, trainLocked, sourceLocked } = ctx;
   const { editing } = props;
+  const [confirming, setConfirming] = useState(false);
+  // 面板掛在 body 下（不在 form 裡）：「開始訓練」用 form 屬性指到這個表單
+  const formId = useId();
   const total = Number(form.train) + Number(form.validation) + Number(form.test);
-  const actions = (
-    <div className="trn-side-actions">
-      <div className="field">
-        <label htmlFor="ts-name">設定名稱</label>
-        <input id="ts-name" className="input" value={form.name} maxLength={128} onChange={(e) => set('name', e.target.value)}
-          aria-describedby={editing ? 'ts-name-save-hint' : undefined} />
-        {editing ? (
-          <p id="ts-name-save-hint" className="field__hint" role="status">
-            {saveAsNew
-              ? `名稱和「${editing.name}」不同：會另存成新的訓練設定「${form.name.trim()}」，原設定不變。`
-              : `會一併更新訓練設定「${editing.name}」；想保留原設定，請改成新的名稱（會另存新設定）。`}
-          </p>
-        ) : null}
-      </div>
-      <ApiErrorAlert error={error} />
+  // 送出失敗（含前端檢查）時面板要開著，錯誤才看得到
+  useEffect(() => {
+    if (error) setConfirming(true);
+  }, [error]);
+  const footer = (
+    <div className="trn-confirm-actions">
       {/* 無障礙名稱與畫面文字一致：「開始訓練」（walk A2 #17；送出中顯示「送出中…」） */}
-      <button type="submit" className="btn btn--primary" disabled={Boolean(busy)}>
+      <button type="submit" form={formId} className="btn btn--primary" disabled={Boolean(busy)}>
         {busy === 'submit' ? '送出中…' : '開始訓練'}
         {busy === 'submit' ? null : <Icon name="arrow" />}
       </button>
@@ -388,8 +391,8 @@ function WizardSettingForm(props: Props & { wizard: WizardOptions }) {
           {busy === 'save' ? '儲存中…' : '儲存設定'}
         </button>
       ) : null}
-      <button type="button" className="btn btn--secondary" onClick={onCancel}>
-        取消
+      <button type="button" className="btn btn--secondary" disabled={Boolean(busy)} onClick={() => setConfirming(false)}>
+        返回修改
       </button>
     </div>
   );
@@ -416,40 +419,70 @@ function WizardSettingForm(props: Props & { wizard: WizardOptions }) {
       </fieldset>
     </section>
   );
+  const main = (
+    <div className="stack">
+      <LocksNote locks={locks} />
+      {wizard.lead}
+      {image ? splitSection(3) : (
+        <>
+          <TabularSource api={api} form={form} setForm={setForm} catalogue={catalogue} processed={processed} onRows={setRows}
+            disabled={labelsLocked || preprocessLocked} sourceLocked={sourceLocked} algorithmLocked={trainLocked} layout="wizard" />
+          {splitSection(5)}
+          <section className="trn-section" aria-labelledby="ts-algorithm-title">
+            <h3 id="ts-algorithm-title" className="trn-section__title">6. 選擇演算法</h3>
+            <AlgorithmField catalogue={catalogue} form={form} setForm={setForm} disabled={trainLocked} />
+          </section>
+        </>
+      )}
+      {image ? (
+        <Advanced on summary="進階設定：影像範圍、Label、Resize">
+          <ImageSource api={api} form={form} set={set} sourceTypes={ctx.kindEntry?.source_types ?? ['dicom']} labelsLocked={labelsLocked} preprocessLocked={preprocessLocked} sourceLocked={sourceLocked} />
+        </Advanced>
+      ) : null}
+      <Advanced on summary="進階設定：訓練回合、學習率、資料增強與其他超參數">
+        <fieldset className="fieldset-plain" disabled={trainLocked}>
+          <div className="form-grid">
+            <NumberField id="ts-seed" label="隨機種子" value={form.seed} onChange={(v) => set('seed', v)} min={0}
+              hint="決定資料怎麼隨機分組的號碼。用同一個號碼重跑會得到完全相同的結果；一般不用改。" />
+          </div>
+        </fieldset>
+        <TrainingParams ctx={ctx} catalogue={catalogue} extra={wizard.extra} />
+      </Advanced>
+      {/* 主要按鈕放在表單最下面（設定都在上面填完才按） */}
+      <div className="trn-form-actions">
+        <button type="button" className="btn btn--primary" onClick={() => setConfirming(true)}>
+          確認設定
+          <Icon name="arrow" />
+        </button>
+        <button type="button" className="btn btn--secondary" onClick={onCancel}>
+          取消
+        </button>
+      </div>
+    </div>
+  );
   return (
-    <form aria-label={wizard.title} className="trn-wizard-form" onSubmit={(e) => void save(e)} noValidate>
+    <form id={formId} aria-label={wizard.title} className="trn-wizard-form" onSubmit={(e) => void save(e)} noValidate>
       <h2 className="visually-hidden">{wizard.title}</h2>
-      <SplitLayout side={wizard.side ? wizard.side(form, actions) : <SidePanel title="送出前確認">{actions}</SidePanel>}>
+      {wizard.side ? <SplitLayout side={wizard.side(form)}>{main}</SplitLayout> : main}
+      {/* 「開始訓練」是這個表單的送出鈕（form 屬性） */}
+      <SlideOver open={confirming} title="送出前確認" width="32rem" onClose={() => !busy && setConfirming(false)} footer={footer}>
         <div className="stack">
-          <LocksNote locks={locks} />
-          {wizard.lead}
-          {image ? splitSection(3) : (
-            <>
-              <TabularSource api={api} form={form} setForm={setForm} catalogue={catalogue} processed={processed} onRows={setRows}
-                disabled={labelsLocked || preprocessLocked} sourceLocked={sourceLocked} algorithmLocked={trainLocked} layout="wizard" />
-              {splitSection(5)}
-              <section className="trn-section" aria-labelledby="ts-algorithm-title">
-                <h3 id="ts-algorithm-title" className="trn-section__title">6. 選擇演算法</h3>
-                <AlgorithmField catalogue={catalogue} form={form} setForm={setForm} disabled={trainLocked} />
-              </section>
-            </>
-          )}
-          {image ? (
-            <Advanced on summary="進階設定：影像範圍、Label、Resize">
-              <ImageSource api={api} form={form} set={set} sourceTypes={ctx.kindEntry?.source_types ?? ['dicom']} labelsLocked={labelsLocked} preprocessLocked={preprocessLocked} sourceLocked={sourceLocked} />
-            </Advanced>
-          ) : null}
-          <Advanced on summary="進階設定：訓練回合、學習率、資料增強與其他超參數">
-            <fieldset className="fieldset-plain" disabled={trainLocked}>
-              <div className="form-grid">
-                <NumberField id="ts-seed" label="隨機種子" value={form.seed} onChange={(v) => set('seed', v)} min={0}
-                  hint="決定資料怎麼隨機分組的號碼。用同一個號碼重跑會得到完全相同的結果；一般不用改。" />
-              </div>
-            </fieldset>
-            <TrainingParams ctx={ctx} catalogue={catalogue} extra={wizard.extra} />
-          </Advanced>
+          {wizard.confirm?.(form)}
+          <div className="field">
+            <label htmlFor="ts-name">設定名稱</label>
+            <input id="ts-name" className="input" value={form.name} maxLength={128} onChange={(e) => set('name', e.target.value)}
+              aria-describedby={editing ? 'ts-name-save-hint' : undefined} />
+            {editing ? (
+              <p id="ts-name-save-hint" className="field__hint" role="status">
+                {saveAsNew
+                  ? `名稱和「${editing.name}」不同：會另存成新的訓練設定「${form.name.trim()}」，原設定不變。`
+                  : `會一併更新訓練設定「${editing.name}」；想保留原設定，請改成新的名稱（會另存新設定）。`}
+              </p>
+            ) : null}
+          </div>
+          <ApiErrorAlert error={error} />
         </div>
-      </SplitLayout>
+      </SlideOver>
     </form>
   );
 }

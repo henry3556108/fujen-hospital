@@ -31,7 +31,7 @@ describe('FHIR 改版', () => {
     const table = await screen.findByRole('table', { name: '流量告警' });
     await within(table).findByText('md01');
     await user.click(within(table).getAllByRole('button', { name: /的告警詳情$/ })[0]);
-    expect(screen.getByRole('complementary', { name: '流量告警詳情' })).toHaveTextContent('60 秒請求數');
+    expect((await screen.findByRole('dialog', { name: '流量告警詳情' }))).toHaveTextContent('60 秒請求數');
   });
 
   it('流量告警「未寄出」時說明原因（未設定 SMTP／Webhook 或寄送失敗）', async () => {
@@ -44,7 +44,7 @@ describe('FHIR 改版', () => {
     const table = await screen.findByRole('table', { name: '流量告警' });
     await within(table).findByText('md01');
     await user.click(within(table).getByRole('button', { name: /的告警詳情$/ }));
-    const side = screen.getByRole('complementary', { name: '流量告警詳情' });
+    const side = (await screen.findByRole('dialog', { name: '流量告警詳情' }));
     expect(side).toHaveTextContent('未寄出');
     expect(side).toHaveTextContent('尚未設定通知管道（寄信伺服器 SMTP 或通訊軟體 Webhook）或寄送失敗');
   });
@@ -68,11 +68,17 @@ describe('FHIR 改版', () => {
 });
 
 describe('佇列排程與共享排程設定', () => {
-  it('佇列排程頁右欄有共享排程設定', async () => {
-    await renderApp('/admin/compute/queues', 'admin01');
-    const panel = await screen.findByRole('complementary', { name: '共享排程設定' });
-    expect(await within(panel).findByLabelText(/^時間片份數/)).toHaveValue(4);
-    expect(within(panel).getByRole('button', { name: '儲存共享排程設定' })).toBeInTheDocument();
+  it('佇列排程頁按「共享排程設定」從右側滑出設定，儲存後關閉並以提示顯示結果', async () => {
+    const { user } = await renderApp('/admin/compute/queues', 'admin01');
+    await user.click(await screen.findByRole('button', { name: '共享排程設定' }));
+    const panel = await screen.findByRole('dialog', { name: '共享排程設定' });
+    const replicas = await within(panel).findByLabelText(/^時間片份數/);
+    expect(replicas).toHaveValue(4);
+    await user.clear(replicas);
+    await user.type(replicas, '2');
+    await user.click(within(panel).getByRole('button', { name: '儲存共享排程設定' }));
+    expect(await screen.findByRole('status')).toHaveTextContent('已儲存共享排程設定：時間片 2 份');
+    expect(screen.queryByRole('dialog', { name: '共享排程設定' })).toBeNull();
   });
 
   it('系統監控頁顯示叢集就緒節點', async () => {

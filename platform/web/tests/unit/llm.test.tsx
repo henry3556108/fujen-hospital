@@ -91,6 +91,7 @@ describe('LLM No-code 開發與應用', () => {
 
   it('publish summary lists only the models the service uses', async () => {
     const { user } = await renderApp('/llm/services', 'ca01');
+    await user.click(await screen.findByRole('button', { name: '發布為內部服務' }));
     const summary = await screen.findByTestId('publish-summary');
     await waitFor(() => expect(summary).toHaveTextContent('模型fake-llm-small（對話）'));
     expect(summary).not.toHaveTextContent('fake-llm-chat');
@@ -191,12 +192,15 @@ describe('LLM No-code 開發與應用', () => {
 
   it('TC-B07-02 creates and searches prompts', async () => {
     const { user } = await renderApp('/llm/prompts', 'ca01');
+    await user.click(await screen.findByRole('button', { name: '新增 Prompt Template' }));
     const form = await screen.findByRole('form', { name: '新增 Prompt Template' });
     await user.type(within(form).getByLabelText('標題（必填）'), '衛教單張');
     await user.type(within(form).getByLabelText(/^內容/), '請寫衛教單張');
     await user.type(within(form).getByLabelText(/^tag/), '衛教, 病人');
-    await user.click(within(form).getByRole('button', { name: '新增 Prompt Template' }));
-    expect(await within(form).findByText('已新增 Prompt Template「衛教單張」')).toBeInTheDocument();
+    await user.click(within(screen.getByRole('dialog', { name: '新增 Prompt Template' })).getByRole('button', { name: '新增' }));
+    // 新增成功：面板關閉，右上浮動提示
+    expect(await screen.findByText('已新增 Prompt Template「衛教單張」')).toBeInTheDocument();
+    expect(screen.queryByRole('form', { name: '新增 Prompt Template' })).toBeNull();
     await user.type(screen.getByLabelText('搜尋（標題、內容、tag）'), '衛教');
     await user.click(screen.getByRole('button', { name: '搜尋' }));
     const table = screen.getByRole('table', { name: 'Prompt Template' });

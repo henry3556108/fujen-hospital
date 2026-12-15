@@ -924,7 +924,7 @@ tr:last-child td {
 .modal {
   position: fixed;
   inset: 0;
-  z-index: 20;
+  z-index: 35; /* 在滑出面板（30）之上、浮動提示（40）之下 */
   display: grid;
   place-items: center;
   padding: 1rem;

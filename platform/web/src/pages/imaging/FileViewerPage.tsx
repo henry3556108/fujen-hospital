@@ -163,6 +163,8 @@ function VolumeViewer({ view }: { view: VolumeView }) {
       </div>
       {view.labels.length === 0 && <Alert tone="info">這張影像還沒有配對的標註，只顯示影像。</Alert>}
       <ApiErrorAlert error={slice.error} />
+      {/* 切換切面放在影像上方：影像很高，放下面要捲動才按得到 */}
+      <SliceNav index={index} count={view.slices} onChange={setIndex} label="切面" />
       <div className="viewport-grid viewport-grid--1x1">
         {client && instance ? (
           <Viewport
@@ -182,7 +184,6 @@ function VolumeViewer({ view }: { view: VolumeView }) {
           <p role="status">切面載入中…</p>
         )}
       </div>
-      <SliceNav index={index} count={view.slices} onChange={setIndex} label="切面" />
       {labelId !== null && showLabels && <Legend names={names} />}
       {labelId !== null && loaded && loaded.label_values.length === 0 && <p className="text-muted">這個標註檔沒有任何非 0 的標註值。</p>}
     </>
@@ -252,6 +253,7 @@ function MakesenseViewer({ view }: { view: MakesenseView }) {
       </div>
       {item.note && <Alert tone="warning">{item.note}，無法顯示影像。</Alert>}
       {error && <Alert tone="error">無法顯示影像：{error}</Alert>}
+      <SliceNav index={index} count={view.images.length} onChange={setIndex} label="影像" />
       <div className="viewport-grid viewport-grid--1x1">
         {instance && item.study_instance_uid ? (
           <Viewport
@@ -271,7 +273,6 @@ function MakesenseViewer({ view }: { view: MakesenseView }) {
           !item.note && !error && <p role="status">影像載入中…</p>
         )}
       </div>
-      <SliceNav index={index} count={view.images.length} onChange={setIndex} label="影像" />
       {showLabels && <Legend names={view.categories} />}
     </>
   );

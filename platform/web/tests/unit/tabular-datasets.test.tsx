@@ -172,7 +172,7 @@ describe('預覽與欄位顯示／隱藏', () => {
         '列', 'age', 'sex', 'sbp', 'dbp', 'glucose', 'diagnosis', 'time_to_event', 'event', 'study_accession',
       ]),
     );
-    expect(screen.getByText(/顯示 9 個欄位，已隱藏 3 個：patient_id、bmi、smoker/)).toBeInTheDocument();
+    expect(screen.getByText(/顯示 9 個欄位，已隱藏 3 個/)).toBeInTheDocument();
     first.unmount();
 
     const again = await renderApp('/data/tabular/2/view', 'vw01');
@@ -192,7 +192,7 @@ describe('預覽與欄位顯示／隱藏', () => {
     const first = await renderApp('/data/tabular/2/view', 'vw01');
     await screen.findByRole('table', { name: '資料預覽' });
     await first.user.click(screen.getByRole('checkbox', { name: 'age' }));
-    await screen.findByText(/已隱藏 1 個：age/);
+    await screen.findByText(/已隱藏 1 個/);
     first.unmount();
     await renderApp('/data/tabular/2/view', 'pi01');
     await screen.findByRole('table', { name: '資料預覽' });

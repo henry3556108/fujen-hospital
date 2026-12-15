@@ -127,7 +127,7 @@ export function PreviewTab() {
           </button>
         </div>
         <p role="status" className="text-muted">
-          {shown.length === 0 ? `顯示全部 ${all.length} 個欄位` : `顯示 ${visible.length} 個欄位，已隱藏 ${shown.length} 個：${shown.join('、')}`}
+          {shown.length === 0 ? `顯示全部 ${all.length} 個欄位` : `顯示 ${visible.length} 個欄位，已隱藏 ${shown.length} 個`}
           。這個設定存在你的帳號，換電腦也一樣。
         </p>
         <p className="field__hint">勾選後自動儲存。隱藏只影響你自己的檢視，不會刪除欄位，也不影響模型用的欄位。</p>

@@ -178,11 +178,13 @@ describe('Target 與 Feature', () => {
     await user.click(within(form).getByRole('radio', { name: 'Target diagnosis' }));
     expect(within(form).queryByRole('checkbox', { name: 'diagnosis' })).toBeNull();
     await user.click(screen.getByRole('button', { name: '儲存前處理步驟' }));
-    expect(await within(form).findByRole('alert')).toHaveTextContent('請至少選擇一個 Feature 欄位（Feature）');
+    // 儲存失敗的原因顯示在儲存鈕旁（處理前後比較區塊、按鈕上方）
+    const bar = screen.getByRole('region', { name: '資料預覽：處理前後比較' });
+    expect(await within(bar).findByRole('alert')).toHaveTextContent('請至少選擇一個 Feature 欄位（Feature）');
     await user.click(within(form).getByText('進階：其他 Feature 欄位'));
     await user.type(within(form).getByLabelText(/^其他欄位（前處理/), 'sex_M');
     await user.click(screen.getByRole('button', { name: '儲存前處理步驟' }));
-    await waitFor(() => expect(within(form).getByRole('alert')).toHaveTextContent('資料中找不到欄位：sex_M'));
+    await waitFor(() => expect(within(bar).getByRole('alert')).toHaveTextContent('資料中找不到欄位：sex_M'));
     expect(screen.getByText('這個資料集還沒有儲存前處理設定。')).toBeInTheDocument();
   });
 

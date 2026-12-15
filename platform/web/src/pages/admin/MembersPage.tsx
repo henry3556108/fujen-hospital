@@ -15,10 +15,21 @@ import {
 } from '../../api/types';
 import { useResource } from '../../api/useResource';
 import { useSession } from '../../auth/SessionContext';
-import { Alert, ApiErrorAlert } from '../../components/Alert';
+import { ApiErrorAlert } from '../../components/Alert';
 import { ConfirmDialog } from '../../components/ConfirmDialog';
-import { Badge, Icon, SidePanel, SplitLayout, type BadgeTone } from '../../components/ui';
+import { Badge, Icon, SlideOver, Toast, usePaged, useSlideOverClose, type BadgeTone } from '../../components/ui';
 import './admin.css';
+
+/** 面板內的「取消」：走 SlideOver 的關閉流程（有沒存的修改會先問）；不在面板裡時用 fallback */
+function PanelCancelButton({ fallback, className = 'btn btn--secondary', disabled }: { fallback?: () => void; className?: string; disabled?: boolean }) {
+  const close = useSlideOverClose() ?? fallback;
+  if (!close) return null;
+  return (
+    <button type="button" className={className} disabled={disabled} onClick={close}>
+      取消
+    </button>
+  );
+}
 
 /** 每個權限對應的研究區與開放的入口，讓 Admin 勾選時知道影響範圍。 */
 function unlocks(p: Permission): string {
@@ -86,6 +97,8 @@ export function MembersPage({ fixedProjectId }: { fixedProjectId?: number } = {}
   const [removing, setRemoving] = useState<{ project: Project; user: User } | null>(null);
   const [pending, setPending] = useState<PendingChange | null>(null);
   const [q, setQ] = useState('');
+  /** 新增／編輯成員的滑出面板是否開著 */
+  const [panelOpen, setPanelOpen] = useState(false);
 
   const selectedUser = users.find((u) => u.id === userId) ?? null;
   const current = selectedUser ? (rows.find((r) => r.user_id === selectedUser.id) ?? null) : null;
@@ -135,6 +148,7 @@ export function MembersPage({ fixedProjectId }: { fixedProjectId?: number } = {}
         permissions: ordered(perms),
       });
       setNotice(`已將「${user.username}」設定為「${project.name}」的 ${roleText(m.role)}（權限：${permText(m.permissions)}）`);
+      setPanelOpen(false); // 成功：直接關閉面板，結果用 Toast 顯示
       members.reload();
     } catch (err) {
       setFormError(err);
@@ -157,7 +171,13 @@ export function MembersPage({ fixedProjectId }: { fixedProjectId?: number } = {}
   function edit(r: MemberRow) {
     clearMessages();
     chooseUser(r.user_id);
-    document.getElementById('member-user')?.focus();
+    setPanelOpen(true);
+  }
+
+  function closePanel() {
+    setPanelOpen(false);
+    setFormError(null);
+    chooseUser(null);
   }
 
   async function confirmRemove() {
@@ -168,7 +188,10 @@ export function MembersPage({ fixedProjectId }: { fixedProjectId?: number } = {}
     try {
       await api.delete(`/api/admin/projects/${project.id}/members/${user.id}`);
       setNotice(`已將「${user.username}」移出「${project.name}」`);
-      if (userId === user.id) chooseUser(user.id, []);
+      if (userId === user.id) {
+        setPanelOpen(false);
+        chooseUser(null, []);
+      }
       members.reload();
     } catch (err) {
       setPageError(err);
@@ -184,11 +207,20 @@ export function MembersPage({ fixedProjectId }: { fixedProjectId?: number } = {}
   const lacking = PERMISSIONS.filter((p) => !perms.includes(p));
   const needle = q.trim().toLowerCase();
   const shown = rows.filter((r) => !needle || r.username.toLowerCase().includes(needle) || roleText(r.role).toLowerCase().includes(needle));
+  const { rows: pageRows, pager } = usePaged(shown, { label: '專案成員分頁' });
+  // 編輯：角色或權限和目前不同；新增：已選了帳號
+  const dirty = current ? !unchanged : !!selectedUser;
 
   const panel = (
-    <SidePanel title={current ? '編輯成員' : '新增成員'}>
+    <SlideOver
+      open={panelOpen}
+      title={current ? '編輯成員' : '新增成員'}
+      onClose={closePanel}
+      dirty={dirty}
+      dirtyMessage="成員設定還沒儲存。"
+      width="32rem"
+    >
       <form aria-label="設定專案成員" className="adm-form" onSubmit={save} noValidate>
-        <ApiErrorAlert error={formError} />
         <div className="field">
           <label htmlFor="member-user">帳號</label>
           <select
@@ -264,23 +296,21 @@ export function MembersPage({ fixedProjectId }: { fixedProjectId?: number } = {}
             {removed.length > 0 && <p>移除權限：{permText(removed)}</p>}
           </div>
         )}
+        <ApiErrorAlert error={formError} />
         <div className="adm-panel-actions">
-          {current && (
-            <button type="button" className="btn btn--secondary" disabled={busy} onClick={() => chooseUser(current.user_id)}>
-              取消
-            </button>
-          )}
+          {/* 「取消」走面板的關閉流程：有修改時先問 */}
+          <PanelCancelButton disabled={busy} />
           <button type="submit" className="btn btn--primary" disabled={busy || !selectedProject || !selectedUser || unchanged}>
             {current ? '儲存變更' : '加入專案'}
           </button>
         </div>
       </form>
-    </SidePanel>
+    </SlideOver>
   );
 
   return (
     <div className="adm-members">
-      {notice && <Alert tone="success">{notice}</Alert>}
+      <Toast message={notice} onClose={() => setNotice(null)} />
       <ApiErrorAlert error={pageError} />
       <ApiErrorAlert error={data.error} />
 
@@ -303,103 +333,103 @@ export function MembersPage({ fixedProjectId }: { fixedProjectId?: number } = {}
       )}
 
       <ApiErrorAlert error={members.error} />
-      <SplitLayout side={panel}>
-        <section className="ui-card adm-card" aria-labelledby="members-title">
-          <div className="ui-card__head">
-            <h2 id="members-title" className="ui-card__title">
-              專案成員{members.data ? `（${rows.length} 人）` : ''}
-            </h2>
+      {panel}
+      <section className="ui-card adm-card" aria-labelledby="members-title">
+        <div className="ui-card__head">
+          <h2 id="members-title" className="ui-card__title">
+            專案成員{members.data ? `（${rows.length} 人）` : ''}
+          </h2>
+        </div>
+        <div className="adm-toolbar">
+          <div className="adm-search">
+            <Icon name="search" />
+            <input
+              className="input"
+              type="search"
+              aria-label="搜尋成員帳號或角色"
+              placeholder="搜尋成員帳號或角色"
+              value={q}
+              onChange={(e) => setQ(e.target.value)}
+            />
           </div>
-          <div className="adm-toolbar">
-            <div className="adm-search">
-              <Icon name="search" />
-              <input
-                className="input"
-                type="search"
-                aria-label="搜尋成員帳號或角色"
-                placeholder="搜尋成員帳號或角色"
-                value={q}
-                onChange={(e) => setQ(e.target.value)}
-              />
-            </div>
-            <button
-              type="button"
-              className="btn btn--primary"
-              onClick={() => {
-                clearMessages();
-                chooseUser(null);
-                document.getElementById('member-user')?.focus();
-              }}
-            >
-              ＋ 新增成員
-            </button>
-          </div>
-          <div className="table-wrap">
-            <table aria-label="目前的專案成員">
-              <thead>
+          <button
+            type="button"
+            className="btn btn--primary"
+            onClick={() => {
+              clearMessages();
+              chooseUser(null);
+              setPanelOpen(true);
+            }}
+          >
+            ＋ 新增成員
+          </button>
+        </div>
+        <div className="table-wrap">
+          <table aria-label="目前的專案成員">
+            <thead>
+              <tr>
+                <th scope="col">帳號</th>
+                <th scope="col">角色</th>
+                <th scope="col">權限</th>
+                <th scope="col">操作</th>
+              </tr>
+            </thead>
+            <tbody>
+              {members.loading && !members.data && (
                 <tr>
-                  <th scope="col">帳號</th>
-                  <th scope="col">角色</th>
-                  <th scope="col">權限</th>
-                  <th scope="col">操作</th>
+                  <td colSpan={4} role="status">
+                    載入中…
+                  </td>
                 </tr>
-              </thead>
-              <tbody>
-                {members.loading && !members.data && (
-                  <tr>
-                    <td colSpan={4} role="status">
-                      載入中…
-                    </td>
-                  </tr>
-                )}
-                {members.data && rows.length === 0 && (
-                  <tr>
-                    <td colSpan={4}>這個專案還沒有成員。</td>
-                  </tr>
-                )}
-                {members.data && rows.length > 0 && shown.length === 0 && (
-                  <tr>
-                    <td colSpan={4}>沒有符合「{q}」的成員。</td>
-                  </tr>
-                )}
-                {shown.map((r) => (
-                  <tr key={r.user_id} className={r.user_id === userId ? 'adm-row--selected' : undefined}>
-                    <th scope="row">{r.username}</th>
-                    <td>
-                      <Badge tone={ROLE_TONES[r.role] ?? 'neutral'}>{roleText(r.role)}</Badge>
-                    </td>
-                    <td>
-                      {permText(r.permissions)}
-                      {r.unknown_permissions?.length ? (
-                        <span className="text-muted">（另有無法辨識的權限：{r.unknown_permissions.join('、')}，請重新設定）</span>
-                      ) : null}
-                    </td>
-                    <td>
-                      <div className="adm-row-btns">
-                        <button type="button" className="btn btn--secondary btn--small" aria-label={`編輯 ${r.username}`} onClick={() => edit(r)}>
-                          編輯
-                        </button>
-                        <button
-                          type="button"
-                          className="btn btn--small adm-btn--danger-outline"
-                          aria-label={`移除 ${r.username}`}
-                          onClick={() => {
-                            clearMessages();
-                            const user = users.find((u) => u.id === r.user_id);
-                            if (selectedProject && user) setRemoving({ project: selectedProject, user });
-                          }}
-                        >
-                          移除
-                        </button>
-                      </div>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </section>
-      </SplitLayout>
+              )}
+              {members.data && rows.length === 0 && (
+                <tr>
+                  <td colSpan={4}>這個專案還沒有成員。</td>
+                </tr>
+              )}
+              {members.data && rows.length > 0 && shown.length === 0 && (
+                <tr>
+                  <td colSpan={4}>沒有符合「{q}」的成員。</td>
+                </tr>
+              )}
+              {pageRows.map((r) => (
+                <tr key={r.user_id} className={panelOpen && r.user_id === userId ? 'adm-row--selected' : undefined}>
+                  <th scope="row">{r.username}</th>
+                  <td>
+                    <Badge tone={ROLE_TONES[r.role] ?? 'neutral'}>{roleText(r.role)}</Badge>
+                  </td>
+                  <td>
+                    {permText(r.permissions)}
+                    {r.unknown_permissions?.length ? (
+                      <span className="text-muted">（另有無法辨識的權限：{r.unknown_permissions.join('、')}，請重新設定）</span>
+                    ) : null}
+                  </td>
+                  <td>
+                    <div className="adm-row-btns">
+                      <button type="button" className="btn btn--secondary btn--small" aria-label={`編輯 ${r.username}`} onClick={() => edit(r)}>
+                        編輯
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn--small adm-btn--danger-outline"
+                        aria-label={`移除 ${r.username}`}
+                        onClick={() => {
+                          clearMessages();
+                          const user = users.find((u) => u.id === r.user_id);
+                          if (selectedProject && user) setRemoving({ project: selectedProject, user });
+                        }}
+                      >
+                        移除
+                      </button>
+                    </div>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+        {pager}
+      </section>
 
       {pending && (
         <ConfirmDialog

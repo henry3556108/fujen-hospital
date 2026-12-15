@@ -184,6 +184,7 @@ describe('建模管理：訓練設定', () => {
     const form = await openForm(user);
     await fill(user, form, '設定名稱', 'tmp');
     await user.click(within(form).getByRole('button', { name: '儲存設定' }));
+    await user.click(await screen.findByRole('button', { name: '查看「tmp」的詳細設定' }));
     await user.click(await screen.findByRole('button', { name: '刪除「tmp」' }));
     await user.click(within(screen.getByRole('dialog', { name: '刪除訓練設定' })).getByRole('button', { name: '刪除' }));
     expect(await screen.findByText('已刪除訓練設定「tmp」。')).toBeInTheDocument();

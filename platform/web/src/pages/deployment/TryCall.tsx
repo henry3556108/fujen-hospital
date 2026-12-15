@@ -6,6 +6,7 @@ import { Alert, ApiErrorAlert } from '../../components/Alert';
 import { FileInput } from '../../components/FileInput';
 import type { Model } from '../inference/api';
 import type { Deployment, OnlinePrediction, TrainingApi } from '../training/api';
+import '../inference/inference.css';
 
 const titleOf = (d: Deployment) => d.title || d.name;
 const isImage = (d: Deployment, model?: Model) => (d.model_kind ?? model?.kind ?? '').startsWith('image_');
@@ -31,7 +32,10 @@ export function parseRows(text: string): { rows: Record<string, unknown>[] } {
   return { rows: rows as Record<string, unknown>[] };
 }
 
-export function TryCall({ api, deployments, modelOf }: { api: TrainingApi; deployments: Deployment[]; modelOf: (id: number) => Model | undefined }) {
+/** onDone：呼叫成功後通知（部署頁用來重新載入推論紀錄）。 */
+export function TryCall({ api, deployments, modelOf, onDone }: {
+  api: TrainingApi; deployments: Deployment[]; modelOf: (id: number) => Model | undefined; onDone?: () => void;
+}) {
   const { me } = useSession();
   const [selectedId, setSelectedId] = useState(deployments[0]?.id ?? 0);
   const deployment = deployments.find((d) => d.id === selectedId) ?? deployments[0];
@@ -62,6 +66,7 @@ export function TryCall({ api, deployments, modelOf }: { api: TrainingApi; deplo
     try {
       if (image && !files.length) throw new Error('請選擇至少一個影像檔');
       setReply(await api.callDeployment(deployment.endpoint, image ? files : parseRows(text)));
+      onDone?.();
     } catch (err) {
       setError(err);
     } finally {
@@ -114,7 +119,11 @@ export function TryCall({ api, deployments, modelOf }: { api: TrainingApi; deplo
       {reply ? (
         <div className="stack">
           <Alert tone="success">呼叫成功（推論紀錄 #{reply.inference_id}）。</Alert>
-          <pre className="training-log" aria-label="線上推論測試的回應">{JSON.stringify(reply, null, 2)}</pre>
+          {/* 回應可能很長：收合起來，展開後整段顯示，不另開固定高度的捲動框 */}
+          <details className="training-details" open={!image}>
+            <summary>回應內容（JSON）</summary>
+            <pre className="inference-reply" aria-label="線上推論測試的回應">{JSON.stringify(reply, null, 2)}</pre>
+          </details>
         </div>
       ) : null}
     </form>

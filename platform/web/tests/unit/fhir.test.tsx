@@ -31,7 +31,9 @@ describe('FHIR 資料交換（WP6）', () => {
     ];
     for (const [enabled, methods, threshold] of settings) {
       const { user, unmount } = await renderApp('/fhir/gateway');
-      const form = await screen.findByRole('form', { name: '修改路由 fhir-rest' });
+      await user.click(await screen.findByRole('button', { name: 'fhir-rest' }));
+      const panel = await screen.findByRole('dialog', { name: '編輯路由設定' });
+      const form = within(panel).getByRole('form', { name: '修改路由 fhir-rest' });
       const toggle = within(form).getByRole('switch', { name: '啟用這條路由' });
       if ((toggle.getAttribute('aria-checked') === 'true') !== enabled) await user.click(toggle);
       for (const m of ['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE']) {
@@ -42,7 +44,9 @@ describe('FHIR 資料交換（WP6）', () => {
       await user.clear(input);
       await user.type(input, threshold);
       await user.click(within(form).getByRole('button', { name: '儲存路由設定' }));
-      expect(await screen.findByText(/已儲存路由「fhir-rest」/)).toBeInTheDocument();
+      expect(await screen.findByRole('status')).toHaveTextContent(/已儲存路由「fhir-rest」/);
+      // 儲存成功後面板直接關閉
+      expect(screen.queryByRole('dialog', { name: '編輯路由設定' })).not.toBeInTheDocument();
       unmount();
 
       const reloaded = await renderApp('/fhir/gateway');
@@ -56,10 +60,27 @@ describe('FHIR 資料交換（WP6）', () => {
   });
 
   it('靜態路由唯讀，只有受管路由有修改表單', async () => {
-    await renderApp('/fhir/gateway');
+    const { user } = await renderApp('/fhir/gateway');
     const table = await screen.findByRole('table', { name: 'API Gateway 路由' });
     expect(await within(table).findByText('/dicomweb/projects/*')).toBeInTheDocument();
+    expect(screen.queryByRole('form', { name: /修改路由/ })).not.toBeInTheDocument();
+    await user.click(within(table).getAllByRole('button', { name: '靜態路由' })[0]);
+    const ro = await screen.findByRole('dialog', { name: '路由設定（唯讀）' });
+    expect(within(ro).queryByRole('form')).not.toBeInTheDocument();
+    await user.click(within(ro).getByRole('button', { name: '關閉' }));
+    await user.click(within(table).getByRole('button', { name: 'fhir-rest' }));
     expect(screen.getAllByRole('form', { name: /修改路由/ })).toHaveLength(1);
+  });
+
+  it('路由面板有修改時，關閉前先確認', async () => {
+    const { user } = await renderApp('/fhir/gateway');
+    await user.click(await screen.findByRole('button', { name: 'fhir-rest' }));
+    const panel = await screen.findByRole('dialog', { name: '編輯路由設定' });
+    await user.click(within(panel).getByRole('checkbox', { name: 'PATCH' }));
+    await user.keyboard('{Escape}');
+    const ask = await screen.findByRole('dialog', { name: '還沒儲存，確定要關閉嗎？' });
+    await user.click(within(ask).getByRole('button', { name: '不儲存，關閉' }));
+    expect(screen.queryByRole('dialog', { name: '編輯路由設定' })).not.toBeInTheDocument();
   });
 
   it('TC-C03-10 關聯圖的節點與邊和 API 回傳一致', async () => {
@@ -146,6 +167,7 @@ describe('FHIR 資料交換（WP6）', () => {
 
   it('新增來源、加入內建規則並執行；類型不符時顯示原因', async () => {
     const { user } = await renderApp('/fhir/sources');
+    await user.click(await screen.findByRole('button', { name: '＋ 新增來源' }));
     await user.type(await screen.findByLabelText('來源名稱（必填）'), 'encounters');
     await user.selectOptions(screen.getByLabelText('來源類型'), 'csv');
     await user.type(screen.getByLabelText('內容'), 'encounter_id,patient_id');

@@ -751,19 +751,9 @@
   max-width: min(100%, calc(100vh - 22rem));
 }
 
-/* ---------- 標註資料集：左欄與右側資訊同一列、頂端對齊、等高 ---------- */
-.lb-ds-split > .ui-split {
-  align-items: stretch;
-}
-
-.lb-ds-split .ui-split__main {
-  display: flex;
-  flex-direction: column;
-}
-
-.lb-ds-split .lb-ds-detail {
-  flex: 1 1 auto;
-}
+/* ---------- 標註資料集：左欄與右側資訊同一列、頂端對齊 ----------
+   2026-12-15：不再把右欄拉成等高（align-items: stretch 會讓右側資訊欄的 sticky 失效）；
+   右側資訊欄 sticky 時高度不超過視窗，內容在欄內捲動。 */
 
 /* 清單頁：上下相鄰的卡片保持同樣間距 */
 .lb-card-gap {
@@ -893,15 +883,7 @@
   padding: var(--space-4) var(--space-5);
 }
 
-/* 標註資料集明細沒有資料：卡片不撐高，空狀態置中 */
-.lb-ds-split--empty > .ui-split {
-  align-items: start;
-}
-
-.lb-ds-split--empty .lb-ds-detail {
-  flex: none;
-}
-
+/* 標註資料集明細沒有資料：空狀態置中 */
 .lb-ds-empty {
   padding-block: var(--space-6);
   text-align: center;
@@ -1060,4 +1042,19 @@
 }
 .lb-reject__more summary {
   cursor: pointer;
+}
+
+/* 滑出面板底部的錯誤訊息：獨佔一行，放在按鈕上面 */
+.lb-footer-error {
+  flex: 1 0 100%;
+}
+
+/* 標註工作台：儲存、確認、刪除的錯誤放在面板底部按鈕上方 */
+.lb-panel__error {
+  margin-top: auto;
+  padding: 0 var(--space-4) var(--space-2);
+}
+
+.lb-panel__error + .lb-panel__actions {
+  margin-top: 0;
 }

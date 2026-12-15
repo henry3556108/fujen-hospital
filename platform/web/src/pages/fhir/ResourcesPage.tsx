@@ -2,7 +2,7 @@ import { useState, type FormEvent } from 'react';
 import { Link } from 'react-router-dom';
 import { useResource } from '../../api/useResource';
 import { useSession } from '../../auth/SessionContext';
-import { ApiErrorAlert, Card, Icon, Pagination, SegmentedTabs, tabPanelId, type IconName } from '../../components/ui';
+import { ApiErrorAlert, Card, Icon, Pagination, SegmentedTabs, tabPanelId, usePaged, type IconName } from '../../components/ui';
 import { RESOURCE_TYPES, resourceLabel, type FhirGraph, type FhirSummary, type ResourcePage, type ResourceType } from './types';
 
 const PAGE = 20;
@@ -48,18 +48,30 @@ function PatientSummary({ graph }: { graph: FhirGraph }) {
   );
 }
 
-/** 以病歷號查詢：列出這位病人的所有資源＋關聯摘要（設計稿 B24） */
+/** 以病歷號查詢：先顯示關聯摘要，再列出這位病人的所有資源（分頁）（設計稿 B24） */
 function PatientResults({ patient }: { patient: string }) {
   const { api, project } = useSession();
   const graph = useResource(
     () => api.get<FhirGraph>(`/api/projects/${project!.id}/fhir/graph?patient=${encodeURIComponent(patient)}`),
     [project!.id, patient],
   );
+  // 每種型別最多 200 筆，全部列出會很長：前端分頁
+  const { rows, pager } = usePaged(graph.data?.nodes, { label: `病人 ${patient} 的資源分頁` });
   if (graph.error) return <ApiErrorAlert error={graph.error} />;
   if (!graph.data) return <p role="status">載入中…</p>;
   const g = graph.data;
   return (
-    <div className="fhir-split">
+    <div className="stack">
+      <Card
+        title="病人關聯圖（Patient 中心）"
+        extra={
+          <Link to="/admin/fhir/graph" className="fhir-more">
+            查看完整關聯圖 ›
+          </Link>
+        }
+      >
+        <PatientSummary graph={g} />
+      </Card>
       <Card title={`FHIR 資源列表（共 ${g.nodes.length} 筆）`} flush>
         <div className="table-wrap">
           <table aria-label={`病人 ${patient} 的資源`}>
@@ -72,7 +84,7 @@ function PatientResults({ patient }: { patient: string }) {
               </tr>
             </thead>
             <tbody>
-              {g.nodes.map((n) => (
+              {rows.map((n) => (
                 <tr key={n.id} className={n.type === 'Patient' ? 'fhir-row--selected' : undefined}>
                   <td>
                     <TypeCell type={n.type} />
@@ -87,17 +99,8 @@ function PatientResults({ patient }: { patient: string }) {
             </tbody>
           </table>
         </div>
+        {pager}
         {g.truncated && <p className="text-muted fhir-card-note">資源太多，只顯示每種型別的前 200 筆。</p>}
-      </Card>
-      <Card
-        title="病人關聯圖（Patient 中心）"
-        extra={
-          <Link to="/admin/fhir/graph" className="fhir-more">
-            查看完整關聯圖 ›
-          </Link>
-        }
-      >
-        <PatientSummary graph={g} />
       </Card>
     </div>
   );

@@ -94,16 +94,16 @@ describe('各階段處理程式碼面板', () => {
     const row = seed();
     const { user, panel } = await openFlow();
     await user.click(within(panel).getByRole('button', { name: '檢視程式碼「訓練」' }));
-    const config = await within(panel).findByRole('textbox', { name: 'train.json' });
-    expect((within(panel).getByRole('textbox', { name: 'train.py' }) as HTMLTextAreaElement).value).toContain('def train(config, data_dir, out_dir)');
+    const config = await screen.findByRole('textbox', { name: 'train.json' });
+    expect((screen.getByRole('textbox', { name: 'train.py' }) as HTMLTextAreaElement).value).toContain('def train(config, data_dir, out_dir)');
     const values = JSON.parse((config as HTMLTextAreaElement).value) as { hyperparameters: Record<string, number> };
     expect(values.hyperparameters.n_estimators).toBe(20);
     values.hyperparameters.n_estimators = 7;
     await user.clear(config);
     await user.click(config);
     await user.paste(JSON.stringify(values));
-    await user.click(within(panel).getByRole('button', { name: '套用「訓練」' }));
-    await within(panel).findByText(/已套用「訓練」：這個階段改由匯入的內容控制/);
+    await user.click(screen.getByRole('button', { name: '套用「訓練」' }));
+    await screen.findByText(/已套用「訓練」：這個階段改由匯入的內容控制/);
     expect(trainingMock().settings.find((s) => s.id === row.id)!.config.hyperparameters.n_estimators).toBe(7);
     expect(lockedStages(row.id)).toEqual(['train']);
     expect(within(panel).getByText('匯入檔控制')).toBeInTheDocument();
@@ -116,16 +116,16 @@ describe('各階段處理程式碼面板', () => {
     const row = seed();
     const { user, panel } = await openFlow();
     await user.click(within(panel).getByRole('button', { name: '檢視程式碼「標註」' }));
-    const code = await within(panel).findByRole('textbox', { name: 'labels.py' });
+    const code = await screen.findByRole('textbox', { name: 'labels.py' });
     await user.clear(code);
     await user.click(code);
     await user.paste('import xgboost\nimport torch\n');
-    await user.click(within(panel).getByRole('button', { name: '套用「標註」' }));
-    const list = await within(panel).findByRole('list', { name: '錯誤清單' });
+    await user.click(screen.getByRole('button', { name: '套用「標註」' }));
+    const list = await screen.findByRole('list', { name: '錯誤清單' });
     expect(within(list).getAllByRole('listitem').map((li) => li.textContent)).toEqual([
       'labels.py 第 1 行 import 了平台沒有的套件「xgboost」', 'labels.py 第 2 行 import 了平台沒有的套件「torch」',
       'labels.py 缺少函式 build_labels(frame, config)']);
-    expect(within(panel).getByText(/檔案不符合平台的流程框架/)).toBeInTheDocument();
+    expect(screen.getByText(/檔案不符合平台的流程框架/)).toBeInTheDocument();
     expect(lockedStages(row.id)).toEqual([]);
   });
 
@@ -133,10 +133,10 @@ describe('各階段處理程式碼面板', () => {
     seed();
     const { user, panel } = await openFlow();
     await user.click(within(panel).getByRole('button', { name: '檢視程式碼「資料清理與前處理」' }));
-    const code = await within(panel).findByRole('textbox', { name: 'preprocess.py' });
+    const code = await screen.findByRole('textbox', { name: 'preprocess.py' });
     const original = (code as HTMLTextAreaElement).value;
     await user.clear(code);
-    await user.click(within(panel).getByRole('button', { name: 'preprocess.py 還原成平台預設程式' }));
+    await user.click(screen.getByRole('button', { name: 'preprocess.py 還原成平台預設程式' }));
     expect(code).toHaveValue(original);
   });
 
@@ -144,12 +144,12 @@ describe('各階段處理程式碼面板', () => {
     const row = seed();
     const { user, panel } = await openFlow();
     await user.click(within(panel).getByRole('button', { name: '檢視程式碼「標註」' }));
-    const config = await within(panel).findByRole('textbox', { name: 'labels.json' });
+    const config = await screen.findByRole('textbox', { name: 'labels.json' });
     await user.clear(config);
     await user.click(config);
     await user.paste('{"target": "diagnosis", "features": ["age"]}');
-    await user.click(within(panel).getByRole('button', { name: '套用「標註」' }));
-    await within(panel).findByText(/已套用「標註」/);
+    await user.click(screen.getByRole('button', { name: '套用「標註」' }));
+    await screen.findByText(/已套用「標註」/);
     expect(trainingMock().settings.find((s) => s.id === row.id)!.config.tabular!.features).toEqual(['age']);
 
     await user.click(within(panel).getByRole('button', { name: '改回用介面設定「標註」' }));
@@ -163,7 +163,7 @@ describe('各階段處理程式碼面板', () => {
     await user.click(within(panel).getByRole('button', { name: '改回用介面設定「標註」' }));
     dialog = await screen.findByRole('dialog', { name: '改回用介面設定「標註」？' });
     await user.click(within(dialog).getByRole('button', { name: '刪除匯入檔並改回介面設定' }));
-    await within(panel).findByText('已改回用介面設定「標註」，匯入的檔案已刪除。');
+    await screen.findByText('已改回用介面設定「標註」，匯入的檔案已刪除。');
     expect(lockedStages(row.id)).toEqual([]);
     expect(trainingMock().settings.find((s) => s.id === row.id)!.config.tabular!.features).toEqual(['age', 'bmi']);
   });
@@ -193,7 +193,7 @@ describe('各階段處理程式碼面板', () => {
     expect(await within(panel).findByText('這個檔案是「訓練」階段，請到「訓練」匯入')).toBeInTheDocument();
     await user.click(within(panel).getByRole('button', { name: '上傳階段檔「標註」' }));
     await user.upload(input, makeFile('{"stage": "labels"}', 'diabetes-labels.zip', 'application/zip'));
-    await within(panel).findByText(/已套用「標註」/);
+    await screen.findByText(/已套用「標註」/);
     expect(lockedStages(row.id)).toEqual(['labels']);
   });
 });

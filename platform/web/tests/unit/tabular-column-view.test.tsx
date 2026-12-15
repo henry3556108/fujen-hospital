@@ -26,7 +26,7 @@ describe('TC-B04-02 欄位顯示設定存在伺服器', () => {
     await renderApp('/data/tabular/2/view', 'vw01');
     await waitFor(() => expect(headers()).toEqual(VISIBLE_AFTER_HIDING));
     for (const c of ['patient_id', 'bmi', 'smoker']) expect(screen.getByRole('checkbox', { name: c })).not.toBeChecked();
-    expect(screen.getByText(/已隱藏 3 個：patient_id、bmi、smoker/)).toHaveTextContent('這個設定存在你的帳號');
+    expect(screen.getByText(/已隱藏 3 個/)).toHaveTextContent('這個設定存在你的帳號');
   });
 
   it('moves a setting left in browser storage by the previous version to the server once', async () => {
@@ -36,14 +36,14 @@ describe('TC-B04-02 欄位顯示設定存在伺服器', () => {
       if (request.method === 'PUT' && request.url.endsWith('/column-view')) puts.push(await request.clone().json());
     });
     const first = await renderApp('/data/tabular/2/view', 'vw01');
-    await screen.findByText(/已隱藏 1 個：age/);
+    await screen.findByText(/已隱藏 1 個/);
     await waitFor(() => expect(puts).toEqual([{ hidden: ['age'] }]));
     expect(window.localStorage.getItem('ai-platform.tabular.hidden.vw01.1.2')).toBeNull();
     first.unmount();
     server.events.removeAllListeners();
 
     await renderApp('/data/tabular/2/view', 'vw01');
-    await screen.findByText(/已隱藏 1 個：age/);
+    await screen.findByText(/已隱藏 1 個/);
   });
 
   it('a failed save is reported and the choice stays on screen', async () => {

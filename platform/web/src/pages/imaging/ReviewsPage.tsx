@@ -1,10 +1,11 @@
 import { useId, useState, type FormEvent } from 'react';
 import { useResource } from '../../api/useResource';
 import { useSession } from '../../auth/SessionContext';
-import { Alert, ApiErrorAlert } from '../../components/Alert';
+import { ApiErrorAlert } from '../../components/Alert';
 import { ConfirmDialog } from '../../components/ConfirmDialog';
 import { formatDicomDate, formatTime } from '../../components/format';
 import { StatusBadge, type BadgeTone } from '../../components/StatusBadge';
+import { Toast, usePaged } from '../../components/ui';
 import { ImagingNav } from './ImagingNav';
 import { REVIEW_STATUS_LABELS, type AccessionReview, type AccessionReviewList, type ReviewStatus } from './types';
 
@@ -21,6 +22,7 @@ const FILTERS: [Filter, string][] = [
  * Accession 待審核區：專案設有 Accession Number 清單時，清單外的影像存進來後列在這裡。
  * 計畫主持人或系統管理者（任一人）通過＝單號加入清單、影像出現在影像清單；駁回＝刪除這批影像，紀錄保留。
  * 其他成員只看得到自己送審的紀錄（狀態與原因），看不到影像。
+ * 通過／駁回成功用浮動提示（Toast）告知；失敗的原因顯示在按下的確認鈕旁。紀錄分頁。
  */
 export function ReviewsPage() {
   const { api, project } = useSession();
@@ -66,6 +68,7 @@ export function ReviewsPage() {
 
   const data = list.data;
   const canReview = data?.can_review ?? false;
+  const { rows, pager, setPage } = usePaged(data?.items, { label: 'Accession 審核紀錄分頁' });
   return (
     <>
       <ImagingNav />
@@ -76,12 +79,21 @@ export function ReviewsPage() {
           ? '你是本專案的計畫主持人或系統管理者，可以通過或駁回；通過會把單號加入清單，駁回會刪除這批影像。每次審核都有稽核紀錄。'
           : '由本專案的計畫主持人或系統管理者審核；這裡只列出你送審的紀錄。'}
       </p>
-      <ApiErrorAlert error={list.error ?? error} />
-      {notice && <Alert tone="success">{notice}</Alert>}
+      <ApiErrorAlert error={list.error} />
+      <Toast message={notice} onClose={() => setNotice(null)} />
 
       <div className="tabs rd-tabs" role="group" aria-label="審核狀態">
         {FILTERS.map(([key, label]) => (
-          <button key={key} type="button" className="tabs__item" aria-pressed={filter === key} onClick={() => setFilter(key)}>
+          <button
+            key={key}
+            type="button"
+            className="tabs__item"
+            aria-pressed={filter === key}
+            onClick={() => {
+              setFilter(key);
+              setPage(1);
+            }}
+          >
             {label}
           </button>
         ))}
@@ -102,15 +114,22 @@ export function ReviewsPage() {
               </tr>
             </thead>
             <tbody>
-              {data.items.map((r) => (
+              {rows.map((r) => (
                 <ReviewRow
                   key={r.id}
                   review={r}
                   canReview={canReview}
                   busy={busy}
                   rejecting={rejecting === r.id}
-                  onApprove={() => setApproving(r)}
-                  onReject={() => setRejecting(r.id)}
+                  error={rejecting === r.id ? error : null}
+                  onApprove={() => {
+                    setError(null);
+                    setApproving(r);
+                  }}
+                  onReject={() => {
+                    setError(null);
+                    setRejecting(r.id);
+                  }}
                   onCancelReject={() => setRejecting(null)}
                   onConfirmReject={(note) => void reject(r, note)}
                 />
@@ -124,6 +143,7 @@ export function ReviewsPage() {
           </table>
         </div>
       )}
+      {data && pager}
 
       {approving && (
         <ConfirmDialog
@@ -135,6 +155,7 @@ export function ReviewsPage() {
           onConfirm={() => void approve(approving)}
           onCancel={() => setApproving(null)}
         >
+          <ApiErrorAlert error={error} />
           <p>
             通過後，{approving.accession_number} 會加入本專案的 Accession Number 清單，這 {approving.instances}{' '}
             張影像會出現在影像清單，專案成員都看得到。請確認這個檢查在研究的核准範圍內。
@@ -150,6 +171,7 @@ function ReviewRow({
   canReview,
   busy,
   rejecting,
+  error,
   onApprove,
   onReject,
   onCancelReject,
@@ -159,6 +181,7 @@ function ReviewRow({
   canReview: boolean;
   busy: boolean;
   rejecting: boolean;
+  error: unknown;
   onApprove: () => void;
   onReject: () => void;
   onCancelReject: () => void;
@@ -236,6 +259,7 @@ function ReviewRow({
                 />
                 {missing && <span className="field__hint" role="alert">請填寫駁回原因</span>}
               </div>
+              <ApiErrorAlert error={error} />
               <p className="text-muted">駁回後，這批影像會從本專案刪除（紀錄保留）；之後重新上傳會再送審一次。</p>
               <span className="row-actions">
                 <button type="button" className="btn btn--secondary" onClick={onCancelReject} disabled={busy}>

@@ -109,6 +109,7 @@ describe('對應規則：自訂、編輯、刪除', () => {
 describe('資料交換通道：處理筆數、耗時、吞吐量', () => {
   it('執行後「轉換結果」與「執行紀錄」顯示耗時與吞吐量', async () => {
     const { user } = await renderApp('/fhir/sources');
+    await user.click(await screen.findByRole('button', { name: '＋ 新增來源' }));
     await user.type(await screen.findByLabelText('來源名稱（必填）'), 'enc');
     await user.type(screen.getByLabelText('內容'), 'encounter_id');
     await user.click(screen.getByRole('button', { name: '新增來源' }));

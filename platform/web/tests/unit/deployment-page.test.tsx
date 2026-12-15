@@ -59,18 +59,22 @@ describe('模型部署與推論服務：模型部署、下載（原 AI 模型部
 
     // 不存在的帳號：顯示伺服器訊息，授權帳號不變
     await user.click(within(row).getByRole('button', { name: '修改授權帳號「心臟科確診預測」' }));
-    const access = screen.getByRole('form', { name: '修改授權帳號' });
+    // 修改授權帳號在滑出面板裡；錯誤顯示在儲存鈕旁
+    const sheet = screen.getByRole('dialog', { name: '修改授權帳號「心臟科確診預測」' });
+    const access = within(sheet).getByRole('form', { name: '修改授權帳號' });
     const input = within(access).getByLabelText(/授權帳號/);
     await user.clear(input);
     await user.type(input, 'md01, ghost');
     await user.click(within(access).getByRole('button', { name: '儲存授權帳號' }));
-    expect(await screen.findByRole('alert')).toHaveTextContent('帳號不存在：ghost');
+    expect(await within(access).findByRole('alert')).toHaveTextContent('帳號不存在：ghost');
     expect(trainingMock().deployments[0].allowed_users).toEqual(['md01', 'pi01']);
 
     await user.clear(input);
     await user.type(input, 'user01');
     await user.click(within(access).getByRole('button', { name: '儲存授權帳號' }));
-    expect(await screen.findByText(/^已更新「心臟科確診預測」的授權帳號：user01。注意：user01 不是本專案有推論權限的成員/)).toBeInTheDocument();
+    // 成功：關閉滑出面板，右上 Toast 顯示結果
+    expect(await screen.findByRole('status')).toHaveTextContent(/^已更新「心臟科確診預測」的授權帳號：user01。注意：user01 不是本專案有推論權限的成員/);
+    await waitFor(() => expect(screen.queryByRole('form', { name: '修改授權帳號' })).toBeNull());
 
     await user.click(within(table).getByRole('button', { name: '停止部署「心臟科確診預測」' }));
     await user.click(within(screen.getByRole('dialog', { name: '停止部署' })).getByRole('button', { name: '停止部署' }));
@@ -118,6 +122,26 @@ describe('模型部署與推論服務：模型部署、下載（原 AI 模型部
     await renderApp('/models/101/download', 'vw01');
     expect(await screen.findByText(/下載模型檔需要 Training 權限/)).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /^下載模型/ })).toBeNull();
+  });
+});
+
+describe('修改授權帳號：滑出面板', () => {
+  it('有修改時關閉面板要先確認；按「繼續編輯」留在面板', async () => {
+    const { user } = await renderApp('/models/101/share', 'pi01');
+    const form = await screen.findByRole('form', { name: '部署並設定權限' });
+    await user.type(within(form).getByLabelText('授權帳號（以逗號分隔）'), 'md01');
+    await user.click(within(form).getByRole('button', { name: '部署並設定權限' }));
+    const table = await screen.findByRole('table', { name: '已部署的模型' });
+    await user.click(within(table).getByRole('button', { name: '修改授權帳號「diagnosis-rf」' }));
+    const sheet = screen.getByRole('dialog', { name: '修改授權帳號「diagnosis-rf」' });
+    await user.type(within(sheet).getByLabelText(/」授權帳號（以逗號分隔）/), ', pi01');
+    await user.click(within(sheet).getByRole('button', { name: '關閉' }));
+    const ask = await screen.findByRole('dialog', { name: '還沒儲存，確定要關閉嗎？' });
+    await user.click(within(ask).getByRole('button', { name: '繼續編輯' }));
+    expect(screen.getByRole('form', { name: '修改授權帳號' })).toBeInTheDocument();
+    await user.click(within(sheet).getByRole('button', { name: '儲存授權帳號' }));
+    expect(await screen.findByText(/^已更新「diagnosis-rf」的授權帳號：md01、pi01。/)).toBeInTheDocument();
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: '修改授權帳號「diagnosis-rf」' })).toBeNull());
   });
 });
 
@@ -185,7 +209,8 @@ describe('招標七-8、七-9：開放給所有帳號、部署的推論紀錄', 
     const success = await within(call).findByText(/^呼叫成功（推論紀錄 #\d+）。$/);
     const id = /#(\d+)/.exec(success.textContent ?? '')![1];
 
-    await user.click(within(panel).getByRole('button', { name: '重新整理' }));
+    // 線上推論測試成功後，推論紀錄自動重新載入（不用按「重新整理」）；紀錄在測試表單下面
+    expect(call.compareDocumentPosition(panel) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     const records = await within(panel).findByRole('table', { name: '「diagnosis-rf」的推論紀錄清單' });
     const line = within(records).getByRole('row', { name: new RegExp(`#${id}`) });
     expect(line).toHaveTextContent('pi01');

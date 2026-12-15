@@ -6,7 +6,7 @@ import { Alert, ApiErrorAlert } from '../../components/Alert';
 import { FileInput } from '../../components/FileInput';
 import { formatDicomDate } from '../../components/format';
 import { Icon, type IconName } from '../../components/Icon';
-import { ProgressBar } from '../../components/ui';
+import { ProgressBar, usePaged } from '../../components/ui';
 import { useProjectAccess } from '../data/access';
 import {
   buildPlan,
@@ -54,7 +54,7 @@ function retryable(err: unknown): boolean {
  * 從電腦上傳（TC-B01-02～07）：可重複加入檔案或資料夾 → 自動預檢（只讀檔頭）→ 確認畫面 → 分批上傳（進度、停止、
  * 單批失敗自動重試一次）→ 每種檔案一筆匯入紀錄的結果。雜檔略過、已在專案的影像預設不再上傳。
  */
-function UploadForm() {
+function UploadForm({ onDirty }: { onDirty?: (dirty: boolean) => void }) {
   const { api } = useSession();
   const { project } = useProjectAccess();
   const base = `/api/projects/${project!.id}/imaging`;
@@ -75,6 +75,16 @@ function UploadForm() {
   const [retrying, setRetrying] = useState<'dicom' | 'files' | null>(null);
   const stopRef = useRef(false);
   const run = useRef(0);
+  const onDirtyRef = useRef(onDirty);
+  onDirtyRef.current = onDirty;
+  const { rows: listedItems, pager: itemsPager } = usePaged(items, { label: '已加入的檔案分頁', pageSize: 50, pageSizeOptions: [50, 100, 200] });
+
+  // 已選檔、還沒開始上傳：告訴外層（滑出面板關閉前要確認）；上傳中另有離開確認
+  const selecting = phase === 'select' && items.length > 0;
+  useEffect(() => {
+    onDirtyRef.current?.(selecting);
+  }, [selecting]);
+  useEffect(() => () => onDirtyRef.current?.(false), []);
 
   // ---- 加入、移除 ----
   function add(files: File[]) {
@@ -309,7 +319,7 @@ function UploadForm() {
             <details className="rd-upload-list">
               <summary>已加入的檔案（{items.length}）</summary>
               <ul aria-label="已加入的檔案">
-                {items.slice(0, 500).map((it) => (
+                {listedItems.map((it) => (
                   <li key={it.key}>
                     <span>{it.path}</span> <span className="text-muted">{formatBytes(it.file.size)}</span>{' '}
                     <button type="button" className="btn btn--link btn--small" aria-label={`移除 ${it.path}`} onClick={() => remove(it.key)}>
@@ -317,8 +327,8 @@ function UploadForm() {
                     </button>
                   </li>
                 ))}
-                {items.length > 500 && <li className="text-muted">…另有 {items.length - 500} 個檔案</li>}
               </ul>
+              {itemsPager}
               <button type="button" className="btn btn--secondary btn--small" onClick={clear}>
                 清空
               </button>
@@ -427,6 +437,7 @@ function UploadForm() {
 function PlanSummary({ plan, includeDuplicates, onIncludeDuplicates }: { plan: Plan; includeDuplicates: boolean; onIncludeDuplicates: (v: boolean) => void }) {
   const { dicom, counts, labels } = plan;
   const labelTotal = labels.nifti + labels.itk + labels.makesense;
+  const { rows: patients, pager: treePager } = usePaged(plan.tree, { label: '預檢明細分頁' });
   return (
     <section aria-label="預檢結果" className="rd-preflight">
       <h4>預檢結果（尚未上傳）</h4>
@@ -477,7 +488,7 @@ function PlanSummary({ plan, includeDuplicates, onIncludeDuplicates }: { plan: P
         <details>
           <summary>展開明細（依病人 → 檢查 → 序列）</summary>
           <ul className="rd-preflight__tree" aria-label="預檢明細">
-            {plan.tree.map((p) => (
+            {patients.map((p) => (
               <li key={p.id}>
                 病人 {p.id}
                 <ul>
@@ -499,6 +510,7 @@ function PlanSummary({ plan, includeDuplicates, onIncludeDuplicates }: { plan: P
               </li>
             ))}
           </ul>
+          {treePager}
         </details>
       )}
     </section>
@@ -506,17 +518,18 @@ function PlanSummary({ plan, includeDuplicates, onIncludeDuplicates }: { plan: P
 }
 
 function Skipped({ skipped }: { skipped: Plan['skipped'] }) {
+  const { rows, pager } = usePaged(skipped, { label: '沒有上傳的檔案分頁', pageSize: 50, pageSizeOptions: [50, 100, 200] });
   return (
     <details className="rd-upload-skipped">
       <summary>沒有上傳的檔案（{skipped.length}）：略過的雜檔與已在專案的影像</summary>
       <ul aria-label="沒有上傳的檔案">
-        {skipped.slice(0, 500).map(({ item, reason }) => (
+        {rows.map(({ item, reason }) => (
           <li key={item.key}>
             {item.path}：{reason}
           </li>
         ))}
-        {skipped.length > 500 && <li className="text-muted">…另有 {skipped.length - 500} 個</li>}
       </ul>
+      {pager}
     </details>
   );
 }
@@ -539,9 +552,10 @@ export function sourceOf(value: string | null): Source {
 
 /**
  * TC-B01-02～07 匯入資料（A02 滑出面板內容）：目標專案、三種來源卡片、選中來源的上傳或查詢表單；需要 Labeling 權限。
- * source／onSource：目前選的來源（由呼叫端放在網址）。
+ * source／onSource：目前選的來源（由呼叫端放在網址）。onDirty：已選檔還沒上傳時為 true（外層面板關閉前要確認）。
+ * 面板本身會捲動，裡面的清單（已加入的檔案、預檢明細、沒有上傳的檔案、逐檔結果）一律收合＋分頁，不再另開捲動框。
  */
-export function AddDataPanel({ source, onSource }: { source: Source; onSource: (s: Source) => void }) {
+export function AddDataPanel({ source, onSource, onDirty }: { source: Source; onSource: (s: Source) => void; onDirty?: (dirty: boolean) => void }) {
   const { project, can, missing } = useProjectAccess();
   if (!can('labeling')) {
     return (
@@ -576,7 +590,7 @@ export function AddDataPanel({ source, onSource }: { source: Source; onSource: (
         網頁可以直接上傳大量檔案（含整個資料夾），會自動分批並顯示進度。單一檔案失敗不影響其他檔案；同一專案內以 SOP Instance UID
         判斷重複，重複的影像不會再存一份。
       </p>
-      {source === 'upload' && <UploadForm key="upload" />}
+      {source === 'upload' && <UploadForm key="upload" onDirty={onDirty} />}
       {source === 'pacs' && (
         <section className="card section" aria-label="從影像儲傳系統取得">
           <h3>從影像儲傳系統取得</h3>

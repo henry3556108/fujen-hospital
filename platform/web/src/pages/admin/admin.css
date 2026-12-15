@@ -341,6 +341,13 @@
   min-width: 0;
 }
 
+/* SlideOver 裡的專案表單：不畫卡片外框 */
+.adm-form-panel {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+
 .adm-subbox {
   padding: var(--space-4);
   border: 1px solid var(--color-border-default);
@@ -516,11 +523,10 @@
   vertical-align: top;
 }
 
-.adm-audit-table pre {
-  max-width: 20rem;
-  max-height: 12rem;
-  overflow: auto;
-  white-space: pre-wrap;
+/* 完整內容在「操作詳情」滑出面板，表格只提示可點選 */
+.adm-link-hint {
+  color: var(--color-text-link);
+  font-size: var(--font-size-small);
 }
 
 .adm-pager {
@@ -555,9 +561,9 @@
   font-weight: 600;
 }
 
+/* 在滑出面板裡，由面板本身捲動，不再另設捲動框 */
 .adm-raw pre {
-  max-height: 18rem;
-  overflow: auto;
+  overflow-x: auto;
   padding: var(--space-3);
   border-radius: var(--radius-md);
   background: var(--color-bg-subtle);

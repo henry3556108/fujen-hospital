@@ -86,12 +86,12 @@ describe('資料匯入與部署階段', () => {
     const { user, panel } = await openFlow('糖尿病預測', 'ra01');
     expect(within(panel).queryByRole('button', { name: /檢視程式碼/ })).toBeNull();
     await user.click(within(panel).getByRole('button', { name: '檢視設定檔「資料匯入」' }));
-    const box = await within(panel).findByRole('textbox', { name: 'import.json' });
+    const box = await screen.findByRole('textbox', { name: 'import.json' });
     expect(JSON.parse((box as HTMLTextAreaElement).value)).toEqual({ type: 'tabular', dataset_id: 2 });
-    expect(within(panel).getByRole('textbox', { name: 'schema.json' })).toBeInTheDocument();
-    expect(within(panel).queryByRole('button', { name: /還原成平台預設程式/ })).toBeNull();
-    await user.click(within(panel).getByRole('button', { name: '套用「資料匯入」' }));
-    await within(panel).findByText(/已套用「資料匯入」：這個階段改由匯入的內容控制，訓練設定表單上資料來源已停用/);
+    expect(screen.getByRole('textbox', { name: 'schema.json' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /還原成平台預設程式/ })).toBeNull();
+    await user.click(screen.getByRole('button', { name: '套用「資料匯入」' }));
+    await screen.findByText(/已套用「資料匯入」：這個階段改由匯入的內容控制，訓練設定表單上資料來源已停用/);
     expect(lockedStages(row.id)).toEqual(['import']);
 
     await user.click(within(panel).getByRole('button', { name: '關閉各階段處理程式碼' }));
@@ -108,9 +108,9 @@ describe('資料匯入與部署階段', () => {
     const row = seed();
     const { user, panel } = await openFlow();
     await user.click(within(panel).getByRole('button', { name: '檢視設定檔「資料匯入」' }));
-    await replaceText(user, await within(panel).findByRole('textbox', { name: 'import.json' }), '{"type": "dicom", "studies": "all"}');
-    await user.click(within(panel).getByRole('button', { name: '套用「資料匯入」' }));
-    expect(await within(panel).findByText('import.json：資料來源種類必須是「tabular」')).toBeInTheDocument();
+    await replaceText(user, await screen.findByRole('textbox', { name: 'import.json' }), '{"type": "dicom", "studies": "all"}');
+    await user.click(screen.getByRole('button', { name: '套用「資料匯入」' }));
+    expect(await screen.findByText('import.json：資料來源種類必須是「tabular」')).toBeInTheDocument();
     expect(lockedStages(row.id)).toEqual([]);
   });
 
@@ -119,11 +119,11 @@ describe('資料匯入與部署階段', () => {
     seedModel();
     const { user, panel } = await openFlow();
     await user.click(within(panel).getByRole('button', { name: '檢視設定檔「部署」' }));
-    const box = await within(panel).findByRole('textbox', { name: 'deploy.json' });
+    const box = await screen.findByRole('textbox', { name: 'deploy.json' });
     expect(JSON.parse((box as HTMLTextAreaElement).value).deployment.title).toBe('糖尿病預測');
     await replaceText(user, box, deployJson(['pi01', 'md01']));
-    await user.click(within(panel).getByRole('button', { name: '套用「部署」' }));
-    await within(panel).findByText('已套用「部署」：服務已依 deploy.json 建立或更新，部署頁上這個服務的授權帳號改由匯入檔控制。');
+    await user.click(screen.getByRole('button', { name: '套用「部署」' }));
+    await screen.findByText('已套用「部署」：服務已依 deploy.json 建立或更新，部署頁上這個服務的授權帳號改由匯入檔控制。');
     const dep = trainingMock().deployments.find((d) => d.name === 'diabetes-svc')!;
     expect(dep).toMatchObject({ title: '糖尿病預測服務', allowed_users: ['pi01', 'md01'] });
     expect(dep.stage_lock?.setting).toEqual({ id: row.id, name: '糖尿病預測' });
@@ -132,7 +132,7 @@ describe('資料匯入與部署階段', () => {
     const dialog = await screen.findByRole('dialog');
     expect(dialog).toHaveTextContent('由匯入建立的部署會保留');
     await user.click(within(dialog).getByRole('button', { name: '刪除匯入檔並改回介面設定' }));
-    await within(panel).findByText('已改回用介面設定「部署」，匯入的檔案已刪除。');
+    await screen.findByText('已改回用介面設定「部署」，匯入的檔案已刪除。');
     expect(trainingMock().deployments.find((d) => d.name === 'diabetes-svc')!.stage_lock).toBeNull();
   });
 
@@ -140,10 +140,10 @@ describe('資料匯入與部署階段', () => {
     seed();
     const { user, panel } = await openFlow();
     await user.click(within(panel).getByRole('button', { name: '檢視設定檔「部署」' }));
-    await replaceText(user, await within(panel).findByRole('textbox', { name: 'deploy.json' }),
+    await replaceText(user, await screen.findByRole('textbox', { name: 'deploy.json' }),
       JSON.stringify({ model: { sha256: 'cd'.repeat(32) }, deployment: { name: 'Bad Name' } }));
-    await user.click(within(panel).getByRole('button', { name: '套用「部署」' }));
-    const list = await within(panel).findByRole('list', { name: '錯誤清單' });
+    await user.click(screen.getByRole('button', { name: '套用「部署」' }));
+    const list = await screen.findByRole('list', { name: '錯誤清單' });
     expect(within(list).getAllByRole('listitem').map((li) => li.textContent)).toEqual([
       'deploy.json：本專案沒有 sha256 為 cdcdcdcdcdcd 的模型，請先匯入或重新訓練',
       'deploy.json：服務名稱（deployment.name）只能用小寫英數字與連字號，開頭結尾必須是英數字，最多 63 字',
@@ -172,7 +172,7 @@ describe('匯入整個流程（專案包）', () => {
   async function openImport(username = 'pi01') {
     const app = await renderApp('/training/code', username);
     await app.user.click(await screen.findByRole('button', { name: '匯入專案包' }));
-    const region = await screen.findByRole('region', { name: '匯入整個流程（專案包）' });
+    const region = await screen.findByRole('dialog', { name: '匯入整個流程（專案包）' });
     return { ...app, region };
   }
 
@@ -188,7 +188,7 @@ describe('匯入整個流程（專案包）', () => {
     await user.click(within(region).getByRole('button', { name: '匯入「糖尿病預測」' }));
     expect(await screen.findByText(/^已匯入專案包，建立訓練設定「糖尿病預測（匯入 1）」。已用專案包內附的資料建立資料集「糖尿病預測（專案包資料）」。由匯入檔控制的階段：資料清理與前處理。可以送出訓練。$/))
       .toBeInTheDocument();
-    expect(screen.queryByRole('region', { name: '匯入整個流程（專案包）' })).toBeNull();
+    expect(screen.queryByRole('dialog', { name: '匯入整個流程（專案包）' })).toBeNull();
     const created = trainingMock().settings.find((s) => s.name === '糖尿病預測（匯入 1）')!;
     expect(lockedStages(created.id)).toEqual(['preprocess']);
   });

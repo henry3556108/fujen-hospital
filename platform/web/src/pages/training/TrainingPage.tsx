@@ -1,5 +1,6 @@
 // 建模管理（B-05）：外框與分頁（訓練紀錄／訓練設定／原始程式碼與專案包），以及「訓練設定」頁：
 // 搜尋、套用（開建立訓練任務精靈帶入）、複製、修改、刪除；設定與資料集目前的設定不一致時列出差異並可套用。
+// 2026-12-15 版面規則：清單分頁；點一列從右側滑出詳情，「修改」「新增訓練設定」也在滑出面板裡；完成後用浮動提示通知。
 import { useState } from 'react';
 import { Link, Navigate, Outlet, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { useSession } from '../../auth/SessionContext';
@@ -7,7 +8,7 @@ import { useResource } from '../../api/useResource';
 import { Alert, ApiErrorAlert } from '../../components/Alert';
 import { ConfirmDialog } from '../../components/ConfirmDialog';
 import { formatTime } from '../../components/format';
-import { Badge, Card, EmptyState, Icon, InfoList, PageHeader, SegmentBar, SidePanel, SplitLayout, Tabs } from '../../components/ui';
+import { Badge, Card, Icon, InfoList, PageHeader, SegmentBar, SlideOver, Tabs, Toast, usePaged } from '../../components/ui';
 import { KIND_NAMES } from '../inference/api';
 import { versionNumber } from './NewTrainingPage';
 import { labelDatasetIdOf, useTrainingApi, type Catalogue, type RunStatus, type TrainingApi, type TrainingSetting, type StageLock } from './api';
@@ -118,20 +119,25 @@ function Settings({ api }: { api: TrainingApi }) {
     writeMineOnly(me?.username, value);
   };
   const [editor, setEditor] = useState<{ form: FormState; editing: TrainingSetting | null; key: number; locks?: StageLock[] } | null>(null);
+  // 修改／新增表單有沒有改過（關閉面板前確認）
+  const [editorDirty, setEditorDirty] = useState(false);
   const location = useLocation();
   const savedName = (location.state as { saved?: string } | null)?.saved;
   const [notice, setNotice] = useState(savedName ? `已儲存訓練設定「${savedName}」。` : '');
+
   const [selected, setSelected] = useState<number | null>(null);
   const [error, setError] = useState<unknown>(null);
   const [deleting, setDeleting] = useState<TrainingSetting | null>(null);
   const [applying, setApplying] = useState<{ setting: TrainingSetting; plan: ApplyPlan } | null>(null);
 
-  if (catalogue.error) return <ApiErrorAlert error={catalogue.error} />;
-  if (!catalogue.data) return <p role="status">載入中…</p>;
-  const cat: Catalogue = catalogue.data;
   const all = settings.data ?? [];
   const mine = (s: TrainingSetting) => s.created_by === me?.username || s.updated_by === me?.username;
   const visible = all.filter((s) => (!mineOnly || mine(s)) && matchSetting(s, query));
+  const { rows: pageRows, pager } = usePaged(visible, { label: '訓練設定分頁' });
+
+  if (catalogue.error) return <ApiErrorAlert error={catalogue.error} />;
+  if (!catalogue.data) return <p role="status">載入中…</p>;
+  const cat: Catalogue = catalogue.data;
   const others = all.filter((s) => !mine(s)).length;
   const datasetName = (id: number) => datasets.data?.find((d) => d.id === id)?.name ?? `資料集 #${id}`;
 
@@ -152,6 +158,8 @@ function Settings({ api }: { api: TrainingApi }) {
       const fresh = await api.setting(s.id); // 以伺服器存的版本為準
       // 由匯入檔控制的階段：表單上對應的欄位停用
       const locks = s.locked_stages?.length ? (await api.stages(s.id)).stages.flatMap((x) => (x.locked ? [x.locked] : [])) : [];
+      setSelected(null);
+      setEditorDirty(false);
       setEditor({ form: formFromSetting(cat, fresh), editing: fresh, key: Date.now(), locks });
     } catch (err) {
       setError(err);
@@ -180,6 +188,7 @@ function Settings({ api }: { api: TrainingApi }) {
   /** 套用資料集設定：Target 要換時先確認任務類型（分類／迴歸）是否相符，不符時跳確認視窗列出會變更的內容。 */
   function apply(s: TrainingSetting, tf: TargetFeature) {
     void act(async () => {
+      setSelected(null); // 確認視窗與結果都在頁面上，先收起詳情面板
       const tabular = s.config.tabular!;
       const columns = tabular.target !== tf.config.target ? await api.processedColumns(tf.dataset_id, tf.config.steps) : [];
       const plan = planApplyDataset(s.kind, tabular, tf.config, columns);
@@ -220,7 +229,8 @@ function Settings({ api }: { api: TrainingApi }) {
     });
   }
 
-  const current = visible.find((s) => s.id === selected) ?? visible[0] ?? null;
+  // 詳情面板：點了才打開（selected 為 null 時關閉）
+  const current = all.find((s) => s.id === selected) ?? null;
   const labelName = (id: number | null | undefined) => {
     const ds = id ? labelSets.data?.find((d) => d.id === id) : null;
     return ds ? `${ds.name}・第 ${versionNumber(ds)} 版` : id ? `標註資料集 #${id}` : '影像';
@@ -231,141 +241,145 @@ function Settings({ api }: { api: TrainingApi }) {
     // 標註或前處理由匯入檔控制時，不提供套用資料集設定（資料集的設定不影響這份訓練設定）
     return locked.includes('labels') || locked.includes('preprocess') ? null : outdated(s, saved.data ?? {});
   };
+  const editorTitle = editor ? (editor.editing ? `修改訓練設定「${editor.editing.name}」` : '新增訓練設定') : '';
 
   return (
     <div className="stack">
-      {/* 設計稿 B02：左邊清單卡（標題、篩選列、表格），有資料時右邊是設定詳情 */}
-      <div className="trn-eq"><SplitLayout
-        sideWidth="400px"
-        side={current ? (
-          <SettingDetail
-            key={current.id}
-            setting={current}
-            dataText={dataText(current)}
-            diff={diffOf(current)}
-            onCopy={() => copy(current)}
-            onDelete={() => setDeleting(current)}
-            onSubmit={() => void submit(current)}
-            onApplyDataset={(tf) => apply(current, tf)}
-          />
-        ) : (
-          // 清單是空的（或篩選後沒有）時也維持兩欄，右欄放引導
-          <SidePanel title="設定詳情" sticky={false}>
-            <EmptyState icon="doc" title="選一份設定查看詳情"
-              description={all.length ? '目前的篩選沒有符合的設定。取消「只看我建立的」或換個搜尋字。' : '送出第一次訓練後，設定會存在左邊清單；點一列就會在這裡顯示資料分群、任務類型與套用按鈕。'} />
-          </SidePanel>
-        )}
+      {/* 設計稿 B02：清單卡（標題、篩選列、表格）；點一列從右側滑出詳情 */}
+      <Card
+        title="訓練設定"
+        className="trn-settings-card"
+        extra={
+          // 頁首已有實心「建立訓練任務」，這裡用次要樣式
+          <button type="button" className="btn btn--secondary" onClick={() => { setNotice(''); setSelected(null); setEditorDirty(false); setEditor({ form: emptyForm(cat), editing: null, key: Date.now() }); }}>
+            新增訓練設定
+          </button>
+        }
       >
-        <Card
-          title="訓練設定"
-          className="trn-settings-card"
-          extra={
-            // 頁首已有實心「建立訓練任務」，這裡用次要樣式
-            <button type="button" className="btn btn--secondary" onClick={() => { setNotice(''); setEditor({ form: emptyForm(cat), editing: null, key: Date.now() }); }}>
-              新增訓練設定
-            </button>
-          }
-        >
-          <p className="text-muted">管理常用的訓練設定。按「套用」會開啟建立訓練任務並帶入這份設定，確認後送出；每次送出訓練時也會一併存下設定。</p>
-          {notice ? <Alert tone="success">{notice}</Alert> : null}
-          <ApiErrorAlert error={error ?? settings.error} />
-          <div className="trn-filter">
-            <label htmlFor="settings-search" className="visually-hidden">搜尋設定</label>
-            <input id="settings-search" className="input" type="search" value={query} placeholder="搜尋設定：名稱、建立者或任務" onChange={(e) => setQuery(e.target.value)} />
-            <label className="checkbox">
-              <input type="checkbox" checked={mineOnly} onChange={(e) => setMineOnly(e.target.checked)} />
-              只看我建立的
-            </label>
-            {mineOnly && others > 0 ? <span className="text-muted">（另有 {others} 份其他人的設定）</span> : null}
-          </div>
-          {settings.data && all.length === 0 ? (
-            <p className="text-muted">還沒有訓練設定。按「建立訓練任務」送出第一次訓練，設定會自動存在這裡。</p>
-          ) : null}
-          {settings.data && all.length > 0 && visible.length === 0 ? <p className="text-muted">沒有符合條件的設定。</p> : null}
-          {visible.length > 0 ? (
-              <div className="table-wrap">
-                <table className="table trn-settings-table" aria-label="訓練設定清單">
-                  <thead>
-                    <tr>
-                      <th scope="col">設定名稱</th>
-                      <th scope="col">任務類型</th>
-                      <th scope="col">資料版本</th>
-                      <th scope="col">最後修改</th>
-                      <th scope="col">
-                        <span className="visually-hidden">操作</span>
-                      </th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {visible.map((s) => {
-                      const locked = s.locked_stages ?? [];
-                      return (
-                        <tr key={s.id} aria-selected={current?.id === s.id} onClick={() => setSelected(s.id)}>
-                          <th scope="row">
-                            {s.name}
-                            {locked.length ? (
-                              <span className="badge status-badge status-badge--info" data-testid="locked-stages">匯入控制：{stageNames(locked)}</span>
-                            ) : null}
-                          </th>
-                          <td>{KIND_NAMES[s.kind]}</td>
-                          <td>
-                            {dataText(s)}
-                            {diffOf(s) ? (
-                              <>
-                                {' '}
-                                <Badge tone="warning">資料集設定已變更</Badge>
-                              </>
-                            ) : null}
-                          </td>
-                          <td>
-                            {s.updated_by}，{formatTime(s.updated_at)}
-                          </td>
-                          <td>
-                            {/* 每列留常用操作（完整名稱放在 aria-label）；複製、刪除與詳細內容在右側 */}
-                            <div className="trn-row-actions" onClick={(e) => e.stopPropagation()}>
-                              <button type="button" className="trn-link-btn" aria-label={`送出訓練「${s.name}」`} onClick={() => void submit(s)}>
-                                送出訓練
-                              </button>
-                              <Link className="trn-link-btn" aria-label={`套用「${s.name}」`} to={`/training/new?setting=${s.id}`}>
-                                套用
-                              </Link>
-                              <button type="button" className="trn-link-btn" aria-label={`修改「${s.name}」`} onClick={() => void edit(s)}>
-                                修改
-                              </button>
-                              <Link className="trn-link-btn" aria-label={`各階段處理程式碼「${s.name}」`} to={`/training/code?setting=${s.id}`}>
-                                各階段處理程式碼
-                              </Link>
-                              <button type="button" className="ui-icon-btn" aria-label={`查看「${s.name}」的詳細設定`} aria-pressed={current?.id === s.id} onClick={() => setSelected(s.id)}>
-                                <Icon name="chevron-right" />
-                              </button>
-                            </div>
-                          </td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
-              </div>
-          ) : null}
-        </Card>
-      </SplitLayout></div>
+        <p className="text-muted">管理常用的訓練設定。點一列查看詳情；按「套用」會開啟建立訓練任務並帶入這份設定，確認後送出；每次送出訓練時也會一併存下設定。</p>
+        {current ? null : <ApiErrorAlert error={error} />}
+        <ApiErrorAlert error={settings.error} />
+        <div className="trn-filter">
+          <label htmlFor="settings-search" className="visually-hidden">搜尋設定</label>
+          <input id="settings-search" className="input" type="search" value={query} placeholder="搜尋設定：名稱、建立者或任務" onChange={(e) => setQuery(e.target.value)} />
+          <label className="checkbox">
+            <input type="checkbox" checked={mineOnly} onChange={(e) => setMineOnly(e.target.checked)} />
+            只看我建立的
+          </label>
+          {mineOnly && others > 0 ? <span className="text-muted">（另有 {others} 份其他人的設定）</span> : null}
+        </div>
+        {settings.data && all.length === 0 ? (
+          <p className="text-muted">還沒有訓練設定。按「建立訓練任務」送出第一次訓練，設定會自動存在這裡。</p>
+        ) : null}
+        {settings.data && all.length > 0 && visible.length === 0 ? <p className="text-muted">沒有符合條件的設定。取消「只看我建立的」或換個搜尋字。</p> : null}
+        {visible.length > 0 ? (
+            <div className="table-wrap">
+              <table className="table trn-settings-table" aria-label="訓練設定清單">
+                <thead>
+                  <tr>
+                    <th scope="col">設定名稱</th>
+                    <th scope="col">任務類型</th>
+                    <th scope="col">資料版本</th>
+                    <th scope="col">最後修改</th>
+                    <th scope="col">
+                      <span className="visually-hidden">操作</span>
+                    </th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {pageRows.map((s) => {
+                    const locked = s.locked_stages ?? [];
+                    return (
+                      <tr key={s.id} aria-selected={current?.id === s.id} onClick={() => { setError(null); setSelected(s.id); }}>
+                        <th scope="row">
+                          {s.name}
+                          {locked.length ? (
+                            <span className="badge status-badge status-badge--info" data-testid="locked-stages">匯入控制：{stageNames(locked)}</span>
+                          ) : null}
+                        </th>
+                        <td>{KIND_NAMES[s.kind]}</td>
+                        <td>
+                          {dataText(s)}
+                          {diffOf(s) ? (
+                            <>
+                              {' '}
+                              <Badge tone="warning">資料集設定已變更</Badge>
+                            </>
+                          ) : null}
+                        </td>
+                        <td>
+                          {s.updated_by}，{formatTime(s.updated_at)}
+                        </td>
+                        <td>
+                          {/* 每列留常用操作（完整名稱放在 aria-label）；複製、刪除與詳細內容在詳情面板 */}
+                          <div className="trn-row-actions" onClick={(e) => e.stopPropagation()}>
+                            <button type="button" className="trn-link-btn" aria-label={`送出訓練「${s.name}」`} onClick={() => void submit(s)}>
+                              送出訓練
+                            </button>
+                            <Link className="trn-link-btn" aria-label={`套用「${s.name}」`} to={`/training/new?setting=${s.id}`}>
+                              套用
+                            </Link>
+                            <button type="button" className="trn-link-btn" aria-label={`修改「${s.name}」`} onClick={() => void edit(s)}>
+                              修改
+                            </button>
+                            <Link className="trn-link-btn" aria-label={`各階段處理程式碼「${s.name}」`} to={`/training/code?setting=${s.id}`}>
+                              各階段處理程式碼
+                            </Link>
+                            <button type="button" className="ui-icon-btn" aria-label={`查看「${s.name}」的詳細設定`} aria-pressed={current?.id === s.id}
+                              onClick={() => { setError(null); setSelected(s.id); }}>
+                              <Icon name="chevron-right" />
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+        ) : null}
+        {pager}
+      </Card>
 
-      {editor ? (
-        <SettingForm
-          key={editor.key}
-          api={api}
-          catalogue={cat}
-          initial={editor.form}
-          editing={editor.editing}
-          locks={editor.locks}
-          onCancel={() => setEditor(null)}
-          onSaved={(s) => {
-            setNotice(editor.editing ? `已儲存訓練設定「${s.name}」的修改。` : `已新增訓練設定「${s.name}」。`);
-            setEditor(null);
-            settings.reload();
-          }}
+      {current ? (
+        <SettingDetail
+          key={current.id}
+          setting={current}
+          dataText={dataText(current)}
+          diff={diffOf(current)}
+          error={error}
+          onClose={() => { setError(null); setSelected(null); }}
+          onCopy={() => copy(current)}
+          onDelete={() => { setSelected(null); setDeleting(current); }}
+          onSubmit={() => void submit(current)}
+          onApplyDataset={(tf) => apply(current, tf)}
         />
       ) : null}
+
+      <SlideOver open={editor !== null} title={editorTitle} width="48rem" dirty={editorDirty} dirtyMessage="訓練設定還沒儲存。"
+        onClose={() => setEditor(null)}>
+        {editor ? (
+          <SettingForm
+            key={editor.key}
+            api={api}
+            catalogue={cat}
+            initial={editor.form}
+            editing={editor.editing}
+            locks={editor.locks}
+            inPanel
+            onDirty={() => setEditorDirty(true)}
+            onCancel={() => setEditor(null)}
+            onSaved={(s) => {
+              setNotice(editor.editing ? `已儲存訓練設定「${s.name}」的修改。` : `已新增訓練設定「${s.name}」。`);
+              setEditor(null);
+              setEditorDirty(false);
+              settings.reload();
+            }}
+          />
+        ) : null}
+      </SlideOver>
+
+      <Toast message={notice} onClose={() => setNotice('')} />
 
       {applying ? <ApplyMismatchDialog setting={applying.setting} plan={applying.plan} onChoose={confirmApply} onCancel={() => setApplying(null)} /> : null}
 
@@ -425,11 +439,13 @@ function ApplyMismatchDialog({ setting, plan, onChoose, onCancel }: {
   );
 }
 
-/** 訓練設定的右側詳情（設計稿 B02）：資料、資料分群、任務類型、進階參數，以及套用並建立訓練任務。 */
-function SettingDetail({ setting, dataText, diff, onCopy, onDelete, onSubmit, onApplyDataset }: {
+/** 訓練設定的詳情（設計稿 B02，從右側滑出）：資料、資料分群、任務類型、進階參數，以及套用並建立訓練任務。 */
+function SettingDetail({ setting, dataText, diff, error, onClose, onCopy, onDelete, onSubmit, onApplyDataset }: {
   setting: TrainingSetting;
   dataText: string;
   diff: { tf: TargetFeature; text: string } | null;
+  error: unknown;
+  onClose: () => void;
   onCopy: () => void;
   onDelete: () => void;
   onSubmit: () => void;
@@ -463,28 +479,28 @@ function SettingDetail({ setting, dataText, diff, onCopy, onDelete, onSubmit, on
     ...(c.image?.labels?.length ? [{ label: 'Label', value: c.image.labels.join('、') }] : []),
   ];
   return (
-    <SidePanel
+    <SlideOver
+      open
       title={setting.name}
-      actions={
+      width="30rem"
+      onClose={onClose}
+      footer={
         <>
+          {error ? <div className="trn-footer-error"><ApiErrorAlert error={error} /></div> : null}
           {/* 畫面寫短字（設計稿 B02），完整名稱留在 aria-label */}
-          <button type="button" className="btn btn--small btn--secondary" aria-label={`複製「${setting.name}」`} onClick={onCopy}>
+          <button type="button" className="btn btn--secondary" aria-label={`複製「${setting.name}」`} onClick={onCopy}>
             複製
           </button>
-          <button type="button" className="btn btn--small btn--danger" aria-label={`刪除「${setting.name}」`} onClick={onDelete}>
+          <button type="button" className="btn btn--danger" aria-label={`刪除「${setting.name}」`} onClick={onDelete}>
             刪除
           </button>
-        </>
-      }
-      footer={
-        <div className="trn-side-actions">
-          <Link className="btn btn--primary" to={`/training/new?setting=${setting.id}`}>
-            套用並建立訓練任務
-          </Link>
           <button type="button" className="btn btn--secondary" onClick={onSubmit}>
             不修改，直接送出訓練
           </button>
-        </div>
+          <Link className="btn btn--primary" to={`/training/new?setting=${setting.id}`}>
+            套用並建立訓練任務
+          </Link>
+        </>
       }
     >
       {diff ? (
@@ -510,7 +526,7 @@ function SettingDetail({ setting, dataText, diff, onCopy, onDelete, onSubmit, on
       <p className="field__hint">
         建立者 {setting.created_by}；刪除設定不會刪除已送出的訓練與模型。
       </p>
-    </SidePanel>
+    </SlideOver>
   );
 }
 

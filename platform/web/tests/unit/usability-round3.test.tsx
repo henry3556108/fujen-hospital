@@ -217,7 +217,7 @@ describe('4 數目與使用者的操作一致', () => {
     const { user } = await renderApp('/training?dataset=2', 'pi01');
     expect(await screen.findByText(/前處理 1 個步驟（標準化（Z 分數）：bmi）。/)).toBeInTheDocument();
     expect(screen.queryByText(/scale_standard/)).toBeNull();
-    const side = screen.getByRole('complementary', { name: '送出前確認' });
+    const side = screen.getByRole('complementary', { name: '設定摘要' });
     expect(side).toHaveTextContent('5 折交叉驗證（測試集 20%）');
     expect(side).not.toHaveTextContent('訓練集 60%');
     await user.click(screen.getByRole('button', { name: '下一步：確認並送出' }));
@@ -324,8 +324,9 @@ describe('6 次要問題', () => {
 describe('招標六：訓練設定的資料分群顯示百分比', () => {
   it('K 折設定的詳細面板把比例 0.2 顯示成「測試集 20%」，不是 0.2%', async () => {
     seed('kf20', tabularConfig('tabular_classification', { split: { train: 0.8, validation: 0, test: 0.2 }, validation: { method: 'kfold', folds: 5 } }));
-    await renderApp('/training/settings', 'pi01');
-    const panel = await screen.findByRole('complementary', { name: 'kf20' });
+    const { user } = await renderApp('/training/settings', 'pi01');
+    await user.click(await screen.findByRole('button', { name: '查看「kf20」的詳細設定' }));
+    const panel = await screen.findByRole('dialog', { name: 'kf20' });
     expect(panel).toHaveTextContent('測試集 20%，其餘做 5 折交叉驗證');
     expect(panel).not.toHaveTextContent('0.2%');
   });

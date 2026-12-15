@@ -3,7 +3,7 @@ import { Link } from 'react-router-dom';
 import { useResource } from '../../api/useResource';
 import { useUnsavedChanges } from '../../components/unsaved';
 import { taipeiParts } from '../../components/format';
-import { Alert, ApiErrorAlert, Card, Icon, SegmentedTabs, SidePanel, SlideOver, SplitLayout, tabPanelId } from '../../components/ui';
+import { Alert, ApiErrorAlert, Card, Icon, SegmentedTabs, SidePanel, SlideOver, SplitLayout, tabPanelId, usePaged } from '../../components/ui';
 import { PARAM_FIELDS, externalHost, isRetryable, modelLabel, type ChatMessage, type GenerationParams, type KnowledgeBase, type LlmApi, type PromptTemplate } from './api';
 import { LlmHeader } from './LlmLayout';
 import { DocumentList, DocumentUpload, FileBadge, fmtDateTime } from './parts';
@@ -144,6 +144,8 @@ function PromptPicker({ prompts, value, onChange }: { prompts: PromptTemplate[];
   const shown = inScope.filter(
     (p) => (!tag || p.tags.includes(tag)) && (!q || p.title.includes(q) || p.content.includes(q) || p.tags.some((t) => t.includes(q))),
   );
+  // 範本多時分頁，左欄不會比對話區長出一大截
+  const { rows, pager } = usePaged(shown, { pageSize: 10, label: 'Prompt 清單分頁' });
   return (
     <Card
       title="Prompt Template"
@@ -186,7 +188,7 @@ function PromptPicker({ prompts, value, onChange }: { prompts: PromptTemplate[];
           <p className="text-muted">{inScope.length === 0 ? (scope === 'personal' ? '還沒有個人 Prompt。' : scope === 'global' ? '還沒有全系統公開的 Prompt。' : '還沒有公開 Prompt。') : '沒有符合的 Prompt。'}</p>
         ) : (
           <ul aria-label="Prompt 清單" className="llm-picker__list">
-            {shown.map((p) => (
+            {rows.map((p) => (
               <li key={p.id}>
                 <button type="button" className="llm-picker__item" aria-pressed={value === p.id} title={p.content} onClick={() => onChange(value === p.id ? null : p.id)}>
                   <Icon name="chat" />
@@ -196,6 +198,7 @@ function PromptPicker({ prompts, value, onChange }: { prompts: PromptTemplate[];
             ))}
           </ul>
         )}
+        {pager}
       </div>
     </Card>
   );

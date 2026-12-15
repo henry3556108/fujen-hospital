@@ -8,7 +8,7 @@ import { Alert, ApiErrorAlert } from '../../components/Alert';
 import { ConfirmDialog } from '../../components/ConfirmDialog';
 import { formatTime } from '../../components/format';
 import { Icon } from '../../components/Icon';
-import { Card, CodeBlock, EmptyState, SidePanel, SplitLayout, Stepper } from '../../components/ui';
+import { Card, CodeBlock, SlideOver, Stepper, Toast } from '../../components/ui';
 import { isImageKind, saveFile, type StageEntry, type StageId, type StageOverview, type TrainingApi, type TrainingSetting } from './api';
 import { CODE_STAGES, STAGE_NAMES } from './stages';
 
@@ -23,6 +23,8 @@ interface Props {
 interface Editing {
   stage: StageId;
   files: Record<string, string>;
+  /** 打開時的內容（判斷有沒有還沒套用的修改） */
+  original: Record<string, string>;
   defaultCode: string;
   /** 有程式檔（標註、前處理、訓練） */
   code: boolean;
@@ -85,7 +87,7 @@ export function StagesPanel({ api, setting, onChanged, onClose }: Props) {
     setNotice('');
     try {
       const view = await api.stageView(setting.id, stage);
-      setEditing({ stage, files: { ...view.files }, defaultCode: view.default_code, code: hasCode(view) });
+      setEditing({ stage, files: { ...view.files }, original: { ...view.files }, defaultCode: view.default_code, code: hasCode(view) });
     } catch (err) {
       setError(err);
     }
@@ -113,7 +115,8 @@ export function StagesPanel({ api, setting, onChanged, onClose }: Props) {
   const codeName = editing?.code ? `${editing.stage}.py` : '';
   const editingEntry = editing ? overview.stages.find((s) => s.stage === editing.stage) ?? null : null;
   const stepIndex = editing ? overview.stages.findIndex((s) => s.stage === editing.stage) : -1;
-  // 匯出整個流程（專案包）：放在右側操作欄底部（設計稿 B08「匯出專案包」）
+  const dirty = Boolean(editing && Object.keys(editing.files).some((k) => editing.files[k] !== editing.original[k]));
+  // 匯出整個流程（專案包）：放在階段表格下面
   const packageExport = (
     <div className="trn-side-group" role="group" aria-label="匯出整個流程（專案包）">
       <h3 className="trn-side-group__title">匯出整個流程（專案包）</h3>
@@ -127,7 +130,7 @@ export function StagesPanel({ api, setting, onChanged, onClose }: Props) {
         </label>
       ) : null}
       {canCode ? (
-        <div className="trn-side-actions">
+        <div className="trn-form-actions">
           <button type="button" className="btn btn--secondary" disabled={busy}
             onClick={() => void run(async () => saveFile(await api.exportPackage(setting.id, includeData)))}>
             <Icon name="download" />
@@ -156,13 +159,11 @@ export function StagesPanel({ api, setting, onChanged, onClose }: Props) {
           你沒有程式開發（Coding）權限：可以處理資料匯入與部署階段、查看狀態、改回用介面設定，不能檢視或匯入標註、前處理、訓練的程式碼。
         </Alert>
       ) : null}
-      {notice ? <Alert tone="success">{notice}</Alert> : null}
       {overview.problem ? (
         <Alert tone="warning" title="需要處理">
           {overview.problem}（處理完才能送出訓練）
         </Alert>
       ) : null}
-      <StageErrors error={error} />
 
       {/* 設計稿 B08：五個階段的步驟條，正在檢視的階段標成目前 */}
       <div className="trn-stage-steps">
@@ -170,114 +171,8 @@ export function StagesPanel({ api, setting, onChanged, onClose }: Props) {
           steps={overview.stages.map((s) => ({ label: s.name, description: s.locked ? '用匯入檔' : '用介面' }))} />
       </div>
 
-      {/* 設計稿 B08：左程式碼區、右操作按鈕欄；還沒選階段時也維持兩欄，左邊放引導文字 */}
-      <div {...(editing ? { role: 'group', 'aria-label': `${editing.code ? '程式碼' : '設定檔'}「${STAGE_NAMES[editing.stage]}」` } : {})}>
-          <div className="trn-eq"><SplitLayout
-            sideWidth="300px"
-            side={
-              <SidePanel title={editing ? '套用與檢查' : '操作'} sticky={false}>
-                {editing ? (<>
-                <div className="trn-side-actions">
-                  <button type="button" className="btn btn--primary" disabled={busy} aria-label={`套用「${STAGE_NAMES[editing.stage]}」`}
-                    onClick={() => void run(async () => {
-                      const out = await api.applyStage(setting.id, editing.stage, editing.files);
-                      setEditing(null);
-                      return out;
-                    }, applied(editing.stage))}>
-                    <Icon name="play" />
-                    {busy ? '檢查中…' : '檢查並套用'}
-                  </button>
-                  <button type="button" className="btn btn--secondary"
-                    onClick={() => void run(async () => saveFile(await api.exportStage(setting.id, editing.stage)))}>
-                    <Icon name="download" />
-                    {editing.code ? '下載 Python 與設定檔' : '下載設定檔'}
-                  </button>
-                  <button type="button" className="btn btn--secondary" disabled={busy}
-                    onClick={() => { setUploadStage(editing.stage); uploadRef.current?.click(); }}>
-                    <Icon name="upload" />
-                    匯入階段檔（zip）
-                  </button>
-                  {editing.code ? (
-                    <button type="button" className="btn btn--secondary"
-                      onClick={() => setEditing({ ...editing, files: { ...editing.files, [codeName]: editing.defaultCode } })}>
-                      {codeName} 還原成平台預設程式
-                    </button>
-                  ) : null}
-                  <button type="button" className="btn btn--secondary" onClick={() => setEditing(null)}>
-                    不套用，關閉
-                  </button>
-                </div>
-                {editingEntry?.locked ? (
-                  <p className="trn-source">
-                    來源：{editingEntry.locked.imported_by}，{formatTime(editingEntry.locked.imported_at)} 匯入，sha256 {editingEntry.locked.sha256.slice(0, 12)}…
-                  </p>
-                ) : null}
-                {editingEntry?.problem ? (
-                  <div className="trn-check trn-check--warning">
-                    <Icon name="warning" />
-                    <p><strong>需要處理</strong>：{editingEntry.problem}</p>
-                  </div>
-                ) : editingEntry?.locked ? (
-                  <div className="trn-check">
-                    <Icon name="success" />
-                    <p><strong>格式檢查通過</strong>：目前的匯入檔已通過平台檢查。</p>
-                  </div>
-                ) : (
-                  <p className="trn-source">按「檢查並套用」後平台會先檢查，不符合時列出全部問題，設定不會改變。</p>
-                )}
-                {editingEntry?.locked ? (
-                  <button type="button" className="trn-link-btn" onClick={() => setUnlocking(editingEntry)}>
-                    <Icon name="back" />
-                    改回介面設定
-                  </button>
-                ) : null}
-                </>) : (
-                  <p className="trn-source">在下方表格按「檢視程式碼」或「檢視設定檔」，左邊會顯示那個階段的內容，這裡會出現套用、下載與上傳。</p>
-                )}
-                {packageExport}
-              </SidePanel>
-            }
-          >
-            {editing ? (
-            <Card
-              title={`${STAGE_NAMES[editing.stage]}${editing.code ? '各階段處理程式碼' : '設定檔'}`}
-              extra={
-                <span className="trn-source">
-                  <Icon name="info" /> {editingEntry?.locked ? '目前由匯入檔控制' : '目前由介面設定控制'}
-                </span>
-              }
-            >
-              <div className="stack">
-                <p className="field__hint">
-                  {editing.code
-                    ? `${editing.stage}.json 是這個階段的設定值，${codeName} 是程式（必須保留平台呼叫的函式名稱與參數）。`
-                    : editing.stage === 'deploy'
-                      ? 'deploy.json 是部署設定：要部署的模型（sha256）、服務名稱、顯示名稱、可呼叫的帳號。'
-                      : `${Object.keys(editing.files).join('、')} 是資料來源設定。結構式資料改了欄位結構時，平台會用原始檔重新驗證並建立新的資料集，原資料集不變。`}
-                </p>
-                {Object.entries(editing.files).map(([name, text]) => (
-                  <div className="field" key={name}>
-                    <label htmlFor={`stage-file-${name}`}>{name}</label>
-                    <textarea id={`stage-file-${name}`} className="input stage-code trn-code-edit" rows={name.endsWith('.py') ? 18 : 8} spellCheck={false}
-                      value={text} onChange={(e) => setEditing({ ...editing, files: { ...editing.files, [name]: e.target.value } })} />
-                  </div>
-                ))}
-                {editing.code && editing.defaultCode ? (
-                  <details className="trn-full">
-                    <summary>平台預設程式（對照用）</summary>
-                    <CodeBlock code={editing.defaultCode} title={`平台預設的 ${codeName}`} language="python" maxHeight="360px" />
-                  </details>
-                ) : null}
-              </div>
-            </Card>
-            ) : (
-              <Card title="階段內容">
-                <EmptyState icon="doc" title="還沒選階段" description="從下方「各階段目前由誰控制」選一個階段檢視程式碼或設定檔；修改後可在這裡直接套用。" />
-              </Card>
-            )}
-          </SplitLayout></div>
-      </div>
-
+      {/* 表格各列按鈕（下載、上傳、改回）的錯誤顯示在表格上方；面板開著時錯誤顯示在面板按鈕旁 */}
+      {editing ? null : <StageErrors error={error} />}
       <Card title="各階段目前由誰控制" flush>
         <div className="table-wrap">
           <table className="table" aria-label="流程階段">
@@ -334,8 +229,106 @@ export function StagesPanel({ api, setting, onChanged, onClose }: Props) {
           </table>
         </div>
       </Card>
+      {packageExport}
       <input ref={uploadRef} type="file" accept=".zip,application/zip" hidden aria-label="選擇階段檔（zip）"
         onChange={(e) => upload(e.target.files?.[0])} />
+
+      {/* 檢視／修改一個階段：寬的滑出面板，「檢查並套用」與錯誤在面板底部 */}
+      <SlideOver
+        open={editing !== null}
+        title={editing ? `${STAGE_NAMES[editing.stage]}${editing.code ? '程式碼' : '設定檔'}` : ''}
+        width="56rem"
+        dirty={dirty}
+        dirtyMessage="這個階段的修改還沒套用。"
+        onClose={() => { setError(null); setEditing(null); }}
+        footer={editing ? (
+          <>
+            {error ? <div className="trn-footer-error"><StageErrors error={error} /></div> : null}
+            {editing.code ? (
+              <button type="button" className="btn btn--secondary"
+                onClick={() => setEditing({ ...editing, files: { ...editing.files, [codeName]: editing.defaultCode } })}>
+                {codeName} 還原成平台預設程式
+              </button>
+            ) : null}
+            <button type="button" className="btn btn--secondary"
+              onClick={() => void run(async () => saveFile(await api.exportStage(setting.id, editing.stage)))}>
+              <Icon name="download" />
+              {editing.code ? '下載 Python 與設定檔' : '下載設定檔'}
+            </button>
+            <button type="button" className="btn btn--secondary" disabled={busy}
+              onClick={() => { setUploadStage(editing.stage); uploadRef.current?.click(); }}>
+              <Icon name="upload" />
+              匯入階段檔（zip）
+            </button>
+            <button type="button" className="btn btn--secondary" onClick={() => { setError(null); setEditing(null); }}>
+              不套用，關閉
+            </button>
+            <button type="button" className="btn btn--primary" disabled={busy} aria-label={`套用「${STAGE_NAMES[editing.stage]}」`}
+              onClick={() => void run(async () => {
+                const out = await api.applyStage(setting.id, editing.stage, editing.files);
+                setEditing(null);
+                return out;
+              }, applied(editing.stage))}>
+              <Icon name="play" />
+              {busy ? '檢查中…' : '檢查並套用'}
+            </button>
+          </>
+        ) : null}
+      >
+        {editing ? (
+          <div className="stack" role="group" aria-label={`${editing.code ? '程式碼' : '設定檔'}「${STAGE_NAMES[editing.stage]}」`}>
+            <p className="trn-source">
+              <Icon name="info" /> {editingEntry?.locked ? '目前由匯入檔控制' : '目前由介面設定控制'}
+              {editingEntry?.locked
+                ? `（來源：${editingEntry.locked.imported_by}，${formatTime(editingEntry.locked.imported_at)} 匯入，sha256 ${editingEntry.locked.sha256.slice(0, 12)}…）`
+                : null}
+            </p>
+            {editingEntry?.problem ? (
+              <div className="trn-check trn-check--warning">
+                <Icon name="warning" />
+                <p><strong>需要處理</strong>：{editingEntry.problem}</p>
+              </div>
+            ) : editingEntry?.locked ? (
+              <div className="trn-check">
+                <Icon name="success" />
+                <p><strong>格式檢查通過</strong>：目前的匯入檔已通過平台檢查。</p>
+              </div>
+            ) : (
+              <p className="trn-source">按「檢查並套用」後平台會先檢查，不符合時列出全部問題，設定不會改變。</p>
+            )}
+            {editingEntry?.locked ? (
+              // 確認視窗疊在滑出面板下面看不到：先關面板再問
+              <button type="button" className="trn-link-btn" onClick={() => { setEditing(null); setUnlocking(editingEntry); }}>
+                <Icon name="back" />
+                改回介面設定
+              </button>
+            ) : null}
+            <p className="field__hint">
+              {editing.code
+                ? `${editing.stage}.json 是這個階段的設定值，${codeName} 是程式（必須保留平台呼叫的函式名稱與參數）。`
+                : editing.stage === 'deploy'
+                  ? 'deploy.json 是部署設定：要部署的模型（sha256）、服務名稱、顯示名稱、可呼叫的帳號。'
+                  : `${Object.keys(editing.files).join('、')} 是資料來源設定。結構式資料改了欄位結構時，平台會用原始檔重新驗證並建立新的資料集，原資料集不變。`}
+            </p>
+            {Object.entries(editing.files).map(([name, text]) => (
+              <div className="field" key={name}>
+                <label htmlFor={`stage-file-${name}`}>{name}</label>
+                {/* 依內容行數撐高，不在面板裡再多一個捲動框（面板本身會捲動） */}
+                <textarea id={`stage-file-${name}`} className="input stage-code trn-code-edit" spellCheck={false}
+                  rows={Math.max(name.endsWith('.py') ? 12 : 6, Math.min(text.split('\n').length + 1, 80))}
+                  value={text} onChange={(e) => setEditing({ ...editing, files: { ...editing.files, [name]: e.target.value } })} />
+              </div>
+            ))}
+            {editing.code && editing.defaultCode ? (
+              <details className="trn-full">
+                <summary>平台預設程式（對照用）</summary>
+                <CodeBlock code={editing.defaultCode} title={`平台預設的 ${codeName}`} language="python" />
+              </details>
+            ) : null}
+          </div>
+        ) : null}
+      </SlideOver>
+      <Toast message={notice} onClose={() => setNotice('')} />
 
       {unlocking?.locked ? (
         <ConfirmDialog

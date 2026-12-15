@@ -18,7 +18,10 @@ describe('LLM 演示修正', () => {
       }),
     );
     const { user } = await renderApp('/llm/docs', 'ca01');
+    // 新增表單在右側滑出面板，新增鈕在面板底部
+    await user.click(await screen.findByRole('button', { name: '新增 RAG 知識庫' }));
     const form = await screen.findByRole('form', { name: '新增 RAG 知識庫' });
+    const panel = screen.getByRole('dialog', { name: '新增 RAG 知識庫' });
     const size = within(form).getByLabelText('分段長度（字）');
     const overlap = within(form).getByLabelText('前後重疊（字）');
     expect(size).toHaveValue(800);
@@ -27,14 +30,16 @@ describe('LLM 演示修正', () => {
     await user.clear(overlap);
     await user.type(overlap, '500');
     expect(screen.getByText('前後重疊需小於分段長度的一半')).toBeInTheDocument();
-    expect(within(form).getByRole('button', { name: '新增 RAG 知識庫' })).toBeDisabled();
+    expect(within(panel).getByRole('button', { name: '新增 RAG 知識庫' })).toBeDisabled();
     await user.clear(overlap);
     await user.type(overlap, '150');
     await user.clear(size);
     await user.type(size, '600');
     await user.type(within(form).getByLabelText('RAG 知識庫名稱'), '感染管制');
-    await user.click(within(form).getByRole('button', { name: '新增 RAG 知識庫' }));
+    await user.click(within(panel).getByRole('button', { name: '新增 RAG 知識庫' }));
     await waitFor(() => expect(sent).toMatchObject({ name: '感染管制', chunk_size: 600, chunk_overlap: 150 }));
+    expect(await screen.findByText('已新增 RAG 知識庫「感染管制」，可以開始加入文件。')).toBeInTheDocument();
+    expect(screen.queryByRole('dialog', { name: '新增 RAG 知識庫' })).toBeNull();
   });
 
   it('已有文件的知識庫改分段設定要確認，並重新建立索引', async () => {

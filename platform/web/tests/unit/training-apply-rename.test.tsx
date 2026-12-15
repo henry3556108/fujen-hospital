@@ -12,9 +12,10 @@ async function saveOriginal(user: Awaited<ReturnType<typeof renderApp>>['user'],
   await user.click(screen.getByRole('button', { name: '下一步：確認資料' }));
   await user.click(await screen.findByRole('button', { name: '下一步：確認並送出' }));
   const form = await screen.findByRole('form', { name: '確認並送出' });
-  await user.type(within(form).getByLabelText('設定名稱'), name);
+  await user.click(within(form).getByRole('button', { name: '確認設定' }));
+  await user.type(screen.getByLabelText('設定名稱'), name);
   await user.type(within(form).getByLabelText('Label（以逗號分隔）'), 'a, b');
-  await user.click(within(form).getByRole('button', { name: '儲存設定' }));
+  await user.click(screen.getByRole('button', { name: '儲存設定' }));
   await screen.findByText(`已儲存訓練設定「${name}」。`);
 }
 
@@ -27,12 +28,13 @@ describe('套用訓練設定後改名送出', () => {
 
     const { user } = await renderApp(`/training/new?setting=${id}`, 'ra01');
     const form = await screen.findByRole('form', { name: '確認並送出' });
-    const name = within(form).getByLabelText('設定名稱');
-    expect(within(form).getByText(/會一併更新訓練設定「原設定」/)).toBeInTheDocument();
+    await user.click(within(form).getByRole('button', { name: '確認設定' }));
+    const name = screen.getByLabelText('設定名稱');
+    expect(screen.getByText(/會一併更新訓練設定「原設定」/)).toBeInTheDocument();
     await user.clear(name);
     await user.type(name, '新設定');
-    expect(within(form).getByText('名稱和「原設定」不同：會另存成新的訓練設定「新設定」，原設定不變。')).toBeInTheDocument();
-    await user.click(within(form).getByRole('button', { name: '開始訓練' }));
+    expect(screen.getByText('名稱和「原設定」不同：會另存成新的訓練設定「新設定」，原設定不變。')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: '開始訓練' }));
     await waitFor(() => expect(trainingMock().runs).toHaveLength(1));
     expect(trainingMock().settings.map((s) => s.name).sort()).toEqual(['原設定', '新設定']);
   });
@@ -45,7 +47,8 @@ describe('套用訓練設定後改名送出', () => {
 
     const { user } = await renderApp(`/training/new?setting=${id}`, 'ra01');
     const form = await screen.findByRole('form', { name: '確認並送出' });
-    await user.click(within(form).getByRole('button', { name: '開始訓練' }));
+    await user.click(within(form).getByRole('button', { name: '確認設定' }));
+    await user.click(screen.getByRole('button', { name: '開始訓練' }));
     await waitFor(() => expect(trainingMock().runs).toHaveLength(1));
     expect(trainingMock().settings.map((s) => s.name)).toEqual(['同名']);
   });
@@ -58,9 +61,10 @@ describe('結果頁列出影像前處理與資料增強（招標六-4、六-5）
     await first.user.click(screen.getByRole('button', { name: '下一步：確認資料' }));
     await first.user.click(await screen.findByRole('button', { name: '下一步：確認並送出' }));
     const form = await screen.findByRole('form', { name: '確認並送出' });
-    await first.user.type(within(form).getByLabelText('設定名稱'), '前處理');
+    await first.user.click(within(form).getByRole('button', { name: '確認設定' }));
+    await first.user.type(screen.getByLabelText('設定名稱'), '前處理');
     await first.user.type(within(form).getByLabelText('Label（以逗號分隔）'), 'a, b');
-    await first.user.click(within(form).getByRole('button', { name: '開始訓練' }));
+    await first.user.click(screen.getByRole('button', { name: '開始訓練' }));
     await waitFor(() => expect(screen.getByTestId('run-status')).toHaveTextContent('已完成'), { timeout: 10_000 });
     const facts = screen.getByText('這次訓練的資料與設定').closest('details') as HTMLElement;
     expect(within(facts).getByText('影像前處理（Resize）')).toBeInTheDocument();

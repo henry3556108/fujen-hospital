@@ -78,6 +78,7 @@ describe('連線中斷的判斷與訊息', () => {
 describe('十一-3 執行轉換時連線中斷', () => {
   async function prepare() {
     const { user } = await renderApp('/fhir/sources');
+    await user.click(await screen.findByRole('button', { name: '＋ 新增來源' }));
     await user.type(await screen.findByLabelText('來源名稱（必填）'), 'encounters');
     await user.selectOptions(screen.getByLabelText('來源類型'), 'csv');
     await user.type(screen.getByLabelText('內容'), 'encounter_id,patient_id');

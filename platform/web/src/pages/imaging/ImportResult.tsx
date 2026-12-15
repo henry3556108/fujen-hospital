@@ -4,7 +4,7 @@ import { useSession } from '../../auth/SessionContext';
 import { formatTime } from '../../components/format';
 import { Icon } from '../../components/Icon';
 import { StatusBadge, type BadgeTone } from '../../components/StatusBadge';
-import { Badge } from '../../components/ui';
+import { Badge, usePaged } from '../../components/ui';
 import { FILE_STATUS_LABELS, IMPORT_STATUS_LABELS, importSourceLabel, type FileStatus, type ImportJob, type ImportKind, type ImportStatus } from './types';
 
 export const FILE_TONE: Record<FileStatus, BadgeTone> = { imported: 'success', pending: 'warning', duplicate: 'info', failed: 'error' };
@@ -40,7 +40,8 @@ type Show = 'all' | FileStatus;
 
 /**
  * 一次匯入的結果（B05）：匯入專案／來源／時間、總數與新增／重複／失敗、全部／失敗／重複分頁、逐檔原因（TC-B01-05），
- * 下方「下載失敗清單」「重新上傳」與呼叫端給的其他動作。
+ * 「下載失敗清單」「重新上傳」與呼叫端給的其他動作放在摘要下、逐檔表格上方（不用捲到長表格後面才找得到），
+ * 逐檔表格分頁。
  * onRetryFailed：剛上傳完、檔案還在瀏覽器裡時，只重傳失敗的檔案；retryHref：檔案不在瀏覽器時，連到匯入資料重新選檔。
  */
 export function ImportResult({
@@ -64,6 +65,7 @@ export function ImportResult({
   const pending = job.counts.pending ?? 0;
   const total = job.counts.imported + pending + job.counts.duplicate + job.counts.failed;
   const listed = show === 'all' ? files : files.filter((f) => f.status === show);
+  const { rows: pageRows, pager, setPage } = usePaged(listed, { label: `${title}逐檔結果分頁` });
   const failed = job.counts.failed;
   const filters: [Show, string, number][] = [
     ['all', '全部', total],
@@ -147,10 +149,34 @@ export function ImportResult({
         )}
       </div>
 
+      <div className="rd-footer-actions rd-import__actions">
+        {failed > 0 && (
+          <button type="button" className="btn btn--secondary" onClick={() => downloadFailed(job)}>
+            <Icon name="download" /> 下載失敗清單
+          </button>
+        )}
+        {failed > 0 && onRetryFailed && (
+          <button type="button" className="btn btn--secondary" onClick={onRetryFailed} disabled={retrying}>
+            <Icon name="upload" /> {retrying ? '重傳中…' : `重新上傳失敗的 ${failed} 個檔案`}
+          </button>
+        )}
+        {failed > 0 && !onRetryFailed && retryHref && (
+          <Link to={retryHref} className="btn btn--secondary">
+            <Icon name="upload" /> 重新上傳
+          </Link>
+        )}
+        {actions}
+      </div>
+
       <div className="rd-import__files">
         <div className="tabs rd-tabs" role="group" aria-label="顯示哪些檔案">
           {filters.map(([key, label, n]) => (
-            <button key={key} type="button" className="tabs__item" aria-pressed={show === key} onClick={() => setShow(key)}>
+            <button key={key} type="button" className="tabs__item" aria-pressed={show === key}
+              onClick={() => {
+                setShow(key);
+                setPage(1);
+              }}
+            >
               {label}（{n}）
             </button>
           ))}
@@ -165,7 +191,7 @@ export function ImportResult({
               </tr>
             </thead>
             <tbody>
-              {listed.map((f, i) => (
+              {pageRows.map((f, i) => (
                 <tr key={`${f.filename}-${i}`}>
                   <th scope="row" className="mono">
                     {f.filename}
@@ -184,25 +210,7 @@ export function ImportResult({
             </tbody>
           </table>
         </div>
-      </div>
-
-      <div className="rd-footer-actions">
-        {failed > 0 && (
-          <button type="button" className="btn btn--secondary" onClick={() => downloadFailed(job)}>
-            <Icon name="download" /> 下載失敗清單
-          </button>
-        )}
-        {failed > 0 && onRetryFailed && (
-          <button type="button" className="btn btn--secondary" onClick={onRetryFailed} disabled={retrying}>
-            <Icon name="upload" /> {retrying ? '重傳中…' : `重新上傳失敗的 ${failed} 個檔案`}
-          </button>
-        )}
-        {failed > 0 && !onRetryFailed && retryHref && (
-          <Link to={retryHref} className="btn btn--secondary">
-            <Icon name="upload" /> 重新上傳
-          </Link>
-        )}
-        {actions}
+        {pager}
       </div>
     </section>
   );

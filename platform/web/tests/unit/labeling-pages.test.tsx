@@ -100,7 +100,7 @@ describe('pending list', () => {
 describe('label datasets', () => {
   it('TC-B02-05 importing diagnoses by patient ID labels 10 studies into a new named dataset', async () => {
     const { user } = await renderArea('/labeling/datasets', 'md01');
-    await screen.findByRole('heading', { name: '匯入診斷結果' });
+    await user.click(await screen.findByRole('button', { name: '匯入診斷結果' }));
     const rows = MOCK_STUDIES.map((s, i) => `${s.patient_id},${['nodule', 'normal'][i % 2]}`);
     const csv = ['病歷號,診斷結果', ...rows, 'PAT9999,nodule', ',normal'].join('\n');
     await user.upload(screen.getByLabelText(/^CSV 檔/), new File([csv], 'diagnosis.csv', { type: 'text/csv' }));
@@ -133,7 +133,7 @@ describe('label datasets', () => {
 
   it('after a CSV import, someone with Training gets the next step to build a model', async () => {
     const { user } = await renderArea('/labeling/datasets', 'pi01');
-    await screen.findByRole('heading', { name: '匯入診斷結果' });
+    await user.click(await screen.findByRole('button', { name: '匯入診斷結果' }));
     const rows = MOCK_STUDIES.map((s, i) => `${s.patient_id},${['nodule', 'normal'][i % 2]}`);
     await user.upload(screen.getByLabelText(/^CSV 檔/), new File([['病歷號,診斷結果', ...rows].join('\n')], 'dx.csv', { type: 'text/csv' }));
     await screen.findByTestId('csv-preview');
@@ -145,7 +145,7 @@ describe('label datasets', () => {
 
   it('CSV without the needed columns shows the server message', async () => {
     const { user } = await renderArea('/labeling/datasets', 'md01');
-    await screen.findByRole('heading', { name: '匯入診斷結果' });
+    await user.click(await screen.findByRole('button', { name: '匯入診斷結果' }));
     await user.upload(screen.getByLabelText(/^CSV 檔/), new File(['a,b\n1,2\n'], 'x.csv', { type: 'text/csv' }));
     await user.click(screen.getByRole('button', { name: '匯入' }));
     expect(await screen.findByRole('alert')).toHaveTextContent('CSV 找不到鍵欄位');
@@ -158,10 +158,11 @@ describe('label datasets', () => {
     studyLabel('abnormal', MOCK_STUDIES[2], { source: 'autolabel', status: 'draft' });
     const { user } = await renderArea('/labeling/datasets', 'ra01');
     await screen.findByRole('heading', { name: '標註資料集' });
-    await user.click(screen.getByText('建立標註資料集'));
+    // 建立表單從右側滑出；建立後直接打開這份資料集
+    await user.click(screen.getByRole('button', { name: '建立標註資料集' }));
     await user.type(screen.getByLabelText('名稱（必填）'), '肺結節研究');
     await user.click(screen.getByRole('button', { name: '建立' }));
-    await user.click(await screen.findByRole('link', { name: '開啟這份資料集' }));
+    expect(await screen.findByText('已建立標註資料集「肺結節研究」。')).toBeInTheDocument();
     const summary = await screen.findByTestId('dataset-summary');
     expect(summary).toHaveTextContent('影像分類');
     expect(summary).toHaveTextContent('2 筆、2 個研究');
@@ -825,7 +826,7 @@ describe('diagnosis import datasets (招標五-6)', () => {
   it('a new dataset from CSV contains only the annotations of that import', async () => {
     studyLabel('normal', MOCK_STUDIES[2]);
     const { user } = await renderArea('/labeling/datasets', 'md01');
-    await screen.findByRole('heading', { name: '匯入診斷結果' });
+    await user.click(await screen.findByRole('button', { name: '匯入診斷結果' }));
     const rows = MOCK_STUDIES.slice(0, 2).map((s) => `${s.patient_id},abnormal`);
     await user.upload(screen.getByLabelText(/^CSV 檔/), new File([['病歷號,診斷結果', ...rows].join('\n')], 'two.csv', { type: 'text/csv' }));
     await screen.findByTestId('csv-preview');
@@ -842,7 +843,10 @@ describe('diagnosis import datasets (招標五-6)', () => {
     mockFhirDiagnoses.byPatient = { [a.patient_id]: ['肺結節'], [b.patient_id]: ['肺炎', '正常'], [c.patient_id]: [] };
     try {
       const { user } = await renderArea('/labeling/datasets', 'md01');
-      await screen.findByRole('heading', { name: '從 FHIR Server 取得診斷結果' });
+      // 匯入面板用分頁切換 CSV／FHIR，一次只顯示一種表單
+      await user.click(await screen.findByRole('button', { name: '匯入診斷結果' }));
+      await user.click(screen.getByRole('tab', { name: 'FHIR Server' }));
+      expect(screen.queryByRole('form', { name: '匯入診斷結果' })).toBeNull();
       const form = screen.getByRole('form', { name: '從 FHIR Server 取得診斷結果' });
       await user.clear(within(form).getByLabelText('資料集名稱'));
       await user.type(within(form).getByLabelText('資料集名稱'), 'FHIR 門診');

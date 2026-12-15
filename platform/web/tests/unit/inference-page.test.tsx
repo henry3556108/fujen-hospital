@@ -1,7 +1,7 @@
 // 推論服務管理頁（元件層級，模擬 API）。TC-B06-01、02、03、04。批次推論：送出 → 輪詢 → 結果、取消。
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { screen, waitFor, within } from '@testing-library/react';
-import { resetInferenceMock } from '../../src/mocks/inference';
+import { models as mockModels, resetInferenceMock, storeOnline } from '../../src/mocks/inference';
 import { inferencePolling, waitForRecord, type InferenceRecord } from '../../src/pages/inference/api';
 import { renderApp } from '../render';
 
@@ -125,8 +125,26 @@ describe('inference page', () => {
     const history = await screen.findByRole('table', { name: '推論服務歷史紀錄' });
     await waitFor(() => expect(within(history).getAllByRole('row')).toHaveLength(4));
     await user.click(within(history).getByRole('button', { name: '檢視 #1' }));
-    expect(await screen.findByRole('heading', { name: /^預測結果 #1（20 筆）/ })).toBeInTheDocument();
+    // 結果在右側滑出面板，不插在紀錄表上方
+    const sheet = await screen.findByRole('dialog', { name: '推論結果 #1' });
+    expect(await within(sheet).findByRole('heading', { name: /^預測結果 #1（20 筆）/ })).toBeInTheDocument();
+    expect(within(sheet).getByTestId('table-summary')).toHaveTextContent(/^共 20 位/);
     expect(within(history).getAllByRole('button', { name: /^下載 #/ })).toHaveLength(3);
+    await user.keyboard('{Escape}');
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: '推論結果 #1' })).toBeNull());
+  });
+
+  it('推論服務歷史紀錄分頁顯示（每頁 20 筆）', async () => {
+    const model = mockModels(1).find((m) => m.name === 'diagnosis-rf-run1')!;
+    for (let i = 0; i < 25; i += 1) storeOnline(1, model, 'vw01', 1, 1, '{}');
+    const { user } = await openModel('diagnosis-rf-run1');
+    await user.click(screen.getByRole('link', { name: '推論服務歷史紀錄' }));
+    const history = await screen.findByRole('table', { name: '推論服務歷史紀錄' });
+    await waitFor(() => expect(within(history).getAllByRole('row')).toHaveLength(21));
+    const pager = screen.getByRole('navigation', { name: '推論服務歷史紀錄分頁' });
+    await user.click(within(pager).getByRole('button', { name: '第 2 頁' }));
+    await waitFor(() => expect(within(history).getAllByRole('row')).toHaveLength(6));
+    expect(within(history).getByRole('row', { name: /#1\b/ })).toBeInTheDocument();
   });
 
   it('files blocked by the virus scanner are listed and not inferred', async () => {

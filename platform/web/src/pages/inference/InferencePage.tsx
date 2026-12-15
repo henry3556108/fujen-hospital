@@ -26,6 +26,7 @@ import './inference.css';
 import { FileInput } from '../../components/FileInput';
 import { formatTime } from '../../components/format';
 import { formatProb } from './probability';
+import { SlideOver, usePaged } from '../../components/ui';
 
 const MODES = { batch: '資料集中的多位（批次）', upload: '上傳檔案', online: '程式呼叫', grpc: '程式呼叫（gRPC）' } as const;
 
@@ -112,7 +113,12 @@ export function ModelPanel({ inference, model, part }: { inference: InferenceApi
   const past = part !== 'predict';
   const history = useResource(() => inference.history(model.id), [inference, model.id]);
   const [result, setResult] = useState<InferenceRecord | null>(null);
+  // 從歷史紀錄「檢視」打開的結果放在右側滑出面板；剛送出的推論結果顯示在送出按鈕的卡片下方
+  const [inPanel, setInPanel] = useState(false);
+  // 送出推論的錯誤顯示在送出按鈕旁；歷史紀錄的檢視／取消／下載錯誤顯示在紀錄表旁
   const [error, setError] = useState<unknown>(null);
+  const [historyError, setHistoryError] = useState<unknown>(null);
+  const { rows: historyRows, pager: historyPager } = usePaged(history.data, { label: '推論服務歷史紀錄分頁' });
   const [busy, setBusy] = useState(false);
   const [files, setFiles] = useState<File[]>([]);
   const watch = useRef<AbortController | null>(null);
@@ -121,9 +127,10 @@ export function ModelPanel({ inference, model, part }: { inference: InferenceApi
   useEffect(() => () => watch.current?.abort(), []);
 
   /** 顯示一筆推論；還沒結束的批次推論持續輪詢到結束。 */
-  function follow(record: InferenceRecord) {
+  function follow(record: InferenceRecord, panel = false) {
     watch.current?.abort();
     setResult(record);
+    setInPanel(panel);
     if (isFinished(record.status)) return;
     const ctrl = new AbortController();
     watch.current = ctrl;
@@ -132,7 +139,7 @@ export function ModelPanel({ inference, model, part }: { inference: InferenceApi
         if (done) history.reload();
       })
       .catch((err: unknown) => {
-        if (!ctrl.signal.aborted) setError(err);
+        if (!ctrl.signal.aborted) (panel ? setHistoryError : setError)(err);
       });
   }
 
@@ -149,8 +156,9 @@ export function ModelPanel({ inference, model, part }: { inference: InferenceApi
     }
   }
 
-  async function cancel(id: number) {
-    setError(null);
+  async function cancel(id: number, fromHistory = false) {
+    const fail = fromHistory ? setHistoryError : setError;
+    fail(null);
     try {
       const record = await inference.cancel(id);
       if (result?.id === id) {
@@ -158,7 +166,7 @@ export function ModelPanel({ inference, model, part }: { inference: InferenceApi
         setResult(record);
       }
     } catch (err) {
-      setError(err);
+      fail(err);
     } finally {
       history.reload();
     }
@@ -177,15 +185,23 @@ export function ModelPanel({ inference, model, part }: { inference: InferenceApi
   }
 
   async function open(id: number) {
-    setError(null);
+    setHistoryError(null);
     try {
-      follow(await inference.record(id));
+      follow(await inference.record(id), true);
     } catch (err) {
-      setError(err);
+      setHistoryError(err);
     }
   }
 
-  async function download(id: number) {
+  function closePanel() {
+    watch.current?.abort();
+    setResult(null);
+    setInPanel(false);
+  }
+
+  async function download(id: number, fromHistory = false) {
+    const fail = fromHistory ? setHistoryError : setError;
+    fail(null);
     try {
       const { blob, filename } = await inference.download(id);
       const url = URL.createObjectURL(blob);
@@ -195,7 +211,7 @@ export function ModelPanel({ inference, model, part }: { inference: InferenceApi
       a.click();
       URL.revokeObjectURL(url);
     } catch (err) {
-      setError(err);
+      fail(err);
     }
   }
 
@@ -209,7 +225,6 @@ export function ModelPanel({ inference, model, part }: { inference: InferenceApi
           {KIND_NAMES[model.kind]}模型。
           {image ? '上傳 DICOM、NIfTI、ITK（.mha）或 PNG 影像，或選資料集中的一群影像一起預測。' : '可以預測一位病人，或多位病人一起預測。'}
         </p>
-        <ApiErrorAlert error={error} />
       </section>
       {predict && tabular ? <TryPredict models={[model]} initial={model.id} fixed onDone={history.reload} /> : null}
       <section className="card section stack" aria-labelledby="many-title">
@@ -252,16 +267,15 @@ export function ModelPanel({ inference, model, part }: { inference: InferenceApi
           </form>
         </div>
         {busy ? <p role="status">推論中…</p> : null}
+        <ApiErrorAlert error={error} />
       </section>
+      {result && !inPanel ? <ResultView record={result} model={model} onDownload={download} onCancel={cancel} /> : null}
       </>) : null}
-      {!predict && error ? <ApiErrorAlert error={error} /> : null}
-      {result ? (
-        <ResultView record={result} model={model} onDownload={download} onCancel={cancel} />
-      ) : null}
       {past ? (
       <section className="card section" aria-labelledby="history-title">
         <h2 id="history-title">推論服務歷史紀錄：{displayName(model)}</h2>
         <ApiErrorAlert error={history.error} />
+        {!inPanel ? <ApiErrorAlert error={historyError} /> : null}
         {history.data && history.data.length === 0 ? <p className="text-muted">還沒有推論服務歷史紀錄。</p> : null}
         {history.data && history.data.length > 0 ? (
           <div className="table-wrap">
@@ -278,7 +292,7 @@ export function ModelPanel({ inference, model, part }: { inference: InferenceApi
                 </tr>
               </thead>
               <tbody>
-                {history.data.map((h) => (
+                {historyRows.map((h) => (
                   <tr key={h.id}>
                     <td>#{h.id}</td>
                     <td>{modeName(h)}</td>
@@ -292,7 +306,7 @@ export function ModelPanel({ inference, model, part }: { inference: InferenceApi
                           <button type="button" className="btn btn--small" onClick={() => void open(h.id)}>
                             檢視 #{h.id}
                           </button>
-                          <button type="button" className="btn btn--small" onClick={() => void cancel(h.id)}>
+                          <button type="button" className="btn btn--small" onClick={() => void cancel(h.id, true)}>
                             取消 #{h.id}
                           </button>
                         </>
@@ -302,7 +316,7 @@ export function ModelPanel({ inference, model, part }: { inference: InferenceApi
                           <button type="button" className="btn btn--small" onClick={() => void open(h.id)}>
                             檢視 #{h.id}
                           </button>
-                          <button type="button" className="btn btn--small" onClick={() => void download(h.id)}>
+                          <button type="button" className="btn btn--small" onClick={() => void download(h.id, true)}>
                             下載 #{h.id}
                           </button>
                         </>
@@ -314,8 +328,15 @@ export function ModelPanel({ inference, model, part }: { inference: InferenceApi
             </table>
           </div>
         ) : null}
+        {historyPager}
       </section>
       ) : null}
+      <SlideOver open={!!result && inPanel} title={result ? `推論結果 #${result.id}` : ''} width="56rem" onClose={closePanel}>
+        {result ? (
+          <ResultView record={result} model={model} onDownload={(id) => void download(id, true)} onCancel={(id) => void cancel(id, true)} bare />
+        ) : null}
+        <ApiErrorAlert error={historyError} />
+      </SlideOver>
     </>
   );
 }
@@ -325,17 +346,20 @@ function ResultView({
   model,
   onDownload,
   onCancel,
+  bare = false,
 }: {
   record: InferenceRecord;
   model: Model;
   onDownload: (id: number) => void;
   onCancel: (id: number) => void;
+  /** 放在滑出面板內：不包卡片外框 */
+  bare?: boolean;
 }) {
   const result = record.result;
   const size = model.card.input?.resize;
   const pending = !isFinished(record.status);
   return (
-    <section className="card section" aria-labelledby="result-title">
+    <section className={bare ? 'stack' : 'card section'} aria-labelledby="result-title">
       <div className="inference-result-head">
         <h2 id="result-title">
           預測結果 #{record.id}（{record.count} 筆）：{displayName(model)}
@@ -452,6 +476,11 @@ function TableResult({ result, model }: { result: Table; model: Model }) {
   const inputs = shown.filter((c) => c.key.startsWith('c') && c.key !== 'check').map((c) => c.head);
   const wrap = useRef<HTMLDivElement>(null);
   const [overflow, setOverflow] = useState(false);
+  // 逐位結果分頁，不再把表格關在固定高度的捲動框裡；r 是在全部結果中的位置（對照「預測對／錯」）
+  const { rows: pageRows, pager } = usePaged(
+    result.rows.map((row, r) => ({ row, r })),
+    { label: '預測結果分頁' },
+  );
   useEffect(() => {
     const el = wrap.current;
     if (!el) return;
@@ -491,7 +520,7 @@ function TableResult({ result, model }: { result: Table; model: Model }) {
             </tr>
           </thead>
           <tbody>
-            {result.rows.map((row, r) => (
+            {pageRows.map(({ row, r }) => (
               <tr key={r}>
                 {shown.map((c) => (
                   <td key={c.key} className={[c.important ? 'inference-prediction' : '', c.key === 'note' ? 'inference-note' : ''].filter(Boolean).join(' ') || undefined}>
@@ -503,6 +532,7 @@ function TableResult({ result, model }: { result: Table; model: Model }) {
           </tbody>
         </table>
       </div>
+      {pager}
     </>
   );
 }
@@ -528,9 +558,15 @@ export function orderResults(results: ImageResult[]): ImageResult[] {
 /** 方框座標是模型輸入（Resize 後）的像素，換算成百分比疊在預覽圖上；分割結果的遮罩疊圖與預覽圖同大小，直接疊上。 */
 export function ImageResults({ results, size }: { results: ImageResult[]; size: number[] }) {
   const [h, w] = size;
+  // 逐張結果分頁；i 是在全部結果中的序號
+  const { rows, pager } = usePaged(
+    orderResults(results).map((r, i) => ({ r, i })),
+    { label: '影像推論結果分頁', pageSize: 24, pageSizeOptions: [12, 24, 48] },
+  );
   return (
+    <>
     <ul className="inference-grid" aria-label="影像推論結果">
-      {orderResults(results).map((r, i) => (
+      {rows.map(({ r, i }) => (
         // key 用位置：多張同檔名（例如都叫 IM0001.dcm）也各自顯示
         <li key={i} className="inference-card" data-testid="image-result">
           <figure>
@@ -593,5 +629,7 @@ export function ImageResults({ results, size }: { results: ImageResult[]; size: 
         </li>
       ))}
     </ul>
+    {pager}
+    </>
   );
 }

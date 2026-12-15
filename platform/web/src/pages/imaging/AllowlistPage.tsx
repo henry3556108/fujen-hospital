@@ -24,13 +24,19 @@ export function AllowlistPage() {
       </p>
       <ApiErrorAlert error={list.error} />
       {list.loading && !list.data && <p role="status">載入中…</p>}
-      {list.data && <AllowlistView items={list.data.accession_numbers} />}
-      {isAdmin ? (
-        <Alert tone="info">
-          要修改清單，請到管理區的 <Link to={`/admin/projects/${project!.id}`}>專案設定</Link>。
-        </Alert>
-      ) : (
-        <Alert tone="info">清單由系統管理者設定，需要調整請聯絡系統管理者。</Alert>
+      {list.data && (
+        <AllowlistView
+          items={list.data.accession_numbers}
+          hint={
+            isAdmin ? (
+              <Alert tone="info">
+                要修改清單，請到管理區的 <Link to={`/admin/projects/${project!.id}`}>專案設定</Link>。
+              </Alert>
+            ) : (
+              <Alert tone="info">清單由系統管理者設定，需要調整請聯絡系統管理者。</Alert>
+            )
+          }
+        />
       )}
     </>
   );

@@ -3,7 +3,7 @@ import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { Link } from 'react-router-dom';
 import { useResource } from '../../api/useResource';
 import { Alert, ApiErrorAlert } from '../../components/Alert';
-import { Badge, SlideOver } from '../../components/ui';
+import { Badge, SlideOver, usePaged } from '../../components/ui';
 import { formatTime } from '../../components/format';
 import type { LabelingApi } from './api';
 import type { InstanceInfo, SeriesInfo } from './dicomweb';
@@ -449,8 +449,11 @@ export function ActiveBatch({ labeling, id, onChange, onOpen }: { labeling: Labe
 }
 
 export function BatchRecords({ batches, onOpen }: { batches: AutolabelBatch[]; onOpen: (id: number) => void }) {
+  // 後端一次回傳最近的批次（沒有分頁）：前端分頁
+  const { rows, pager } = usePaged(batches, { label: '批次紀錄分頁' });
   if (!batches.length) return <p className="text-muted lb-card-note">還沒有批次紀錄。</p>;
   return (
+    <>
     <div className="table-wrap">
       <table aria-label="批次自動影像標注紀錄">
         <thead>
@@ -466,7 +469,7 @@ export function BatchRecords({ batches, onOpen }: { batches: AutolabelBatch[]; o
           </tr>
         </thead>
         <tbody>
-          {batches.map((b) => (
+          {rows.map((b) => (
             <tr key={b.id} data-batch={b.id}>
               <th scope="row">#{b.id}</th>
               <td>{formatTime(b.created_at)}</td>
@@ -489,6 +492,8 @@ export function BatchRecords({ batches, onOpen }: { batches: AutolabelBatch[]; o
         </tbody>
       </table>
     </div>
+    {pager}
+    </>
   );
 }
 
@@ -502,6 +507,8 @@ export function BatchPanel({ labeling, id, onClose, onChange }: { labeling: Labe
   const drafts = (b?.items ?? []).filter((i) => i.annotation_status === 'draft').length;
   // 同一種「資料格式不允許」只完整說明一次（整個序列被拒絕時每張原因都相同）
   const rejected = groupRejections((b?.items ?? []).map((i) => i.reason));
+  // 每張結果可能上千筆：面板裡分頁
+  const { rows: itemRows, pager } = usePaged(b?.items, { label: '每張結果分頁' });
 
   async function confirmAll() {
     setBusy(true);
@@ -525,6 +532,8 @@ export function BatchPanel({ labeling, id, onClose, onChange }: { labeling: Labe
       onClose={onClose}
       footer={
         <>
+          {/* 「全部確認」失敗的原因放在按鈕上面 */}
+          {error ? <div className="lb-footer-error"><ApiErrorAlert error={error} /></div> : null}
           <button type="button" className="btn btn--secondary" onClick={onClose}>
             關閉
           </button>
@@ -536,7 +545,7 @@ export function BatchPanel({ labeling, id, onClose, onChange }: { labeling: Labe
         </>
       }
     >
-      <ApiErrorAlert error={detail.error ?? error} />
+      <ApiErrorAlert error={detail.error} />
       {confirmed !== null ? <Alert tone="success">已確認 {confirmed} 筆。確認後的標註才會用在訓練。</Alert> : null}
       {b ? (
         <>
@@ -564,7 +573,7 @@ export function BatchPanel({ labeling, id, onClose, onChange }: { labeling: Labe
                 </tr>
               </thead>
               <tbody>
-                {b.items.map((i) => (
+                {itemRows.map((i) => (
                   <tr key={i.id} data-item={i.position}>
                     <th scope="row">{i.position}</th>
                     <td>{i.label || i.sop_instance_uid}</td>
@@ -588,6 +597,7 @@ export function BatchPanel({ labeling, id, onClose, onChange }: { labeling: Labe
               </tbody>
             </table>
           </div>
+          {pager}
         </>
       ) : null}
     </SlideOver>

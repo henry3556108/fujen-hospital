@@ -5,7 +5,7 @@ import { useResource } from '../../api/useResource';
 import { Alert, ApiErrorAlert } from '../../components/Alert';
 import { ApiError } from '../../api/client';
 import { RejectionText } from './rejection';
-import { Badge, Card, PageHeader, SlideOver } from '../../components/ui';
+import { Badge, Card, PageHeader, SlideOver, usePaged } from '../../components/ui';
 import { useLabelingApi, type LabelingApi } from './api';
 import type { InstanceInfo, SeriesInfo } from './dicomweb';
 import { formatDate } from './parts';
@@ -57,6 +57,8 @@ function AutoLabel({ labeling }: { labeling: LabelingApi }) {
   const [draftsKey, setDraftsKey] = useState(0);
   // 查看已取代（或被取代的）草稿
   const [viewing, setViewing] = useState<number | null>(null);
+  // 執行紀錄一次回傳全部（後端沒有分頁）：前端分頁，避免清單把頁面拉得很長
+  const { rows: runRows, pager: runPager } = usePaged(runs.data, { label: '執行紀錄分頁' });
 
   const study = studyUid || summary.data?.studies[0]?.study_instance_uid || '';
   const images = seriesList.find((x) => x.info.seriesInstanceUid === seriesUid)?.images ?? [];
@@ -297,7 +299,7 @@ function AutoLabel({ labeling }: { labeling: LabelingApi }) {
                 </tr>
               </thead>
               <tbody>
-                {runs.data.map((r) => (
+                {runRows.map((r) => (
                   <tr key={r.id} data-run={r.id}>
                     <th scope="row">#{r.id}</th>
                     <td>{r.model}</td>
@@ -349,6 +351,7 @@ function AutoLabel({ labeling }: { labeling: LabelingApi }) {
             </table>
           </div>
         ) : null}
+        {runPager}
       </Card>
       {openBatch !== null ? (
         <BatchPanel

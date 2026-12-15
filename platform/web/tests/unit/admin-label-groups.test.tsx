@@ -1,14 +1,22 @@
 import { describe, expect, it } from 'vitest';
-import { screen, within } from '@testing-library/react';
+import { screen, waitFor, within } from '@testing-library/react';
 import { mockDb } from '../../src/mocks/handlers';
 import { renderApp } from '../render';
 
 // 標註群組在管理區的單一專案頁（/admin/projects/:id/groups），專案由路由決定
+// 表單在按「＋ 新增群組」後滑出的面板裡
 async function openPage(projectId = 1) {
   const r = await renderApp(`/admin/projects/${projectId}/groups`);
-  const form = await screen.findByRole('form', { name: '新增標註群組' });
+  const form = await openCreate(r.user);
   if (projectId === 1) await within(form).findByRole('checkbox', { name: /md01/ });
   return { ...r, form };
+}
+
+async function openCreate(user: { click: (el: Element) => Promise<void> }) {
+  const btn = await screen.findByRole('button', { name: '＋ 新增群組' });
+  await waitFor(() => expect(btn).toBeEnabled());
+  await user.click(btn);
+  return within(await screen.findByRole('dialog', { name: '新增標註群組' })).getByRole('form', { name: '新增標註群組' });
 }
 
 describe('admin labeling groups', () => {
@@ -65,9 +73,21 @@ describe('admin labeling groups', () => {
     await user.type(within(form).getByLabelText('群組名稱（必填）'), 'G');
     await user.click(within(form).getByRole('button', { name: '新增群組' }));
     await screen.findByText('已新增標註群組「G」');
-    await user.type(within(form).getByLabelText('群組名稱（必填）'), 'G');
-    await user.click(within(form).getByRole('button', { name: '新增群組' }));
-    expect(await within(form).findByRole('alert')).toHaveTextContent('已存在');
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: '新增標註群組' })).toBeNull());
+    const again = await openCreate(user);
+    await user.type(within(again).getByLabelText('群組名稱（必填）'), 'G');
+    await user.click(within(again).getByRole('button', { name: '新增群組' }));
+    expect(await within(again).findByRole('alert')).toHaveTextContent('已存在');
+  });
+
+  it('editing: unsaved change asks before closing (Esc); 不儲存，關閉 discards it', async () => {
+    const { user, form } = await openPage();
+    await user.type(within(form).getByLabelText('群組名稱（必填）'), 'X');
+    await user.keyboard('{Escape}');
+    const ask = await screen.findByRole('dialog', { name: '還沒儲存，確定要關閉嗎？' });
+    await user.click(within(ask).getByRole('button', { name: '不儲存，關閉' }));
+    expect(screen.queryByRole('dialog', { name: '新增標註群組' })).toBeNull();
+    expect(mockDb().labelGroups).toHaveLength(0);
   });
 
   it('switching project shows that project’s members and groups', async () => {

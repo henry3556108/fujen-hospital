@@ -7,6 +7,7 @@ import { Alert, ApiErrorAlert } from '../../components/Alert';
 import { ConfirmDialog } from '../../components/ConfirmDialog';
 import { formatDay, formatTime } from '../../components/format';
 import { StatusBadge, type BadgeTone } from '../../components/StatusBadge';
+import { SlideOver, Toast } from '../../components/ui';
 import { KIND_NAMES } from '../inference/api';
 import { JOB_STATUS_LABELS } from '../scheduling/types';
 import type { RunStatus, TrainingApi, TrainingKind, TrainingRun, TrainingSetting } from './api';
@@ -349,6 +350,19 @@ export function RunDetail({ api, run, settings, onChanged, onSelect, onSettingSa
   const failure = run.status === 'failed' ? splitFailure(run.message) : null;
   const dataset = datasetOf(run, settings);
 
+  // 訓練輸出用寬的滑出面板看（不在頁面裡再開一個捲動框）
+  const [logOpen, setLogOpen] = useState(false);
+  const [logError, setLogError] = useState<unknown>(null);
+  async function showLog() {
+    setLogOpen(true);
+    setLogError(null);
+    try {
+      setLog((await api.log(run.id)).log);
+    } catch (err) {
+      setLogError(err);
+    }
+  }
+
   async function act(call: () => Promise<unknown>) {
     setError(null);
     try {
@@ -368,6 +382,58 @@ export function RunDetail({ api, run, settings, onChanged, onSelect, onSettingSa
         目前狀態：{STATUS_TEXT[run.status] ?? run.status}
         {position ? `（排在第 ${position} 位）` : ''}
       </p>
+      {/* 操作列放在狀態下面（不用捲到頁尾），錯誤緊跟在按鈕下面 */}
+      <div className="row-actions" data-testid="run-actions">
+        {run.status === 'queued' ? (
+          <button type="button" className="btn btn--secondary" title="移出佇列並保存，稍後再恢復排隊（已開始訓練的不能暫存）"
+            onClick={() => void act(async () => { await api.hold(run.id); onChanged(); })}>
+            暫存
+          </button>
+        ) : null}
+        {run.status === 'held' ? (
+          <button type="button" className="btn btn--secondary"
+            onClick={() => void act(async () => { await api.resume(run.id); onChanged(); })}>
+            恢復排隊
+          </button>
+        ) : null}
+        {unfinished(run.status) ? (
+          <button type="button" className="btn btn--danger" onClick={() => setCancelling(true)}>
+            取消訓練
+          </button>
+        ) : (
+          <button type="button" className="btn btn--secondary"
+            onClick={() => void act(async () => { const r = await api.rerun(run.id); onChanged(); onSelect(r.id); })}>
+            依原版本重跑
+          </button>
+        )}
+        <button type="button" className="btn btn--secondary" onClick={() => void showLog()}>
+          檢視訓練輸出
+        </button>
+        <button type="button" className="btn btn--secondary" aria-expanded={saveName !== null}
+          onClick={() => { setSavedAs(null); setSaveName(saveName === null ? `${run.name}（訓練 #${run.id}）`.slice(0, 128) : null); }}>
+          另存設定
+        </button>
+      </div>
+      {saveName !== null ? (
+        <form className="row-actions" aria-label={`把訓練 #${run.id} 的設定另存為訓練設定`}
+          onSubmit={(e) => {
+            e.preventDefault();
+            void act(async () => {
+              const s = await api.saveAsSetting(run.id, saveName);
+              setSaveName(null);
+              setSavedAs(`已另存為訓練設定「${s.name}」，可在「訓練設定」套用（會重新凍結當時的資料）。`);
+              onSettingSaved?.(s, run);
+            });
+          }}>
+          <label htmlFor={`save-as-${run.id}`}>新設定名稱</label>
+          <input id={`save-as-${run.id}`} className="input" value={saveName} maxLength={128}
+            onChange={(e) => setSaveName(e.target.value)} />
+          <button type="submit" className="btn btn--secondary btn--small" disabled={!saveName.trim()}>
+            儲存設定
+          </button>
+        </form>
+      ) : null}
+      <ApiErrorAlert error={error} />
       {failure ? (
         <Alert tone="error" title="訓練失敗">
           <span className="stack">
@@ -392,7 +458,6 @@ export function RunDetail({ api, run, settings, onChanged, onSelect, onSettingSa
         </Alert>
       ) : null}
       {run.status !== 'failed' && run.message ? <Alert tone="info">{run.message}</Alert> : null}
-      <ApiErrorAlert error={error} />
       {run.status === 'succeeded' ? (
         <ResultView
           api={api}
@@ -464,67 +529,22 @@ export function RunDetail({ api, run, settings, onChanged, onSelect, onSettingSa
           ) : null}
         </dl>
       </details>
-      <div className="row-actions">
-        {run.status === 'queued' ? (
-          <button type="button" className="btn btn--secondary" title="移出佇列並保存，稍後再恢復排隊（已開始訓練的不能暫存）"
-            onClick={() => void act(async () => { await api.hold(run.id); onChanged(); })}>
-            暫存
-          </button>
-        ) : null}
-        {run.status === 'held' ? (
-          <button type="button" className="btn btn--secondary"
-            onClick={() => void act(async () => { await api.resume(run.id); onChanged(); })}>
-            恢復排隊
-          </button>
-        ) : null}
-        {unfinished(run.status) ? (
-          <button type="button" className="btn btn--danger" onClick={() => setCancelling(true)}>
-            取消訓練
-          </button>
-        ) : (
-          <button type="button" className="btn btn--secondary"
-            onClick={() => void act(async () => { const r = await api.rerun(run.id); onChanged(); onSelect(r.id); })}>
-            依原版本重跑
-          </button>
-        )}
-        <button type="button" className="btn btn--secondary" onClick={() => void act(async () => setLog((await api.log(run.id)).log))}>
-          檢視訓練輸出
-        </button>
-        <button type="button" className="btn btn--secondary" aria-expanded={saveName !== null}
-          onClick={() => { setSavedAs(null); setSaveName(saveName === null ? `${run.name}（訓練 #${run.id}）`.slice(0, 128) : null); }}>
-          另存設定
-        </button>
-      </div>
-      {saveName !== null ? (
-        <form className="row-actions" aria-label={`把訓練 #${run.id} 的設定另存為訓練設定`}
-          onSubmit={(e) => {
-            e.preventDefault();
-            void act(async () => {
-              const s = await api.saveAsSetting(run.id, saveName);
-              setSaveName(null);
-              setSavedAs(s.name);
-              onSettingSaved?.(s, run);
-            });
-          }}>
-          <label htmlFor={`save-as-${run.id}`}>新設定名稱</label>
-          <input id={`save-as-${run.id}`} className="input" value={saveName} maxLength={128}
-            onChange={(e) => setSaveName(e.target.value)} />
-          <button type="submit" className="btn btn--secondary btn--small" disabled={!saveName.trim()}>
-            儲存設定
-          </button>
-        </form>
-      ) : null}
-      {savedAs ? (
-        <Alert tone="success">
-          已另存為訓練設定「{savedAs}」，可在<Link to="/training/settings">訓練設定</Link>套用（會重新凍結當時的資料）。
-        </Alert>
-      ) : null}
-      {log !== null ? (
-        <pre className="training-log" aria-label={`訓練 #${run.id} 的輸出`}>
-          {log || '（還沒有輸出）'}
-        </pre>
-      ) : null}
       {run.status === 'succeeded' && run.model_id !== null ? <ModelExport api={api} run={run} /> : null}
+      <SlideOver open={logOpen} title={`訓練輸出（訓練 #${run.id}）`} width="56rem" onClose={() => setLogOpen(false)}
+        footer={
+          <button type="button" className="btn btn--secondary" onClick={() => void showLog()}>
+            重新整理
+          </button>
+        }>
+        <ApiErrorAlert error={logError} />
+        {log === null && !logError ? <p role="status">載入中…</p> : null}
+        {log !== null ? (
+          <pre className="trn-log-full" aria-label={`訓練 #${run.id} 的輸出`}>
+            {log || '（還沒有輸出）'}
+          </pre>
+        ) : null}
+      </SlideOver>
+      <Toast message={savedAs} onClose={() => setSavedAs(null)} />
       {cancelling ? (
         <ConfirmDialog title="取消訓練" confirmLabel="確定取消訓練" cancelLabel="不要取消"
           onConfirm={() => void act(async () => { await api.cancel(run.id); onChanged(); }).finally(() => setCancelling(false))}

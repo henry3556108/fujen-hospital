@@ -1,5 +1,5 @@
 import { tokenCode } from '../../api/tokenCode';
-import { useState, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import { Navigate, Outlet, Route } from 'react-router-dom';
 import type { Project } from '../../api/types';
 import { useResource } from '../../api/useResource';
@@ -7,7 +7,7 @@ import { useSession } from '../../auth/SessionContext';
 import { Alert, ApiErrorAlert } from '../../components/Alert';
 import { ConfirmDialog } from '../../components/ConfirmDialog';
 import { formatTime } from '../../components/format';
-import { Badge, Card, CodeBlock, InfoList, PageHeader, Tabs, type BadgeTone } from '../../components/ui';
+import { Badge, Card, CodeBlock, InfoList, PageHeader, SlideOver, Tabs, Toast, usePaged, type BadgeTone } from '../../components/ui';
 import './admin.css';
 
 // 管理後台「院方介接」：整合用權杖（app/integration_tokens.py）與 HL7 V2 MLLP 接收對應（app/fhir/mllp_routes.py）。
@@ -165,6 +165,9 @@ function IntegrationTokensPanel() {
   const [error, setError] = useState<unknown>(null);
   const [revoking, setRevoking] = useState<IntegrationTokenRow | null>(null);
   const [busy, setBusy] = useState(false);
+  /** 建立面板：表單或剛建立的權杖（只顯示這一次） */
+  const [creating, setCreating] = useState(false);
+  const [formDirty, setFormDirty] = useState(false);
   const channels = list.data?.channels ?? [];
   const label = (key: string) => channels.find((c) => c.key === key)?.label ?? key;
 
@@ -187,8 +190,23 @@ function IntegrationTokensPanel() {
   return (
     <>
       <ApiErrorAlert error={list.error ?? error} />
-      {notice && <Alert tone="success">{notice}</Alert>}
-      <Card title="整合用權杖">
+      <Toast message={notice} onClose={() => setNotice(null)} />
+      <Card
+        title="整合用權杖"
+        extra={
+          <button
+            type="button"
+            className="btn btn--primary"
+            onClick={() => {
+              setCreated(null);
+              setFormDirty(false);
+              setCreating(true);
+            }}
+          >
+            建立整合用權杖 ＋
+          </button>
+        }
+      >
         <p className="text-muted">
           給院方系統長期使用的服務帳號權杖：不屬於任何人、綁定一個專案、只能呼叫勾選的「送資料進來」端點，不能讀取任何資料或進管理區。可設較長期限或「不過期」，
           也可限定來源 IP；不再使用時請「撤銷」（撤銷後不能恢復）。每次使用與被拒都記在稽核紀錄。個人程式存取請改用右上角帳號選單的「API 存取權杖」。
@@ -248,7 +266,19 @@ function IntegrationTokensPanel() {
           </table>
         </div>
       </Card>
-      <Card title={created ? '新的整合用權杖' : '建立整合用權杖'}>
+      <SlideOver
+        open={creating}
+        title={created ? '新的整合用權杖' : '建立整合用權杖'}
+        width="36rem"
+        onClose={() => {
+          setCreating(false);
+          setCreated(null);
+        }}
+        dirty={!created && formDirty}
+        dirtyMessage="整合用權杖還沒建立。"
+        // 完整權杖只顯示這一次：不讓誤點遮罩就關掉，要按「我已複製，關閉」
+        closeOnBackdrop={!created}
+      >
         {created ? (
           <section className="stack" aria-label="新的整合用權杖">
             <Alert tone="warning">這是唯一一次顯示完整權杖，請立即複製並交給院方設定在介面引擎；離開後無法再查看，遺失只能撤銷後重新建立。</Alert>
@@ -258,7 +288,14 @@ function IntegrationTokensPanel() {
               title="使用方式（HTTP 標頭 Authorization: Bearer）"
             />
             <div className="row-actions">
-              <button type="button" className="btn btn--secondary" onClick={() => setCreated(null)}>
+              <button
+                type="button"
+                className="btn btn--secondary"
+                onClick={() => {
+                  setCreated(null);
+                  setCreating(false);
+                }}
+              >
                 我已複製，關閉
               </button>
             </div>
@@ -268,6 +305,7 @@ function IntegrationTokensPanel() {
             channels={channels}
             dayChoices={list.data?.day_choices ?? []}
             projects={projects.data ?? []}
+            onDirty={setFormDirty}
             onCreated={(raw, row) => {
               setCreated({ raw, row });
               setNotice(null);
@@ -275,7 +313,7 @@ function IntegrationTokensPanel() {
             }}
           />
         )}
-      </Card>
+      </SlideOver>
       {revoking && (
         <ConfirmDialog title="撤銷整合用權杖" confirmLabel="確認撤銷" busy={busy} onConfirm={() => void revoke()} onCancel={() => setRevoking(null)}>
           <p>
@@ -292,11 +330,14 @@ function TokenForm({
   dayChoices,
   projects,
   onCreated,
+  onDirty,
 }: {
   channels: IntegrationChannel[];
   dayChoices: number[];
   projects: Project[];
   onCreated: (raw: string, row: IntegrationTokenRow) => void;
+  /** 表單和初始值不同時回報 true（關閉面板前要確認） */
+  onDirty: (dirty: boolean) => void;
 }) {
   const { api } = useSession();
   const [name, setName] = useState('');
@@ -307,6 +348,8 @@ function TokenForm({
   const [note, setNote] = useState('');
   const [error, setError] = useState<unknown>(null);
   const [busy, setBusy] = useState(false);
+  const dirty = name !== '' || projectId !== '' || sources !== '' || note !== '' || days !== '365' || chosen.size !== 1 || !chosen.has('hl7v2');
+  useEffect(() => onDirty(dirty), [dirty, onDirty]);
 
   function toggle(key: string) {
     setChosen((prev) => {
@@ -350,7 +393,6 @@ function TokenForm({
 
   return (
     <form aria-label="建立整合用權杖" className="adm-form" onSubmit={submit} noValidate>
-      <ApiErrorAlert error={error} />
       <div className="field">
         <label htmlFor="itok-name">名稱（必填）</label>
         <input id="itok-name" className="input" maxLength={48} value={name} onChange={(e) => setName(e.target.value)} placeholder="例如 院方介面引擎" />
@@ -396,6 +438,7 @@ function TokenForm({
         <label htmlFor="itok-note">備註</label>
         <input id="itok-note" className="input" maxLength={256} value={note} onChange={(e) => setNote(e.target.value)} placeholder="例如 資訊室 王先生 負責" />
       </div>
+      <ApiErrorAlert error={error} />
       <div className="row-actions">
         <button type="submit" className="btn btn--primary" disabled={busy}>
           建立權杖
@@ -410,7 +453,11 @@ function TokenForm({
 function MllpPanel() {
   const { api } = useSession();
   const routes = useResource(() => api.get<MllpRoute[]>(ROUTES));
-  const events = useResource(() => api.get<MllpEvent[]>('/api/admin/hl7-mllp/events?limit=50'));
+  // 後端最多回 200 筆；在前端分頁
+  const events = useResource(() => api.get<MllpEvent[]>('/api/admin/hl7-mllp/events?limit=200'));
+  const { rows: eventRows, pager: eventPager } = usePaged(events.data, { label: '最近收到的訊息分頁' });
+  const [adding, setAdding] = useState(false);
+  const [addDirty, setAddDirty] = useState(false);
   const projects = useResource(() => api.get<Project[]>('/api/admin/projects'));
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<unknown>(null);
@@ -449,7 +496,7 @@ function MllpPanel() {
   return (
     <>
       <ApiErrorAlert error={routes.error ?? error} />
-      {notice && <Alert tone="success">{notice}</Alert>}
+      <Toast message={notice} onClose={() => setNotice(null)} />
       <Card title="接收方式">
         <InfoList
           items={[
@@ -460,7 +507,21 @@ function MllpPanel() {
           ]}
         />
       </Card>
-      <Card title="來源對應">
+      <Card
+        title="來源對應"
+        extra={
+          <button
+            type="button"
+            className="btn btn--primary"
+            onClick={() => {
+              setAddDirty(false);
+              setAdding(true);
+            }}
+          >
+            新增對應 ＋
+          </button>
+        }
+      >
         <div className="table-wrap">
           <table aria-label="MLLP 來源對應">
             <thead>
@@ -506,16 +567,20 @@ function MllpPanel() {
             </tbody>
           </table>
         </div>
+      </Card>
+      <SlideOver open={adding} title="新增 MLLP 對應" onClose={() => setAdding(false)} dirty={addDirty} dirtyMessage="新的對應還沒新增。">
         <RouteForm
           projects={projects.data ?? []}
+          onDirty={setAddDirty}
           onCreated={(r) => {
+            setAdding(false);
             setNotice(`已新增對應：${r.source_host}／${r.sending_application}${r.sending_facility ? `／${r.sending_facility}` : ''} → ${r.project_name}。`);
             routes.reload();
           }}
         />
-      </Card>
+      </SlideOver>
       <Card
-        title="最近收到的訊息"
+        title="最近收到的訊息（最近 200 筆）"
         extra={
           <button type="button" className="btn btn--secondary" onClick={() => events.reload()}>
             重新整理
@@ -537,7 +602,7 @@ function MllpPanel() {
               </tr>
             </thead>
             <tbody>
-              {(events.data ?? []).map((e) => {
+              {eventRows.map((e) => {
                 const [ackLabel, tone] = ACK_LABEL[e.ack] ?? ACK_LABEL.AE;
                 return (
                   <tr key={e.id}>
@@ -561,6 +626,7 @@ function MllpPanel() {
             </tbody>
           </table>
         </div>
+        {eventPager}
       </Card>
       {deleting && (
         <ConfirmDialog title="刪除對應" confirmLabel="確認刪除" busy={busy} onConfirm={() => void remove()} onCancel={() => setDeleting(null)}>
@@ -573,7 +639,16 @@ function MllpPanel() {
   );
 }
 
-function RouteForm({ projects, onCreated }: { projects: Project[]; onCreated: (r: MllpRoute) => void }) {
+function RouteForm({
+  projects,
+  onCreated,
+  onDirty,
+}: {
+  projects: Project[];
+  onCreated: (r: MllpRoute) => void;
+  /** 表單有輸入時回報 true（關閉面板前要確認） */
+  onDirty: (dirty: boolean) => void;
+}) {
   const { api } = useSession();
   const [name, setName] = useState('');
   const [host, setHost] = useState('');
@@ -583,6 +658,8 @@ function RouteForm({ projects, onCreated }: { projects: Project[]; onCreated: (r
   const [note, setNote] = useState('');
   const [error, setError] = useState<unknown>(null);
   const [busy, setBusy] = useState(false);
+  const dirty = name !== '' || host !== '' || application !== '' || facility !== '' || projectId !== '' || note !== '';
+  useEffect(() => onDirty(dirty), [dirty, onDirty]);
 
   async function submit(e: FormEvent) {
     e.preventDefault();
@@ -616,7 +693,6 @@ function RouteForm({ projects, onCreated }: { projects: Project[]; onCreated: (r
 
   return (
     <form aria-label="新增 MLLP 對應" className="adm-form" onSubmit={submit} noValidate>
-      <ApiErrorAlert error={error} />
       <div className="field">
         <label htmlFor="mllp-name">名稱</label>
         <input id="mllp-name" className="input" maxLength={48} value={name} onChange={(e) => setName(e.target.value)} placeholder="例如 院方介面引擎（HIS）" />
@@ -659,6 +735,7 @@ function RouteForm({ projects, onCreated }: { projects: Project[]; onCreated: (r
         <label htmlFor="mllp-note">備註</label>
         <input id="mllp-note" className="input" maxLength={256} value={note} onChange={(e) => setNote(e.target.value)} />
       </div>
+      <ApiErrorAlert error={error} />
       <div className="row-actions">
         <button type="submit" className="btn btn--primary" disabled={busy}>
           新增對應

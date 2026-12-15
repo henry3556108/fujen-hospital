@@ -1,8 +1,9 @@
-import { useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { Link } from 'react-router-dom';
 import { useSession } from '../../auth/SessionContext';
 import { Alert, ApiErrorAlert } from '../../components/Alert';
 import { formatDicomDate } from '../../components/format';
+import { SlideOver, usePaged } from '../../components/ui';
 import { useProjectAccess } from '../data/access';
 import { ImportResult } from './ImportResult';
 import { dateRange } from './StudiesPage';
@@ -10,7 +11,11 @@ import { SEX_LABELS, type ImportJob, type PacsAnswer } from './types';
 
 const EMPTY = { Modality: '', PatientID: '', AccessionNumber: '', StudyDescription: '', PatientSex: '', from: '', to: '' };
 
-/** TC-B01-07 PACS 查詢取像：C-FIND 查詢（Study 層級）後，逐一 C-MOVE 取回到平台節點。需要 Labeling 權限。 */
+/**
+ * TC-B01-07 PACS 查詢取像：C-FIND 查詢（Study 層級）後，逐一 C-MOVE 取回到平台節點。需要 Labeling 權限。
+ * 取回結果：獨立頁面用「取回結果」滑出面板顯示；嵌在「匯入資料」面板裡（embedded）時接在查詢結果表格下方並捲到那裡
+ * （不插在表格上方，免得按了「取回」卻看不到結果）。
+ */
 export function PacsPage({ embedded = false }: { embedded?: boolean }) {
   const { api } = useSession();
   const { project, can, missing } = useProjectAccess();
@@ -23,6 +28,12 @@ export function PacsPage({ embedded = false }: { embedded?: boolean }) {
   const [retrieveError, setRetrieveError] = useState<unknown>(null);
   const [job, setJob] = useState<ImportJob | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
+  const { rows: answerRows, pager: answersPager } = usePaged(answers, { label: 'PACS 查詢結果分頁' });
+  const resultRef = useRef<HTMLDivElement>(null);
+  const hasResult = job !== null || retrieveError !== null;
+  useEffect(() => {
+    if (embedded && hasResult) resultRef.current?.scrollIntoView?.({ block: 'nearest', behavior: 'smooth' });
+  }, [embedded, hasResult, job]);
 
   if (!can('labeling')) {
     return (
@@ -76,6 +87,33 @@ export function PacsPage({ embedded = false }: { embedded?: boolean }) {
   const set = (k: keyof typeof EMPTY) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) =>
     setQ((v) => ({ ...v, [k]: e.target.value }));
 
+  const result = (
+    <>
+      <ApiErrorAlert error={retrieveError} />
+      {job && (
+        <ImportResult
+          job={job}
+          title="PACS 取像結果"
+          actions={
+            <>
+              <Link to="/labeling" className="btn btn--secondary">
+                開始標註
+              </Link>
+              {/* 舊名稱「到影像清單查看」保留為無障礙名稱（驗收腳本沿用） */}
+              <Link to="/data/imaging" className="btn btn--primary" aria-label="到影像清單查看">
+                查看匯入的影像
+              </Link>
+            </>
+          }
+        />
+      )}
+    </>
+  );
+  const closeResult = () => {
+    setJob(null);
+    setRetrieveError(null);
+  };
+
   return (
     <>
       {!embedded && <h2>PACS 查詢取像</h2>}
@@ -126,27 +164,6 @@ export function PacsPage({ embedded = false }: { embedded?: boolean }) {
         </div>
       </form>
 
-      <ApiErrorAlert error={retrieveError} />
-      {job && (
-        <>
-          <ImportResult
-            job={job}
-            title="PACS 取像結果"
-            actions={
-              <>
-                <Link to="/labeling" className="btn btn--secondary">
-                  開始標註
-                </Link>
-                {/* 舊名稱「到影像清單查看」保留為無障礙名稱（驗收腳本沿用） */}
-                <Link to="/data/imaging" className="btn btn--primary" aria-label="到影像清單查看">
-                  查看匯入的影像
-                </Link>
-              </>
-            }
-          />
-        </>
-      )}
-
       {answers && (
         <section className="section" aria-labelledby="pacs-answers">
           <h3 id="pacs-answers">查詢結果</h3>
@@ -171,7 +188,7 @@ export function PacsPage({ embedded = false }: { embedded?: boolean }) {
                 </tr>
               </thead>
               <tbody>
-                {answers.map((a) => (
+                {answerRows.map((a) => (
                   <tr key={a.StudyInstanceUID}>
                     <td>{formatDicomDate(a.StudyDate)}</td>
                     <th scope="row">{a.AccessionNumber || '—'}</th>
@@ -201,7 +218,20 @@ export function PacsPage({ embedded = false }: { embedded?: boolean }) {
               </tbody>
             </table>
           </div>
+          {answersPager}
         </section>
+      )}
+
+      {embedded ? (
+        hasResult && (
+          <div ref={resultRef} className="section">
+            {result}
+          </div>
+        )
+      ) : (
+        <SlideOver open={hasResult} title="取回結果" width="44rem" onClose={closeResult}>
+          {result}
+        </SlideOver>
       )}
     </>
   );

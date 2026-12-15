@@ -104,7 +104,7 @@ test('TC-B04-02 欄位顯示與隱藏（重新載入後一致，最後還原）'
   const tc = 'TC-B04-02';
   const group = page.getByRole('group', { name: '顯示欄位' });
   for (const c of ['patient_id', 'bmi', 'smoker']) await group.getByRole('checkbox', { name: c, exact: true }).uncheck();
-  const hint = page.getByText('顯示 9 個欄位，已隱藏 3 個：patient_id、bmi、smoker');
+  const hint = page.getByText('顯示 9 個欄位，已隱藏 3 個');
   await expect(hint).toBeVisible();
   await shot(page, tc, '01-隱藏3欄');
   await page.reload();

@@ -1,4 +1,5 @@
-import { useRef, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { Link } from 'react-router-dom';
 import { useSession } from '../../auth/SessionContext';
 import { Alert, ApiErrorAlert } from '../../components/Alert';
 import { ReportView } from './ReportView';
@@ -45,7 +46,10 @@ function unknownColumns(report: ValidationReport, schemaText: string): string[] 
 
 type Conflict = 'version' | 'replace';
 
-/** CSV 上傳：選檔後自動判斷每欄型態，使用者在表上確認後上傳；JSON 結構定義收在「進階」。 */
+/**
+ * CSV 上傳：選檔後自動判斷每欄型態，使用者在表上確認後上傳；JSON 結構定義收在「進階」。
+ * 上傳結果（驗證報告）接在「上傳並驗證」按鈕正下方，選檔的錯誤在選檔欄旁、上傳的錯誤在按鈕旁。
+ */
 export function UploadForm({
   datasets,
   onUploaded,
@@ -72,7 +76,13 @@ export function UploadForm({
   const [unknown, setUnknown] = useState<string[] | null>(null);
   const [conflict, setConflict] = useState<Conflict>('version');
   const [error, setError] = useState<unknown>(null);
+  const [fileError, setFileError] = useState<unknown>(null);
   const [busy, setBusy] = useState<string | null>(null);
+  const [done, setDone] = useState<UploadResult | null>(null);
+  const doneRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (done) doneRef.current?.scrollIntoView?.({ block: 'nearest', behavior: 'smooth' });
+  }, [done]);
 
   const finalName = name.trim() || (file?.name ?? '').replace(/\.csv$/i, '') || file?.name || '';
   const existing = datasets.find((d) => d.name === finalName) ?? null;
@@ -108,16 +118,18 @@ export function UploadForm({
   /** 選檔可累加；同檔名再選一次＝換成新的。只有一個檔時照原本的單檔流程，兩個以上改走多檔分組。 */
   function applyFiles(next: File[]) {
     setError(null);
-    if (next.length > MAX_FILES) return setError(new Error(`一次最多 ${MAX_FILES} 個檔案，請分批上傳`));
+    setFileError(null);
+    if (next.length > MAX_FILES) return setFileError(new Error(`一次最多 ${MAX_FILES} 個檔案，請分批上傳`));
     const big = next.filter((f) => f.size > MAX_FILE_MB * MB);
     if (big.length) {
-      return setError(new Error(`單一檔案上限 ${MAX_FILE_MB} MB：${big.map((f) => `「${f.name}」${(f.size / MB).toFixed(0)} MB`).join('、')}，請移除或拆成較小的檔案`));
+      return setFileError(new Error(`單一檔案上限 ${MAX_FILE_MB} MB：${big.map((f) => `「${f.name}」${(f.size / MB).toFixed(0)} MB`).join('、')}，請移除或拆成較小的檔案`));
     }
     const total = next.reduce((n, f) => n + f.size, 0);
     if (total > MAX_BATCH_MB * MB) {
-      return setError(new Error(`一次上傳合計上限 ${MAX_BATCH_MB} MB，目前 ${(total / MB).toFixed(0)} MB，請分批上傳`));
+      return setFileError(new Error(`一次上傳合計上限 ${MAX_BATCH_MB} MB，目前 ${(total / MB).toFixed(0)} MB，請分批上傳`));
     }
     setFiles(next);
+    if (next.length) setDone(null);
     setInferred(null);
     setColumns([]);
     setPrecheck(null);
@@ -167,6 +179,7 @@ export function UploadForm({
     e.preventDefault();
     if (multi) return undefined;
     setError(null);
+    setDone(null);
     if (!file) return setError(new Error('請先選擇 CSV 檔案'));
     if (!advanced.trim() && columns.length === 0) return setError(new Error('還沒有欄位設定：請等檔案讀取完成，或在「進階」貼上結構定義'));
     setBusy('上傳中…');
@@ -190,6 +203,7 @@ export function UploadForm({
       }
       const result = await api.postForm<UploadResult>(`${base}/datasets`, form(file, { schema: schemaText(), name: uploadName }));
       onUploaded(result, replaced);
+      setDone(result);
       setFiles([]);
       setName('');
       setInferred(null);
@@ -212,9 +226,8 @@ export function UploadForm({
       <ol className="steps-list text-muted">
         <li>選擇 CSV 檔（Excel 可「另存新檔」成 CSV）。平台會自動判斷每一欄是數字、類別或日期。</li>
         <li>在下方的「欄位確認」表檢查型態，需要時勾選「必填」或填上合理範圍。</li>
-        <li>按「上傳並驗證」。不符合設定的列會被拒絕並列出原因，其餘的列進入資料集。</li>
+        <li>按「上傳並驗證」。不符合設定的列會被拒絕並列出原因，其餘的列進入資料集；結果顯示在按鈕下方。</li>
       </ol>
-      <ApiErrorAlert error={error} />
       <div className="form-grid">
         <div className="field">
           <label htmlFor="csv-file">CSV 檔案</label>
@@ -252,6 +265,7 @@ export function UploadForm({
               ))}
             </ul>
           )}
+          <ApiErrorAlert error={fileError} />
         </div>
         {!multi && (
         <div className="field">
@@ -411,10 +425,24 @@ export function UploadForm({
       )}
 
       {!multi && (
-        <div className="row-actions">
-          <button type="submit" className="btn btn--primary" disabled={!!busy}>
-            {busy === '上傳中…' ? '上傳中…' : '上傳並驗證'}
-          </button>
+        <>
+          <ApiErrorAlert error={error} />
+          <div className="row-actions">
+            <button type="submit" className="btn btn--primary" disabled={!!busy}>
+              {busy === '上傳中…' ? '上傳中…' : '上傳並驗證'}
+            </button>
+          </div>
+        </>
+      )}
+      {multi && <ApiErrorAlert error={error} />}
+
+      {done && (
+        <div ref={doneRef}>
+          <ReportView report={done.report} title={`「${done.dataset.name}」的上傳結果`} />
+          <p className="row-actions">
+            <Link to={`/data/tabular/${done.dataset.id}/view`}>開啟資料集「{done.dataset.name}」</Link>
+            <Link to={`/data/tabular/${done.dataset.id}/prepare`}>下一步：資料清洗</Link>
+          </p>
         </div>
       )}
     </form>

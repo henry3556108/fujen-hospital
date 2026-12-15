@@ -1,8 +1,8 @@
-import { useState, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import { ApiError } from '../../api/client';
 import { useResource } from '../../api/useResource';
 import { useSession } from '../../auth/SessionContext';
-import { Alert, ApiErrorAlert, Card, InfoList } from '../../components/ui';
+import { ApiErrorAlert, Card, InfoList, Toast } from '../../components/ui';
 import { SchedulingPage } from './SchedulingRoutes';
 import type { SharedSchedulingSettings } from './types';
 
@@ -14,7 +14,7 @@ function invalid(error: unknown, field: string): boolean {
 
 /**
  * TC-A02-07 共享排程設定：時間片份數與共享池工作時限。儲存後以伺服器回傳值為準。
- * 「共享排程設定」分頁與「佇列排程」右欄（設計稿 B22）共用。
+ * 「共享排程設定」分頁與「佇列排程」的「共享排程設定」滑出面板共用。
  */
 export function SharedSettingsForm({
   initial,
@@ -22,6 +22,7 @@ export function SharedSettingsForm({
   submitLabel = '儲存設定',
   idPrefix = '',
   secondary = false,
+  onDirtyChange,
 }: {
   initial: SharedSchedulingSettings;
   onSaved: (s: SharedSchedulingSettings) => void;
@@ -29,6 +30,8 @@ export function SharedSettingsForm({
   idPrefix?: string;
   /** true＝次要按鈕（佇列排程右欄：主要按鈕是「套用順序」） */
   secondary?: boolean;
+  /** 有沒有還沒儲存的修改（放在 SlideOver 裡時用來決定關閉前要不要確認） */
+  onDirtyChange?: (dirty: boolean) => void;
 }) {
   const { api } = useSession();
   const [replicas, setReplicas] = useState(String(initial.time_slice_replicas));
@@ -37,6 +40,8 @@ export function SharedSettingsForm({
   const [busy, setBusy] = useState(false);
   const id = (s: string) => `${idPrefix}${s}`;
   const n = Number(replicas);
+  const dirty = replicas !== String(initial.time_slice_replicas) || timeout !== String(initial.job_timeout_minutes);
+  useEffect(() => onDirtyChange?.(dirty), [dirty, onDirtyChange]);
 
   async function submit(e: FormEvent) {
     e.preventDefault();
@@ -58,7 +63,6 @@ export function SharedSettingsForm({
 
   return (
     <form aria-label="修改共享排程設定" className="sch-form" onSubmit={submit} noValidate>
-      <ApiErrorAlert error={error} />
       <div className="field">
         <label htmlFor={id('replicas')}>時間片份數（1–16）</label>
         <input
@@ -96,6 +100,7 @@ export function SharedSettingsForm({
         </span>
       </div>
       <p className="text-muted sch-note">獨占池（gpu-exclusive）一件工作使用一張卡，不受這裡的設定影響。</p>
+      <ApiErrorAlert error={error} />
       <div className="sch-form__actions">
         <button type="submit" className={`btn ${secondary ? 'btn--secondary' : 'btn--primary'} btn--block`} disabled={busy}>
           {submitLabel}
@@ -114,7 +119,7 @@ export function SharedSchedulingPage() {
     <SchedulingPage title="佇列排程與共享排程設定" subtitle="管理不同資源類型的佇列排程與共享規則">
       <p className="text-muted">共享池（gpu-shared）以時間片讓多件工作共用同一張 GPU。</p>
       <ApiErrorAlert error={settings.error} />
-      {notice && <Alert tone="success">{notice}</Alert>}
+      <Toast message={notice} onClose={() => setNotice(null)} />
       {settings.loading && !settings.data && <p role="status">載入中…</p>}
       {settings.data && (
         <div className="sch-shared">

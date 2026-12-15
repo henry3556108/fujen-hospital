@@ -1,7 +1,7 @@
 import { useEffect, useState, type ChangeEvent } from 'react';
 import { useResource } from '../../api/useResource';
 import { useMe } from '../../auth/SessionContext';
-import { Alert, ApiErrorAlert, Badge, Card, ConfirmDialog, EmptyState, SegmentedTabs, SidePanel, SplitLayout, tabPanelId, type BadgeTone } from '../../components/ui';
+import { Alert, ApiErrorAlert, Badge, Card, ConfirmDialog, EmptyState, SegmentedTabs, SlideOver, Toast, tabPanelId, type BadgeTone } from '../../components/ui';
 import { gpuOptionLabel, type CatalogModel, type DefaultModelSetting, type Download, type ExternalModel, type ExternalModelIn, type LoadConfig, type ModelInspection, type ModelProposal } from './api';
 import { LlmHeader } from './LlmLayout';
 import { fmtDateTime } from './parts';
@@ -75,29 +75,37 @@ function Radios<V extends string>({ name, legend, value, options, onChange, hint
   );
 }
 
-/** 右側「載入設定」表單：量化、CPU、記憶體、GPU 類型與張數；已載入時「套用並重新載入」（設計稿 B13）。 */
-function LoadConfigForm({ model, onChange }: { model: CatalogModel; onChange: () => void }) {
+/**
+ * 「載入設定」表單（在右側滑出面板裡）：量化、CPU、記憶體、GPU 類型與張數；已載入時「套用並重新載入」（設計稿 B13）。
+ * 成功後由 onDone 關閉面板並顯示浮動提示；失敗的訊息顯示在按鈕下方。改過欄位就用 onDirty 回報，關閉前會先確認。
+ */
+function LoadConfigForm({ model, onDone, onDirty }: { model: CatalogModel; onDone: (message: string) => void; onDirty: (dirty: boolean) => void }) {
   const { llm } = useLlm();
   const { data, error, setData } = useResource(() => llm!.getLoadConfig(model.name), [llm, model.name]);
   const gpus = useResource(() => llm!.gpuOptions(), [llm]);
-  const [message, setMessage] = useState<{ tone: 'success' | 'error'; text: unknown } | null>(null);
-  const [version, setVersion] = useState(0);
+  const [failure, setFailure] = useState<unknown>(null);
   const [busy, setBusy] = useState(false);
+  const [touched, setTouched] = useState(false);
+  useEffect(() => onDirty(touched), [touched, onDirty]);
   if (error) return <ApiErrorAlert error={error} />;
   if (!data) return <p role="status" className="loading">載入設定…</p>;
-  const set = <K extends keyof LoadConfig>(k: K, v: LoadConfig[K]) => setData({ ...data, [k]: v });
+  const update = (next: LoadConfig) => {
+    setData(next);
+    setTouched(true);
+  };
+  const set = <K extends keyof LoadConfig>(k: K, v: LoadConfig[K]) => update({ ...data, [k]: v });
   const id = (k: string) => `load-${model.name}-${k}`;
   async function run(work: () => Promise<unknown>, done: string) {
     setBusy(true);
+    setFailure(null);
     try {
       await work();
-      setMessage({ tone: 'success', text: done });
-      onChange();
+      setTouched(false);
+      onDone(`${model.name}：${done}`);
     } catch (e) {
-      setMessage({ tone: 'error', text: e });
+      setFailure(e);
     } finally {
       setBusy(false);
-      setVersion((v) => v + 1);
     }
   }
   return (
@@ -109,8 +117,6 @@ function LoadConfigForm({ model, onChange }: { model: CatalogModel; onChange: ()
         void run(() => llm!.putLoadConfig(model.name, data), '已儲存載入設定');
       }}
     >
-      {message?.tone === 'success' && <Alert tone="success">{String(message.text)}</Alert>}
-      {message?.tone === 'error' && <ApiErrorAlert error={message.text} />}
       <div className="llm-load-form__row">
         <label htmlFor={id('name')}>模型名稱</label>
         <input id={id('name')} className="input" value={model.name} readOnly />
@@ -140,7 +146,7 @@ function LoadConfigForm({ model, onChange }: { model: CatalogModel; onChange: ()
         name={id('gpu')}
         legend="GPU 類型"
         value={data.gpu_type}
-        onChange={(v) => setData({ ...data, gpu_type: v, gpu_count: v === 'cpu' ? 0 : Math.max(1, data.gpu_count) })}
+        onChange={(v) => update({ ...data, gpu_type: v, gpu_count: v === 'cpu' ? 0 : Math.max(1, data.gpu_count) })}
         hint="GPU 類型是「GPU／CPU 伺服器管理 › GPU 群組」管理的群組與 GPU 型號。"
         options={(gpus.data ?? []).map((o) => ({ value: o.value, label: gpuOptionLabel(o), disabled: !o.available, note: o.available ? undefined : o.reason }))}
       />
@@ -182,15 +188,18 @@ function LoadConfigForm({ model, onChange }: { model: CatalogModel; onChange: ()
           </button>
         </>
       )}
+      <ApiErrorAlert error={failure} />
       <p className="field__hint">修改資源後要重新載入才會生效。</p>
-      {model.loaded && <RuntimeStatus name={model.name} version={version} />}
+      {model.loaded && <RuntimeStatus name={model.name} version={0} />}
     </form>
   );
 }
 
-function LoadPanel({ model, onClose, onChange }: { model: CatalogModel; onClose: () => void; onChange: () => void }) {
+/** 列上按「載入設定」開啟的右側滑出面板 */
+function LoadPanel({ model, onClose, onDone }: { model: CatalogModel; onClose: () => void; onDone: (message: string) => void }) {
+  const [dirty, setDirty] = useState(false);
   return (
-    <SidePanel title="載入設定" onClose={onClose}>
+    <SlideOver open title={`載入設定：${model.name}`} onClose={onClose} dirty={dirty} dirtyMessage="載入設定還沒儲存。" width="32rem">
       <section aria-label={`${model.name} 資源設定`} className="stack">
         {model.loaded ? (
           <Alert tone="success" title="已載入">
@@ -201,9 +210,9 @@ function LoadPanel({ model, onClose, onChange }: { model: CatalogModel; onClose:
             確認下面的設定後按「載入」。
           </Alert>
         )}
-        <LoadConfigForm model={model} onChange={onChange} />
+        <LoadConfigForm model={model} onDone={onDone} onDirty={setDirty} />
       </section>
-    </SidePanel>
+    </SlideOver>
   );
 }
 
@@ -235,7 +244,7 @@ function AddModelPanel({ onClose, onAdded }: { onClose: () => void; onAdded: (na
     }
   }
   return (
-    <SidePanel title="新增模型" onClose={onClose}>
+    <SlideOver open title="新增模型" onClose={onClose} dirty={repo !== '' || token !== '' || patterns !== ''} dirtyMessage="新增模型還沒完成。">
       <form
         aria-label="新增模型"
         className="stack"
@@ -285,7 +294,7 @@ function AddModelPanel({ onClose, onAdded }: { onClose: () => void; onAdded: (na
           </button>
         </section>
       )}
-    </SidePanel>
+    </SlideOver>
   );
 }
 
@@ -309,7 +318,7 @@ function ProposeModelPanel({ onClose, onSent }: { onClose: () => void; onSent: (
   const [error, setError] = useState<unknown>(null);
   const files = patterns.split(/[,，\s]+/).filter(Boolean);
   return (
-    <SidePanel title="新增模型" onClose={onClose}>
+    <SlideOver open title="新增模型" onClose={onClose} dirty={repo !== '' || token !== '' || patterns !== '' || note !== ''} dirtyMessage="新增模型申請還沒送出。">
       <form
         aria-label="申請新增模型"
         className="stack"
@@ -349,9 +358,9 @@ function ProposeModelPanel({ onClose, onSent }: { onClose: () => void; onSent: (
         <button type="submit" className="btn btn--primary llm-block-btn" disabled={busy}>
           送出申請
         </button>
+        <ApiErrorAlert error={error} />
       </form>
-      <ApiErrorAlert error={error} />
-    </SidePanel>
+    </SlideOver>
   );
 }
 
@@ -369,9 +378,13 @@ function ExternalModelPanel({ editing, onClose, onSaved }: { editing: ExternalMo
   });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<unknown>(null);
-  const field = (k: 'name' | 'base_url' | 'remote_model' | 'api_key' | 'note') => (e: ChangeEvent<HTMLInputElement>) => setForm({ ...form, [k]: e.target.value });
+  const [dirty, setDirty] = useState(false);
+  const field = (k: 'name' | 'base_url' | 'remote_model' | 'api_key' | 'note') => (e: ChangeEvent<HTMLInputElement>) => {
+    setForm({ ...form, [k]: e.target.value });
+    setDirty(true);
+  };
   return (
-    <SidePanel title={editing ? '編輯外部模型' : '登錄外部模型'} onClose={onClose}>
+    <SlideOver open title={editing ? '編輯外部模型' : '登錄外部模型'} onClose={onClose} dirty={dirty} dirtyMessage="外部模型設定還沒儲存。" width="32rem">
       <form
         aria-label={editing ? '編輯外部模型' : '登錄外部模型'}
         className="stack"
@@ -413,7 +426,14 @@ function ExternalModelPanel({ editing, onClose, onSaved }: { editing: ExternalMo
           <input id="ext-key" className="input" type="password" autoComplete="off" placeholder={editing?.has_api_key ? '已設定，不會顯示' : '加密儲存，不會再顯示'} value={form.api_key} onChange={field('api_key')} />
           {editing?.has_api_key && (
             <label className="llm-radios__opt">
-              <input type="checkbox" checked={form.clear} onChange={(e) => setForm({ ...form, clear: e.target.checked })} />
+              <input
+                type="checkbox"
+                checked={form.clear}
+                onChange={(e) => {
+                  setForm({ ...form, clear: e.target.checked });
+                  setDirty(true);
+                }}
+              />
               清除已設定的 API Key
             </label>
           )}
@@ -423,16 +443,23 @@ function ExternalModelPanel({ editing, onClose, onSaved }: { editing: ExternalMo
           <input id="ext-note" className="input" maxLength={512} value={form.note} onChange={field('note')} />
         </div>
         <label className="llm-radios__opt">
-          <input type="checkbox" checked={form.enabled} onChange={(e) => setForm({ ...form, enabled: e.target.checked })} />
+          <input
+            type="checkbox"
+            checked={form.enabled}
+            onChange={(e) => {
+              setForm({ ...form, enabled: e.target.checked });
+              setDirty(true);
+            }}
+          />
           啟用（LLM Playground 與內部服務可以選用）
         </label>
         <p className="field__hint">外部模型不需下載與載入；量化、CPU、記憶體、GPU 設定不適用。Repetition Penalty、Length Penalty、Top K 不會送出。</p>
         <button type="submit" className="btn btn--primary llm-block-btn" disabled={busy}>
           {editing ? '儲存' : '登錄外部模型'}
         </button>
+        <ApiErrorAlert error={error} />
       </form>
-      <ApiErrorAlert error={error} />
-    </SidePanel>
+    </SlideOver>
   );
 }
 
@@ -638,14 +665,13 @@ export function ModelsPage() {
   const [tab, setTab] = useState<Tab>('catalog');
   const [q, setQ] = useState('');
   const [recordsOf, setRecordsOf] = useState('');
-  // undefined＝還沒選，自動開第一個已載入（或已下載）的模型
-  const [selected, setSelected] = useState<string | null | undefined>(undefined);
+  // 列上按「載入設定」才在右側滑出面板顯示（null＝沒開）
+  const [selected, setSelected] = useState<string | null>(null);
   const [removing, setRemoving] = useState<string | null>(null);
   const [unlisting, setUnlisting] = useState<string | null>(null);
-  const [unlistNote, setUnlistNote] = useState<{ tone: 'success' | 'warning'; text: string } | null>(null);
+  // 完成或提醒的訊息：右上浮動提示，不放在頁首
+  const [notice, setNotice] = useState<{ tone: 'success' | 'warning'; text: string } | null>(null);
   const [adding, setAdding] = useState(false);
-  const [added, setAdded] = useState('');
-  const [proposed, setProposed] = useState('');
   const [token, setToken] = useState('');
   const [error, setError] = useState<unknown>(null);
   const reload = () => {
@@ -674,9 +700,7 @@ export function ModelsPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [running.length]);
 
-  const auto = models.find((m) => m.loaded) ?? models.find((m) => m.installed);
-  const openName = selected === undefined ? auto?.name : selected;
-  const open = models.find((m) => m.name === openName && m.installed) ?? null;
+  const open = models.find((m) => m.name === selected && m.installed) ?? null;
   const shown = models.filter((m) => !q || m.name.toLowerCase().includes(q.toLowerCase()) || m.repo.toLowerCase().includes(q.toLowerCase()));
   const records = list.filter((d) => !recordsOf || d.name === recordsOf);
   const installed = models.filter((m) => m.installed);
@@ -697,330 +721,334 @@ export function ModelsPage() {
           </button>
         }
       />
-      <div className="llm-stretch">
-        <SplitLayout
-          side={
-            externalEdit !== undefined && me.account_type === 'admin' ? (
-              <ExternalModelPanel
-                key={externalEdit?.name ?? 'new'}
-                editing={externalEdit}
-                onClose={() => setExternalEdit(undefined)}
-                onSaved={() => {
-                  setExternalEdit(undefined);
-                  externals.reload();
-                }}
-              />
-            ) : adding && me.account_type !== 'admin' ? (
-              <ProposeModelPanel
-                onClose={() => setAdding(false)}
-                onSent={(p) => {
-                  setAdding(false);
-                  setProposed(p.name);
-                  reload();
-                }}
-              />
-            ) : adding ? (
-              <AddModelPanel
-                onClose={() => setAdding(false)}
-                onAdded={(name) => {
-                  setAdding(false);
-                  setAdded(name);
-                  setTab('catalog');
-                  reload();
-                }}
-              />
-            ) : open ? (
-              <LoadPanel key={open.name} model={open} onClose={() => setSelected(null)} onChange={catalog.reload} />
-            ) : undefined
-          }
-        >
-          <SegmentedTabs
-            label="LLM 模型管理分頁"
-            idPrefix="llm-models"
-            value={tab}
-            onChange={setTab}
-            items={[
-              { key: 'catalog', label: '可用模型' },
-              { key: 'downloads', label: '下載申請' },
-              { key: 'load', label: '載入設定' },
-              { key: 'external', label: '外部模型' },
-            ]}
-          />
-          <ApiErrorAlert error={catalog.error ?? downloads.error ?? error} />
-          {added && <Alert tone="success">已將 {added} 加入白名單，可以在清單上按「申請下載」。</Alert>}
-          {unlistNote && <Alert tone={unlistNote.tone}>{unlistNote.text}</Alert>}
-          {proposed && (
-            <Alert tone="success">已送出「{proposed}」的新增申請。管理者核准後會出現在「可用模型」，再按「下載」；申請狀態在「下載申請」分頁。</Alert>
-          )}
-          <div role="tabpanel" id={tabPanelId('llm-models', tab)} aria-labelledby={`llm-models-${tab}-tab`} className="stack llm-fill">
-            {tab === 'catalog' && (
-              <>
-                <section aria-label="模型來源說明" className="stack">
-                  <p className="text-muted">
-                    下方「預載模型清單」是系統預先登錄、可以下載的 LLM 模型（白名單：已核對版本與檔案 hash，來源是 Hugging Face，沒有對外網路時改用離線預載目錄）。只有清單內的模型可以下載；按「申請下載」並經管理者在「管理後台 › 稽核與審核」核准後，回到這裡按「下載」。夾帶程式碼的模型需另外核准才能載入。
-                  </p>
-                  <p className="text-muted">要用清單外的模型（使用者自行輸入）：</p>
-                  <ol className="text-muted" aria-label="自行輸入模型的流程">
-                    <li>按右上「新增模型」，輸入 Hugging Face 模型名稱與 Token（需要授權的模型才填），送出申請。</li>
-                    <li>管理者在「管理後台 › 稽核與審核」核准後，模型加入預載模型清單。</li>
-                    <li>回到這裡，在清單上按「下載」（需要授權的模型再填一次 Token）。</li>
-                  </ol>
-                  <p className="text-muted">OpenAI 等外部服務的模型見「外部模型」分頁。</p>
-                </section>
-                <div className="llm-model-filters">
-                  <div className="field">
-                    <label htmlFor="model-q">搜尋模型</label>
-                    <input id="model-q" className="input" type="search" placeholder="搜尋模型名稱或來源" value={q} onChange={(e) => setQ(e.target.value)} />
-                  </div>
-                  <div className="field">
-                    <label htmlFor="model-token">下載 Token（選填）</label>
-                    <input id="model-token" className="input" type="password" autoComplete="off" placeholder="需要時填寫，不會被儲存" value={token} onChange={(e) => setToken(e.target.value)} />
-                  </div>
-                </div>
-                <Card title="預載模型清單" flush>
-                  <div className="table-wrap">
-                    <table aria-label="白名單模型">
-                      <thead>
-                        <tr>
-                          <th>模型名稱</th>
-                          <th>來源與授權</th>
-                          <th>狀態</th>
-                          <th>操作</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {shown.map((m) => {
-                          const mine = list.filter((d) => d.name === m.name);
-                          const approved = mine.find((d) => d.status === 'approved');
-                          const active = mine.find((d) => d.status === 'downloading');
-                          const requested = mine.find((d) => d.status === 'pending');
-                          const state = modelState(m, list);
-                          return (
-                            <tr key={m.name} className={open?.name === m.name ? 'llm-row--selected' : undefined}>
-                              <th scope="row" className="llm-nowrap">
-                                {m.name}
-                              </th>
-                              <td>
-                                {m.repo}@{m.revision.slice(0, 8)}
-                                <span className="llm-cell-note">
-                                  授權 {m.license || '—'}
-                                  {m.has_remote_code ? '（夾帶程式碼）' : ''}
-                                </span>
-                              </td>
-                              <td>
-                                <Badge tone={state.tone}>{state.label}</Badge>
-                              </td>
-                              <td>
-                                <div className="row-actions">
-                                  {m.installed && (
-                                    <button type="button" className="btn btn--small btn--secondary" aria-pressed={open?.name === m.name} onClick={() => setSelected(m.name)}>
-                                      載入設定
-                                    </button>
-                                  )}
-                                  {!m.installed && !approved && !active && !requested && (
-                                    <button type="button" className="btn btn--small btn--secondary" onClick={() => void act(() => llm!.requestDownload(m.name))}>
-                                      申請下載
-                                    </button>
-                                  )}
-                                  {approved && (
-                                    <button type="button" className="btn btn--small btn--primary" onClick={() => void act(() => llm!.executeDownload(approved.id, token))}>
-                                      下載
-                                    </button>
-                                  )}
-                                  {me.account_type === 'admin' && m.has_remote_code && !m.remote_code_approved && (
-                                    <button type="button" className="btn btn--small btn--secondary" onClick={() => void act(() => llm!.approveRemoteCode(m.name))}>
-                                      核准程式碼
-                                    </button>
-                                  )}
-                                  <button type="button" className="btn btn--small btn--ghost" onClick={() => showRecords(m.name)}>
-                                    下載紀錄
-                                  </button>
-                                  {m.installed && m.can_manage !== false && (
-                                    <button type="button" className="btn btn--small btn--danger" onClick={() => setRemoving(m.name)}>
-                                      刪除模型
-                                    </button>
-                                  )}
-                                  {me.account_type === 'admin' && (
-                                    <button
-                                      type="button"
-                                      className="btn btn--small btn--ghost"
-                                      onClick={() => {
-                                        setUnlistNote(null);
-                                        if (m.installed || active) {
-                                          setUnlistNote({
-                                            tone: 'warning',
-                                            text: `「${m.name}」${active ? '正在下載' : '已下載'}，不能移出清單。請${active ? '等下載結束後' : ''}先按「刪除模型」刪除模型檔，再按「移出清單」。`,
-                                          });
-                                          return;
-                                        }
-                                        setUnlisting(m.name);
-                                      }}
-                                    >
-                                      移出清單
-                                    </button>
-                                  )}
-                                </div>
-                              </td>
-                            </tr>
-                          );
-                        })}
-                        {catalog.data && shown.length === 0 && (
-                          <tr>
-                            <td colSpan={4} className="llm-empty-row">
-                              {q ? '沒有符合的模型。' : '白名單內還沒有模型。'}
-                            </td>
-                          </tr>
-                        )}
-                      </tbody>
-                    </table>
-                  </div>
-                </Card>
-              </>
-            )}
-
-            {tab === 'downloads' && (
-              <>
-                {recordsOf && (
-                  <p className="llm-filter">
-                    只看「{recordsOf}」
-                    <button type="button" className="btn btn--ghost btn--small" onClick={() => setRecordsOf('')}>
-                      顯示全部
-                    </button>
-                  </p>
-                )}
-                <p className="text-muted">申請由管理者在「管理後台 › 稽核與審核」核准或駁回；核准後回到「可用模型」按「下載」。</p>
-                {(proposals.data ?? []).length > 0 && (
-                  <Card title="新增模型申請" flush>
-                    <div className="table-wrap">
-                      <table aria-label="新增模型申請">
-                        <thead>
-                          <tr>
-                            <th>模型</th>
-                            <th>Hugging Face 模型名稱</th>
-                            <th>狀態</th>
-                            <th>申請人</th>
-                            <th>審核人</th>
-                            <th>時間</th>
-                          </tr>
-                        </thead>
-                        <tbody>
-                          {(proposals.data ?? []).map((p) => (
-                            <tr key={p.id}>
-                              <th scope="row">{p.name}</th>
-                              <td>
-                                {p.repo}@{p.revision.slice(0, 8)}
-                              </td>
-                              <td>
-                                <Badge tone={PROPOSAL_STATUS[p.status]?.tone ?? 'neutral'}>{PROPOSAL_STATUS[p.status]?.label ?? p.status}</Badge>
-                                {p.message && <span className="llm-cell-note">{p.message}</span>}
-                              </td>
-                              <td>{p.user}</td>
-                              <td>{p.reviewer ?? '—'}</td>
-                              <td>{p.requested_at ? fmtDateTime(p.requested_at) : '—'}</td>
-                            </tr>
-                          ))}
-                        </tbody>
-                      </table>
-                    </div>
-                  </Card>
-                )}
-                <Card flush>
-                  <div className="table-wrap">
-                    <table aria-label="下載紀錄">
-                      <thead>
-                        <tr>
-                          <th>模型</th>
-                          <th>狀態</th>
-                          <th>申請人</th>
-                          <th>審核人</th>
-                          <th>commit</th>
-                          <th>hash</th>
-                          <th>時間</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {records.map((d) => (
-                          <tr key={d.id}>
-                            <th scope="row">{d.name}</th>
-                            <td>
-                              <Badge tone={STATUS_TONE[d.status] ?? 'neutral'}>{downloadStatus(d)}</Badge>
-                              {d.message && <span className="llm-cell-note">{d.message}</span>}
-                            </td>
-                            <td>{d.user}</td>
-                            <td>{d.reviewer ?? '—'}</td>
-                            <td>{d.commit?.slice(0, 8) ?? '—'}</td>
-                            <td>{d.hash?.slice(0, 12) ?? '—'}</td>
-                            <td>{d.time ? fmtDateTime(d.time) : '—'}</td>
-                          </tr>
-                        ))}
-                        {downloads.data && records.length === 0 && (
-                          <tr>
-                            <td colSpan={7} className="llm-empty-row">
-                              還沒有下載申請。
-                            </td>
-                          </tr>
-                        )}
-                      </tbody>
-                    </table>
-                  </div>
-                </Card>
-              </>
-            )}
-
-            {tab === 'external' && (
-              <ExternalModelsTab
-                admin={me.account_type === 'admin'}
-                list={externals.data}
-                onAdd={() => setExternalEdit(null)}
-                onEdit={(m) => setExternalEdit(m)}
-                onChanged={externals.reload}
-              />
-            )}
-
-            {tab === 'load' && me.account_type === 'admin' && <DefaultModelCard />}
-            {tab === 'load' &&
-              (installed.length === 0 ? (
-                <EmptyState icon="cube" title="還沒有下載的模型" description="先在「可用模型」申請下載，核准並下載後才能設定載入。" />
-              ) : (
-                <Card flush>
-                  <div className="table-wrap">
-                    <table aria-label="已下載的模型">
-                      <thead>
-                        <tr>
-                          <th>模型名稱</th>
-                          <th>狀態</th>
-                          <th>操作</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {installed.map((m) => (
-                          <tr key={m.name} className={open?.name === m.name ? 'llm-row--selected' : undefined}>
-                            <th scope="row">{m.name}</th>
-                            <td>
-                              <Badge tone={m.loaded ? 'success' : 'info'}>{m.loaded ? '已載入' : '已下載'}</Badge>
-                            </td>
-                            <td>
-                              <div className="row-actions">
+      <Toast message={notice?.text} tone={notice?.tone} onClose={() => setNotice(null)} />
+      <div className="stack">
+      <SegmentedTabs
+        label="LLM 模型管理分頁"
+        idPrefix="llm-models"
+        value={tab}
+        onChange={setTab}
+        items={[
+          { key: 'catalog', label: '可用模型' },
+          { key: 'downloads', label: '下載申請' },
+          { key: 'load', label: '載入設定' },
+          { key: 'external', label: '外部模型' },
+        ]}
+      />
+      <ApiErrorAlert error={catalog.error ?? downloads.error ?? error} />
+      <div role="tabpanel" id={tabPanelId('llm-models', tab)} aria-labelledby={`llm-models-${tab}-tab`} className="stack">
+        {tab === 'catalog' && (
+          <>
+            <section aria-label="模型來源說明" className="stack">
+              <p className="text-muted">
+                下方「預載模型清單」是系統預先登錄、可以下載的 LLM 模型（白名單：已核對版本與檔案 hash，來源是 Hugging Face，沒有對外網路時改用離線預載目錄）。只有清單內的模型可以下載；按「申請下載」並經管理者在「管理後台 › 稽核與審核」核准後，回到這裡按「下載」。夾帶程式碼的模型需另外核准才能載入。
+              </p>
+              <p className="text-muted">要用清單外的模型（使用者自行輸入）：</p>
+              <ol className="text-muted" aria-label="自行輸入模型的流程">
+                <li>按右上「新增模型」，輸入 Hugging Face 模型名稱與 Token（需要授權的模型才填），送出申請。</li>
+                <li>管理者在「管理後台 › 稽核與審核」核准後，模型加入預載模型清單。</li>
+                <li>回到這裡，在清單上按「下載」（需要授權的模型再填一次 Token）。</li>
+              </ol>
+              <p className="text-muted">OpenAI 等外部服務的模型見「外部模型」分頁。</p>
+            </section>
+            <div className="llm-model-filters">
+              <div className="field">
+                <label htmlFor="model-q">搜尋模型</label>
+                <input id="model-q" className="input" type="search" placeholder="搜尋模型名稱或來源" value={q} onChange={(e) => setQ(e.target.value)} />
+              </div>
+              <div className="field">
+                <label htmlFor="model-token">下載 Token（選填）</label>
+                <input id="model-token" className="input" type="password" autoComplete="off" placeholder="需要時填寫，不會被儲存" value={token} onChange={(e) => setToken(e.target.value)} />
+              </div>
+            </div>
+            <Card title="預載模型清單" flush>
+              <div className="table-wrap">
+                <table aria-label="白名單模型">
+                  <thead>
+                    <tr>
+                      <th>模型名稱</th>
+                      <th>來源與授權</th>
+                      <th>狀態</th>
+                      <th>操作</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {shown.map((m) => {
+                      const mine = list.filter((d) => d.name === m.name);
+                      const approved = mine.find((d) => d.status === 'approved');
+                      const active = mine.find((d) => d.status === 'downloading');
+                      const requested = mine.find((d) => d.status === 'pending');
+                      const state = modelState(m, list);
+                      return (
+                        <tr key={m.name} className={open?.name === m.name ? 'llm-row--selected' : undefined}>
+                          <th scope="row" className="llm-nowrap">
+                            {m.name}
+                          </th>
+                          <td>
+                            {m.repo}@{m.revision.slice(0, 8)}
+                            <span className="llm-cell-note">
+                              授權 {m.license || '—'}
+                              {m.has_remote_code ? '（夾帶程式碼）' : ''}
+                            </span>
+                          </td>
+                          <td>
+                            <Badge tone={state.tone}>{state.label}</Badge>
+                          </td>
+                          <td>
+                            <div className="row-actions">
+                              {m.installed && (
                                 <button type="button" className="btn btn--small btn--secondary" aria-pressed={open?.name === m.name} onClick={() => setSelected(m.name)}>
                                   載入設定
                                 </button>
-                                {m.can_manage !== false && (
-                                  <button type="button" className="btn btn--small btn--danger" onClick={() => setRemoving(m.name)}>
-                                    刪除模型
-                                  </button>
-                                )}
-                              </div>
-                            </td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
-                </Card>
-              ))}
-          </div>
-        </SplitLayout>
+                              )}
+                              {!m.installed && !approved && !active && !requested && (
+                                <button type="button" className="btn btn--small btn--secondary" onClick={() => void act(() => llm!.requestDownload(m.name))}>
+                                  申請下載
+                                </button>
+                              )}
+                              {approved && (
+                                <button type="button" className="btn btn--small btn--primary" onClick={() => void act(() => llm!.executeDownload(approved.id, token))}>
+                                  下載
+                                </button>
+                              )}
+                              {me.account_type === 'admin' && m.has_remote_code && !m.remote_code_approved && (
+                                <button type="button" className="btn btn--small btn--secondary" onClick={() => void act(() => llm!.approveRemoteCode(m.name))}>
+                                  核准程式碼
+                                </button>
+                              )}
+                              <button type="button" className="btn btn--small btn--ghost" onClick={() => showRecords(m.name)}>
+                                下載紀錄
+                              </button>
+                              {m.installed && m.can_manage !== false && (
+                                <button type="button" className="btn btn--small btn--danger" onClick={() => setRemoving(m.name)}>
+                                  刪除模型
+                                </button>
+                              )}
+                              {me.account_type === 'admin' && (
+                                <button
+                                  type="button"
+                                  className="btn btn--small btn--ghost"
+                                  onClick={() => {
+                                    setNotice(null);
+                                    if (m.installed || active) {
+                                      setNotice({
+                                        tone: 'warning',
+                                        text: `「${m.name}」${active ? '正在下載' : '已下載'}，不能移出清單。請${active ? '等下載結束後' : ''}先按「刪除模型」刪除模型檔，再按「移出清單」。`,
+                                      });
+                                      return;
+                                    }
+                                    setUnlisting(m.name);
+                                  }}
+                                >
+                                  移出清單
+                                </button>
+                              )}
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                    {catalog.data && shown.length === 0 && (
+                      <tr>
+                        <td colSpan={4} className="llm-empty-row">
+                          {q ? '沒有符合的模型。' : '白名單內還沒有模型。'}
+                        </td>
+                      </tr>
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </Card>
+          </>
+        )}
+
+        {tab === 'downloads' && (
+          <>
+            {recordsOf && (
+              <p className="llm-filter">
+                只看「{recordsOf}」
+                <button type="button" className="btn btn--ghost btn--small" onClick={() => setRecordsOf('')}>
+                  顯示全部
+                </button>
+              </p>
+            )}
+            <p className="text-muted">申請由管理者在「管理後台 › 稽核與審核」核准或駁回；核准後回到「可用模型」按「下載」。</p>
+            {(proposals.data ?? []).length > 0 && (
+              <Card title="新增模型申請" flush>
+                <div className="table-wrap">
+                  <table aria-label="新增模型申請">
+                    <thead>
+                      <tr>
+                        <th>模型</th>
+                        <th>Hugging Face 模型名稱</th>
+                        <th>狀態</th>
+                        <th>申請人</th>
+                        <th>審核人</th>
+                        <th>時間</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {(proposals.data ?? []).map((p) => (
+                        <tr key={p.id}>
+                          <th scope="row">{p.name}</th>
+                          <td>
+                            {p.repo}@{p.revision.slice(0, 8)}
+                          </td>
+                          <td>
+                            <Badge tone={PROPOSAL_STATUS[p.status]?.tone ?? 'neutral'}>{PROPOSAL_STATUS[p.status]?.label ?? p.status}</Badge>
+                            {p.message && <span className="llm-cell-note">{p.message}</span>}
+                          </td>
+                          <td>{p.user}</td>
+                          <td>{p.reviewer ?? '—'}</td>
+                          <td>{p.requested_at ? fmtDateTime(p.requested_at) : '—'}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </Card>
+            )}
+            <Card flush>
+              <div className="table-wrap">
+                <table aria-label="下載紀錄">
+                  <thead>
+                    <tr>
+                      <th>模型</th>
+                      <th>狀態</th>
+                      <th>申請人</th>
+                      <th>審核人</th>
+                      <th>commit</th>
+                      <th>hash</th>
+                      <th>時間</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {records.map((d) => (
+                      <tr key={d.id}>
+                        <th scope="row">{d.name}</th>
+                        <td>
+                          <Badge tone={STATUS_TONE[d.status] ?? 'neutral'}>{downloadStatus(d)}</Badge>
+                          {d.message && <span className="llm-cell-note">{d.message}</span>}
+                        </td>
+                        <td>{d.user}</td>
+                        <td>{d.reviewer ?? '—'}</td>
+                        <td>{d.commit?.slice(0, 8) ?? '—'}</td>
+                        <td>{d.hash?.slice(0, 12) ?? '—'}</td>
+                        <td>{d.time ? fmtDateTime(d.time) : '—'}</td>
+                      </tr>
+                    ))}
+                    {downloads.data && records.length === 0 && (
+                      <tr>
+                        <td colSpan={7} className="llm-empty-row">
+                          還沒有下載申請。
+                        </td>
+                      </tr>
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </Card>
+          </>
+        )}
+
+        {tab === 'external' && (
+          <ExternalModelsTab
+            admin={me.account_type === 'admin'}
+            list={externals.data}
+            onAdd={() => setExternalEdit(null)}
+            onEdit={(m) => setExternalEdit(m)}
+            onChanged={externals.reload}
+          />
+        )}
+
+        {tab === 'load' && me.account_type === 'admin' && <DefaultModelCard />}
+        {tab === 'load' &&
+          (installed.length === 0 ? (
+            <EmptyState icon="cube" title="還沒有下載的模型" description="先在「可用模型」申請下載，核准並下載後才能設定載入。" />
+          ) : (
+            <Card flush>
+              <div className="table-wrap">
+                <table aria-label="已下載的模型">
+                  <thead>
+                    <tr>
+                      <th>模型名稱</th>
+                      <th>狀態</th>
+                      <th>操作</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {installed.map((m) => (
+                      <tr key={m.name} className={open?.name === m.name ? 'llm-row--selected' : undefined}>
+                        <th scope="row">{m.name}</th>
+                        <td>
+                          <Badge tone={m.loaded ? 'success' : 'info'}>{m.loaded ? '已載入' : '已下載'}</Badge>
+                        </td>
+                        <td>
+                          <div className="row-actions">
+                            <button type="button" className="btn btn--small btn--secondary" aria-pressed={open?.name === m.name} onClick={() => setSelected(m.name)}>
+                              載入設定
+                            </button>
+                            {m.can_manage !== false && (
+                              <button type="button" className="btn btn--small btn--danger" onClick={() => setRemoving(m.name)}>
+                                刪除模型
+                              </button>
+                            )}
+                          </div>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </Card>
+          ))}
       </div>
+      </div>
+      {externalEdit !== undefined && me.account_type === 'admin' && (
+        <ExternalModelPanel
+          key={externalEdit?.name ?? 'new'}
+          editing={externalEdit}
+          onClose={() => setExternalEdit(undefined)}
+          onSaved={(m) => {
+            setExternalEdit(undefined);
+            setNotice({ tone: 'success', text: `已儲存外部模型「${m.name}」。` });
+            externals.reload();
+          }}
+        />
+      )}
+      {adding && me.account_type !== 'admin' && (
+        <ProposeModelPanel
+          onClose={() => setAdding(false)}
+          onSent={(p) => {
+            setAdding(false);
+            setNotice({ tone: 'success', text: `已送出「${p.name}」的新增申請。管理者核准後會出現在「可用模型」，再按「下載」；申請狀態在「下載申請」分頁。` });
+            reload();
+          }}
+        />
+      )}
+      {adding && me.account_type === 'admin' && (
+        <AddModelPanel
+          onClose={() => setAdding(false)}
+          onAdded={(name) => {
+            setAdding(false);
+            setNotice({ tone: 'success', text: `已將 ${name} 加入白名單，可以在清單上按「申請下載」。` });
+            setTab('catalog');
+            reload();
+          }}
+        />
+      )}
+      {open && (
+        <LoadPanel
+          key={open.name}
+          model={open}
+          onClose={() => setSelected(null)}
+          onDone={(message) => {
+            setSelected(null);
+            setNotice({ tone: 'success', text: message });
+            catalog.reload();
+          }}
+        />
+      )}
       {unlisting && (
         <ConfirmDialog
           title="移出預載模型清單"
@@ -1030,7 +1058,7 @@ export function ModelsPage() {
             setUnlisting(null);
             void act(async () => {
               await llm!.removeFromList(name);
-              setUnlistNote({ tone: 'success', text: `已將「${name}」移出預載模型清單。之後要使用，請按「新增模型」重新加入。` });
+              setNotice({ tone: 'success', text: `已將「${name}」移出預載模型清單。之後要使用，請按「新增模型」重新加入。` });
             });
           }}
           onCancel={() => setUnlisting(null)}

@@ -2,7 +2,7 @@ import { useState, type FormEvent } from 'react';
 import { useResource } from '../../api/useResource';
 import { useSession } from '../../auth/SessionContext';
 import { formatTime } from '../../components/format';
-import { Alert, ApiErrorAlert, Card, Icon, SidePanel, StatusDot, type IconName } from '../../components/ui';
+import { ApiErrorAlert, Card, Icon, SlideOver, StatusDot, Toast, useSlideOverClose, type IconName } from '../../components/ui';
 import { SchedulingPage } from './SchedulingRoutes';
 import {
   NODE_POOLS,
@@ -16,6 +16,17 @@ import {
   type NodeSetting,
   type RoutingReport,
 } from './types';
+
+/** 面板內的「取消」：走 SlideOver 的關閉流程（有沒存的修改會先問）；不在面板裡時用 fallback */
+function PanelCancelButton({ fallback, className = 'btn btn--secondary', disabled }: { fallback?: () => void; className?: string; disabled?: boolean }) {
+  const close = useSlideOverClose() ?? fallback;
+  if (!close) return null;
+  return (
+    <button type="button" className={className} disabled={disabled} onClick={close}>
+      取消
+    </button>
+  );
+}
 
 const SETTINGS = '/api/admin/cluster/node-settings';
 
@@ -45,14 +56,16 @@ function Tile({ label, value, icon }: { label: string; value: number | string; i
   );
 }
 
-/** 節點納管設定的編輯表單（招標九-5／C-01-6）：存在平台資料庫，不改節點標籤。 */
+/** 節點納管設定的編輯表單（招標九-5／C-01-6）：存在平台資料庫，不改節點標籤。從右滑出，有修改時關閉會先確認。 */
 function NodeSettingForm({ node, initial, onSave, onCancel }: {
   node: ClusterNode;
   initial: NodeSetting | undefined;
   onSave: (v: { purpose: string; pool: string; note: string }) => Promise<void>;
   onCancel: () => void;
 }) {
-  const [values, setValues] = useState({ purpose: initial?.purpose ?? '', pool: initial?.pool ?? '', note: initial?.note ?? '' });
+  const [start] = useState({ purpose: initial?.purpose ?? '', pool: initial?.pool ?? '', note: initial?.note ?? '' });
+  const [values, setValues] = useState(start);
+  const dirty = values.purpose !== start.purpose || values.pool !== start.pool || values.note !== start.note;
   const [error, setError] = useState<unknown>(null);
   const [busy, setBusy] = useState(false);
   const labelPools = pools(node);
@@ -72,51 +85,51 @@ function NodeSettingForm({ node, initial, onSave, onCancel }: {
   }
 
   return (
-    <form aria-label={`節點納管設定「${node.name}」`} className="sch-form" onSubmit={submit} noValidate>
-      <ApiErrorAlert error={error} />
-      <div className="stack">
-        <div className="field">
-          <label htmlFor="ns-purpose">用途</label>
-          <select id="ns-purpose" className="select" value={values.purpose} onChange={(e) => setValues((v) => ({ ...v, purpose: e.target.value }))}>
-            <option value="">未設定</option>
-            {Object.entries(NODE_PURPOSES).map(([k, label]) => (
-              <option key={k} value={k}>
-                {label}
-              </option>
-            ))}
-          </select>
+    <SlideOver open title="編輯節點納管設定" onClose={onCancel} dirty={dirty} dirtyMessage="節點納管設定還沒儲存。">
+      <form aria-label={`節點納管設定「${node.name}」`} className="sch-form" onSubmit={submit} noValidate>
+        <div className="stack">
+          <div className="field">
+            <label htmlFor="ns-purpose">用途</label>
+            <select id="ns-purpose" className="select" value={values.purpose} onChange={(e) => setValues((v) => ({ ...v, purpose: e.target.value }))}>
+              <option value="">未設定</option>
+              {Object.entries(NODE_PURPOSES).map(([k, label]) => (
+                <option key={k} value={k}>
+                  {label}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div className="field">
+            <label htmlFor="ns-pool">所屬池</label>
+            <select id="ns-pool" className="select" value={values.pool} aria-describedby="ns-pool-hint"
+              onChange={(e) => setValues((v) => ({ ...v, pool: e.target.value }))}>
+              <option value="">未設定</option>
+              {NODE_POOLS.map((p) => (
+                <option key={p} value={p}>
+                  {p}（{POOL_USE[p]}）
+                </option>
+              ))}
+            </select>
+            <span id="ns-pool-hint" className="field__hint">
+              節點標籤目前的池：{labelPools.join('、') || '無'}。實際排程依節點標籤；這裡是平台的納管紀錄。
+            </span>
+            {differs && <span className="field__hint">與節點標籤不同：要真的改排程，請由系統管理者調整節點標籤（add-node-k3s.sh）。</span>}
+          </div>
+          <div className="field">
+            <label htmlFor="ns-note">備註</label>
+            <textarea id="ns-note" className="input" rows={3} maxLength={500} value={values.note}
+              onChange={(e) => setValues((v) => ({ ...v, note: e.target.value }))} />
+          </div>
         </div>
-        <div className="field">
-          <label htmlFor="ns-pool">所屬池</label>
-          <select id="ns-pool" className="select" value={values.pool} aria-describedby="ns-pool-hint"
-            onChange={(e) => setValues((v) => ({ ...v, pool: e.target.value }))}>
-            <option value="">未設定</option>
-            {NODE_POOLS.map((p) => (
-              <option key={p} value={p}>
-                {p}（{POOL_USE[p]}）
-              </option>
-            ))}
-          </select>
-          <span id="ns-pool-hint" className="field__hint">
-            節點標籤目前的池：{labelPools.join('、') || '無'}。實際排程依節點標籤；這裡是平台的納管紀錄。
-          </span>
-          {differs && <span className="field__hint">與節點標籤不同：要真的改排程，請由系統管理者調整節點標籤（add-node-k3s.sh）。</span>}
+        <ApiErrorAlert error={error} />
+        <div className="sch-form__actions">
+          <button type="submit" className="btn btn--primary btn--block" disabled={busy}>
+            儲存
+          </button>
+          <PanelCancelButton className="btn btn--secondary btn--block" />
         </div>
-        <div className="field">
-          <label htmlFor="ns-note">備註</label>
-          <textarea id="ns-note" className="input" rows={3} maxLength={500} value={values.note}
-            onChange={(e) => setValues((v) => ({ ...v, note: e.target.value }))} />
-        </div>
-      </div>
-      <div className="sch-form__actions">
-        <button type="submit" className="btn btn--primary btn--block" disabled={busy}>
-          儲存
-        </button>
-        <button type="button" className="btn btn--secondary btn--block" onClick={onCancel}>
-          取消
-        </button>
-      </div>
-    </form>
+      </form>
+    </SlideOver>
   );
 }
 
@@ -230,16 +243,12 @@ export function ClusterNodesPage() {
           重新整理
         </button>
       }
-      side={
-        editing ? (
-          <SidePanel title="編輯節點納管設定" onClose={() => setEditing(null)}>
-            <NodeSettingForm key={editing.name} node={editing} initial={byName.get(editing.name)}
-              onSave={(v) => save(editing, v)} onCancel={() => setEditing(null)} />
-          </SidePanel>
-        ) : undefined
-      }
     >
-      {notice && <Alert tone="success">{notice}</Alert>}
+      {editing && (
+        <NodeSettingForm key={editing.name} node={editing} initial={byName.get(editing.name)}
+          onSave={(v) => save(editing, v)} onCancel={() => setEditing(null)} />
+      )}
+      <Toast message={notice} onClose={() => setNotice(null)} />
       <ApiErrorAlert error={nodes.error} />
       {nodes.data && (
         <ul className="sch-tiles" aria-label="叢集摘要">

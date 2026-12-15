@@ -56,6 +56,19 @@ describe('專案工作：暫存與恢復排隊', () => {
   });
 });
 
+describe('測試工作：工作列表分頁', () => {
+  it('more than 20 jobs are paginated, newest first', async () => {
+    await submitJobs(23);
+    const { user } = await renderApp('/admin/compute/jobs', 'admin01');
+    const table = await screen.findByRole('table', { name: '工作列表' });
+    await within(table).findByRole('rowheader', { name: '23' });
+    expect(within(table).queryByRole('rowheader', { name: '1' })).toBeNull();
+    const nav = screen.getByRole('navigation', { name: '工作列表分頁' });
+    await user.click(within(nav).getByRole('button', { name: '第 2 頁' }));
+    expect(await within(table).findByRole('rowheader', { name: '1' })).toBeInTheDocument();
+  });
+});
+
 describe('後台：佇列順序', () => {
   it('moves a waiting job, applies the order and the jobs start in the new order', async () => {
     await submitJobs(5);
@@ -107,6 +120,20 @@ describe('後台：佇列順序', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent('請重新整理後再調整');
     // 失敗後重新載入：新送出的工作也出現了
     await waitFor(() => expect(row(table, '^第 3 位 5 ')).toBeInTheDocument());
+  });
+
+  it('a long waiting list shows the first 10 jobs and 顯示全部 expands the rest', async () => {
+    await submitJobs(14);
+    const { user } = await renderApp('/admin/compute/queues', 'admin01');
+    const table = await screen.findByRole('table', { name: '佇列 gpu-exclusive' });
+    await within(table).findByRole('button', { name: '下移工作 3' });
+    // 執行中 2 件＋等待中前 10 件
+    expect(within(table).getAllByRole('row')).toHaveLength(1 + 2 + 10);
+    expect(within(table).queryByRole('button', { name: '暫存工作 14' })).toBeNull();
+    await user.click(screen.getByRole('button', { name: '顯示全部（另有 2 件）' }));
+    expect(within(table).getByRole('button', { name: '暫存工作 14' })).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: '只顯示前 10 件' }));
+    expect(within(table).queryByRole('button', { name: '暫存工作 14' })).toBeNull();
   });
 
   it('non-admin users cannot open the page', async () => {

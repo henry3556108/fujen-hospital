@@ -3,6 +3,7 @@ import { useResource } from '../../api/useResource';
 import { useSession } from '../../auth/SessionContext';
 import { ApiErrorAlert } from '../../components/Alert';
 import { StatusBadge, type BadgeTone } from '../../components/StatusBadge';
+import { usePaged } from '../../components/ui';
 import { FORMAT_LABELS, PAIRING_LABELS, type ImagingFile } from './types';
 import { ImagingNav } from './ImagingNav';
 
@@ -36,6 +37,7 @@ function viewable(f: ImagingFile): boolean {
 export function FilesPage() {
   const { api, project } = useSession();
   const files = useResource(() => api.get<ImagingFile[]>(`/api/projects/${project!.id}/imaging/files`), [project!.id]);
+  const { rows, pager } = usePaged(files.data, { label: '檔案列表分頁' });
   const unpaired = (files.data ?? []).filter((f) => f.pairing === 'unpaired').length;
 
   return (
@@ -71,7 +73,7 @@ export function FilesPage() {
             </tr>
           </thead>
           <tbody>
-            {files.data?.map((f) => (
+            {rows.map((f) => (
               <tr key={f.id}>
                 <th scope="row" className="mono">
                   {f.filename}
@@ -104,6 +106,7 @@ export function FilesPage() {
           </tbody>
         </table>
       </div>
+      {pager}
     </>
   );
 }

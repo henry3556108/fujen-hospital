@@ -58,6 +58,8 @@ test.describe('GPU 群組與叢集', () => {
       ['team-a', 'gpu-exclusive', '2'],
       ['team-b', 'gpu-shared', '1'],
     ]) {
+      // 新增表單在右側滑出面板；新增成功後面板關閉、右上浮動提示
+      await page.getByRole('button', { name: '新增 GPU 群組 ＋' }).click();
       await form.getByLabel(/^群組名稱/).fill(name);
       await form.getByLabel('GPU 池').selectOption(pool);
       await form.getByLabel('GPU 數量').fill(count);

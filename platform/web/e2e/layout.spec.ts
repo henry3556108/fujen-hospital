@@ -51,10 +51,15 @@ for (const vp of VIEWPORTS) {
     test(`錯誤訊息與確認視窗不破版（${vp.name}）`, async ({ page }, testInfo) => {
       await loginAs(page, 'admin01');
       await page.goto('/admin/projects');
-      await page.getByRole('button', { name: '新增專案' }).click();
-      await expect(page.getByRole('alert')).toContainText('專案名稱：不可空白');
+      // 新增表單在右側滑出面板；錯誤顯示在面板內的送出鈕旁
+      await page.getByRole('button', { name: '新增專案 ＋' }).click();
+      const panel = page.getByRole('dialog', { name: '新增專案' });
+      await panel.getByRole('button', { name: '新增專案', exact: true }).click();
+      await expect(panel.getByRole('alert')).toContainText('專案名稱：不可空白');
       await expectNoHorizontalOverflow(page);
       await snap(page, testInfo.project.name, `${vp.name}/admin-projects-422`);
+      await page.keyboard.press('Escape');
+      await expect(panel).toBeHidden();
       await page.getByRole('button', { name: '刪除 P3-llm' }).click();
       await expect(page.getByRole('dialog', { name: '刪除專案' })).toBeVisible();
       await expectNoHorizontalOverflow(page);

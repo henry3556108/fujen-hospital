@@ -3,9 +3,20 @@ import { ApiError } from '../../api/client';
 import { relabel } from '../../api/relabel';
 import { useResource } from '../../api/useResource';
 import { useSession } from '../../auth/SessionContext';
-import { Alert, ApiErrorAlert, Card, ConfirmDialog, SidePanel } from '../../components/ui';
+import { Alert, ApiErrorAlert, Card, ConfirmDialog, SlideOver, Toast, useSlideOverClose } from '../../components/ui';
 import { SchedulingPage } from './SchedulingRoutes';
 import { GPU_TIERS, MODE_LABELS, POOL_LABELS, POOL_MODES, type GpuGroup, type GpuMode, type GpuPool } from './types';
+
+/** 面板內的「取消」：走 SlideOver 的關閉流程（有沒存的修改會先問）；不在面板裡時用 fallback */
+function PanelCancelButton({ fallback, className = 'btn btn--secondary', disabled }: { fallback?: () => void; className?: string; disabled?: boolean }) {
+  const close = useSlideOverClose() ?? fallback;
+  if (!close) return null;
+  return (
+    <button type="button" className={className} disabled={disabled} onClick={close}>
+      取消
+    </button>
+  );
+}
 
 const PATH = '/api/admin/gpu-groups';
 const POOLS = Object.keys(POOL_MODES) as GpuPool[];
@@ -20,6 +31,7 @@ interface FormValues {
 
 const EMPTY: FormValues = { name: '', pool: 'gpu-exclusive', gpu_count: '1', gpu_model: '', gpu_tier: '' };
 
+/** 新增／編輯 GPU 群組：從右滑出的面板；有修改時關閉會先確認，成功後由呼叫端關閉面板 */
 function GroupForm({
   title,
   initial,
@@ -33,7 +45,7 @@ function GroupForm({
   editing: boolean;
   submitLabel: string;
   onSubmit: (v: FormValues) => Promise<void>;
-  onCancel?: () => void;
+  onCancel: () => void;
 }) {
   const [values, setValues] = useState(initial);
   const [error, setError] = useState<unknown>(null);
@@ -46,7 +58,6 @@ function GroupForm({
     setError(null);
     try {
       await onSubmit(values);
-      if (!editing) setValues(EMPTY);
     } catch (err) {
       setError(relabel(err, { name: '群組名稱' }));
     } finally {
@@ -56,101 +67,101 @@ function GroupForm({
 
   const nameInvalid = error instanceof ApiError && error.fieldErrors.some((f) => f.field === 'name');
 
+  const dirty = (Object.keys(initial) as (keyof FormValues)[]).some((k) => values[k] !== initial[k]);
+
   return (
-    <form aria-label={title} className="sch-form" onSubmit={submit} noValidate>
-      <ApiErrorAlert error={error} />
-      <div className="stack">
-        <div className="field">
-          <label htmlFor={`${idp}-name`}>群組名稱（必填）</label>
-          <input
-            id={`${idp}-name`}
-            className="input"
-            value={values.name}
-            disabled={editing}
-            onChange={(e) => setValues((v) => ({ ...v, name: e.target.value }))}
-            aria-required="true"
-            aria-invalid={nameInvalid || undefined}
-          />
+    <SlideOver open title={title} onClose={onCancel} dirty={dirty} dirtyMessage="GPU 群組設定還沒儲存。">
+      <form aria-label={title} className="sch-form" onSubmit={submit} noValidate>
+        <div className="stack">
+          <div className="field">
+            <label htmlFor={`${idp}-name`}>群組名稱（必填）</label>
+            <input
+              id={`${idp}-name`}
+              className="input"
+              value={values.name}
+              disabled={editing}
+              onChange={(e) => setValues((v) => ({ ...v, name: e.target.value }))}
+              aria-required="true"
+              aria-invalid={nameInvalid || undefined}
+            />
+          </div>
+          <div className="field">
+            <label htmlFor={`${idp}-pool`}>GPU 池</label>
+            <select
+              id={`${idp}-pool`}
+              className="select"
+              value={values.pool}
+              onChange={(e) => setValues((v) => ({ ...v, pool: e.target.value as GpuPool }))}
+              aria-describedby={`${idp}-pool-hint`}
+            >
+              {POOLS.map((p) => (
+                <option key={p} value={p}>
+                  {POOL_LABELS[p]}
+                </option>
+              ))}
+            </select>
+            <span id={`${idp}-pool-hint`} className="field__hint">
+              模式跟著 GPU 池：{MODE_LABELS[POOL_MODES[values.pool]]}
+            </span>
+          </div>
+          <div className="field">
+            <label htmlFor={`${idp}-count`}>GPU 數量</label>
+            <input
+              id={`${idp}-count`}
+              className="input"
+              type="number"
+              inputMode="numeric"
+              min={1}
+              value={values.gpu_count}
+              onChange={(e) => setValues((v) => ({ ...v, gpu_count: e.target.value }))}
+            />
+          </div>
+          <div className="field">
+            <label htmlFor={`${idp}-model`}>GPU 型號（選填）</label>
+            <input
+              id={`${idp}-model`}
+              className="input"
+              maxLength={128}
+              placeholder="例如 NVIDIA RTX PRO 6000 Blackwell"
+              value={values.gpu_model}
+              onChange={(e) => setValues((v) => ({ ...v, gpu_model: e.target.value }))}
+              aria-describedby={`${idp}-model-hint`}
+            />
+            <span id={`${idp}-model-hint`} className="field__hint">
+              不填時使用節點標籤 nvidia.com/gpu.product 偵測到的型號。LLM 模型「載入設定」的 GPU 類型會列出群組與型號。
+            </span>
+          </div>
+          <div className="field">
+            <label htmlFor={`${idp}-tier`}>GPU 等級</label>
+            <select
+              id={`${idp}-tier`}
+              className="select"
+              value={values.gpu_tier}
+              onChange={(e) => setValues((v) => ({ ...v, gpu_tier: e.target.value }))}
+              aria-describedby={`${idp}-tier-hint`}
+            >
+              <option value="">未設定</option>
+              {GPU_TIERS.map((t) => (
+                <option key={t} value={t}>
+                  {t}
+                </option>
+              ))}
+            </select>
+            <span id={`${idp}-tier-hint`} className="field__hint">
+              依 GPU 等級分群：專案選 GPU 群組與 GPU Dashboard 會顯示「等級・型號」。
+            </span>
+          </div>
         </div>
-        <div className="field">
-          <label htmlFor={`${idp}-pool`}>GPU 池</label>
-          <select
-            id={`${idp}-pool`}
-            className="select"
-            value={values.pool}
-            onChange={(e) => setValues((v) => ({ ...v, pool: e.target.value as GpuPool }))}
-            aria-describedby={`${idp}-pool-hint`}
-          >
-            {POOLS.map((p) => (
-              <option key={p} value={p}>
-                {POOL_LABELS[p]}
-              </option>
-            ))}
-          </select>
-          <span id={`${idp}-pool-hint`} className="field__hint">
-            模式跟著 GPU 池：{MODE_LABELS[POOL_MODES[values.pool]]}
-          </span>
-        </div>
-        <div className="field">
-          <label htmlFor={`${idp}-count`}>GPU 數量</label>
-          <input
-            id={`${idp}-count`}
-            className="input"
-            type="number"
-            inputMode="numeric"
-            min={1}
-            value={values.gpu_count}
-            onChange={(e) => setValues((v) => ({ ...v, gpu_count: e.target.value }))}
-          />
-        </div>
-        <div className="field">
-          <label htmlFor={`${idp}-model`}>GPU 型號（選填）</label>
-          <input
-            id={`${idp}-model`}
-            className="input"
-            maxLength={128}
-            placeholder="例如 NVIDIA RTX PRO 6000 Blackwell"
-            value={values.gpu_model}
-            onChange={(e) => setValues((v) => ({ ...v, gpu_model: e.target.value }))}
-            aria-describedby={`${idp}-model-hint`}
-          />
-          <span id={`${idp}-model-hint`} className="field__hint">
-            不填時使用節點標籤 nvidia.com/gpu.product 偵測到的型號。LLM 模型「載入設定」的 GPU 類型會列出群組與型號。
-          </span>
-        </div>
-        <div className="field">
-          <label htmlFor={`${idp}-tier`}>GPU 等級</label>
-          <select
-            id={`${idp}-tier`}
-            className="select"
-            value={values.gpu_tier}
-            onChange={(e) => setValues((v) => ({ ...v, gpu_tier: e.target.value }))}
-            aria-describedby={`${idp}-tier-hint`}
-          >
-            <option value="">未設定</option>
-            {GPU_TIERS.map((t) => (
-              <option key={t} value={t}>
-                {t}
-              </option>
-            ))}
-          </select>
-          <span id={`${idp}-tier-hint`} className="field__hint">
-            依 GPU 等級分群：專案選 GPU 群組與 GPU Dashboard 會顯示「等級・型號」。
-          </span>
-        </div>
-      </div>
-      <Alert tone="info">群組建立後，可在「專案」指派給專案使用，並在「佇列排程」調整工作先後。</Alert>
-      <div className="sch-form__actions">
-        <button type="submit" className="btn btn--primary btn--block" disabled={busy}>
-          {submitLabel}
-        </button>
-        {onCancel && (
-          <button type="button" className="btn btn--secondary btn--block" onClick={onCancel}>
-            取消
+        <Alert tone="info">群組建立後，可在「專案」指派給專案使用，並在「佇列排程」調整工作先後。</Alert>
+        <ApiErrorAlert error={error} />
+        <div className="sch-form__actions">
+          <button type="submit" className="btn btn--primary btn--block" disabled={busy}>
+            {submitLabel}
           </button>
-        )}
-      </div>
-    </form>
+          <PanelCancelButton className="btn btn--secondary btn--block" />
+        </div>
+      </form>
+    </SlideOver>
   );
 }
 
@@ -160,6 +171,7 @@ export function GpuGroupsPage() {
   const groups = useResource(() => api.get<GpuGroup[]>(PATH));
   const [notice, setNotice] = useState<string | null>(null);
   const [editing, setEditing] = useState<GpuGroup | null>(null);
+  const [creating, setCreating] = useState(false);
   const [deleting, setDeleting] = useState<GpuGroup | null>(null);
   const [deleteError, setDeleteError] = useState<unknown>(null);
   const [busy, setBusy] = useState(false);
@@ -169,6 +181,7 @@ export function GpuGroupsPage() {
   async function create(v: FormValues) {
     const g = await api.post<GpuGroup>(PATH, { name: v.name, ...body(v) });
     setNotice(`已新增 GPU 群組「${g.name}」`);
+    setCreating(false);
     groups.reload();
   }
 
@@ -196,28 +209,41 @@ export function GpuGroupsPage() {
     }
   }
 
-  const side = editing ? (
-    <SidePanel title="編輯 GPU 群組" onClose={() => setEditing(null)}>
-      <GroupForm
-        key={editing.name}
-        title="編輯 GPU 群組"
-        submitLabel="儲存"
-        editing
-        initial={{ name: editing.name, pool: editing.pool as GpuPool, gpu_count: String(editing.gpu_count), gpu_model: editing.gpu_model ?? '', gpu_tier: editing.gpu_tier ?? '' }}
-        onSubmit={update}
-        onCancel={() => setEditing(null)}
-      />
-    </SidePanel>
-  ) : (
-    <SidePanel title="新增 GPU 群組">
-      <GroupForm title="新增 GPU 群組" submitLabel="新增群組" editing={false} initial={EMPTY} onSubmit={create} />
-    </SidePanel>
-  );
+  const panel = editing ? (
+    <GroupForm
+      key={editing.name}
+      title="編輯 GPU 群組"
+      submitLabel="儲存"
+      editing
+      initial={{ name: editing.name, pool: editing.pool as GpuPool, gpu_count: String(editing.gpu_count), gpu_model: editing.gpu_model ?? '', gpu_tier: editing.gpu_tier ?? '' }}
+      onSubmit={update}
+      onCancel={() => setEditing(null)}
+    />
+  ) : creating ? (
+    <GroupForm title="新增 GPU 群組" submitLabel="新增群組" editing={false} initial={EMPTY} onSubmit={create} onCancel={() => setCreating(false)} />
+  ) : null;
 
   return (
-    <SchedulingPage title="GPU／CPU 伺服器管理" subtitle="管理 GPU 資源、群組與叢集節點" side={side}>
+    <SchedulingPage
+      title="GPU／CPU 伺服器管理"
+      subtitle="管理 GPU 資源、群組與叢集節點"
+      actions={
+        <button
+          type="button"
+          className="btn btn--primary"
+          onClick={() => {
+            setNotice(null);
+            setEditing(null);
+            setCreating(true);
+          }}
+        >
+          新增 GPU 群組 ＋
+        </button>
+      }
+    >
       <p className="text-muted">專案綁定一個 GPU 群組後，該專案的訓練工作會進入這個群組所在 GPU 池的佇列。</p>
-      {notice && <Alert tone="success">{notice}</Alert>}
+      <Toast message={notice} onClose={() => setNotice(null)} />
+      {panel}
       <ApiErrorAlert error={deleteError} />
       <ApiErrorAlert error={groups.error} />
       <Card title="GPU 群組" flush>

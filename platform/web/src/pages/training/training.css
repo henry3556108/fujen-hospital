@@ -80,7 +80,7 @@
 /* 資料分割比例：三格「訓練資料 70 %」 */
 .trn-split-inputs { display: grid; grid-template-columns: repeat(auto-fit, minmax(10rem, 1fr)); gap: var(--space-3); }
 
-/* 右側「送出前確認」 */
+/* 右側「設定摘要」與「送出前確認」面板 */
 .trn-summary-note { display: flex; gap: var(--space-2); align-items: flex-start; color: var(--color-text-secondary); font-size: var(--font-size-small); margin: 0; }
 .trn-side-actions { display: flex; flex-direction: column; gap: var(--space-2); }
 .trn-side-actions .btn { width: 100%; justify-content: center; }
@@ -151,13 +151,14 @@
 .trn-format > .btn:last-child, .trn-format > .field__hint:last-child { margin-top: auto; }
 .ui-sidepanel__body > * + .trn-source { margin-top: var(--space-3); }
 
-/* 兩欄同排等高（A06、B02、B08）：左右卡片底部對齊，左欄最後一張卡撐滿 */
-.trn-eq > .ui-split, .trn-wizard-form > .ui-split { align-items: stretch; }
-.trn-eq > .ui-split > .ui-split__main, .trn-wizard-form > .ui-split > .ui-split__main,
-.trn-eq > .ui-split > .ui-split__main > .stack:only-child, .trn-wizard-form > .ui-split > .ui-split__main > .stack:only-child { display: flex; flex-direction: column; }
-.trn-eq > .ui-split > .ui-split__main > :last-child, .trn-wizard-form > .ui-split > .ui-split__main > :last-child,
-.trn-eq > .ui-split > .ui-split__main > .stack:only-child > :last-child, .trn-wizard-form > .ui-split > .ui-split__main > .stack:only-child > :last-child { flex: 1 1 auto; }
+/* 2026-12-15：拿掉「兩欄同排等高」（align-items: stretch 會讓右欄 sticky 失效）。主要按鈕放在左欄表單最下面 */
+.trn-form-actions { display: flex; gap: var(--space-2); flex-wrap: wrap; align-items: center; }
+.trn-confirm-actions { display: flex; gap: var(--space-2); flex-wrap: wrap; justify-content: flex-end; }
 /* 這幾頁內容不寬，兩欄維持到 1200px 才收成單欄 */
 @media (min-width: 1200px) {
-  .trn-eq > .ui-split--with-side, .trn-wizard-form > .ui-split--with-side { grid-template-columns: minmax(0, 1fr) var(--ui-split-side, var(--layout-panel-width)); }
+  .trn-wizard-form > .ui-split--with-side { grid-template-columns: minmax(0, 1fr) var(--ui-split-side, var(--layout-panel-width)); }
 }
+/* 訓練輸出（在寬的滑出面板裡看，面板本身會捲動，這裡不再限制高度） */
+.trn-log-full { margin: 0; padding: var(--space-3); border-radius: var(--radius-md); background: var(--color-bg-subtle); white-space: pre-wrap; overflow-wrap: anywhere; font-size: var(--font-size-small); }
+/* 滑出面板底部的錯誤訊息：獨佔一行，放在按鈕上面 */
+.trn-footer-error { flex: 1 0 100%; }

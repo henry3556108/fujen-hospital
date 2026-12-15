@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { useResource } from '../../api/useResource';
-import { Alert, ApiErrorAlert, Card, Icon, SegmentedTabs, SidePanel, SlideOver, tabPanelId } from '../../components/ui';
+import { Alert, ApiErrorAlert, Card, Icon, SegmentedTabs, SidePanel, SlideOver, tabPanelId, usePaged } from '../../components/ui';
 import type { WikiAnswer, WikiPage as Page, WikiPageSummary, WikiVersion } from './api';
 import { LlmHeader } from './LlmLayout';
 import { MarkdownToolbar, renderMarkdown } from './markdown';
@@ -26,6 +26,8 @@ export function WikiPage() {
   const [answer, setAnswer] = useState<WikiAnswer | null>(null);
   const [error, setError] = useState<unknown>(null);
   const [saved, setSaved] = useState('');
+  // 儲存失敗顯示在「儲存文件」鈕旁邊
+  const [saveError, setSaveError] = useState<unknown>(null);
   const [auto, setAuto] = useState(true);
   const editor = useRef<HTMLTextAreaElement>(null);
 
@@ -47,6 +49,7 @@ export function WikiPage() {
       setOld(null);
       setAnswer(null);
       setSaved('');
+      setSaveError(null);
     });
 
   // 第一次載入時自動打開第一頁
@@ -65,24 +68,34 @@ export function WikiPage() {
     setHistory([]);
     setOld(null);
     setSaved('');
+    setSaveError(null);
     setView('edit');
   }
 
   function save(e: FormEvent) {
     e.preventDefault();
-    void guard(async () => {
-      const page = open ? await llm!.updateWikiPage(open.id, { title: draft.title, content: draft.content }) : await llm!.createWikiPage(draft);
-      setAuto(false);
-      pages.reload();
-      await select(page.id);
-      setSaved(`已儲存（${fmtDateTime(new Date())}）`);
-    });
+    setSaveError(null);
+    setSaved('');
+    void (async () => {
+      try {
+        const page = open ? await llm!.updateWikiPage(open.id, { title: draft.title, content: draft.content }) : await llm!.createWikiPage(draft);
+        setAuto(false);
+        pages.reload();
+        await select(page.id);
+        setSaved(`已儲存（${fmtDateTime(new Date())}）`);
+      } catch (err) {
+        setSaveError(err);
+      }
+    })();
   }
 
   // 版本：依 version_id 由舊到新編號；目前內容＝最新一版
   const ordered = [...history].sort((a, b) => a.version_id - b.version_id);
   const currentNo = ordered.length + 1;
   const shownPages = hits ?? pages.data ?? [];
+  // 舊版本由新到舊，分頁顯示（目前版本固定在最上面）
+  const olderVersions = ordered.map((v, i) => ({ v, no: i + 1 })).reverse();
+  const { rows: versionRows, pager: versionPager } = usePaged(olderVersions, { pageSize: 10, label: '版本紀錄分頁' });
 
   const versions = open && (
     <SidePanel title="版本紀錄">
@@ -94,10 +107,7 @@ export function WikiPage() {
           {open.updated_at && <span className="llm-version__meta">{fmtDateTime(open.updated_at)}</span>}
           {open.updated_by && <span className="llm-version__meta">{open.updated_by}</span>}
         </li>
-        {ordered
-          .map((v, i) => ({ v, no: i + 1 }))
-          .reverse()
-          .map(({ v, no }) => (
+        {versionRows.map(({ v, no }) => (
             <li key={v.version_id}>
               <button
                 type="button"
@@ -117,6 +127,7 @@ export function WikiPage() {
             </li>
           ))}
       </ol>
+      {versionPager}
       {ordered.length === 0 && <p className="text-muted">還沒有舊版本。每次儲存都會留下前一版。</p>}
       <p className="field__hint">舊版本只能查看，不能比較或還原。</p>
     </SidePanel>
@@ -183,7 +194,6 @@ export function WikiPage() {
 
         <Card className="llm-wiki__editor">
           <form aria-label={open ? '編輯頁面' : '新增頁面'} className="stack" onSubmit={save}>
-            {saved && <Alert tone="success">{saved}</Alert>}
             <div className="llm-load-form__row">
               <label htmlFor="wiki-title">標題</label>
               <input id="wiki-title" className="input" value={draft.title} onChange={(e) => setDraft({ ...draft, title: e.target.value })} />
@@ -240,7 +250,13 @@ export function WikiPage() {
               >
                 <Icon name="chat" /> 以這頁提問
               </button>
+              {saved && (
+                <span role="status" className="llm-saved">
+                  <Icon name="check" /> {saved}
+                </span>
+              )}
             </div>
+            <ApiErrorAlert error={saveError} />
           </form>
         </Card>
 

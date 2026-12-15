@@ -2,8 +2,19 @@ import { useState, type FormEvent } from 'react';
 import { ApiError } from '../../api/client';
 import { useSession } from '../../auth/SessionContext';
 import { ConfirmDialog } from '../../components/ConfirmDialog';
-import { Alert, ApiErrorAlert, Badge, Card } from '../../components/ui';
+import { Alert, ApiErrorAlert, Badge, Card, SlideOver, useSlideOverClose } from '../../components/ui';
 import { SOURCE_KIND_LABELS, SOURCE_KINDS, type BuiltinMapping, type FhirMapping, type SourceKind } from './types';
+
+/** 面板內的「取消」：走 SlideOver 的關閉流程（有沒存的修改會先問）；不在面板裡時用 fallback */
+function PanelCancelButton({ fallback, className = 'btn btn--secondary', disabled }: { fallback?: () => void; className?: string; disabled?: boolean }) {
+  const close = useSlideOverClose() ?? fallback;
+  if (!close) return null;
+  return (
+    <button type="button" className={className} disabled={disabled} onClick={close}>
+      取消
+    </button>
+  );
+}
 
 /** 新增自訂規則時的起始內容（格式說明見 platform/api/app/fhir/mapping.py） */
 export const RULES_TEMPLATE = {
@@ -62,6 +73,7 @@ function copyName(base: string, taken: Set<string>): string {
 /**
  * 對應規則（招標十一-3、十一-4）：專案的規則可自訂、編輯、刪除（Admin）；內建規則唯讀，可加入專案或複製成自訂規則再修改。
  * 儲存前後端都驗證格式；新增、修改、刪除都寫稽核（data_exchange）。
+ * 新增、編輯、檢視規則從右側滑出面板（JSON 編輯框較寬）；有修改時關閉會先確認，儲存成功就關閉面板。
  */
 export function MappingsCard({
   base,
@@ -77,6 +89,8 @@ export function MappingsCard({
   const { api } = useSession();
   const [builtinName, setBuiltinName] = useState('');
   const [draft, setDraft] = useState<Draft | null>(null);
+  /** 打開面板時的內容：用來判斷有沒有還沒儲存的修改 */
+  const [initial, setInitial] = useState<Draft | null>(null);
   const [sample, setSample] = useState('');
   const [check, setCheck] = useState<CheckResult | null>(null);
   const [error, setError] = useState<unknown>(null);
@@ -87,6 +101,7 @@ export function MappingsCard({
 
   function open(next: Draft) {
     setDraft(next);
+    setInitial(next);
     setCheck(null);
     setError(null);
     setSample('');
@@ -195,6 +210,10 @@ export function MappingsCard({
 
   const selectedBuiltin = builtin?.find((b) => b.name === builtinName);
   const readOnly = draft?.mode === 'view';
+  const dirty =
+    !!draft &&
+    !readOnly &&
+    (!initial || draft.name !== initial.name || draft.text !== initial.text || draft.sourceKind !== initial.sourceKind || sample.trim() !== '');
   const title = !draft ? '' : draft.mode === 'create' ? '新增自訂規則' : draft.mode === 'edit' ? `編輯對應規則「${draft.name}」` : `檢視內建規則「${draft.name}」`;
 
   return (
@@ -213,7 +232,7 @@ export function MappingsCard({
       <p className="text-muted fhir-card-note">
         自訂規則可編輯與刪除；內建規則唯讀，按「複製」建立自訂規則後再修改，按「移除」只是從這個專案拿掉，之後可再從「內建規則」加入。
       </p>
-      <ApiErrorAlert error={error} />
+      {!draft && <ApiErrorAlert error={error} />}
       <div className="table-wrap">
         <table aria-label="對應規則列表">
           <thead>
@@ -304,109 +323,115 @@ export function MappingsCard({
         </button>
       </div>
 
-      {draft && (
-        <form aria-label={title} className="stack fhir-mapping-editor" onSubmit={save} noValidate>
-          <h3 className="fhir-subhead">{title}</h3>
-          {readOnly && <Alert tone="info">內建規則唯讀。要修改請按下方「複製為自訂規則」。</Alert>}
-          <div className="form-grid">
-            <div className="field">
-              <label htmlFor="mapping-name">規則名稱（必填）</label>
-              <input
-                id="mapping-name"
-                className="input"
-                value={draft.name}
-                readOnly={readOnly}
-                onChange={(e) => setDraft({ ...draft, name: e.target.value })}
-              />
+      <SlideOver open={!!draft} title={title} onClose={() => setDraft(null)} width="48rem" dirty={dirty} dirtyMessage="對應規則還沒儲存。">
+        {draft && (
+          <form aria-label={title} className="stack fhir-mapping-editor" onSubmit={save} noValidate>
+            {readOnly && <Alert tone="info">內建規則唯讀。要修改請按下方「複製為自訂規則」。</Alert>}
+            <div className="form-grid">
+              <div className="field">
+                <label htmlFor="mapping-name">規則名稱（必填）</label>
+                <input
+                  id="mapping-name"
+                  className="input"
+                  value={draft.name}
+                  readOnly={readOnly}
+                  onChange={(e) => setDraft({ ...draft, name: e.target.value })}
+                />
+              </div>
+              <div className="field">
+                <label htmlFor="mapping-kind">適用來源類型</label>
+                <select
+                  id="mapping-kind"
+                  className="select"
+                  value={draft.sourceKind}
+                  disabled={draft.mode !== 'create'}
+                  onChange={(e) => setDraft({ ...draft, sourceKind: e.target.value as SourceKind })}
+                  aria-describedby="mapping-kind-hint"
+                >
+                  {SOURCE_KINDS.map((k) => (
+                    <option key={k} value={k}>
+                      {SOURCE_KIND_LABELS[k]}
+                    </option>
+                  ))}
+                </select>
+                <span id="mapping-kind-hint" className="field__hint">
+                  建立後不能更改
+                </span>
+              </div>
             </div>
             <div className="field">
-              <label htmlFor="mapping-kind">適用來源類型</label>
-              <select
-                id="mapping-kind"
-                className="select"
-                value={draft.sourceKind}
-                disabled={draft.mode !== 'create'}
-                onChange={(e) => setDraft({ ...draft, sourceKind: e.target.value as SourceKind })}
-                aria-describedby="mapping-kind-hint"
-              >
-                {SOURCE_KINDS.map((k) => (
-                  <option key={k} value={k}>
-                    {SOURCE_KIND_LABELS[k]}
-                  </option>
-                ))}
-              </select>
-              <span id="mapping-kind-hint" className="field__hint">
-                建立後不能更改
-              </span>
-            </div>
-          </div>
-          <div className="field">
-            <label htmlFor="mapping-rules">規則內容（JSON）</label>
-            <textarea
-              id="mapping-rules"
-              className="input fhir-textarea fhir-code"
-              rows={14}
-              value={draft.text}
-              readOnly={readOnly}
-              spellCheck={false}
-              aria-describedby="mapping-rules-hint"
-              onChange={(e) => {
-                setDraft({ ...draft, text: e.target.value });
-                setCheck(null);
-              }}
-            />
-            <span id="mapping-rules-hint" className="field__hint">
-              resources 每一項是一種 FHIR 資源（Patient、Encounter、Observation）：key 決定識別碼，fields 每一欄的值來自 from（來源欄位）、const（固定值）或
-              template（樣板）其中之一；可加 map（代碼對照）、transform（string、date、datetime、number、integer、upper、lower）、required。
-            </span>
-          </div>
-          {!readOnly && (
-            <div className="field">
-              <label htmlFor="mapping-sample">試算資料（選填，JSON 物件或陣列；只試算、不寫入）</label>
+              <label htmlFor="mapping-rules">規則內容（JSON）</label>
               <textarea
-                id="mapping-sample"
+                id="mapping-rules"
                 className="input fhir-textarea fhir-code"
-                rows={3}
-                value={sample}
+                rows={14}
+                value={draft.text}
+                readOnly={readOnly}
                 spellCheck={false}
-                placeholder='[{"patient_id": "SYN-0001", "family_name": "ZZTEST", "sex": "F"}]'
+                aria-describedby="mapping-rules-hint"
                 onChange={(e) => {
-                  setSample(e.target.value);
+                  setDraft({ ...draft, text: e.target.value });
                   setCheck(null);
                 }}
               />
+              <span id="mapping-rules-hint" className="field__hint">
+                resources 每一項是一種 FHIR 資源（Patient、Encounter、Observation）：key 決定識別碼，fields 每一欄的值來自 from（來源欄位）、const（固定值）或
+                template（樣板）其中之一；可加 map（代碼對照）、transform（string、date、datetime、number、integer、upper、lower）、required。
+              </span>
             </div>
-          )}
-          {check && (
-            <Alert tone={check.ok ? 'success' : 'error'} title={check.ok ? '檢查通過' : '檢查未通過'}>
-              <ul className="alert__list" aria-label="檢查結果">
-                {check.messages.map((m, i) => (
-                  <li key={i}>{m}</li>
-                ))}
-              </ul>
-            </Alert>
-          )}
-          <div className="row-actions">
-            {readOnly ? (
-              <button type="button" className="btn btn--primary" onClick={() => copyOf(draft.name, draft.sourceKind, JSON.parse(draft.text))}>
-                複製為自訂規則
-              </button>
-            ) : (
-              <>
-                <button type="button" className="btn btn--secondary" onClick={() => void runCheck()}>
-                  檢查格式
-                </button>
-                <button type="submit" className="btn btn--primary" disabled={busy || !draft.name.trim()}>
-                  儲存規則
-                </button>
-              </>
+            {!readOnly && (
+              <div className="field">
+                <label htmlFor="mapping-sample">試算資料（選填，JSON 物件或陣列；只試算、不寫入）</label>
+                <textarea
+                  id="mapping-sample"
+                  className="input fhir-textarea fhir-code"
+                  rows={3}
+                  value={sample}
+                  spellCheck={false}
+                  placeholder='[{"patient_id": "SYN-0001", "family_name": "ZZTEST", "sex": "F"}]'
+                  onChange={(e) => {
+                    setSample(e.target.value);
+                    setCheck(null);
+                  }}
+                />
+              </div>
             )}
-            <button type="button" className="btn btn--secondary" onClick={() => setDraft(null)}>
-              {readOnly ? '關閉' : '取消'}
-            </button>
-          </div>
-        </form>
-      )}
+            {check && (
+              <Alert tone={check.ok ? 'success' : 'error'} title={check.ok ? '檢查通過' : '檢查未通過'}>
+                <ul className="alert__list" aria-label="檢查結果">
+                  {check.messages.map((m, i) => (
+                    <li key={i}>{m}</li>
+                  ))}
+                </ul>
+              </Alert>
+            )}
+            <ApiErrorAlert error={error} />
+            <div className="row-actions">
+              {readOnly ? (
+                <button type="button" className="btn btn--primary" onClick={() => copyOf(draft.name, draft.sourceKind, JSON.parse(draft.text))}>
+                  複製為自訂規則
+                </button>
+              ) : (
+                <>
+                  <button type="button" className="btn btn--secondary" onClick={() => void runCheck()}>
+                    檢查格式
+                  </button>
+                  <button type="submit" className="btn btn--primary" disabled={busy || !draft.name.trim()}>
+                    儲存規則
+                  </button>
+                </>
+              )}
+              {readOnly ? (
+                <button type="button" className="btn btn--secondary" onClick={() => setDraft(null)}>
+                  關閉
+                </button>
+              ) : (
+                <PanelCancelButton />
+              )}
+            </div>
+          </form>
+        )}
+      </SlideOver>
 
       {deleting && (
         <ConfirmDialog

@@ -6,7 +6,7 @@ import { Alert, ApiErrorAlert } from '../../components/Alert';
 import { ConfirmDialog } from '../../components/ConfirmDialog';
 import { formatDicomDate, formatTime } from '../../components/format';
 import { Icon } from '../../components/Icon';
-import { Badge, Card, InfoList, PageHeader, type BadgeTone } from '../../components/ui';
+import { Badge, Card, InfoList, PageHeader, SlideOver, Toast, usePaged, type BadgeTone } from '../../components/ui';
 import './admin.css';
 
 // 與 platform/api/app/imaging/receive.py、receive_router.py 的回應形狀一致。
@@ -121,6 +121,7 @@ export function DicomReceivePage() {
     });
 
   const o = overview.data;
+  const { rows: receivedRows, pager: receivedPager } = usePaged(received.data, { label: '接收紀錄分頁' });
   return (
     <div className="adm-page">
       <PageHeader
@@ -128,7 +129,7 @@ export function DicomReceivePage() {
         subtitle="院內設備以 DICOM（C-STORE）送到平台（AE Title PLATFORM）的影像，依呼叫端 AE Title 與設備 IP 自動登記到專案；沒有對應或 IP 不符的放在「待指派」，由管理者指派。"
       />
       <ApiErrorAlert error={overview.error ?? error} />
-      {notice && <Alert tone="success">{notice}</Alert>}
+      <Toast message={notice} onClose={() => setNotice(null)} />
 
       <Card
         title="接收狀態"
@@ -195,7 +196,7 @@ export function DicomReceivePage() {
               </tr>
             </thead>
             <tbody>
-              {(received.data ?? []).map((r) => (
+              {receivedRows.map((r) => (
                 <tr key={r.id}>
                   <td>{formatTime(r.received_at)}</td>
                   <td>{r.remote_aet || '—'}</td>
@@ -219,6 +220,7 @@ export function DicomReceivePage() {
             </tbody>
           </table>
         </div>
+        {receivedPager}
       </Card>
     </div>
   );
@@ -246,6 +248,17 @@ function RoutesCard({ routes, projects, onChanged }: { routes: ReceiveRoute[]; p
   const [error, setError] = useState<unknown>(null);
   const [busy, setBusy] = useState(false);
   const [deleting, setDeleting] = useState<ReceiveRoute | null>(null);
+  const [adding, setAdding] = useState(false);
+  const dirty = aet !== '' || host !== '' || projectId !== '' || note !== '';
+
+  function openAdd() {
+    setAet('');
+    setHost('');
+    setProjectId('');
+    setNote('');
+    setError(null);
+    setAdding(true);
+  }
 
   async function add(e: FormEvent) {
     e.preventDefault();
@@ -262,9 +275,7 @@ function RoutesCard({ routes, projects, onChanged }: { routes: ReceiveRoute[]; p
         project_id: Number(projectId),
         note: note.trim(),
       });
-      setAet('');
-      setHost('');
-      setNote('');
+      setAdding(false);
       onChanged(`已新增對應：${r.calling_aet}（${r.source_host}）→ ${r.project_name}。之後這台設備送來的影像會自動登記到這個專案。`);
     } catch (err) {
       setError(err);
@@ -277,6 +288,7 @@ function RoutesCard({ routes, projects, onChanged }: { routes: ReceiveRoute[]; p
     if (!deleting) return;
     setBusy(true);
     setError(null);
+    setAdding(false);
     try {
       await api.delete(`${BASE}/routes/${deleting.id}`);
       onChanged(`已刪除對應：${deleting.calling_aet}。之後這個 AE Title 送來的影像會放在待指派。`);
@@ -289,12 +301,19 @@ function RoutesCard({ routes, projects, onChanged }: { routes: ReceiveRoute[]; p
   }
 
   return (
-    <Card title="呼叫端 AE Title 對應專案">
+    <Card
+      title="呼叫端 AE Title 對應專案"
+      extra={
+        <button type="button" className="btn btn--primary" onClick={openAdd}>
+          新增對應 ＋
+        </button>
+      }
+    >
       <p className="text-muted">
         設備送影像時的 AE Title（呼叫端）加上設備 IP（或網段）對應到哪個專案；兩者都相符才自動登記，AE Title 相同但 IP 不符的放在待指派。平台 DICOM
         節點只收不查：設備只能 C-ECHO 測試連線、C-STORE 送影像，不能用 C-FIND／C-MOVE／C-GET 查詢或取回。查詢影像請用 DICOMweb（QIDO-RS，需帶平台權杖）。
       </p>
-      <ApiErrorAlert error={error} />
+      {!adding && <ApiErrorAlert error={error} />}
       <div className="table-wrap">
         <table aria-label="AE Title 對應">
           <thead>
@@ -330,40 +349,43 @@ function RoutesCard({ routes, projects, onChanged }: { routes: ReceiveRoute[]; p
           </tbody>
         </table>
       </div>
-      <form aria-label="新增對應" className="adm-form" onSubmit={add} noValidate>
-        <div className="field">
-          <label htmlFor="recv-aet">呼叫端 AE Title</label>
-          <input id="recv-aet" className="input" maxLength={16} value={aet} onChange={(e) => setAet(e.target.value)} placeholder="例如 CT01" />
-        </div>
-        <div className="field">
-          <label htmlFor="recv-host">設備 IP 或網段</label>
-          <input
-            id="recv-host"
-            className="input"
-            maxLength={64}
-            value={host}
-            onChange={(e) => setHost(e.target.value)}
-            placeholder="例如 192.168.10.21"
-            aria-describedby="recv-host-hint"
-          />
-          <span id="recv-host-hint" className="field__hint">
-            設備送影像時的來源 IP；同一個 AE Title 有多台時可填網段（例如 192.168.10.0/24，最大 /16）。不接受主機名稱。
-          </span>
-        </div>
-        <div className="field">
-          <label htmlFor="recv-project">專案</label>
-          <ProjectSelect id="recv-project" projects={projects} value={projectId} onChange={setProjectId} />
-        </div>
-        <div className="field">
-          <label htmlFor="recv-note">備註</label>
-          <input id="recv-note" className="input" value={note} onChange={(e) => setNote(e.target.value)} placeholder="例如 放射科 CT 室" />
-        </div>
-        <div className="row-actions">
-          <button type="submit" className="btn btn--primary" disabled={busy}>
-            新增對應
-          </button>
-        </div>
-      </form>
+      <SlideOver open={adding} title="新增對應" onClose={() => setAdding(false)} dirty={dirty} dirtyMessage="新的對應還沒新增。">
+        <form aria-label="新增對應" className="adm-form" onSubmit={add} noValidate>
+          <div className="field">
+            <label htmlFor="recv-aet">呼叫端 AE Title</label>
+            <input id="recv-aet" className="input" maxLength={16} value={aet} onChange={(e) => setAet(e.target.value)} placeholder="例如 CT01" />
+          </div>
+          <div className="field">
+            <label htmlFor="recv-host">設備 IP 或網段</label>
+            <input
+              id="recv-host"
+              className="input"
+              maxLength={64}
+              value={host}
+              onChange={(e) => setHost(e.target.value)}
+              placeholder="例如 192.168.10.21"
+              aria-describedby="recv-host-hint"
+            />
+            <span id="recv-host-hint" className="field__hint">
+              設備送影像時的來源 IP；同一個 AE Title 有多台時可填網段（例如 192.168.10.0/24，最大 /16）。不接受主機名稱。
+            </span>
+          </div>
+          <div className="field">
+            <label htmlFor="recv-project">專案</label>
+            <ProjectSelect id="recv-project" projects={projects} value={projectId} onChange={setProjectId} />
+          </div>
+          <div className="field">
+            <label htmlFor="recv-note">備註</label>
+            <input id="recv-note" className="input" value={note} onChange={(e) => setNote(e.target.value)} placeholder="例如 放射科 CT 室" />
+          </div>
+          <ApiErrorAlert error={error} />
+          <div className="row-actions">
+            <button type="submit" className="btn btn--primary" disabled={busy}>
+              新增對應
+            </button>
+          </div>
+        </form>
+      </SlideOver>
       {deleting && (
         <ConfirmDialog title="刪除對應" confirmLabel="確認刪除" busy={busy} onConfirm={() => void remove()} onCancel={() => setDeleting(null)}>
           <p>
@@ -392,6 +414,8 @@ function PendingCard({
   const [error, setError] = useState<unknown>(null);
   const [busy, setBusy] = useState(false);
   const [discarding, setDiscarding] = useState(false);
+  const [assigning, setAssigning] = useState(false);
+  const { rows, pager } = usePaged(studies, { label: '待指派分頁' });
   const chosen = studies.filter((s) => selected.has(s.study_instance_uid)).map((s) => s.study_instance_uid);
 
   function toggle(uid: string) {
@@ -428,6 +452,8 @@ function PendingCard({
             ? `已指派 ${chosen.length} 個研究到專案「${name}」：${imported} 張可在該專案的「數據管理 → 影像清單」看到；${pending} 張的 Accession Number 不在該專案清單內，已送計畫主持人或系統管理者審核，見「數據管理 → 待審核」。`
             : `已指派 ${chosen.length} 個研究（${imported} 張影像）到專案「${name}」，可在該專案的「數據管理 → 影像清單」看到。`,
         );
+        setAssigning(false);
+        setProjectId('');
       } else {
         const r = await api.post<{ discarded: number }>(`${BASE}/pending/discard`, { study_instance_uids: chosen });
         onChanged(`已捨棄 ${r.discarded} 張影像（不登記到任何專案）。`);
@@ -443,7 +469,26 @@ function PendingCard({
 
   return (
     <Card title={`待指派（${studies.length} 個研究）`}>
-      <ApiErrorAlert error={loadError ?? error} />
+      <ApiErrorAlert error={loadError ?? (assigning ? null : error)} />
+      {studies.length > 0 && (
+        <div className="row-actions">
+          <span className="text-muted">已勾選 {chosen.length} 個研究</span>
+          <button
+            type="button"
+            className="btn btn--primary"
+            disabled={busy || chosen.length === 0}
+            onClick={() => {
+              setError(null);
+              setAssigning(true);
+            }}
+          >
+            指派到專案…
+          </button>
+          <button type="button" className="btn btn--secondary" disabled={busy || chosen.length === 0} onClick={() => setDiscarding(true)}>
+            捨棄
+          </button>
+        </div>
+      )}
       <div className="table-wrap">
         <table aria-label="待指派">
           <thead>
@@ -464,7 +509,7 @@ function PendingCard({
             </tr>
           </thead>
           <tbody>
-            {studies.map((s) => (
+            {rows.map((s) => (
               <tr key={s.study_instance_uid}>
                 <td>
                   <input
@@ -492,22 +537,35 @@ function PendingCard({
           </tbody>
         </table>
       </div>
-      {studies.length > 0 && (
+      {pager}
+      <SlideOver
+        open={assigning}
+        title="指派到專案"
+        onClose={() => setAssigning(false)}
+        dirty={projectId !== ''}
+        dirtyMessage="還沒指派。"
+      >
         <div className="adm-form">
+          <p>
+            將勾選的 {chosen.length} 個研究（
+            {studies
+              .filter((s) => selected.has(s.study_instance_uid))
+              .map((s) => s.accession_number || s.study_instance_uid)
+              .join('、')}
+            ）指派到專案。
+          </p>
           <div className="field">
             <label htmlFor="assign-project">指派到專案</label>
             <ProjectSelect id="assign-project" projects={projects} value={projectId} onChange={setProjectId} />
           </div>
+          <ApiErrorAlert error={error} />
           <div className="row-actions">
             <button type="button" className="btn btn--primary" disabled={busy} onClick={() => void act('assign')}>
               指派
             </button>
-            <button type="button" className="btn btn--secondary" disabled={busy || chosen.length === 0} onClick={() => setDiscarding(true)}>
-              捨棄
-            </button>
           </div>
         </div>
-      )}
+      </SlideOver>
       {discarding && (
         <ConfirmDialog title="捨棄待指派影像" confirmLabel="確認捨棄" busy={busy} onConfirm={() => void act('discard')} onCancel={() => setDiscarding(false)}>
           <p>確定要捨棄勾選的 {chosen.length} 個研究嗎？影像不會登記到任何專案，也不會再出現在待指派。</p>

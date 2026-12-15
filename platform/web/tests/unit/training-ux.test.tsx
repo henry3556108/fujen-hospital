@@ -68,12 +68,13 @@ describe('B1 從資料集建立訓練任務', () => {
     expect(screen.getByRole('region', { name: '確認資料：結構式資料分類' })).toBeInTheDocument();
     await first.user.click(screen.getByRole('button', { name: '下一步：確認並送出' }));
     const form = await screen.findByRole('form', { name: '確認並送出' });
-    expect(within(form).getByLabelText('設定名稱')).toHaveValue('lung-clinical 訓練');
+    await first.user.click(within(form).getByRole('button', { name: '確認設定' }));
+    expect(screen.getByLabelText('設定名稱')).toHaveValue('lung-clinical 訓練');
     await waitFor(() => expect(within(form).getByLabelText('Target 欄位')).toHaveValue('diagnosis'));
     const features = within(form).getByRole('group', { name: 'Feature 欄位' });
     expect(within(features).getByRole('checkbox', { name: 'sex' })).toBeChecked();
     expect(within(form).getByTestId('text-features')).toHaveTextContent('「sex、smoker」是文字或類別欄位，訓練時會自動轉成 0／1 欄位');
-    await first.user.click(within(form).getByRole('button', { name: '開始訓練' }));
+    await first.user.click(screen.getByRole('button', { name: '開始訓練' }));
     await screen.findByText(/訓練 #\d+（lung-clinical 訓練）/);
     expect(trainingMock().settings[0].config).toMatchObject({ kind: 'tabular_classification', source: { dataset_id: 2 },
       tabular: { target: 'diagnosis', features: ['age', 'sex', 'smoker'] } });
@@ -252,6 +253,9 @@ describe('設定與資料集同步、執行方式、部署捷徑、即時推論'
     seed('舊的', tabularConfig('tabular_classification', { tabular: { target: 'diagnosis', features: ['age', 'smoker_current'], steps: [], algorithm: 'random_forest' } }));
     await saveTargetFeature('diagnosis', ['age', 'smoker']);
     const { user } = await renderApp('/training/settings', 'pi01');
+    // 列上標示「資料集設定已變更」；差異說明與套用按鈕在詳情面板
+    expect(await screen.findByText('資料集設定已變更')).toBeInTheDocument();
+    await user.click(await screen.findByRole('button', { name: '查看「舊的」的詳細設定' }));
     expect(await screen.findByText('與資料集設定不同')).toBeInTheDocument();
     expect(screen.getByTestId('setting-difference')).toHaveTextContent('與資料集目前的設定不同：Feature 多了 smoker_current，少了 smoker。');
     await user.click(screen.getByRole('button', { name: '套用資料集設定到「舊的」' }));
@@ -264,6 +268,7 @@ describe('設定與資料集同步、執行方式、部署捷徑、即時推論'
     seed('血壓迴歸', tabularConfig('tabular_regression', { tabular: { target: 'sbp', features: ['age', 'bmi'], steps: [], algorithm: 'random_forest' } }));
     await saveTargetFeature('diagnosis', ['age', 'bmi', 'sbp', 'dbp']);
     const { user } = await renderApp('/training/settings', 'pi01');
+    await user.click(await screen.findByRole('button', { name: '查看「血壓迴歸」的詳細設定' }));
     await user.click(await screen.findByRole('button', { name: '套用資料集設定到「血壓迴歸」' }));
     const dialog = await screen.findByRole('dialog', { name: '任務類型不符' });
     expect(dialog).toHaveTextContent('資料集的 Target「diagnosis」是數值欄位（2 種不同的值），適合「結構式分類」；這份設定是「結構式迴歸」。');
@@ -275,6 +280,7 @@ describe('設定與資料集同步、執行方式、部署捷徑、即時推論'
     expect(trainingMock().settings[0].config.tabular!.target).toBe('sbp');
     // 保留 Target：其他照資料集，Target 不會同時出現在 Feature
     const before = trainingMock().settings[0].updated_at;
+    await user.click(await screen.findByRole('button', { name: '查看「血壓迴歸」的詳細設定' }));
     await user.click(screen.getByRole('button', { name: '套用資料集設定到「血壓迴歸」' }));
     const keep = within(await screen.findByRole('dialog')).getByRole('button', { name: '保留 Target「sbp」，套用其他設定' });
     // 建議的做法不是危險操作：主要色，不是紅色
@@ -296,6 +302,7 @@ describe('設定與資料集同步、執行方式、部署捷徑、即時推論'
     seed('分類', tabularConfig('tabular_classification'));
     await saveTargetFeature('sbp', ['age', 'bmi']);
     const { user } = await renderApp('/training/settings', 'pi01');
+    await user.click(await screen.findByRole('button', { name: '查看「分類」的詳細設定' }));
     await user.click(await screen.findByRole('button', { name: '套用資料集設定到「分類」' }));
     const dialog = await screen.findByRole('dialog', { name: '任務類型不符' });
     expect(dialog).toHaveTextContent('適合「結構式迴歸」；這份設定是「結構式分類」');

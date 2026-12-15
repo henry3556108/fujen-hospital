@@ -5,6 +5,7 @@ import { ApiErrorAlert } from '../../components/Alert';
 import { formatTime } from '../../components/format';
 import { Icon } from '../../components/Icon';
 import { StatusBadge } from '../../components/StatusBadge';
+import { usePaged } from '../../components/ui';
 import { useProjectAccess } from '../data/access';
 import { ImagingNav } from './ImagingNav';
 import { countsText, IMPORT_TONE, ImportResult, RETRY_SOURCE } from './ImportResult';
@@ -52,6 +53,7 @@ export function ImportJobsPage() {
   const { api, project } = useSession();
   const { jobId } = useParams();
   const jobs = useResource(() => api.get<ImportJob[]>(`/api/projects/${project!.id}/imaging/jobs`), [project!.id]);
+  const { rows, pager } = usePaged(jobs.data, { label: '匯入紀錄分頁' });
 
   if (jobId) {
     return (
@@ -95,7 +97,7 @@ export function ImportJobsPage() {
                 </td>
               </tr>
             )}
-            {jobs.data?.map((j) => (
+            {rows.map((j) => (
               <tr key={j.id}>
                 <th scope="row" className="num">
                   {j.id}
@@ -122,6 +124,7 @@ export function ImportJobsPage() {
           </tbody>
         </table>
       </div>
+      {pager}
     </>
   );
 }

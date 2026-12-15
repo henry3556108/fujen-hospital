@@ -1,10 +1,10 @@
-import { useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { withQuery } from '../../api/client';
 import { useResource } from '../../api/useResource';
 import { useSession } from '../../auth/SessionContext';
 import { Alert, ApiErrorAlert } from '../../components/Alert';
 import { formatNumber, formatTime } from '../../components/format';
-import { Badge, SidePanel, SplitLayout } from '../../components/ui';
+import { Badge, SidePanel, SplitLayout, Toast, usePaged } from '../../components/ui';
 import { useProjectAccess } from '../data/access';
 import {
   collapseFeatures,
@@ -97,6 +97,8 @@ function Compare({ before, after, steps }: { before: Preview; after: PipelinePre
 /**
  * 資料清洗（A05；TC-B04-03、04、06）：Target 哪個欄位、用哪些欄位預測、逐欄處理方式、右側前處理步驟（可就地修改）與處理前後比較，
  * 在本頁「儲存前處理步驟」一次存下；需要 Training 權限才能儲存，沒有時唯讀。
+ * 右側步驟欄固定在視窗內（欄內捲動），從任一欄位列按「加步驟」都看得到表單；
+ * 「預覽處理結果」的比較表接在按鈕下方，儲存失敗的原因在按鈕上方，儲存成功用浮動提示。
  */
 export function PrepareTab() {
   const { api } = useSession();
@@ -118,6 +120,10 @@ export function PrepareTab() {
   const [compareError, setCompareError] = useState<unknown>(null);
   const [comparing, setComparing] = useState(false);
   const [request, setRequest] = useState<{ column: string; key: number } | null>(null);
+  const compareRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (compare) compareRef.current?.scrollIntoView?.({ block: 'nearest', behavior: 'smooth' });
+  }, [compare]);
 
   const categories = [...new Map(catalogue.map((c) => [c.category, c.category_zh])).entries()];
   // 型別以套用目前前處理步驟後為準：上傳時是文字、但已「轉為數值」的欄位不再提示要 One-Hot
@@ -208,7 +214,7 @@ export function PrepareTab() {
   }
 
   const side = (
-    <SidePanel title="前處理步驟" sticky={false}>
+    <SidePanel title="前處理步驟">
       <StepsEditor catalogue={catalogue} columns={dataset.columns} steps={steps} onChange={changeSteps} readOnly={!writable} request={request} />
       <RecipePanel base={base} datasetId={dataset.id} steps={steps} catalogue={catalogue} writable={writable} onApply={changeSteps} />
     </SidePanel>
@@ -216,7 +222,7 @@ export function PrepareTab() {
 
   return (
     <>
-      {notice && <Alert tone="success">{notice}</Alert>}
+      <Toast message={notice} onClose={() => setNotice(null)} />
       {!writable && (
         <Alert tone="warning" title="只能查看">
           {missing('training', '儲存前處理步驟')}
@@ -225,7 +231,6 @@ export function PrepareTab() {
       <SplitLayout side={side} sideWidth="21rem">
         {writable ? (
           <form id="prepare-form" aria-label="資料清洗" className="card" onSubmit={submit} noValidate>
-            <ApiErrorAlert error={error} />
             <ApiErrorAlert error={describe.error} />
             <div className="form-grid">
               <div className="field">
@@ -381,8 +386,8 @@ export function PrepareTab() {
         <section className="card" aria-labelledby="prep-compare">
           <h3 id="prep-compare">資料預覽：處理前後比較</h3>
           <p className="text-muted">按下方「預覽處理結果」看前 {PREVIEW_ROWS} 列套用前處理步驟與缺值處理後的樣子，不會改動原始資料。</p>
+          <ApiErrorAlert error={error} />
           <ApiErrorAlert error={compareError} />
-          {compare && <Compare before={compare.before} after={compare.after} steps={steps.length} />}
           <div className="rd-bottom-bar">
             {writable && <span className="text-muted">Target 欄位、Feature 欄位、缺值處理與前處理步驟會一起儲存。</span>}
             <button type="button" className="btn btn--secondary" onClick={() => void runCompare()} disabled={comparing}>
@@ -394,10 +399,19 @@ export function PrepareTab() {
               </button>
             )}
           </div>
+          {compare && (
+            <div ref={compareRef}>
+              <Compare before={compare.before} after={compare.after} steps={steps.length} />
+            </div>
+          )}
         </section>
 
-        <SampleCheck base={base} steps={steps} missing={missingChoice}
-          features={[...new Set([...features, ...extra.split(/[,，\s]+/).filter(Boolean)])].filter((f) => f !== target)} />
+        <SampleCheck
+          base={base}
+          steps={steps}
+          missing={missingChoice}
+          features={[...new Set([...features, ...extra.split(/[,，\s]+/).filter(Boolean)])].filter((f) => f !== target)}
+        />
 
         <section className="card" aria-labelledby="prep-saved">
           <h3 id="prep-saved">已儲存的前處理設定</h3>
@@ -485,6 +499,9 @@ function SampleCheck({ base, steps, missing, features }: { base: string; steps: 
   const [result, setResult] = useState<PipelinePreview | null>(null);
   const [error, setError] = useState<unknown>(null);
   const [busy, setBusy] = useState(false);
+  // 最多可抽 1000 列：分頁顯示
+  const sampled = result?.preview.rows.map((r, i) => ({ r, n: result.preview.row_numbers?.[i] ?? i + 1 }));
+  const { rows: pageRows, pager } = usePaged(sampled, { label: '隨機抽樣檢查結果分頁' });
 
   async function run() {
     setBusy(true);
@@ -526,7 +543,11 @@ function SampleCheck({ base, steps, missing, features }: { base: string; steps: 
           <p role="status" className="text-muted" data-testid="sample-status">
             從處理後的 {formatNumber(result.row_count, 0)} 列中隨機抽出 {result.preview.rows.length} 列（種子 {result.preview.sample_seed ?? seed}）；左邊是該列在處理後資料中的列號。
           </p>
-          <DataTable label="隨機抽樣檢查結果" preview={result.preview} />
+          <DataTable
+            label="隨機抽樣檢查結果"
+            preview={{ ...result.preview, rows: pageRows.map((x) => x.r), row_numbers: pageRows.map((x) => x.n) }}
+          />
+          {pager}
         </>
       )}
     </section>

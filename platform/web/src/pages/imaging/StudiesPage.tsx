@@ -177,6 +177,7 @@ export function StudiesPage({ adding = false }: { adding?: boolean }) {
   const [notice, setNotice] = useState<string | null>(null);
   const [filtersOpen, setFiltersOpen] = useState(true);
   const [savingScope, setSavingScope] = useState(false);
+  const [pickedFiles, setPickedFiles] = useState(false);
 
   /** 網址上除了匯入資料來源以外的查詢字串（篩選、範圍、頁碼） */
   function listQuery(): string {
@@ -470,8 +471,17 @@ export function StudiesPage({ adding = false }: { adding?: boolean }) {
         )}
       </div>
 
-      <SlideOver open={adding} title="匯入資料" width="44rem" closeOnBackdrop={false} onClose={() => confirmLeave() && navigate(`/data/imaging${listQuery()}`)}>
+      {/* 已選檔還沒上傳：面板的「還沒儲存」確認；上傳中：沿用上傳中的離開確認（confirmLeave） */}
+      <SlideOver
+        open={adding}
+        title="匯入資料"
+        width="44rem"
+        dirty={pickedFiles}
+        dirtyMessage="已選的檔案還沒上傳。"
+        onClose={() => confirmLeave() && navigate(`/data/imaging${listQuery()}`)}
+      >
         <AddDataPanel
+          onDirty={setPickedFiles}
           source={sourceOf(params.get('source'))}
           onSource={(next) => {
             const q = new URLSearchParams(params);

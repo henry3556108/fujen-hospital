@@ -4,7 +4,7 @@ import { recheck, type RecheckOptions } from '../../api/recheck';
 import { useResource } from '../../api/useResource';
 import { useSession } from '../../auth/SessionContext';
 import { FileInput } from '../../components/FileInput';
-import { Alert, ApiErrorAlert, Badge, Card, InfoList, Stepper } from '../../components/ui';
+import { Alert, ApiErrorAlert, Badge, Card, InfoList, SlideOver, Stepper, Toast } from '../../components/ui';
 import { MappingsCard } from './MappingsCard';
 import {
   RUN_STATUS_LABELS,
@@ -169,7 +169,8 @@ export function sqlSourceText(config: Record<string, unknown>): string {
   return `${dsn}（密碼：${pw ? '****' : '未設定'}）`;
 }
 
-function SourceForm({ onCreated }: { onCreated: (s: FhirSource) => void }) {
+/** 新增來源：從右側滑出的面板；有輸入內容時關閉會先確認，新增成功就關閉 */
+function SourceForm({ onCreated, onClose }: { onCreated: (s: FhirSource) => void; onClose: () => void }) {
   const { api, project } = useSession();
   const [name, setName] = useState('');
   const [kind, setKind] = useState<SourceKind>('csv');
@@ -188,9 +189,6 @@ function SourceForm({ onCreated }: { onCreated: (s: FhirSource) => void }) {
     try {
       const body = kind === 'sql' ? { name, kind, config: { db_type: dbType, dsn, query, ...(password ? { password } : {}) } } : { name, kind, content };
       const s = await api.post<FhirSource>(`/api/projects/${project!.id}/fhir/sources`, body);
-      setName('');
-      setContent('');
-      setPassword('');
       onCreated(s);
     } catch (err) {
       setError(err);
@@ -203,92 +201,94 @@ function SourceForm({ onCreated }: { onCreated: (s: FhirSource) => void }) {
     if (file) setContent(await file.text());
   }
 
+  const dirty = name !== '' || content !== '' || dsn !== '' || password !== '' || kind !== 'csv' || query !== 'SELECT * FROM patients';
   return (
-    <form aria-label="新增來源" className="stack" onSubmit={submit} noValidate>
-      <h3 className="fhir-subhead">新增來源</h3>
-      <ApiErrorAlert error={error} />
-      <div className="form-grid">
-        <div className="field">
-          <label htmlFor="src-name">來源名稱（必填）</label>
-          <input id="src-name" className="input" value={name} onChange={(e) => setName(e.target.value)} />
-        </div>
-        <div className="field">
-          <label htmlFor="src-kind">來源類型</label>
-          <select id="src-kind" className="select" value={kind} onChange={(e) => setKind(e.target.value as SourceKind)}>
-            {SOURCE_KINDS.map((k) => (
-              <option key={k} value={k}>
-                {SOURCE_KIND_LABELS[k]}
-              </option>
-            ))}
-          </select>
-        </div>
-      </div>
-      {kind === 'sql' ? (
+    <SlideOver open title="新增來源" onClose={onClose} width="36rem" dirty={dirty} dirtyMessage="新來源還沒建立。">
+      <form aria-label="新增來源" className="stack" onSubmit={submit} noValidate>
         <div className="form-grid">
           <div className="field">
-            <label htmlFor="src-db-type">資料庫種類</label>
-            <select id="src-db-type" className="select" value={dbType} onChange={(e) => setDbType(e.target.value as DbType)}>
-              {DB_TYPES.map((t) => (
-                <option key={t.value} value={t.value}>
-                  {t.label}
+            <label htmlFor="src-name">來源名稱（必填）</label>
+            <input id="src-name" className="input" value={name} onChange={(e) => setName(e.target.value)} />
+          </div>
+          <div className="field">
+            <label htmlFor="src-kind">來源類型</label>
+            <select id="src-kind" className="select" value={kind} onChange={(e) => setKind(e.target.value as SourceKind)}>
+              {SOURCE_KINDS.map((k) => (
+                <option key={k} value={k}>
+                  {SOURCE_KIND_LABELS[k]}
                 </option>
               ))}
             </select>
           </div>
-          <div className="field">
-            <label htmlFor="src-dsn">連線字串</label>
-            <input
-              id="src-dsn"
-              className="input"
-              value={dsn}
-              autoComplete="off"
-              onChange={(e) => {
-                const split = splitDsnPassword(e.target.value);
-                setDsn(split.dsn);
-                if (split.password !== null) setPassword(split.password);
-              }}
-              aria-describedby="src-dsn-hint"
-            />
-            <span id="src-dsn-hint" className="field__hint">
-              例如 {DB_TYPES.find((t) => t.value === dbType)?.example}。帳號請用只有 SELECT 權限的唯讀帳號；密碼請填在下方「密碼」欄（連線字串若貼上含密碼的格式，密碼會自動移到密碼欄並遮蔽）。
-            </span>
-          </div>
-          <div className="field">
-            <label htmlFor="src-password">密碼</label>
-            <input
-              id="src-password"
-              className="input"
-              type="password"
-              autoComplete="new-password"
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              aria-describedby="src-password-hint"
-            />
-            <span id="src-password-hint" className="field__hint">
-              存入後不會再顯示，列表與稽核都只顯示 ****。
-            </span>
-          </div>
-          <div className="field">
-            <label htmlFor="src-query">查詢（只能是 SELECT）</label>
-            <input id="src-query" className="input" value={query} onChange={(e) => setQuery(e.target.value)} />
-          </div>
         </div>
-      ) : (
-        <div className="field">
-          <label htmlFor="src-content">內容</label>
-          <textarea id="src-content" className="input fhir-textarea" value={content} onChange={(e) => setContent(e.target.value)} />
-          <label htmlFor="src-file" className="field__hint">
-            或選擇檔案
-          </label>
-          <FileInput id="src-file" onFiles={(files) => void loadFile(files[0])} />
+        {kind === 'sql' ? (
+          <div className="form-grid">
+            <div className="field">
+              <label htmlFor="src-db-type">資料庫種類</label>
+              <select id="src-db-type" className="select" value={dbType} onChange={(e) => setDbType(e.target.value as DbType)}>
+                {DB_TYPES.map((t) => (
+                  <option key={t.value} value={t.value}>
+                    {t.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div className="field">
+              <label htmlFor="src-dsn">連線字串</label>
+              <input
+                id="src-dsn"
+                className="input"
+                value={dsn}
+                autoComplete="off"
+                onChange={(e) => {
+                  const split = splitDsnPassword(e.target.value);
+                  setDsn(split.dsn);
+                  if (split.password !== null) setPassword(split.password);
+                }}
+                aria-describedby="src-dsn-hint"
+              />
+              <span id="src-dsn-hint" className="field__hint">
+                例如 {DB_TYPES.find((t) => t.value === dbType)?.example}。帳號請用只有 SELECT 權限的唯讀帳號；密碼請填在下方「密碼」欄（連線字串若貼上含密碼的格式，密碼會自動移到密碼欄並遮蔽）。
+              </span>
+            </div>
+            <div className="field">
+              <label htmlFor="src-password">密碼</label>
+              <input
+                id="src-password"
+                className="input"
+                type="password"
+                autoComplete="new-password"
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                aria-describedby="src-password-hint"
+              />
+              <span id="src-password-hint" className="field__hint">
+                存入後不會再顯示，列表與稽核都只顯示 ****。
+              </span>
+            </div>
+            <div className="field">
+              <label htmlFor="src-query">查詢（只能是 SELECT）</label>
+              <input id="src-query" className="input" value={query} onChange={(e) => setQuery(e.target.value)} />
+            </div>
+          </div>
+        ) : (
+          <div className="field">
+            <label htmlFor="src-content">內容</label>
+            <textarea id="src-content" className="input fhir-textarea" value={content} onChange={(e) => setContent(e.target.value)} />
+            <label htmlFor="src-file" className="field__hint">
+              或選擇檔案
+            </label>
+            <FileInput id="src-file" onFiles={(files) => void loadFile(files[0])} />
+          </div>
+        )}
+        <ApiErrorAlert error={error} />
+        <div className="row-actions">
+          <button type="submit" className="btn btn--primary" disabled={busy}>
+            新增來源
+          </button>
         </div>
-      )}
-      <div className="row-actions">
-        <button type="submit" className="btn btn--secondary" disabled={busy}>
-          新增來源
-        </button>
-      </div>
-    </form>
+      </form>
+    </SlideOver>
   );
 }
 
@@ -302,6 +302,7 @@ export function SourcesPage() {
   const runs = useResource(() => api.get<FhirRun[]>(`${base}/runs?limit=20`), [base]);
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<unknown>(null);
+  const [addingSource, setAddingSource] = useState(false);
   const [kindFilter, setKindFilter] = useState<SourceKind | ''>('');
   const [sourceId, setSourceId] = useState('');
   const [mappingId, setMappingId] = useState('');
@@ -377,8 +378,7 @@ export function SourcesPage() {
 
   return (
     <div className="stack">
-      {notice && <Alert tone="success">{notice}</Alert>}
-      <ApiErrorAlert error={error} />
+      <Toast message={notice} onClose={() => setNotice(null)} />
       <ApiErrorAlert error={sources.error ?? mappings.error ?? runs.error} />
 
       <div className="fhir-split">
@@ -443,6 +443,7 @@ export function SourcesPage() {
               )}
             </div>
             <p className="text-muted fhir-card-note">整批寫入：任何一筆不合格或寫入中斷，整批都不會寫進 FHIR。</p>
+            <ApiErrorAlert error={error} />
             <div className="fhir-run-form__actions">
               <button type="submit" className="btn btn--primary" disabled={busy || !sourceId || !mappingId}>
                 執行轉換
@@ -516,7 +517,14 @@ export function SourcesPage() {
       </div>
 
       <div className="fhir-split">
-        <Card title="資料來源">
+        <Card
+          title="資料來源"
+          extra={
+            <button type="button" className="btn btn--secondary btn--small" onClick={() => setAddingSource(true)}>
+              ＋ 新增來源
+            </button>
+          }
+        >
           <div className="table-wrap">
             <table aria-label="來源列表">
               <thead>
@@ -544,13 +552,17 @@ export function SourcesPage() {
               </tbody>
             </table>
           </div>
+        </Card>
+        {addingSource && (
           <SourceForm
+            onClose={() => setAddingSource(false)}
             onCreated={(s) => {
+              setAddingSource(false);
               setNotice(`已新增來源「${s.name}」`);
               sources.reload();
             }}
           />
-        </Card>
+        )}
 
         <MappingsCard
           base={base}

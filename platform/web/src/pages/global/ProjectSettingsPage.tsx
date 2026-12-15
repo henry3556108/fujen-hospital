@@ -13,9 +13,9 @@ import {
 } from '../../api/types';
 import { useResource } from '../../api/useResource';
 import { useMe, useSession } from '../../auth/SessionContext';
-import { Alert, ApiErrorAlert } from '../../components/Alert';
+import { ApiErrorAlert } from '../../components/Alert';
 import { ConfirmDialog } from '../../components/ConfirmDialog';
-import { Card, InfoList, PageHeader } from '../../components/ui';
+import { Card, InfoList, PageHeader, SlideOver, Toast, usePaged } from '../../components/ui';
 import { AccessDenied } from '../SimplePages';
 import { ProjectAccessInfo } from '../../components/ProjectAccessInfo';
 
@@ -67,9 +67,14 @@ function ProjectSettings({ projectId }: { projectId: number }) {
   // null＝還沒動過，顯示伺服器上的說明
   const [draft, setDraft] = useState<string | null>(null);
   const description = draft ?? d?.project.description ?? '';
+  // 成功用右上 Toast；錯誤顯示在送出鈕旁（說明、成員面板、成員表各自一處）
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<unknown>(null);
+  const [memberError, setMemberError] = useState<unknown>(null);
+  const [removeError, setRemoveError] = useState<unknown>(null);
   const [busy, setBusy] = useState(false);
+  // 加入／調整成員的滑出面板；opened 是打開時的內容，用來判斷有沒有還沒儲存的修改
+  const [opened, setOpened] = useState<{ username: string; role: Role; perms: Permission[] } | null>(null);
 
   const [username, setUsername] = useState('');
   const [role, setRole] = useState<Role>('viewer');
@@ -78,6 +83,7 @@ function ProjectSettings({ projectId }: { projectId: number }) {
   const [removing, setRemoving] = useState<ManagedMember | null>(null);
 
   const members = d?.members ?? [];
+  const { rows: memberRows, pager: memberPager } = usePaged(members, { label: '專案成員分頁' });
   const existing = members.find((m) => m.username === username.trim()) ?? null;
   const roleChoices = ROLES.filter((r) => d?.as_admin || r !== PI);
 
@@ -104,8 +110,25 @@ function ProjectSettings({ projectId }: { projectId: number }) {
   function begin() {
     setNotice(null);
     setError(null);
+    setMemberError(null);
+    setRemoveError(null);
     setBusy(true);
   }
+
+  function openMember(m: ManagedMember | null) {
+    const start = m
+      ? { username: m.username, role: m.role, perms: ordered(m.permissions) }
+      : { username: '', role: 'viewer' as Role, perms: [...DEFAULT_ROLE_PERMISSIONS.viewer] };
+    setNotice(null);
+    setMemberError(null);
+    setUsername(start.username);
+    setRole(start.role);
+    setPerms(start.perms);
+    setOpened(start);
+  }
+
+  const memberDirty =
+    !!opened && (username !== opened.username || role !== opened.role || perms.join(',') !== opened.perms.join(','));
 
   async function saveDescription(e: FormEvent) {
     e.preventDefault();
@@ -122,15 +145,6 @@ function ProjectSettings({ projectId }: { projectId: number }) {
     }
   }
 
-  function edit(m: ManagedMember) {
-    setNotice(null);
-    setError(null);
-    setUsername(m.username);
-    setRole(m.role);
-    setPerms(ordered(m.permissions));
-    document.getElementById('pm-username')?.focus();
-  }
-
   function changeRole(r: Role) {
     setRole(r);
     setPerms([...DEFAULT_ROLE_PERMISSIONS[r]]); // 換角色時權限重設為該角色預設
@@ -144,7 +158,7 @@ function ProjectSettings({ projectId }: { projectId: number }) {
     e.preventDefault();
     const name = username.trim();
     if (!name) {
-      setError(new Error('請輸入要加入的帳號'));
+      setMemberError(new Error('請輸入要加入的帳號'));
       return;
     }
     begin();
@@ -154,10 +168,11 @@ function ProjectSettings({ projectId }: { projectId: number }) {
       setUsername('');
       setRole('viewer');
       setPerms([...DEFAULT_ROLE_PERMISSIONS.viewer]);
+      setOpened(null);
       data.reload();
       refreshMe();
     } catch (err) {
-      setError(err);
+      setMemberError(err);
     } finally {
       setBusy(false);
     }
@@ -173,7 +188,7 @@ function ProjectSettings({ projectId }: { projectId: number }) {
       data.reload();
       refreshMe();
     } catch (err) {
-      setError(err);
+      setRemoveError(err);
     } finally {
       setRemoving(null);
       setBusy(false);
@@ -189,8 +204,7 @@ function ProjectSettings({ projectId }: { projectId: number }) {
       </p>
       {data.loading && !d && <p role="status">載入中…</p>}
       <ApiErrorAlert error={data.error} />
-      {notice && <Alert tone="success">{notice}</Alert>}
-      <ApiErrorAlert error={error} />
+      <Toast message={notice} onClose={() => setNotice(null)} />
 
       {d && (
         <>
@@ -214,13 +228,23 @@ function ProjectSettings({ projectId }: { projectId: number }) {
                   onChange={(e) => setDraft(e.target.value)}
                 />
               </div>
+              <ApiErrorAlert error={error} />
               <button type="submit" className="btn btn--primary" disabled={busy || description === d.project.description}>
                 儲存說明
               </button>
             </form>
           </Card>
 
-          <Card title={`成員與角色（${members.length} 人）`} flush>
+          <Card
+            title={`成員與角色（${members.length} 人）`}
+            flush
+            extra={
+              <button type="button" className="btn btn--primary btn--small" onClick={() => openMember(null)}>
+                加入成員
+              </button>
+            }
+          >
+            <ApiErrorAlert error={removeError} />
             <div className="table-wrap">
               <table aria-label="專案成員">
                 <thead>
@@ -232,7 +256,7 @@ function ProjectSettings({ projectId }: { projectId: number }) {
                   </tr>
                 </thead>
                 <tbody>
-                  {members.map((m) => (
+                  {memberRows.map((m) => (
                     <tr key={m.user_id}>
                       <th scope="row">
                         {m.username}
@@ -244,7 +268,7 @@ function ProjectSettings({ projectId }: { projectId: number }) {
                       <td>
                         {m.editable ? (
                           <>
-                            <button type="button" className="btn btn--secondary btn--small" onClick={() => edit(m)} aria-label={`調整 ${m.username}`}>
+                            <button type="button" className="btn btn--secondary btn--small" onClick={() => openMember(m)} aria-label={`調整 ${m.username}`}>
                               調整
                             </button>{' '}
                             <button
@@ -265,54 +289,68 @@ function ProjectSettings({ projectId }: { projectId: number }) {
                 </tbody>
               </table>
             </div>
+            {memberPager}
           </Card>
 
-          <Card title={existing ? '調整成員' : '加入成員'}>
-            <form aria-label="設定專案成員" onSubmit={saveMember} noValidate>
-              <div className="field">
-                <label htmlFor="pm-username">帳號</label>
-                <input
-                  id="pm-username"
-                  className="input"
-                  list="pm-username-options"
-                  autoComplete="off"
-                  value={username}
-                  placeholder="輸入帳號開頭，例如 md"
-                  onChange={(e) => setUsername(e.target.value)}
-                />
-                <datalist id="pm-username-options">
-                  {suggestions.map((s) => (
-                    <option key={s.username} value={s.username}>
-                      {s.member ? '已是成員' : '尚未加入'}
-                    </option>
-                  ))}
-                </datalist>
-              </div>
-              <div className="field">
-                <label htmlFor="pm-role">角色</label>
-                <select id="pm-role" className="select" value={role} onChange={(e) => changeRole(e.target.value as Role)}>
-                  {roleChoices.map((r) => (
-                    <option key={r} value={r}>
-                      {ROLE_LABELS[r]}
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <fieldset className="field">
-                <legend>功能權限（選角色時帶入預設，可再調整）</legend>
-                {PERMISSIONS.map((p) => (
-                  <label key={p} className="checkbox">
-                    <input type="checkbox" checked={perms.includes(p)} onChange={() => toggle(p)} /> {PERMISSION_LABELS[p]}
-                  </label>
-                ))}
-              </fieldset>
-              <button type="submit" className="btn btn--primary" disabled={busy}>
-                {existing ? '儲存變更' : '加入成員'}
-              </button>
-            </form>
-          </Card>
         </>
       )}
+
+      <SlideOver
+        open={opened !== null}
+        title={opened?.username ? `調整成員 ${opened.username}` : existing ? '調整成員' : '加入成員'}
+        onClose={() => setOpened(null)}
+        dirty={memberDirty}
+        dirtyMessage="成員設定還沒儲存。"
+      >
+        <form aria-label="設定專案成員" className="stack" onSubmit={saveMember} noValidate>
+          <div className="field">
+            <label htmlFor="pm-username">帳號</label>
+            <input
+              id="pm-username"
+              className="input"
+              list="pm-username-options"
+              autoComplete="off"
+              value={username}
+              placeholder="輸入帳號開頭，例如 md"
+              onChange={(e) => setUsername(e.target.value)}
+            />
+            <datalist id="pm-username-options">
+              {suggestions.map((s) => (
+                <option key={s.username} value={s.username}>
+                  {s.member ? '已是成員' : '尚未加入'}
+                </option>
+              ))}
+            </datalist>
+          </div>
+          <div className="field">
+            <label htmlFor="pm-role">角色</label>
+            <select id="pm-role" className="select" value={role} onChange={(e) => changeRole(e.target.value as Role)}>
+              {roleChoices.map((r) => (
+                <option key={r} value={r}>
+                  {ROLE_LABELS[r]}
+                </option>
+              ))}
+            </select>
+          </div>
+          <fieldset className="field">
+            <legend>功能權限（選角色時帶入預設，可再調整）</legend>
+            {PERMISSIONS.map((p) => (
+              <label key={p} className="checkbox">
+                <input type="checkbox" checked={perms.includes(p)} onChange={() => toggle(p)} /> {PERMISSION_LABELS[p]}
+              </label>
+            ))}
+          </fieldset>
+          <ApiErrorAlert error={memberError} />
+          <div className="row-actions">
+            <button type="submit" className="btn btn--primary" disabled={busy}>
+              {existing ? '儲存變更' : '加入成員'}
+            </button>
+            <button type="button" className="btn btn--secondary" onClick={() => setOpened(null)}>
+              取消
+            </button>
+          </div>
+        </form>
+      </SlideOver>
 
       {removing && (
         <ConfirmDialog

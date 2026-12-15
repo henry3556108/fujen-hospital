@@ -1,9 +1,20 @@
-import { useRef, useState, type FormEvent } from 'react';
+import { useState, type FormEvent } from 'react';
 import { Link } from 'react-router-dom';
 import { useResource } from '../../api/useResource';
 import { useSession } from '../../auth/SessionContext';
-import { Alert, ApiErrorAlert, Badge, Card, ConfirmDialog, Icon, SidePanel, SplitLayout, Toggle } from '../../components/ui';
+import { Alert, ApiErrorAlert, Badge, Card, ConfirmDialog, Icon, SlideOver, Toast, Toggle, useSlideOverClose } from '../../components/ui';
 import { RUN_STATUS_LABELS, formatTime, type FhirMapping, type FhirSchedule, type FhirSource } from './types';
+
+/** 面板內的「取消」：走 SlideOver 的關閉流程（有沒存的修改會先問）；不在面板裡時用 fallback */
+function PanelCancelButton({ fallback, className = 'btn btn--secondary', disabled }: { fallback?: () => void; className?: string; disabled?: boolean }) {
+  const close = useSlideOverClose() ?? fallback;
+  if (!close) return null;
+  return (
+    <button type="button" className={className} disabled={disabled} onClick={close}>
+      取消
+    </button>
+  );
+}
 
 /** 間隔轉成白話：每 30 分鐘、每 6 小時、每天 */
 export function intervalText(minutes: number): string {
@@ -12,7 +23,7 @@ export function intervalText(minutes: number): string {
   return `每 ${minutes} 分鐘`;
 }
 
-/** FHIR 排程任務（設計稿 B26）：排程清單＋右側新增排程；刪除先確認。 */
+/** FHIR 排程任務（設計稿 B26）：排程清單；「新增排程」從右側滑出面板；刪除先確認。 */
 export function SchedulesPage() {
   const { api, project } = useSession();
   const base = `/api/projects/${project!.id}/fhir`;
@@ -26,10 +37,12 @@ export function SchedulesPage() {
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<unknown>(null);
   const [deleting, setDeleting] = useState<FhirSchedule | null>(null);
-  const nameRef = useRef<HTMLInputElement>(null);
+  const [creating, setCreating] = useState(false);
+  const [formError, setFormError] = useState<unknown>(null);
 
-  async function act(action: () => Promise<unknown>, message: string): Promise<boolean> {
+  async function act(action: () => Promise<unknown>, message: string, onError: (e: unknown) => void = setError): Promise<boolean> {
     setError(null);
+    setFormError(null);
     setNotice(null);
     try {
       await action();
@@ -37,7 +50,7 @@ export function SchedulesPage() {
       schedules.reload();
       return true;
     } catch (e) {
-      setError(e);
+      onError(e);
       return false;
     }
   }
@@ -47,6 +60,12 @@ export function SchedulesPage() {
     setSourceId('');
     setMappingId('');
     setInterval('60');
+    setFormError(null);
+  }
+  const dirty = name !== '' || sourceId !== '' || mappingId !== '' || interval !== '60';
+  function closeCreate() {
+    setCreating(false);
+    reset();
   }
 
   function create(e: FormEvent) {
@@ -60,18 +79,19 @@ export function SchedulesPage() {
           interval_minutes: Number(interval),
         }),
       `已新增排程「${name}」`,
-    ).then((ok) => ok && reset());
+      setFormError,
+    ).then((ok) => ok && closeCreate());
   }
 
   const label = (list: { id: number; name: string }[] | null, id: number) => list?.find((x) => x.id === id)?.name ?? `#${id}`;
   const missing = (sources.data && sources.data.length === 0) || (mappings.data && mappings.data.length === 0);
 
-  const side = (
-    <SidePanel title="新增排程">
+  const panel = (
+    <SlideOver open={creating} title="新增排程" onClose={closeCreate} dirty={dirty} dirtyMessage="新排程還沒建立。">
       <form aria-label="新增排程" className="stack" onSubmit={create}>
         <div className="field">
           <label htmlFor="sch-name">排程名稱（必填）</label>
-          <input id="sch-name" ref={nameRef} className="input" value={name} onChange={(e) => setName(e.target.value)} />
+          <input id="sch-name" className="input" autoFocus value={name} onChange={(e) => setName(e.target.value)} />
         </div>
         <div className="field">
           <label htmlFor="sch-source">來源</label>
@@ -116,28 +136,28 @@ export function SchedulesPage() {
         <Link to="/admin/fhir/sources" className="fhir-more">
           管理來源與規則 ›
         </Link>
+        <ApiErrorAlert error={formError} />
         <div className="fhir-form-actions">
-          <button type="button" className="btn btn--secondary" onClick={reset}>
-            取消
-          </button>
+          <PanelCancelButton />
           <button type="submit" className="btn btn--primary" disabled={!name || !sourceId || !mappingId}>
             新增排程
           </button>
         </div>
       </form>
-    </SidePanel>
+    </SlideOver>
   );
 
   return (
-    <SplitLayout side={side}>
-      {notice && <Alert tone="success">{notice}</Alert>}
+    <div className="stack">
+      <Toast message={notice} onClose={() => setNotice(null)} />
+      {panel}
       <ApiErrorAlert error={error} />
       <ApiErrorAlert error={schedules.error} />
       <Card
         title="排程清單"
         flush
         extra={
-          <button type="button" className="btn btn--secondary btn--small" onClick={() => nameRef.current?.focus()}>
+          <button type="button" className="btn btn--secondary btn--small" onClick={() => setCreating(true)}>
             ＋ 新增排程
           </button>
         }
@@ -225,6 +245,6 @@ export function SchedulesPage() {
           </p>
         </ConfirmDialog>
       )}
-    </SplitLayout>
+    </div>
   );
 }

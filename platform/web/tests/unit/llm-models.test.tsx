@@ -56,12 +56,47 @@ describe('模型管理', () => {
         HttpResponse.json({ name: 'gemma-test', config: {}, runtime: { running: true, quantization_level: 'Q8_0', num_thread: 4, processor: 'gpu', vram_bytes: 0, runtime: 'ollama' } })),
     );
     const { user } = await renderApp('/llm/models', 'ca01');
+    // 載入設定不會自己打開：按列上的「載入設定」才從右側滑出
+    const row = (await screen.findByRole('rowheader', { name: 'gemma-test' })).closest('tr')!;
+    expect(screen.queryByRole('form', { name: 'gemma-test 載入設定' })).toBeNull();
+    await user.click(within(row).getByRole('button', { name: '載入設定' }));
     const form = await screen.findByRole('form', { name: 'gemma-test 載入設定' });
-    await user.click(within(form).getByLabelText('8-bit'));
+    await user.click(await within(form).findByLabelText('8-bit'));
     await user.click(within(form).getByRole('button', { name: '套用並重新載入' }));
-    expect(await within(form).findByText(/已依新設定重新載入/)).toBeInTheDocument();
+    // 成功：面板關閉，右上浮動提示
+    expect(await screen.findByText(/gemma-test：已依新設定重新載入/)).toBeInTheDocument();
+    expect(screen.queryByRole('form', { name: 'gemma-test 載入設定' })).toBeNull();
     expect(sent).toEqual([{ quantization: '8bit', cpu: 8, memory_gb: 16, gpu_type: 'gpu-exclusive', gpu_count: 1 }]);
     expect(loads).toBe(1);
+  });
+
+  it('載入設定改過欄位後關閉要先確認；選「繼續編輯」留在面板，失敗訊息顯示在按鈕下方', async () => {
+    server.use(
+      catalog(true, false),
+      http.get(`${P}/models/:name/load-config`, () =>
+        HttpResponse.json({ name: 'gemma-test', quantization: '4bit', cpu: 8, memory_gb: 16, gpu_type: 'cpu', gpu_count: 0 })),
+      http.put(`${P}/models/:name/load-config`, () => HttpResponse.json({ detail: '記憶體不足' }, { status: 422 })),
+    );
+    const { user } = await renderApp('/llm/models', 'ca01');
+    const row = (await screen.findByRole('rowheader', { name: 'gemma-test' })).closest('tr')!;
+    await user.click(within(row).getByRole('button', { name: '載入設定' }));
+    const panel = await screen.findByRole('dialog', { name: '載入設定：gemma-test' });
+    // 沒改過：直接關閉
+    await user.click(within(panel).getByRole('button', { name: '關閉' }));
+    expect(screen.queryByRole('dialog', { name: '載入設定：gemma-test' })).toBeNull();
+    await user.click(within(row).getByRole('button', { name: '載入設定' }));
+    const form = await screen.findByRole('form', { name: 'gemma-test 載入設定' });
+    await user.click(await within(form).findByLabelText('8-bit'));
+    await user.keyboard('{Escape}');
+    const ask = await screen.findByRole('dialog', { name: '還沒儲存，確定要關閉嗎？' });
+    await user.click(within(ask).getByRole('button', { name: '繼續編輯' }));
+    expect(screen.getByRole('form', { name: 'gemma-test 載入設定' })).toBeInTheDocument();
+    await user.click(within(form).getByRole('button', { name: '儲存載入設定' }));
+    expect(await within(form).findByText(/記憶體不足/)).toBeInTheDocument();
+    // 確認後關閉
+    await user.click(screen.getByTestId('slideover-backdrop'));
+    await user.click(within(await screen.findByRole('dialog', { name: '還沒儲存，確定要關閉嗎？' })).getByRole('button', { name: '不儲存，關閉' }));
+    expect(screen.queryByRole('form', { name: 'gemma-test 載入設定' })).toBeNull();
   });
 
   it('admin adds a model by Hugging Face name after inspecting it', async () => {

@@ -139,10 +139,11 @@ describe('建模管理：頁面', () => {
     const form = await screen.findByRole('form', { name: '確認並送出' });
     expect(within(form).queryByLabelText('訓練種類')).toBeNull();
     await user.type(within(form).getByLabelText('Label（以逗號分隔）'), 'a, b');
-    const name = within(form).getByLabelText('設定名稱');
+    await user.click(within(form).getByRole('button', { name: '確認設定' }));
+    const name = screen.getByLabelText('設定名稱');
     await user.clear(name);
     await user.type(name, '精靈分類');
-    await user.click(within(form).getByRole('button', { name: '開始訓練' }));
+    await user.click(screen.getByRole('button', { name: '開始訓練' }));
     expect(await screen.findByText(/訓練 #1（精靈分類）/)).toBeInTheDocument();
     expect(await screen.findByRole('heading', { name: /訓練 #1：精靈分類/ })).toBeInTheDocument();
     expect(trainingMock().settings.map((s) => s.name)).toEqual(['精靈分類']);
@@ -155,15 +156,17 @@ describe('建模管理：頁面', () => {
     await first.user.click(screen.getByRole('button', { name: '下一步：確認資料' }));
     await first.user.click(await screen.findByRole('button', { name: '下一步：確認並送出' }));
     const form = await screen.findByRole('form', { name: '確認並送出' });
-    await first.user.type(within(form).getByLabelText('設定名稱'), 'A');
+    await first.user.click(within(form).getByRole('button', { name: '確認設定' }));
+    await first.user.type(screen.getByLabelText('設定名稱'), 'A');
     await first.user.type(within(form).getByLabelText('Label（以逗號分隔）'), 'a, b');
-    await first.user.click(within(form).getByRole('button', { name: '開始訓練' }));
+    await first.user.click(screen.getByRole('button', { name: '開始訓練' }));
     await screen.findByText(/已送出訓練 #/);
     first.unmount();
 
     const { user } = await renderAt('/training/settings');
     const name = trainingMock().settings[0].name;
     expect(await screen.findByRole('link', { name: `套用「${name}」` })).toHaveAttribute('href', `/training/new?setting=${trainingMock().settings[0].id}`);
+    await user.click(screen.getByRole('button', { name: `查看「${name}」的詳細設定` }));
     await user.click(screen.getByRole('button', { name: `複製「${name}」` }));
     expect(await screen.findByText(`已複製為「${name}（複本）」。`)).toBeInTheDocument();
     // 六-5：已有「（複本）」時再複製，不再 409，自動取「（複本 2）」
@@ -181,9 +184,10 @@ describe('模型部署與推論服務：頁面', () => {
     await first.user.click(screen.getByRole('button', { name: '下一步：確認資料' }));
     await first.user.click(await screen.findByRole('button', { name: '下一步：確認並送出' }));
     const form = await screen.findByRole('form', { name: '確認並送出' });
-    await first.user.type(within(form).getByLabelText('設定名稱'), 'M');
+    await first.user.click(within(form).getByRole('button', { name: '確認設定' }));
+    await first.user.type(screen.getByLabelText('設定名稱'), 'M');
     await first.user.type(within(form).getByLabelText('Label（以逗號分隔）'), 'a, b');
-    await first.user.click(within(form).getByRole('button', { name: '開始訓練' }));
+    await first.user.click(screen.getByRole('button', { name: '開始訓練' }));
     await waitFor(() => expect(screen.getByTestId('run-status')).toHaveTextContent('已完成'), { timeout: 10_000 });
     first.unmount();
 
@@ -200,9 +204,10 @@ describe('模型部署與推論服務：頁面', () => {
     await first.user.click(screen.getByRole('button', { name: '下一步：確認資料' }));
     await first.user.click(await screen.findByRole('button', { name: '下一步：確認並送出' }));
     const form = await screen.findByRole('form', { name: '確認並送出' });
-    await first.user.type(within(form).getByLabelText('設定名稱'), 'R');
+    await first.user.click(within(form).getByRole('button', { name: '確認設定' }));
+    await first.user.type(screen.getByLabelText('設定名稱'), 'R');
     await first.user.type(within(form).getByLabelText('Label（以逗號分隔）'), 'a, b');
-    await first.user.click(within(form).getByRole('button', { name: '開始訓練' }));
+    await first.user.click(screen.getByRole('button', { name: '開始訓練' }));
     await waitFor(() => expect(screen.getByTestId('run-status')).toHaveTextContent('已完成'), { timeout: 10_000 });
     first.unmount();
 
@@ -233,7 +238,8 @@ describe('大型語言模型', () => {
   });
 
   it('internal service shows a publish summary', async () => {
-    await renderAt('/llm/services', 'ca01');
+    const { user } = await renderAt('/llm/services', 'ca01');
+    await user.click(await screen.findByRole('button', { name: '發布為內部服務' }));
     expect(await screen.findByTestId('publish-summary')).toHaveTextContent('授權對象');
   });
 

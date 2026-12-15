@@ -24,8 +24,11 @@ import {
   StatTile,
   StatusDot,
   Stepper,
+  Toast,
   Toggle,
   formatPercent,
+  usePaged,
+  useSlideOverClose,
   pageItems,
   stepState,
 } from '../../../src/components/ui';
@@ -164,6 +167,133 @@ describe('SlideOver', () => {
     expect(onClose).toHaveBeenCalledTimes(2);
     await userEvent.click(screen.getByTestId('slideover-backdrop'));
     expect(onClose).toHaveBeenCalledTimes(3);
+  });
+});
+
+describe('SlideOver with unsaved changes', () => {
+  it('backdrop, Esc and the close button ask first; 繼續編輯 keeps it open, 不儲存，關閉 closes', async () => {
+    const onClose = vi.fn();
+    render(
+      <SlideOver open dirty dirtyMessage="帳號設定還沒儲存。" title="編輯帳號" onClose={onClose}>
+        內容
+      </SlideOver>,
+    );
+    await userEvent.click(screen.getByTestId('slideover-backdrop'));
+    expect(onClose).not.toHaveBeenCalled();
+    const ask = screen.getByRole('dialog', { name: '還沒儲存，確定要關閉嗎？' });
+    expect(ask).toHaveTextContent('帳號設定還沒儲存。');
+    await userEvent.click(within(ask).getByRole('button', { name: '繼續編輯' }));
+    expect(screen.queryByRole('dialog', { name: '還沒儲存，確定要關閉嗎？' })).toBeNull();
+    expect(screen.getByRole('dialog', { name: '編輯帳號' })).toBeInTheDocument();
+
+    fireEvent.keyDown(document, { key: 'Escape' });
+    expect(onClose).not.toHaveBeenCalled();
+    await userEvent.click(screen.getByRole('button', { name: '繼續編輯' }));
+
+    await userEvent.click(within(screen.getByRole('dialog', { name: '編輯帳號' })).getByRole('button', { name: '關閉' }));
+    await userEvent.click(screen.getByRole('button', { name: '不儲存，關閉' }));
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it('closes right away when nothing changed', async () => {
+    const onClose = vi.fn();
+    render(
+      <SlideOver open dirty={false} title="編輯帳號" onClose={onClose}>
+        內容
+      </SlideOver>,
+    );
+    await userEvent.click(screen.getByTestId('slideover-backdrop'));
+    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole('dialog', { name: '還沒儲存，確定要關閉嗎？' })).toBeNull();
+  });
+});
+
+describe('SlideOver nested', () => {
+  it('Esc closes only the top panel', () => {
+    const outer = vi.fn();
+    const inner = vi.fn();
+    render(
+      <SlideOver open title="匯入資料" onClose={outer}>
+        <SlideOver open title="取回結果" onClose={inner}>
+          結果
+        </SlideOver>
+      </SlideOver>,
+    );
+    fireEvent.keyDown(document, { key: 'Escape' });
+    expect(inner).toHaveBeenCalledTimes(1);
+    expect(outer).not.toHaveBeenCalled();
+  });
+});
+
+describe('useSlideOverClose', () => {
+  it('a cancel button inside the panel asks first when dirty', async () => {
+    const onClose = vi.fn();
+    function Cancel() {
+      const close = useSlideOverClose();
+      return (
+        <button type="button" onClick={() => close?.()}>
+          取消
+        </button>
+      );
+    }
+    render(
+      <SlideOver open dirty title="編輯群組" onClose={onClose} footer={<Cancel />}>
+        內容
+      </SlideOver>,
+    );
+    await userEvent.click(screen.getByRole('button', { name: '取消' }));
+    expect(onClose).not.toHaveBeenCalled();
+    await userEvent.click(screen.getByRole('button', { name: '不儲存，關閉' }));
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('Toast', () => {
+  it('shows a status message that closes by button and by itself', async () => {
+    vi.useFakeTimers();
+    try {
+      const onClose = vi.fn();
+      const { rerender } = render(<Toast message="已儲存帳號 pi01" onClose={onClose} duration={3000} />);
+      expect(screen.getByRole('status')).toHaveTextContent('已儲存帳號 pi01');
+      fireEvent.click(screen.getByRole('button', { name: '關閉提示' }));
+      expect(onClose).toHaveBeenCalledTimes(1);
+      act(() => vi.advanceTimersByTime(3000));
+      expect(onClose).toHaveBeenCalledTimes(2);
+      rerender(<Toast message={null} onClose={onClose} />);
+      expect(screen.queryByRole('status')).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
+describe('usePaged', () => {
+  function List({ n }: { n: number }) {
+    const items = Array.from({ length: n }, (_, i) => `第${i + 1}筆`);
+    const { rows, pager } = usePaged(items, { pageSize: 10, label: '紀錄分頁' });
+    return (
+      <div>
+        <ul>
+          {rows.map((r) => (
+            <li key={r}>{r}</li>
+          ))}
+        </ul>
+        {pager}
+      </div>
+    );
+  }
+
+  it('shows one page at a time and hides the pager when everything fits', async () => {
+    const { rerender } = render(<List n={25} />);
+    expect(screen.getAllByRole('listitem')).toHaveLength(10);
+    expect(screen.getByText('顯示第 1–10 筆，共 25 筆')).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: '第 3 頁' }));
+    expect(screen.getAllByRole('listitem').map((li) => li.textContent)).toEqual(['第21筆', '第22筆', '第23筆', '第24筆', '第25筆']);
+    rerender(<List n={12} />);
+    expect(screen.getByText('第11筆')).toBeInTheDocument();
+    rerender(<List n={8} />);
+    expect(screen.getAllByRole('listitem')).toHaveLength(8);
+    expect(screen.queryByRole('navigation', { name: '紀錄分頁' })).toBeNull();
   });
 });
 

@@ -15,6 +15,7 @@ import {
   PageHeader,
   SegmentedTabs,
   tabPanelId,
+  usePaged,
   type BadgeTone,
 } from "../../components/ui";
 import { platformEnv } from "../../runtimeConfig";
@@ -218,9 +219,12 @@ function TokenTable({
   label: string;
   onChanged: () => void;
 }) {
+  // 權杖多時分頁顯示，不把頁面拉長
+  const { rows: pageRows, pager } = usePaged(rows, { label: `${label}分頁` });
   if (rows.length === 0)
     return <p className="gp-pad text-muted">目前沒有權杖。</p>;
   return (
+    <>
     <div className="table-wrap">
       <table aria-label={label}>
         <thead>
@@ -237,7 +241,7 @@ function TokenTable({
           </tr>
         </thead>
         <tbody>
-          {rows.map((r) => (
+          {pageRows.map((r) => (
             <tr key={r.id}>
               {manager && <td>{r.username ?? "—"}</td>}
               <th scope="row">{r.name}</th>
@@ -268,6 +272,8 @@ function TokenTable({
         </tbody>
       </table>
     </div>
+    {pager}
+    </>
   );
 }
 

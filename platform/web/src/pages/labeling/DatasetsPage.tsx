@@ -1,8 +1,9 @@
 // 標註資料集（設計稿 A04）：清單、建立、匯入診斷結果；
 // 單一資料集：資料集與版本選擇、繼續確認、已確認／待確認進度、明細表與分頁、右側資料集資訊（類別統計、來源統計）。
+// 2026-12-15 版面規則：建立資料集、匯入診斷結果都從右側滑出（匯入用 CSV／FHIR 分頁，一次只顯示一種表單），完成用浮動提示。
 import { useState, type FormEvent } from 'react';
 import { formatMinute } from '../../components/format';
-import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
+import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { useResource } from '../../api/useResource';
 import { Alert, ApiErrorAlert } from '../../components/Alert';
 import {
@@ -15,9 +16,12 @@ import {
   InfoList,
   PageHeader,
   Pagination,
+  SegmentedTabs,
   SidePanel,
   SlideOver,
   SplitLayout,
+  tabPanelId,
+  Toast,
 } from '../../components/ui';
 import { useProjectAccess } from '../data/access';
 import { useLabelingApi, type LabelingApi } from './api';
@@ -26,6 +30,7 @@ import { FhirImport } from './FhirImport';
 import { LabelingNav } from './LabelingNav';
 import { useScopes, workbenchPath } from './pending';
 import {
+  type StudySummary,
   SOURCE_LABELS,
   STATUS_LABELS,
   TASK_LABELS,
@@ -83,6 +88,7 @@ function Datasets({ labeling }: { labeling: LabelingApi }) {
   const [removing, setRemoving] = useState<LabelDataset | null>(null);
   const [removeError, setRemoveError] = useState<unknown>(null);
   const [removed, setRemoved] = useState('');
+  const [panel, setPanel] = useState<'create' | 'import' | null>(null);
   const reload = () => {
     datasets.reload();
     summary.reload();
@@ -104,9 +110,24 @@ function Datasets({ labeling }: { labeling: LabelingApi }) {
   return (
     <>
       <ApiErrorAlert error={datasets.error} />
-      <ApiErrorAlert error={removeError} />
-      {removed ? <Alert tone="success">{removed}</Alert> : null}
-      <Card title="全部資料集" flush className="section">
+      <Toast message={removed} onClose={() => setRemoved('')} />
+      <Card
+        title="全部資料集"
+        flush
+        className="section"
+        extra={
+          <div className="row-actions">
+            <button type="button" className="btn btn--secondary" onClick={() => setPanel('create')}>
+              建立標註資料集
+            </button>
+            <button type="button" className="btn btn--secondary" onClick={() => setPanel('import')}>
+              匯入診斷結果
+            </button>
+          </div>
+        }
+      >
+        {/* 刪除失敗的原因放在表格（刪除鈕）旁 */}
+        <ApiErrorAlert error={removeError} />
         {datasets.loading && !datasets.data ? (
           <p role="status" className="loading lb-card-note">
             載入中…
@@ -115,7 +136,7 @@ function Datasets({ labeling }: { labeling: LabelingApi }) {
           <EmptyState
             icon="database"
             title="還沒有標註資料集"
-            description="專案第一次有標註時會自動建立一份；也可以在下方自己建立，或匯入診斷結果。"
+            description="專案第一次有標註時會自動建立一份；也可以按右上「建立標註資料集」自己建立，或「匯入診斷結果」。"
           />
         ) : (
           <div className="table-wrap">
@@ -172,18 +193,59 @@ function Datasets({ labeling }: { labeling: LabelingApi }) {
           刪除標註資料集「{removing.name}」？資料集與它的版本紀錄會一併刪除，無法復原；標註本身不會刪除，仍保留在影像上，其他資料集照樣可以使用。
         </ConfirmDialog>
       ) : null}
-      <CreateDataset labeling={labeling} existing={list} onCreated={reload} />
-      <CsvImport labeling={labeling} studies={summary.data?.studies ?? []} datasets={list} onDone={reload} />
-      <FhirImport labeling={labeling} datasets={list} onDone={reload} />
+      <CreateDataset open={panel === 'create'} onClose={() => setPanel(null)} labeling={labeling} existing={list} onCreated={reload} />
+      <ImportPanel open={panel === 'import'} onClose={() => setPanel(null)} labeling={labeling} studies={summary.data?.studies ?? []} datasets={list} onDone={reload} />
     </>
   );
 }
 
-function CreateDataset({ labeling, existing, onCreated }: { labeling: LabelingApi; existing: LabelDataset[]; onCreated: () => void }) {
+/** 匯入診斷結果（滑出面板）：CSV 與 FHIR 兩種來源用分頁切換，一次只顯示一種表單；結果與未標註清單留在面板裡。 */
+function ImportPanel({ open, onClose, labeling, studies, datasets, defaultDatasetId, onDone }: {
+  open: boolean;
+  onClose: () => void;
+  labeling: LabelingApi;
+  studies: StudySummary[];
+  datasets: LabelDataset[];
+  defaultDatasetId?: number;
+  onDone: () => void;
+}) {
+  const [source, setSource] = useState<'csv' | 'fhir'>('csv');
+  return (
+    <SlideOver open={open} title="匯入診斷結果" onClose={onClose} width="44rem">
+      <SegmentedTabs
+        label="診斷結果的來源"
+        idPrefix="dx-import"
+        value={source}
+        onChange={setSource}
+        items={[
+          { key: 'csv', label: 'CSV 診斷表' },
+          { key: 'fhir', label: 'FHIR Server' },
+        ]}
+      />
+      <div role="tabpanel" id={tabPanelId('dx-import', source)} aria-labelledby={`dx-import-${source}-tab`}>
+        {source === 'csv' ? (
+          <CsvImport labeling={labeling} studies={studies} datasets={datasets} defaultDatasetId={defaultDatasetId} onDone={onDone} bare />
+        ) : (
+          <FhirImport labeling={labeling} datasets={datasets} defaultDatasetId={defaultDatasetId} onDone={onDone} bare />
+        )}
+      </div>
+    </SlideOver>
+  );
+}
+
+/** 建立標註資料集（滑出面板）：建立後直接打開這份資料集。 */
+function CreateDataset({ open, onClose, labeling, existing, onCreated }: {
+  open: boolean;
+  onClose: () => void;
+  labeling: LabelingApi;
+  existing: LabelDataset[];
+  onCreated: () => void;
+}) {
   const scopes = useScopes();
+  const navigate = useNavigate();
   const [error, setError] = useState<unknown>(null);
-  const [created, setCreated] = useState<LabelDataset | null>(null);
   const [busy, setBusy] = useState(false);
+  const [dirty, setDirty] = useState(false);
 
   async function submit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
@@ -206,9 +268,11 @@ function CreateDataset({ labeling, existing, onCreated }: { labeling: LabelingAp
         scope_id: scope ? Number(scope) : null,
         classes,
       });
-      setCreated(d);
       formEl.reset();
+      setDirty(false);
       onCreated();
+      onClose();
+      navigate(`/labeling/datasets/${d.id}`, { state: { created: d.name } });
     } catch (err) {
       setError(err);
     } finally {
@@ -217,15 +281,9 @@ function CreateDataset({ labeling, existing, onCreated }: { labeling: LabelingAp
   }
 
   return (
-    <details className="card section lb-create">
-      <summary>建立標註資料集</summary>
-      <ApiErrorAlert error={error} />
-      {created ? (
-        <Alert tone="success">
-          已建立「{created.name}」。<Link to={`/labeling/datasets/${created.id}`}>開啟這份資料集</Link>
-        </Alert>
-      ) : null}
-      <form aria-label="建立標註資料集" onSubmit={submit} noValidate>
+    <SlideOver open={open} title="建立標註資料集" onClose={() => { setError(null); setDirty(false); onClose(); }} dirty={dirty}
+      dirtyMessage="標註資料集還沒建立。">
+      <form aria-label="建立標註資料集" onSubmit={submit} onChange={() => setDirty(true)} noValidate className="stack">
         <div className="form-grid">
           <div className="field">
             <label htmlFor="ds-name">名稱（必填）</label>
@@ -260,11 +318,14 @@ function CreateDataset({ labeling, existing, onCreated }: { labeling: LabelingAp
             </span>
           </div>
         </div>
-        <button type="submit" className="btn btn--secondary" disabled={busy}>
-          {busy ? '建立中…' : '建立'}
-        </button>
+        <ApiErrorAlert error={error} />
+        <div className="row-actions">
+          <button type="submit" className="btn btn--primary" disabled={busy}>
+            {busy ? '建立中…' : '建立'}
+          </button>
+        </div>
       </form>
-    </details>
+    </SlideOver>
   );
 }
 
@@ -284,6 +345,9 @@ export function LabelDatasetPage() {
 function Dataset({ labeling, id }: { labeling: LabelingApi; id: number }) {
   const { can, project } = useProjectAccess();
   const navigate = useNavigate();
+  // 從「建立標註資料集」過來：浮動提示
+  const location = useLocation();
+  const [created, setCreated] = useState((location.state as { created?: string } | null)?.created ?? null);
   const [search, setSearch] = useSearchParams();
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(ITEMS_PAGE);
@@ -500,17 +564,9 @@ function Dataset({ labeling, id }: { labeling: LabelingApi; id: number }) {
         </SplitLayout>
       </div>
 
-      <SlideOver open={importing} title="匯入診斷結果" onClose={() => setImporting(false)} width="40rem">
-        <CsvImport
-          labeling={labeling}
-          studies={summary.data?.studies ?? []}
-          datasets={datasets.data ?? [d]}
-          defaultDatasetId={d.id}
-          onDone={reload}
-          bare
-        />
-        <FhirImport labeling={labeling} datasets={datasets.data ?? [d]} defaultDatasetId={d.id} onDone={reload} bare />
-      </SlideOver>
+      <ImportPanel open={importing} onClose={() => setImporting(false)} labeling={labeling} studies={summary.data?.studies ?? []}
+        datasets={datasets.data ?? [d]} defaultDatasetId={d.id} onDone={reload} />
+      <Toast message={created ? `已建立標註資料集「${created}」。` : null} onClose={() => setCreated(null)} />
     </>
   );
 }

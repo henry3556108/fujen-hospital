@@ -3,6 +3,7 @@
 import { useState, type FormEvent } from 'react';
 import { Link } from 'react-router-dom';
 import { Alert, ApiErrorAlert } from '../../components/Alert';
+import { usePaged } from '../../components/ui';
 import type { FhirDiagnosisType, LabelingApi } from './api';
 import type { CsvResult, CsvRowStatus, LabelDataset } from './types';
 
@@ -60,15 +61,18 @@ export function FhirImport({
   }
 
   const problems = result?.results.filter((r) => r.status !== 'matched') ?? [];
+  // 未標註的病人可能很多：分頁顯示
+  const { rows: problemRows, pager } = usePaged(problems, { label: '未標註的病人分頁' });
   return (
-    <section className={bare ? 'stack section' : 'ui-card lb-csv section'} aria-labelledby="fhir-import-title">
-      <h2 id="fhir-import-title" className={bare ? undefined : 'ui-card__title'}>
-        從 FHIR Server 取得診斷結果
-      </h2>
+    <section className={bare ? 'stack' : 'ui-card lb-csv section'} aria-labelledby={bare ? undefined : 'fhir-import-title'}>
+      {bare ? null : (
+        <h2 id="fhir-import-title" className="ui-card__title">
+          從 FHIR Server 取得診斷結果
+        </h2>
+      )}
       <p className="text-muted">
         用專案內影像的病歷號查詢平台整合的 FHIR Server，取得病人的診斷（Condition）或檢查報告結論（DiagnosticReport），一次完成分類標註。同一位病人有不同診斷時不會標註，請在下方清單確認。
       </p>
-      <ApiErrorAlert error={error} />
       <form className="lb-csv-form" aria-label="從 FHIR Server 取得診斷結果" onSubmit={submit} noValidate>
         <fieldset className="field">
           <legend>要查詢的診斷資料</legend>
@@ -119,6 +123,8 @@ export function FhirImport({
             </div>
           ) : null}
         </fieldset>
+        {/* 錯誤放在送出鈕旁邊 */}
+        <ApiErrorAlert error={error} />
         <button type="submit" className="btn btn--primary lb-csv-form__submit" disabled={busy}>
           {busy ? '查詢中…' : '查詢並匯入'}
         </button>
@@ -148,7 +154,7 @@ export function FhirImport({
                   </tr>
                 </thead>
                 <tbody>
-                  {problems.map((r) => (
+                  {problemRows.map((r) => (
                     <tr key={r.row}>
                       <th scope="row">{r.key}</th>
                       <td>{r.label || '（無）'}</td>
@@ -160,6 +166,7 @@ export function FhirImport({
               </table>
             </div>
           ) : null}
+          {pager}
         </div>
       ) : null}
     </section>

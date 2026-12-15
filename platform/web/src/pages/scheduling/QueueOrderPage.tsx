@@ -1,7 +1,7 @@
 import { useState, type ReactNode } from 'react';
 import { useResource } from '../../api/useResource';
 import { useSession } from '../../auth/SessionContext';
-import { Alert, ApiErrorAlert, Badge, SidePanel } from '../../components/ui';
+import { Alert, ApiErrorAlert, Badge, SlideOver, Toast } from '../../components/ui';
 import { formatTime } from '../../components/format';
 import { SchedulingPage } from './SchedulingRoutes';
 import { SHARED_PATH, SharedSettingsForm } from './SharedSchedulingPage';
@@ -38,30 +38,34 @@ function linkText(j: QueueJob): string {
 
 const same = (a: number[], b: number[]) => a.length === b.length && a.every((x, i) => x === b[i]);
 
-/** 右欄：共享排程設定（時間片份數、工作時限），與「共享排程設定」分頁同一份表單 */
-function SharedPanel() {
+/** 每個佇列先顯示的等待中／暫存工作件數；超過時按「顯示全部」展開 */
+const FIRST_N = 10;
+
+/**
+ * 共享排程設定（時間片份數、工作時限）：頁首按鈕打開的滑出面板，與「共享排程設定」分頁同一份表單。
+ * 儲存成功後關閉面板，由頁面以 Toast 顯示結果。
+ */
+function SharedPanel({ onClose, onSaved }: { onClose: () => void; onSaved: (message: string) => void }) {
   const { api } = useSession();
   const settings = useResource(() => api.get<SharedSchedulingSettings>(SHARED_PATH));
-  const [notice, setNotice] = useState<string | null>(null);
+  const [dirty, setDirty] = useState(false);
   return (
-    <SidePanel title="共享排程設定">
+    <SlideOver open title="共享排程設定" onClose={onClose} dirty={dirty} dirtyMessage="共享排程設定還沒儲存。">
       <ApiErrorAlert error={settings.error} />
-      {notice && <Alert tone="success">{notice}</Alert>}
       {settings.loading && !settings.data && <p role="status">載入中…</p>}
       {settings.data && (
         <SharedSettingsForm
           initial={settings.data}
           submitLabel="儲存共享排程設定"
           idPrefix="panel-"
-          secondary
-          onSaved={(saved) => {
-            settings.setData(saved);
-            setNotice(`已儲存共享排程設定：時間片 ${saved.time_slice_replicas} 份、工作時限 ${saved.job_timeout_minutes} 分鐘`);
-          }}
+          onDirtyChange={setDirty}
+          onSaved={(saved) =>
+            onSaved(`已儲存共享排程設定：時間片 ${saved.time_slice_replicas} 份、工作時限 ${saved.job_timeout_minutes} 分鐘`)
+          }
         />
       )}
-      <Alert tone="info">「套用順序」只會調整等待中的工作，不會影響正在執行的工作。共享排程設定只影響共享池。</Alert>
-    </SidePanel>
+      <Alert tone="info">共享排程設定只影響共享池；「套用順序」只會調整等待中的工作，不會影響正在執行的工作。</Alert>
+    </SlideOver>
   );
 }
 
@@ -74,6 +78,9 @@ export function QueueOrderPage() {
   const [error, setError] = useState<unknown>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [sharedOpen, setSharedOpen] = useState(false);
+  // 等待中／暫存超過 FIRST_N 件時，已展開全部的佇列
+  const [expanded, setExpanded] = useState<Record<string, boolean>>({});
 
   function refresh() {
     setDrafts({});
@@ -106,18 +113,31 @@ export function QueueOrderPage() {
     <SchedulingPage
       title="佇列排程與共享排程設定"
       subtitle="管理不同資源類型的佇列排程與共享規則"
-      side={<SharedPanel />}
       actions={
-        <button type="button" className="btn btn--secondary" onClick={refresh} disabled={queues.loading || busy}>
-          重新整理
-        </button>
+        <>
+          <button type="button" className="btn btn--secondary" onClick={() => setSharedOpen(true)}>
+            共享排程設定
+          </button>
+          <button type="button" className="btn btn--secondary" onClick={refresh} disabled={queues.loading || busy}>
+            重新整理
+          </button>
+        </>
       }
     >
+      {sharedOpen && (
+        <SharedPanel
+          onClose={() => setSharedOpen(false)}
+          onSaved={(message) => {
+            setSharedOpen(false);
+            setNotice(message);
+          }}
+        />
+      )}
       <p className="text-muted">
         每個佇列依先後放行工作。執行中的工作不能移動；等待中的工作可用 ↑／↓ 調整後按「套用順序」，
         或「暫存」移出佇列，之後「恢復排隊」會排到最後。研究者取消自己的工作仍在訓練紀錄操作。
       </p>
-      {notice && <Alert tone="success">{notice}</Alert>}
+      <Toast message={notice} onClose={() => setNotice(null)} />
       <ApiErrorAlert error={error} />
       <ApiErrorAlert error={queues.error} />
       {queues.loading && !queues.data && <p role="status">載入中…</p>}
@@ -129,6 +149,9 @@ export function QueueOrderPage() {
           const order = draft && draft.length === current.length && draft.every((id) => byId.has(id)) ? draft : current;
           const changed = !same(order, current);
           const empty = q.running.length + q.waiting.length + q.held.length === 0;
+          // ↑／↓ 要能跨過任何一件，所以不分頁：先顯示前 FIRST_N 件，其餘按「顯示全部」展開
+          const all = expanded[q.queue] ?? false;
+          const hidden = all ? 0 : Math.max(0, order.length - FIRST_N) + Math.max(0, q.held.length - FIRST_N);
           return (
             <section key={q.queue} className={`ui-card sch-queue sch-queue--${QUEUE_TONE[q.queue] ?? 'other'}`} aria-labelledby={`queue-${q.queue}`}>
               <div className="sch-queue__head">
@@ -170,7 +193,7 @@ export function QueueOrderPage() {
                         <span className="text-muted">不可移動</span>
                       </Row>
                     ))}
-                    {order.map((id, i) => {
+                    {(all ? order : order.slice(0, FIRST_N)).map((id, i) => {
                       const j = byId.get(id)!;
                       return (
                         <Row key={id} job={j} order={`第 ${i + 1} 位`} tone="waiting">
@@ -211,7 +234,7 @@ export function QueueOrderPage() {
                         </Row>
                       );
                     })}
-                    {q.held.map((j) => (
+                    {(all ? q.held : q.held.slice(0, FIRST_N)).map((j) => (
                       <Row key={j.id} job={j} order={`暫存（${j.held_by ?? ''}，${formatTime(j.held_at)}）`} tone="held">
                         <button
                           type="button"
@@ -231,6 +254,16 @@ export function QueueOrderPage() {
                     ))}
                   </tbody>
                 </table>
+              )}
+              {(order.length > FIRST_N || q.held.length > FIRST_N) && (
+                <button
+                  type="button"
+                  className="btn btn--secondary btn--small sch-queue__more"
+                  aria-expanded={all}
+                  onClick={() => setExpanded((x) => ({ ...x, [q.queue]: !all }))}
+                >
+                  {all ? `只顯示前 ${FIRST_N} 件` : `顯示全部（另有 ${hidden} 件）`}
+                </button>
               )}
               {changed && (
                 <p className="text-muted sch-queue__pending" role="status">

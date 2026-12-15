@@ -8,10 +8,21 @@ import { useSession } from '../../auth/SessionContext';
 import { Alert, ApiErrorAlert } from '../../components/Alert';
 import { ConfirmDialog } from '../../components/ConfirmDialog';
 import { FileInput } from '../../components/FileInput';
-import { PageHeader, SplitLayout } from '../../components/ui';
+import { PageHeader, SlideOver, Toast, usePaged, useSlideOverClose } from '../../components/ui';
 import { invalidAccessions, parseAccessionFile, parseAccessions } from '../imaging/AllowlistEditor';
 import './admin.css';
 import { tierModelText, type GpuGroup } from '../scheduling/types';
+
+/** 面板內的「取消」：走 SlideOver 的關閉流程（有沒存的修改會先問）；不在面板裡時用 fallback */
+function PanelCancelButton({ fallback, className = 'btn btn--secondary', disabled }: { fallback?: () => void; className?: string; disabled?: boolean }) {
+  const close = useSlideOverClose() ?? fallback;
+  if (!close) return null;
+  return (
+    <button type="button" className={className} disabled={disabled} onClick={close}>
+      取消
+    </button>
+  );
+}
 
 export interface FormValues {
   name: string;
@@ -102,6 +113,8 @@ export function ProjectForm({
   groups,
   groupsError,
   keepValues = false,
+  bare = false,
+  onDirtyChange,
 }: {
   title: string;
   initial: FormValues;
@@ -112,11 +125,17 @@ export function ProjectForm({
   groupsError: unknown;
   /** 儲存後保留欄位內容（單一專案頁） */
   keepValues?: boolean;
+  /** 放在 SlideOver 裡：不畫卡片外框與標題（標題由面板顯示） */
+  bare?: boolean;
+  /** 欄位與初始值不同時回報（SlideOver 關閉前確認用） */
+  onDirtyChange?: (dirty: boolean) => void;
 }) {
   const [values, setValues] = useState(initial);
   const [error, setError] = useState<unknown>(null);
   const [busy, setBusy] = useState(false);
   const idp = title === '新增專案' ? 'new' : 'edit';
+  const dirty = (Object.keys(values) as (keyof FormValues)[]).some((k) => (values[k] ?? '') !== (initial[k] ?? ''));
+  useEffect(() => onDirtyChange?.(dirty), [dirty, onDirtyChange]);
 
   async function submit(e: FormEvent) {
     e.preventDefault();
@@ -136,9 +155,8 @@ export function ProjectForm({
     setValues((v) => ({ ...v, [k]: e.target.value }));
 
   return (
-    <form aria-label={title} className="ui-card adm-form-card" onSubmit={submit} noValidate>
-      <h2 className="ui-card__title">{title}</h2>
-      <ApiErrorAlert error={error} />
+    <form aria-label={title} className={bare ? 'adm-form-panel' : 'ui-card adm-form-card'} onSubmit={submit} noValidate>
+      {!bare && <h2 className="ui-card__title">{title}</h2>}
       <ApiErrorAlert error={groupsError} />
       <div className="adm-form">
         <div className="field">
@@ -177,15 +195,13 @@ export function ProjectForm({
         </div>
         {idp === 'new' && <AccessionField value={values.accessions ?? ''} onChange={(accessions) => setValues((v) => ({ ...v, accessions }))} />}
       </div>
+      {/* 錯誤顯示在送出鈕旁 */}
+      <ApiErrorAlert error={error} />
       <div className="row-actions">
         <button type="submit" className="btn btn--primary" disabled={busy}>
           {submitLabel}
         </button>
-        {onCancel && (
-          <button type="button" className="btn btn--secondary" onClick={onCancel}>
-            取消
-          </button>
-        )}
+        <PanelCancelButton fallback={onCancel} />
       </div>
     </form>
   );
@@ -198,6 +214,8 @@ export function ProjectsPage() {
   const groups = useResource(() => api.get<GpuGroup[]>('/api/admin/gpu-groups'));
   const [notice, setNotice] = useState<string | null>(null);
   const [editing, setEditing] = useState<Project | null>(null);
+  const [creating, setCreating] = useState(false);
+  const [formDirty, setFormDirty] = useState(false);
   const [deleting, setDeleting] = useState<Project | null>(null);
   const [deleteError, setDeleteError] = useState<unknown>(null);
   const [busy, setBusy] = useState(false);
@@ -221,6 +239,7 @@ export function ProjectsPage() {
         ? `已新增專案「${p.name}」，Accession Number 清單共 ${p.accession_count} 筆`
         : `已新增專案「${p.name}」`,
     );
+    closeForm();
     projects.reload();
     refreshMe();
   }
@@ -233,9 +252,15 @@ export function ProjectsPage() {
       gpu_group: v.gpu_group || null,
     });
     setNotice(`已更新專案「${p.name}」`);
-    setEditing(null);
+    closeForm();
     projects.reload();
     refreshMe();
+  }
+
+  function closeForm() {
+    setEditing(null);
+    setCreating(false);
+    setFormDirty(false);
   }
 
   async function confirmDelete() {
@@ -273,28 +298,60 @@ export function ProjectsPage() {
     }
   }
 
+  const { rows, pager } = usePaged(projects.data, { label: '專案列表分頁' });
+  const formTitle = editing ? '編輯專案' : '新增專案';
   const form = editing ? (
     <ProjectForm
       key={editing.id}
+      bare
       title="編輯專案"
       submitLabel="儲存"
       initial={{ name: editing.name, description: editing.description, gpu_group: editing.gpu_group ?? '' }}
       onSubmit={update}
-      onCancel={() => setEditing(null)}
+      onCancel={closeForm}
+      onDirtyChange={setFormDirty}
       groups={groups.data}
       groupsError={groups.error}
     />
   ) : (
-    <ProjectForm title="新增專案" submitLabel="新增專案" initial={EMPTY} onSubmit={create} groups={groups.data} groupsError={groups.error} />
+    <ProjectForm
+      bare
+      title="新增專案"
+      submitLabel="新增專案"
+      initial={EMPTY}
+      onSubmit={create}
+      onCancel={closeForm}
+      onDirtyChange={setFormDirty}
+      groups={groups.data}
+      groupsError={groups.error}
+    />
   );
 
   return (
     <div className="adm-page">
-      <PageHeader title="專案管理" subtitle="點專案名稱設定 GPU 群組、成員與權限、標註群組、Accession Number 清單。" />
-      {notice && <Alert tone="success">{notice}</Alert>}
+      <PageHeader
+        title="專案管理"
+        subtitle="點專案名稱設定 GPU 群組、成員與權限、標註群組、Accession Number 清單。"
+        actions={
+          <button
+            type="button"
+            className="btn btn--primary"
+            onClick={() => {
+              setNotice(null);
+              setEditing(null);
+              setCreating(true);
+            }}
+          >
+            新增專案 ＋
+          </button>
+        }
+      />
+      <Toast message={notice} onClose={() => setNotice(null)} />
       <ApiErrorAlert error={deleteError} />
       <ApiErrorAlert error={projects.error} />
-      <SplitLayout side={<div className="adm-side">{form}</div>}>
+      <SlideOver open={creating || !!editing} title={formTitle} onClose={closeForm} dirty={formDirty} dirtyMessage="專案設定還沒儲存。" width="32rem">
+        {form}
+      </SlideOver>
       <section className="ui-card adm-card" aria-labelledby="projects-title">
         <div className="ui-card__head">
           <h2 id="projects-title" className="ui-card__title">
@@ -319,7 +376,7 @@ export function ProjectsPage() {
                 </td>
               </tr>
             )}
-            {projects.data?.map((p) => (
+            {rows.map((p) => (
               <tr key={p.id}>
                 <th scope="row">
                   <Link to={`/admin/projects/${p.id}`}>{p.name}</Link>
@@ -337,6 +394,7 @@ export function ProjectsPage() {
                       aria-label={`編輯 ${p.name}`}
                       onClick={() => {
                         setNotice(null);
+                        setCreating(false);
                         setEditing(p);
                       }}
                     >
@@ -365,8 +423,8 @@ export function ProjectsPage() {
           </tbody>
         </table>
       </div>
+      {pager}
       </section>
-      </SplitLayout>
 
       {deleting && (
         <ConfirmDialog

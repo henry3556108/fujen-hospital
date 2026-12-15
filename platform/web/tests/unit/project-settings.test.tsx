@@ -32,21 +32,32 @@ describe('project settings (PI)', () => {
     const table = screen.getByRole('table', { name: '專案成員' });
     const piRow = within(table).getByRole('row', { name: /pi01/ });
     expect(piRow).toHaveTextContent('由系統管理者調整');
+    // 加入成員：按成員卡的「加入成員」打開滑出面板
+    await user.click(screen.getByRole('button', { name: '加入成員' }));
+    let sheet = screen.getByRole('dialog', { name: '加入成員' });
     // 角色選單沒有 PI
-    expect(within(screen.getByLabelText('角色')).queryByRole('option', { name: 'Principal Investigator' })).toBeNull();
+    expect(within(within(sheet).getByLabelText('角色')).queryByRole('option', { name: 'Principal Investigator' })).toBeNull();
+    // 沒填帳號：錯誤顯示在面板內
+    await user.click(within(sheet).getByRole('button', { name: '加入成員' }));
+    expect(within(sheet).getByRole('alert')).toHaveTextContent('請輸入要加入的帳號');
 
     // 加入 user01 為 Research Assistant
-    await user.type(screen.getByLabelText('帳號'), 'user01');
-    await user.selectOptions(screen.getByLabelText('角色'), 'research_assistant');
-    await user.click(screen.getByRole('button', { name: '加入成員' }));
+    await user.type(within(sheet).getByLabelText('帳號'), 'user01');
+    await user.selectOptions(within(sheet).getByLabelText('角色'), 'research_assistant');
+    await user.click(within(sheet).getByRole('button', { name: '加入成員' }));
     expect(await screen.findByText(/已加入「user01」：Research Assistant/)).toBeInTheDocument();
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: '加入成員' })).toBeNull());
     await within(table).findByRole('row', { name: /user01/ });
 
-    // 調整：改成 Viewer
+    // 調整：改成 Viewer；有修改時關閉要先確認
     await user.click(screen.getByRole('button', { name: '調整 user01' }));
-    expect(screen.getByLabelText('帳號')).toHaveValue('user01');
-    await user.selectOptions(screen.getByLabelText('角色'), 'viewer');
-    await user.click(screen.getByRole('button', { name: '儲存變更' }));
+    sheet = screen.getByRole('dialog', { name: '調整成員 user01' });
+    expect(within(sheet).getByLabelText('帳號')).toHaveValue('user01');
+    await user.selectOptions(within(sheet).getByLabelText('角色'), 'viewer');
+    await user.keyboard('{Escape}');
+    const ask = await screen.findByRole('dialog', { name: '還沒儲存，確定要關閉嗎？' });
+    await user.click(within(ask).getByRole('button', { name: '繼續編輯' }));
+    await user.click(within(sheet).getByRole('button', { name: '儲存變更' }));
     expect(await screen.findByText(/已調整「user01」：Viewer/)).toBeInTheDocument();
     const uid = mockDb().users.find((u) => u.username === 'user01')!.id;
     expect(mockDb().memberships.find((m) => m.user_id === uid && m.project_id === 1)?.role).toBe('viewer');

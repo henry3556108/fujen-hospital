@@ -1,13 +1,13 @@
-import { useState, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import { ApiError } from '../../api/client';
 import { Link } from 'react-router-dom';
 import { ACCOUNT_TYPE_LABELS, ROLE_LABELS, type AccountType, type MemberRow, type Project, type User } from '../../api/types';
 import { usernameProblem } from '../../api/username';
 import { useResource } from '../../api/useResource';
 import { useSession } from '../../auth/SessionContext';
-import { Alert, ApiErrorAlert } from '../../components/Alert';
+import { ApiErrorAlert } from '../../components/Alert';
 import { ConfirmDialog } from '../../components/ConfirmDialog';
-import { Badge, Icon, InfoList, PageHeader, SidePanel, SplitLayout } from '../../components/ui';
+import { Badge, Icon, InfoList, PageHeader, SlideOver, Toast, usePaged } from '../../components/ui';
 import './admin.css';
 
 const invalid = (error: unknown, field: string) =>
@@ -15,7 +15,8 @@ const invalid = (error: unknown, field: string) =>
 
 type UserProject = { id: number; name: string; role: string };
 
-function CreateUserForm({ onCreated }: { onCreated: (u: User) => void }) {
+/** 新增帳號：從右滑出的面板；有輸入內容時關閉會先確認 */
+function CreateUserPanel({ onCreated, onClose }: { onCreated: (u: User) => void; onClose: () => void }) {
   const { api } = useSession();
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
@@ -36,8 +37,6 @@ function CreateUserForm({ onCreated }: { onCreated: (u: User) => void }) {
     setError(null);
     try {
       const u = await api.post<User>('/api/admin/users', { username, password, account_type: accountType });
-      setUsername('');
-      setPassword('');
       onCreated(u);
     } catch (err) {
       setError(err);
@@ -46,56 +45,70 @@ function CreateUserForm({ onCreated }: { onCreated: (u: User) => void }) {
     }
   }
 
+  const dirty = username !== '' || password !== '' || accountType !== 'user';
   return (
-    <form aria-label="新增帳號" className="adm-form" onSubmit={submit} noValidate>
-      <ApiErrorAlert error={error} />
-      <div className="field">
-        <label htmlFor="new-username">帳號（必填）</label>
-        <input
-          id="new-username"
-          className="input"
-          autoComplete="off"
-          value={username}
-          onChange={(e) => setUsername(e.target.value)}
-          aria-required="true"
-          aria-invalid={invalid(error, 'username')}
-          aria-describedby="new-username-hint"
-        />
-        <span id="new-username-hint" className="field__hint">
-          英文小寫字母、數字、句點、底線或連字號，3～64 個字元，例如 manual-demo。
-        </span>
-      </div>
-      <div className="field">
-        <label htmlFor="new-password">初始密碼（必填）</label>
-        <input
-          id="new-password"
-          className="input"
-          type="password"
-          autoComplete="new-password"
-          value={password}
-          onChange={(e) => setPassword(e.target.value)}
-          aria-required="true"
-          aria-invalid={invalid(error, 'password')}
-        />
-      </div>
-      <div className="field">
-        <label htmlFor="new-account-type">帳號類型</label>
-        <select id="new-account-type" className="select" value={accountType} onChange={(e) => setAccountType(e.target.value as AccountType)}>
-          <option value="user">{ACCOUNT_TYPE_LABELS.user}</option>
-          <option value="admin">{ACCOUNT_TYPE_LABELS.admin}</option>
-        </select>
-        <span className="field__hint">帳號類型（Admin／User）與專案角色分開；新增後到專案頁的「成員與權限」把他加入專案。</span>
-      </div>
-      <button type="submit" className="btn btn--primary btn--block" disabled={busy}>
-        新增帳號
-      </button>
-    </form>
+    <SlideOver open title="新增帳號" onClose={onClose} dirty={dirty} dirtyMessage="新帳號還沒建立。">
+      <form aria-label="新增帳號" className="adm-form" onSubmit={submit} noValidate>
+        <div className="field">
+          <label htmlFor="new-username">帳號（必填）</label>
+          <input
+            id="new-username"
+            className="input"
+            autoComplete="off"
+            value={username}
+            onChange={(e) => setUsername(e.target.value)}
+            aria-required="true"
+            aria-invalid={invalid(error, 'username')}
+            aria-describedby="new-username-hint"
+          />
+          <span id="new-username-hint" className="field__hint">
+            英文小寫字母、數字、句點、底線或連字號，3～64 個字元，例如 manual-demo。
+          </span>
+        </div>
+        <div className="field">
+          <label htmlFor="new-password">初始密碼（必填）</label>
+          <input
+            id="new-password"
+            className="input"
+            type="password"
+            autoComplete="new-password"
+            value={password}
+            onChange={(e) => setPassword(e.target.value)}
+            aria-required="true"
+            aria-invalid={invalid(error, 'password')}
+          />
+        </div>
+        <div className="field">
+          <label htmlFor="new-account-type">帳號類型</label>
+          <select id="new-account-type" className="select" value={accountType} onChange={(e) => setAccountType(e.target.value as AccountType)}>
+            <option value="user">{ACCOUNT_TYPE_LABELS.user}</option>
+            <option value="admin">{ACCOUNT_TYPE_LABELS.admin}</option>
+          </select>
+          <span className="field__hint">帳號類型（Admin／User）與專案角色分開；新增後到專案頁的「成員與權限」把他加入專案。</span>
+        </div>
+        <ApiErrorAlert error={error} />
+        <button type="submit" className="btn btn--primary btn--block" disabled={busy}>
+          新增帳號
+        </button>
+      </form>
+    </SlideOver>
   );
 }
 
-function ResetPasswordForm({ target, onDone, onCancel }: { target: User; onDone: () => void; onCancel: () => void }) {
+function ResetPasswordForm({
+  target,
+  onDone,
+  onCancel,
+  onDirty,
+}: {
+  target: User;
+  onDone: () => void;
+  onCancel: () => void;
+  onDirty: (dirty: boolean) => void;
+}) {
   const { api } = useSession();
   const [password, setPassword] = useState('');
+  useEffect(() => onDirty(password !== ''), [password, onDirty]);
   const [error, setError] = useState<unknown>(null);
   const [busy, setBusy] = useState(false);
 
@@ -116,7 +129,6 @@ function ResetPasswordForm({ target, onDone, onCancel }: { target: User; onDone:
   return (
     <form aria-label={`重設密碼：${target.username}`} className="adm-form adm-subbox" onSubmit={submit} noValidate>
       <h3>重設密碼：{target.username}</h3>
-      <ApiErrorAlert error={error} />
       <div className="field">
         <label htmlFor="reset-password">新密碼（必填）</label>
         <input
@@ -131,6 +143,7 @@ function ResetPasswordForm({ target, onDone, onCancel }: { target: User; onDone:
           autoFocus
         />
       </div>
+      <ApiErrorAlert error={error} />
       <div className="row-actions">
         <button type="submit" className="btn btn--primary" disabled={busy}>
           確認重設
@@ -211,11 +224,12 @@ function EnabledBadge({ user }: { user: User }) {
   return user.enabled === false ? <Badge tone="neutral">已停用</Badge> : <Badge tone="success">啟用</Badge>;
 }
 
-/** 右側：選中帳號的編輯欄（設計稿 B18）。類型改在下拉選好後按「儲存變更」。 */
+/** 選中帳號的編輯面板（設計稿 B18，改為從右滑出）。類型改在下拉選好後按「儲存變更」。 */
 function UserPanel({
   target,
   projects,
   resetting,
+  error,
   onClose,
   onSaveType,
   onReset,
@@ -227,6 +241,8 @@ function UserPanel({
   target: User;
   projects: UserProject[] | undefined;
   resetting: boolean;
+  /** 面板裡動作（儲存類型、停用…）的錯誤，顯示在按鈕旁 */
+  error: unknown;
   onClose: () => void;
   onSaveType: (t: AccountType) => void;
   onReset: () => void;
@@ -238,8 +254,9 @@ function UserPanel({
   const enabled = target.enabled !== false;
   const [type, setType] = useState<AccountType>(target.account_type);
   const changed = type !== target.account_type;
+  const [resetDirty, setResetDirty] = useState(false);
   return (
-    <SidePanel title={target.username} onClose={onClose}>
+    <SlideOver open title={target.username} onClose={onClose} dirty={changed || (resetting && resetDirty)} dirtyMessage="帳號設定還沒儲存。">
       <div className="field">
         <label htmlFor="panel-account-type">類型</label>
         <select id="panel-account-type" className="select" value={type} onChange={(e) => setType(e.target.value as AccountType)}>
@@ -262,6 +279,7 @@ function UserPanel({
           </p>
         </div>
       )}
+      <ApiErrorAlert error={error} />
       <div className="adm-stack-actions">
         <button type="button" className="btn btn--primary btn--block" disabled={!changed} onClick={() => onSaveType(type)}>
           儲存變更
@@ -269,7 +287,9 @@ function UserPanel({
         <button type="button" className="btn btn--secondary btn--block" onClick={onReset}>
           重設密碼
         </button>
-        {resetting && <ResetPasswordForm key={target.id} target={target} onCancel={onResetCancel} onDone={onResetDone} />}
+        {resetting && (
+          <ResetPasswordForm key={target.id} target={target} onCancel={onResetCancel} onDone={onResetDone} onDirty={setResetDirty} />
+        )}
         <button type="button" className="btn btn--secondary btn--block" onClick={onToggleEnabled}>
           {enabled ? '停用帳號' : '重新啟用帳號'}
         </button>
@@ -277,11 +297,11 @@ function UserPanel({
           <Icon name="close" /> 刪除帳號
         </button>
       </div>
-    </SidePanel>
+    </SlideOver>
   );
 }
 
-/** 帳號管理（設計稿 B18）：搜尋、類型篩選、表格，右側新增或編輯 */
+/** 帳號管理（設計稿 B18）：搜尋、類型篩選、表格（分頁）；新增與編輯從右側滑出面板 */
 export function UsersPage() {
   const { api } = useSession();
   const users = useResource(() => api.get<User[]>('/api/admin/users'));
@@ -289,6 +309,7 @@ export function UsersPage() {
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<unknown>(null);
   const [selectedId, setSelectedId] = useState<number | null>(null);
+  const [creating, setCreating] = useState(false);
   const [resetting, setResetting] = useState(false);
   const [deleting, setDeleting] = useState<User | null>(null);
   const [disabling, setDisabling] = useState<User | null>(null);
@@ -305,15 +326,18 @@ export function UsersPage() {
 
   function select(u: User | null, reset = false) {
     clearMessages();
+    setCreating(false);
     setSelectedId(u?.id ?? null);
     setResetting(reset);
   }
 
-  async function changeType(u: User, accountType: AccountType) {
+  /** fromPanel：從編輯面板儲存，成功後關閉面板 */
+  async function changeType(u: User, accountType: AccountType, fromPanel = false) {
     clearMessages();
     try {
       await api.patch<User>(`/api/admin/users/${u.id}`, { account_type: accountType });
       setNotice(`已將「${u.username}」改為 ${ACCOUNT_TYPE_LABELS[accountType]}`);
+      if (fromPanel) setSelectedId(null);
     } catch (e) {
       setError(e);
     }
@@ -360,15 +384,17 @@ export function UsersPage() {
     const projects = memberships.data?.get(u.id) ?? [];
     return u.username.toLowerCase().includes(needle) || projects.some((p) => p.name.toLowerCase().includes(needle));
   });
+  const { rows: pageRows, pager } = usePaged(rows, { label: '帳號列表分頁' });
 
-  const side = selected ? (
+  const panel = selected ? (
     <UserPanel
       key={`${selected.id}-${selected.account_type}-${selected.enabled !== false}`}
       target={selected}
       projects={memberships.data ? (memberships.data.get(selected.id) ?? []) : undefined}
       resetting={resetting}
+      error={error}
       onClose={() => select(null)}
-      onSaveType={(t) => void changeType(selected, t)}
+      onSaveType={(t) => void changeType(selected, t, true)}
       onReset={() => {
         clearMessages();
         setResetting(true);
@@ -388,17 +414,17 @@ export function UsersPage() {
         setDeleting(selected);
       }}
     />
-  ) : (
-    <SidePanel title="新增帳號">
-      <CreateUserForm
-        onCreated={(u) => {
-          clearMessages();
-          setNotice(`已新增帳號「${u.username}」`);
-          users.reload();
-        }}
-      />
-    </SidePanel>
-  );
+  ) : creating ? (
+    <CreateUserPanel
+      onClose={() => setCreating(false)}
+      onCreated={(u) => {
+        clearMessages();
+        setCreating(false);
+        setNotice(`已新增帳號「${u.username}」`);
+        users.reload();
+      }}
+    />
+  ) : null;
 
   return (
     <div className="adm-page">
@@ -411,6 +437,7 @@ export function UsersPage() {
             className="btn btn--primary"
             onClick={() => {
               select(null);
+              setCreating(true);
               setTimeout(() => document.getElementById('new-username')?.focus(), 0);
             }}
           >
@@ -418,106 +445,107 @@ export function UsersPage() {
           </button>
         }
       />
-      {notice && <Alert tone="success">{notice}</Alert>}
-      <ApiErrorAlert error={error} />
+      <Toast message={notice} onClose={() => setNotice(null)} />
+      {/* 面板開著時，錯誤顯示在面板裡的按鈕旁 */}
+      {!selected && <ApiErrorAlert error={error} />}
       <ApiErrorAlert error={users.error} />
-      <SplitLayout side={side}>
-        <section className="ui-card adm-card" aria-label="帳號清單">
-          <div className="adm-toolbar">
-            <div className="adm-search">
-              <Icon name="search" />
-              <input
-                className="input"
-                type="search"
-                aria-label="搜尋帳號名稱或所屬專案"
-                placeholder="搜尋帳號名稱或所屬專案"
-                value={q}
-                onChange={(e) => setQ(e.target.value)}
-              />
-            </div>
-            <select
-              className="select adm-toolbar__select"
-              aria-label="帳號類型篩選"
-              value={typeFilter}
-              onChange={(e) => setTypeFilter(e.target.value as '' | AccountType)}
-            >
-              <option value="">全部類型</option>
-              <option value="user">{ACCOUNT_TYPE_LABELS.user}</option>
-              <option value="admin">{ACCOUNT_TYPE_LABELS.admin}</option>
-            </select>
+      {panel}
+      <section className="ui-card adm-card" aria-label="帳號清單">
+        <div className="adm-toolbar">
+          <div className="adm-search">
+            <Icon name="search" />
+            <input
+              className="input"
+              type="search"
+              aria-label="搜尋帳號名稱或所屬專案"
+              placeholder="搜尋帳號名稱或所屬專案"
+              value={q}
+              onChange={(e) => setQ(e.target.value)}
+            />
           </div>
-          <div className="table-wrap">
-            <table aria-label="帳號列表">
-              <thead>
+          <select
+            className="select adm-toolbar__select"
+            aria-label="帳號類型篩選"
+            value={typeFilter}
+            onChange={(e) => setTypeFilter(e.target.value as '' | AccountType)}
+          >
+            <option value="">全部類型</option>
+            <option value="user">{ACCOUNT_TYPE_LABELS.user}</option>
+            <option value="admin">{ACCOUNT_TYPE_LABELS.admin}</option>
+          </select>
+        </div>
+        <div className="table-wrap">
+          <table aria-label="帳號列表">
+            <thead>
+              <tr>
+                <th scope="col">帳號</th>
+                <th scope="col">帳號類型</th>
+                <th scope="col">狀態</th>
+                <th scope="col">所屬專案</th>
+                <th scope="col">操作</th>
+              </tr>
+            </thead>
+            <tbody>
+              {users.loading && !users.data && (
                 <tr>
-                  <th scope="col">帳號</th>
-                  <th scope="col">帳號類型</th>
-                  <th scope="col">狀態</th>
-                  <th scope="col">所屬專案</th>
-                  <th scope="col">操作</th>
+                  <td colSpan={5} role="status">
+                    載入中…
+                  </td>
                 </tr>
-              </thead>
-              <tbody>
-                {users.loading && !users.data && (
-                  <tr>
-                    <td colSpan={5} role="status">
-                      載入中…
-                    </td>
-                  </tr>
-                )}
-                {users.data && rows.length === 0 && (
-                  <tr>
-                    <td colSpan={5}>沒有符合條件的帳號。</td>
-                  </tr>
-                )}
-                {rows.map((u) => (
-                  <tr key={u.id} className={u.id === selectedId ? 'adm-row--selected' : undefined}>
-                    <th scope="row">{u.username}</th>
-                    <td>
-                      <select
-                        className="select adm-inline-select"
-                        aria-label={`${u.username} 的帳號類型`}
-                        value={u.account_type}
-                        onChange={(e) => void changeType(u, e.target.value as AccountType)}
+              )}
+              {users.data && rows.length === 0 && (
+                <tr>
+                  <td colSpan={5}>沒有符合條件的帳號。</td>
+                </tr>
+              )}
+              {pageRows.map((u) => (
+                <tr key={u.id} className={u.id === selectedId ? 'adm-row--selected' : undefined}>
+                  <th scope="row">{u.username}</th>
+                  <td>
+                    <select
+                      className="select adm-inline-select"
+                      aria-label={`${u.username} 的帳號類型`}
+                      value={u.account_type}
+                      onChange={(e) => void changeType(u, e.target.value as AccountType)}
+                    >
+                      <option value="user">{ACCOUNT_TYPE_LABELS.user}</option>
+                      <option value="admin">{ACCOUNT_TYPE_LABELS.admin}</option>
+                    </select>
+                  </td>
+                  <td>
+                    <EnabledBadge user={u} />
+                  </td>
+                  <td>
+                    <ProjectSummary user={u} list={memberships.data ? (memberships.data.get(u.id) ?? []) : undefined} />
+                  </td>
+                  <td>
+                    <div className="adm-row-btns">
+                      <button type="button" className="btn btn--secondary btn--small" aria-label={`編輯 ${u.username}`} onClick={() => select(u)}>
+                        編輯
+                      </button>
+                      <button type="button" className="btn btn--secondary btn--small" aria-label={`重設 ${u.username} 的密碼`} onClick={() => select(u, true)}>
+                        重設密碼
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn--small adm-btn--danger-outline"
+                        aria-label={`刪除 ${u.username}`}
+                        onClick={() => {
+                          clearMessages();
+                          setDeleting(u);
+                        }}
                       >
-                        <option value="user">{ACCOUNT_TYPE_LABELS.user}</option>
-                        <option value="admin">{ACCOUNT_TYPE_LABELS.admin}</option>
-                      </select>
-                    </td>
-                    <td>
-                      <EnabledBadge user={u} />
-                    </td>
-                    <td>
-                      <ProjectSummary user={u} list={memberships.data ? (memberships.data.get(u.id) ?? []) : undefined} />
-                    </td>
-                    <td>
-                      <div className="adm-row-btns">
-                        <button type="button" className="btn btn--secondary btn--small" aria-label={`編輯 ${u.username}`} onClick={() => select(u)}>
-                          編輯
-                        </button>
-                        <button type="button" className="btn btn--secondary btn--small" aria-label={`重設 ${u.username} 的密碼`} onClick={() => select(u, true)}>
-                          重設密碼
-                        </button>
-                        <button
-                          type="button"
-                          className="btn btn--small adm-btn--danger-outline"
-                          aria-label={`刪除 ${u.username}`}
-                          onClick={() => {
-                            clearMessages();
-                            setDeleting(u);
-                          }}
-                        >
-                          刪除
-                        </button>
-                      </div>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </section>
-      </SplitLayout>
+                        刪除
+                      </button>
+                    </div>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+        {pager}
+      </section>
 
       {disabling && (
         <ConfirmDialog

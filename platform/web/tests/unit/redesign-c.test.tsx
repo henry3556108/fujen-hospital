@@ -63,13 +63,15 @@ describe('模型下載的依賴清單與範例（B11）', () => {
 });
 
 describe('訓練設定（B02）', () => {
-  it('the selected setting shows its details, split bar and 套用並建立訓練任務 on the right', async () => {
+  it('the selected setting shows its details, split bar and 套用並建立訓練任務 in a slide-over', async () => {
     const { user } = await renderApp('/training/settings', 'ra01');
     await user.click(await screen.findByRole('button', { name: '新增訓練設定' }));
     const form = await screen.findByRole('form', { name: '新增訓練設定' });
     await user.type(within(form).getByLabelText('設定名稱'), '詳情');
     await user.click(within(form).getByRole('button', { name: '儲存設定' }));
-    const panel = await screen.findByRole('complementary', { name: '詳情' });
+    // 點列上的「查看」從右側滑出詳情
+    await user.click(await screen.findByRole('button', { name: '查看「詳情」的詳細設定' }));
+    const panel = await screen.findByRole('dialog', { name: '詳情' });
     expect(within(panel).getByText('資料分群')).toBeInTheDocument();
     const id = trainingMock().settings[0].id;
     expect(within(panel).getByRole('link', { name: '套用並建立訓練任務' })).toHaveAttribute('href', `/training/new?setting=${id}`);
@@ -85,9 +87,10 @@ describe('訓練設定（B02）', () => {
     await user.click(screen.getByRole('button', { name: '下一步：確認資料' }));
     await user.click(await screen.findByRole('button', { name: '下一步：確認並送出' }));
     const form = await screen.findByRole('form', { name: '確認並送出' });
-    await user.type(within(form).getByLabelText('設定名稱'), '只存');
+    await user.click(within(form).getByRole('button', { name: '確認設定' }));
+    await user.type(screen.getByLabelText('設定名稱'), '只存');
     await user.type(within(form).getByLabelText('Label（以逗號分隔）'), 'a, b');
-    await user.click(within(form).getByRole('button', { name: '儲存設定' }));
+    await user.click(screen.getByRole('button', { name: '儲存設定' }));
     expect(await screen.findByText('已儲存訓練設定「只存」。')).toBeInTheDocument();
     expect(trainingMock().runs).toHaveLength(0);
   });
@@ -100,9 +103,10 @@ describe('模型部署與推論服務：模型部署底下的分頁（B11）', (
     await first.user.click(screen.getByRole('button', { name: '下一步：確認資料' }));
     await first.user.click(await screen.findByRole('button', { name: '下一步：確認並送出' }));
     const form = await screen.findByRole('form', { name: '確認並送出' });
-    await first.user.type(within(form).getByLabelText('設定名稱'), 'D');
+    await first.user.click(within(form).getByRole('button', { name: '確認設定' }));
+    await first.user.type(screen.getByLabelText('設定名稱'), 'D');
     await first.user.type(within(form).getByLabelText('Label（以逗號分隔）'), 'a, b');
-    await first.user.click(within(form).getByRole('button', { name: '開始訓練' }));
+    await first.user.click(screen.getByRole('button', { name: '開始訓練' }));
     await waitFor(() => expect(screen.getByTestId('run-status')).toHaveTextContent('已完成'), { timeout: 10_000 });
     first.unmount();
 

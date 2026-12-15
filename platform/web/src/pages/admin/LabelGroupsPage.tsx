@@ -3,10 +3,21 @@ import { ApiError } from '../../api/client';
 import { ROLE_LABELS, type LabelGroup, type MemberRow, type Project } from '../../api/types';
 import { useResource } from '../../api/useResource';
 import { useSession } from '../../auth/SessionContext';
-import { Alert, ApiErrorAlert } from '../../components/Alert';
+import { ApiErrorAlert } from '../../components/Alert';
 import { ConfirmDialog } from '../../components/ConfirmDialog';
-import { SidePanel, SplitLayout } from '../../components/ui';
+import { SlideOver, Toast, usePaged, useSlideOverClose } from '../../components/ui';
 import './admin.css';
+
+/** 面板內的「取消」：走 SlideOver 的關閉流程（有沒存的修改會先問）；不在面板裡時用 fallback */
+function PanelCancelButton({ fallback, className = 'btn btn--secondary', disabled }: { fallback?: () => void; className?: string; disabled?: boolean }) {
+  const close = useSlideOverClose() ?? fallback;
+  if (!close) return null;
+  return (
+    <button type="button" className={className} disabled={disabled} onClick={close}>
+      取消
+    </button>
+  );
+}
 
 const invalid = (error: unknown, field: string) =>
   error instanceof ApiError && error.fieldErrors.some((f) => f.field === field) ? true : undefined;
@@ -49,11 +60,6 @@ function GroupForm({
         ? await api.patch<LabelGroup>(`${base}/${editing.id}`, body)
         : await api.post<LabelGroup>(base, body);
       onSaved(g, !editing);
-      if (!editing) {
-        setName('');
-        setDescription('');
-        setChosen([]);
-      }
     } catch (err) {
       setError(err);
     } finally {
@@ -61,10 +67,15 @@ function GroupForm({
     }
   }
 
+  const initialChosen = editing?.members.map((m) => m.user_id) ?? [];
+  const dirty =
+    name !== (editing?.name ?? '') ||
+    description !== (editing?.description ?? '') ||
+    [...chosen].sort().join() !== [...initialChosen].sort().join();
+
   return (
-    <SidePanel title={title}>
+    <SlideOver open title={title} onClose={onCancel} dirty={dirty} dirtyMessage="標註群組還沒儲存。" width="32rem">
     <form aria-label={title} className="adm-form" onSubmit={submit} noValidate>
-      <ApiErrorAlert error={error} />
       <div className="adm-form">
         <div className="field">
           <label htmlFor="group-name">群組名稱（必填）</label>
@@ -117,18 +128,15 @@ function GroupForm({
           </div>
         )}
       </fieldset>
+      <ApiErrorAlert error={error} />
       <div className="adm-panel-actions">
-        {editing && (
-          <button type="button" className="btn btn--secondary" onClick={onCancel}>
-            取消
-          </button>
-        )}
+        <PanelCancelButton fallback={onCancel} />
         <button type="submit" className="btn btn--primary" disabled={busy}>
           {editing ? '儲存變更' : '新增群組'}
         </button>
       </div>
     </form>
-    </SidePanel>
+    </SlideOver>
   );
 }
 
@@ -147,6 +155,8 @@ export function LabelGroupsPage({ fixedProjectId }: { fixedProjectId?: number } 
     return { groups, members };
   }, [project?.id]);
   const [editing, setEditing] = useState<LabelGroup | null>(null);
+  /** 新增群組的滑出面板 */
+  const [creating, setCreating] = useState(false);
   const [deleting, setDeleting] = useState<LabelGroup | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<unknown>(null);
@@ -161,7 +171,7 @@ export function LabelGroupsPage({ fixedProjectId }: { fixedProjectId?: number } 
     try {
       await api.delete(`/api/admin/projects/${project.id}/labeling-groups/${target.id}`);
       setNotice(`已刪除標註群組「${target.name}」`);
-      if (editing?.id === target.id) setEditing(null);
+      if (editing?.id === target.id) closeForm();
       detail.reload();
     } catch (e) {
       setError(e);
@@ -172,10 +182,15 @@ export function LabelGroupsPage({ fixedProjectId }: { fixedProjectId?: number } 
   }
 
   const groups = detail.data?.groups ?? [];
+  const { rows, pager } = usePaged(groups, { label: '標註群組分頁' });
+  const closeForm = () => {
+    setEditing(null);
+    setCreating(false);
+  };
   return (
     <div className="adm-members">
       <p className="text-muted">每個專案可以建立多個標註群組，把負責標註的成員分組；影像標註分派工作時以群組為單位。</p>
-      {notice && <Alert tone="success">{notice}</Alert>}
+      <Toast message={notice} onClose={() => setNotice(null)} />
       <ApiErrorAlert error={error} />
       <ApiErrorAlert error={projects.error} />
       <ApiErrorAlert error={detail.error} />
@@ -188,7 +203,7 @@ export function LabelGroupsPage({ fixedProjectId }: { fixedProjectId?: number } 
           value={project?.id ?? ''}
           onChange={(e) => {
             setProjectId(Number(e.target.value));
-            setEditing(null);
+            closeForm();
             setNotice(null);
           }}
         >
@@ -201,29 +216,37 @@ export function LabelGroupsPage({ fixedProjectId }: { fixedProjectId?: number } 
       </div>
       )}
 
-      <SplitLayout
-        side={
-          project && detail.data ? (
-            <GroupForm
-              key={`${project.id}-${editing?.id ?? 'new'}`}
-              project={project}
-              members={detail.data.members}
-              editing={editing}
-              onCancel={() => setEditing(null)}
-              onSaved={(g, created) => {
-                setNotice(created ? `已新增標註群組「${g.name}」` : `已更新標註群組「${g.name}」`);
-                setEditing(null);
-                detail.reload();
-              }}
-            />
-          ) : undefined
-        }
-      >
+      {project && detail.data && (creating || editing) && (
+        <GroupForm
+          key={`${project.id}-${editing?.id ?? 'new'}`}
+          project={project}
+          members={detail.data.members}
+          editing={editing}
+          onCancel={closeForm}
+          onSaved={(g, created) => {
+            setNotice(created ? `已新增標註群組「${g.name}」` : `已更新標註群組「${g.name}」`);
+            closeForm();
+            detail.reload();
+          }}
+        />
+      )}
       <section className="ui-card adm-card" aria-labelledby="groups-title">
         <div className="ui-card__head">
           <h2 id="groups-title" className="ui-card__title">
             標註群組{detail.data ? `（${groups.length} 個）` : ''}
           </h2>
+          <button
+            type="button"
+            className="btn btn--primary"
+            disabled={!project || !detail.data}
+            onClick={() => {
+              setNotice(null);
+              setEditing(null);
+              setCreating(true);
+            }}
+          >
+            ＋ 新增群組
+          </button>
         </div>
       <div className="table-wrap">
         <table aria-label="標註群組列表">
@@ -248,7 +271,7 @@ export function LabelGroupsPage({ fixedProjectId }: { fixedProjectId?: number } 
                 <td colSpan={4}>這個專案還沒有標註群組。</td>
               </tr>
             )}
-            {groups.map((g) => (
+            {rows.map((g) => (
               <tr key={g.id}>
                 <th scope="row">{g.name}</th>
                 <td>{g.description || '—'}</td>
@@ -261,6 +284,7 @@ export function LabelGroupsPage({ fixedProjectId }: { fixedProjectId?: number } 
                       aria-label={`編輯 ${g.name}`}
                       onClick={() => {
                         setNotice(null);
+                        setCreating(false);
                         setEditing(g);
                       }}
                     >
@@ -284,8 +308,8 @@ export function LabelGroupsPage({ fixedProjectId }: { fixedProjectId?: number } 
           </tbody>
         </table>
       </div>
+      {pager}
       </section>
-      </SplitLayout>
 
       {deleting && (
         <ConfirmDialog

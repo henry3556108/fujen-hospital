@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type FormEvent, type Ref } from 'react';
 import { useResource } from '../../api/useResource';
 import { ApiErrorAlert, Alert, Badge, Card, CodeBlock, ConfirmDialog, EmptyState, Icon, SegmentedTabs, SlideOver, tabPanelId, type BadgeTone, type IconName } from '../../components/ui';
 import type { Workflow, WorkflowNode, WorkflowRun } from './api';
@@ -134,10 +134,10 @@ function finalAnswer(run: WorkflowRun, def: Definition): string | null {
   return null;
 }
 
-function RunSummary({ run, def }: { run: WorkflowRun; def: Definition }) {
+function RunSummary({ run, def, sectionRef }: { run: WorkflowRun; def: Definition; sectionRef?: Ref<HTMLElement> }) {
   const answer = finalAnswer(run, def);
   return (
-    <section className="llm-run" aria-label="上次執行結果">
+    <section ref={sectionRef} tabIndex={-1} className="llm-run" aria-label="上次執行結果">
       <div className="llm-run__head">
         <h3>上次執行結果</h3>
         <span className="text-muted">
@@ -188,18 +188,27 @@ function RunDetail({ run }: { run: WorkflowRun }) {
             </div>
             {n.error && <Alert tone="error">{n.error}</Alert>}
             {n.context_source && <p className="text-muted">脈絡來源：{n.context_source}</p>}
-            <CodeBlock title="節點輸出" language="json" code={JSON.stringify(n.state_out ?? {}, null, 2)} maxHeight="16rem" />
+            {/* 輸出預設收合，展開後依內容長度顯示，不再每個節點各一個捲動框 */}
+            <details className="llm-node-result__more">
+              <summary>節點輸出</summary>
+              <CodeBlock title="節點輸出" language="json" code={JSON.stringify(n.state_out ?? {}, null, 2)} />
+            </details>
             {(n.llm_request != null || n.llm_response != null) && (
-              <details>
+              <details className="llm-node-result__more">
                 <summary>模型請求與回應</summary>
-                <CodeBlock title="請求" language="json" code={JSON.stringify(n.llm_request, null, 2)} maxHeight="16rem" />
-                <CodeBlock title="回應" language="json" code={JSON.stringify(n.llm_response, null, 2)} maxHeight="16rem" />
+                <CodeBlock title="請求" language="json" code={JSON.stringify(n.llm_request, null, 2)} />
+                <CodeBlock title="回應" language="json" code={JSON.stringify(n.llm_response, null, 2)} />
               </details>
             )}
           </li>
         ))}
       </ol>
-      {run.final_state && <CodeBlock title="最後的 state" language="json" code={JSON.stringify(run.final_state, null, 2)} maxHeight="20rem" />}
+      {run.final_state && (
+        <details className="llm-node-result__more">
+          <summary>最後的 state</summary>
+          <CodeBlock title="最後的 state" language="json" code={JSON.stringify(run.final_state, null, 2)} />
+        </details>
+      )}
     </div>
   );
 }
@@ -222,6 +231,15 @@ export function WorkflowsPage() {
   const [busy, setBusy] = useState(false);
   const [removing, setRemoving] = useState<Workflow | null>(null);
   const [showDef, setShowDef] = useState(false);
+  // 按「執行流程」後把結果捲進畫面（結果就在按鈕下方）
+  const summaryRef = useRef<HTMLElement>(null);
+  const [justRan, setJustRan] = useState(false);
+  useEffect(() => {
+    if (justRan && run) {
+      summaryRef.current?.scrollIntoView?.({ block: 'nearest', behavior: 'smooth' });
+      setJustRan(false);
+    }
+  }, [justRan, run]);
 
   const list = flows.data ?? [];
   const currentId = selectedId === undefined ? (list[0]?.id ?? null) : selectedId;
@@ -308,6 +326,7 @@ export function WorkflowsPage() {
     setBusy(true);
     try {
       setRun(await llm!.runWorkflow(current.id, body));
+      setJustRan(true);
     } catch (err) {
       setError(err);
     } finally {
@@ -389,11 +408,9 @@ export function WorkflowsPage() {
               { key: 'result', label: '執行結果' },
             ]}
           />
-          <ApiErrorAlert error={error} />
           <div role="tabpanel" id={tabPanelId('wf-tab', tab)} aria-labelledby={`wf-tab-${tab}-tab`} className="stack llm-wf__panel">
             {tab === 'settings' && (
               <form aria-label={current ? '流程設定' : '新增工作流'} className="stack" onSubmit={save}>
-                {done && <Alert tone="success">{done}</Alert>}
                 <div className="field">
                   <label htmlFor="wf-name">名稱</label>
                   <input id="wf-name" className="input" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} />
@@ -415,7 +432,13 @@ export function WorkflowsPage() {
                       刪除流程
                     </button>
                   )}
+                  {done && (
+                    <span role="status" className="llm-saved">
+                      <Icon name="check" /> {done}
+                    </span>
+                  )}
                 </div>
+                <ApiErrorAlert error={error} />
               </form>
             )}
 
@@ -439,8 +462,14 @@ export function WorkflowsPage() {
                     <button type="button" className="btn btn--secondary" onClick={() => setShowDef(true)}>
                       <Icon name="doc" /> 檢視定義 JSON
                     </button>
+                    {busy && (
+                      <span role="status" className="text-muted">
+                        流程執行中，完成後結果會顯示在下方…
+                      </span>
+                    )}
                   </div>
-                  {run ? <RunSummary run={run} def={current.definition} /> : <p className="text-muted">這個流程還沒有執行過。</p>}
+                  <ApiErrorAlert error={error} />
+                  {run ? <RunSummary run={run} def={current.definition} sectionRef={summaryRef} /> : <p className="text-muted">這個流程還沒有執行過。</p>}
                 </>
               ) : (
                 <p className="text-muted">先在「流程設定」新增流程，才能執行。</p>

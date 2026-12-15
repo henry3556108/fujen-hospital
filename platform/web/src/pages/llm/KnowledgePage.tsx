@@ -1,6 +1,6 @@
-import { useState, type FormEvent } from 'react';
+import { useId, useState, type FormEvent } from 'react';
 import { useResource } from '../../api/useResource';
-import { Alert, ApiErrorAlert, Card, ConfirmDialog, EmptyState } from '../../components/ui';
+import { Alert, ApiErrorAlert, Card, ConfirmDialog, EmptyState, SlideOver, Toast } from '../../components/ui';
 import { KB_CHUNK_DEFAULTS, KB_CHUNK_LIMITS, type KnowledgeBase } from './api';
 import { LlmHeader } from './LlmLayout';
 import { DocumentList, DocumentUpload } from './parts';
@@ -99,20 +99,36 @@ export function KnowledgePage() {
   const [size, setSize] = useState(String(KB_CHUNK_DEFAULTS.chunk_size));
   const [overlap, setOverlap] = useState(String(KB_CHUNK_DEFAULTS.chunk_overlap));
   const [error, setError] = useState<unknown>(null);
+  // 新增 RAG 知識庫：右側滑出面板，錯誤顯示在新增鈕旁
+  const [adding, setAdding] = useState(false);
+  const [createError, setCreateError] = useState<unknown>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const formId = useId();
   const [removing, setRemoving] = useState<KnowledgeBase | null>(null);
   const [uploadKey, setUploadKey] = useState(0);
+  const newProblem = chunkProblem(Number(size), Number(overlap));
+
+  function openAdd() {
+    setName('');
+    setSize(String(KB_CHUNK_DEFAULTS.chunk_size));
+    setOverlap(String(KB_CHUNK_DEFAULTS.chunk_overlap));
+    setCreateError(null);
+    setAdding(true);
+  }
 
   async function create(e: FormEvent) {
     e.preventDefault();
-    setError(null);
-    if (chunkProblem(Number(size), Number(overlap))) return;
+    setCreateError(null);
+    if (newProblem) return;
     try {
       const kb = await llm!.createKb(name, '', { chunk_size: Number(size), chunk_overlap: Number(overlap) });
       setName('');
+      setAdding(false);
+      setNotice(`已新增 RAG 知識庫「${kb.name}」，可以開始加入文件。`);
       kbs.reload();
       setSelected(kb.id);
     } catch (err) {
-      setError(err);
+      setCreateError(err);
     }
   }
 
@@ -134,10 +150,19 @@ export function KnowledgePage() {
 
   return (
     <>
-      <LlmHeader title="RAG 知識庫" subtitle="「Chat with Knowledge Base」會從這裡的文件找答案。加入文件後狀態變成「可使用」；「未完成」的文件請重新加入。" />
+      <LlmHeader
+        title="RAG 知識庫"
+        subtitle="「Chat with Knowledge Base」會從這裡的文件找答案。加入文件後狀態變成「可使用」；「未完成」的文件請重新加入。"
+        actions={
+          <button type="button" className="btn btn--primary" onClick={openAdd}>
+            新增 RAG 知識庫
+          </button>
+        }
+      />
+      <Toast message={notice} onClose={() => setNotice(null)} />
       <ApiErrorAlert error={kbs.error ?? error} />
       <div className="llm-two-col">
-        <Card title="RAG 知識庫" flush className="llm-kb-card">
+        <Card title="RAG 知識庫" flush>
           <div className="table-wrap">
             <table aria-label="RAG 知識庫">
               <thead>
@@ -176,29 +201,13 @@ export function KnowledgePage() {
                 {kbs.data && kbs.data.length === 0 && (
                   <tr>
                     <td colSpan={4} className="llm-empty-row">
-                      尚無 RAG 知識庫，在下面輸入名稱後按「新增 RAG 知識庫」。
+                      尚無 RAG 知識庫，按右上「新增 RAG 知識庫」建立。
                     </td>
                   </tr>
                 )}
               </tbody>
             </table>
           </div>
-          <form aria-label="新增 RAG 知識庫" className="llm-inline-form" onSubmit={create}>
-            <div className="field">
-              <label htmlFor="kb-name">RAG 知識庫名稱</label>
-              <input id="kb-name" className="input" value={name} onChange={(e) => setName(e.target.value)} />
-            </div>
-            <ChunkFields idPrefix="kb-new-chunk" size={size} overlap={overlap} onSize={setSize} onOverlap={setOverlap} />
-            <button type="submit" className="btn btn--secondary" disabled={!!chunkProblem(Number(size), Number(overlap))}>
-              新增 RAG 知識庫
-            </button>
-          </form>
-          <p id="kb-new-chunk-hint" className="text-muted llm-form-hint">{CHUNK_HINT}</p>
-          {chunkProblem(Number(size), Number(overlap)) && (
-            <div className="llm-form-hint">
-              <Alert tone="error">{chunkProblem(Number(size), Number(overlap))}</Alert>
-            </div>
-          )}
         </Card>
 
         {selected && current ? (
@@ -234,11 +243,38 @@ export function KnowledgePage() {
             )}
           </Card>
         ) : (
-          <Card className="llm-center-card">
+          <Card>
             <EmptyState icon="doc" title="選一個 RAG 知識庫" description="在左邊按「管理文件」，就能加入文件並查看每份文件的處理狀態。" />
           </Card>
         )}
       </div>
+      <SlideOver
+        open={adding}
+        title="新增 RAG 知識庫"
+        onClose={() => setAdding(false)}
+        dirty={name.trim() !== ''}
+        dirtyMessage="RAG 知識庫還沒新增。"
+        footer={
+          <div className="stack">
+            {newProblem && <Alert tone="error">{newProblem}</Alert>}
+            <ApiErrorAlert error={createError} />
+            <button type="submit" form={formId} className="btn btn--primary llm-block-btn" disabled={!!newProblem}>
+              新增 RAG 知識庫
+            </button>
+          </div>
+        }
+      >
+        <form id={formId} aria-label="新增 RAG 知識庫" className="stack" onSubmit={create}>
+          <div className="field">
+            <label htmlFor="kb-name">RAG 知識庫名稱</label>
+            <input id="kb-name" className="input" value={name} onChange={(e) => setName(e.target.value)} />
+          </div>
+          <ChunkFields idPrefix="kb-new-chunk" size={size} overlap={overlap} onSize={setSize} onOverlap={setOverlap} />
+          <p id="kb-new-chunk-hint" className="text-muted">
+            {CHUNK_HINT}
+          </p>
+        </form>
+      </SlideOver>
       {removing && (
         <ConfirmDialog title="刪除 RAG 知識庫" confirmLabel="刪除 RAG 知識庫" onConfirm={() => void remove()} onCancel={() => setRemoving(null)}>
           「{removing.name}」裡的 {removing.documents} 份文件會一起刪除，無法復原。

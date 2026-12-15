@@ -1,8 +1,10 @@
 import { Alert } from '../../components/Alert';
+import { usePaged } from '../../components/ui';
 import type { ValidationReport } from './types';
 
-/** 上傳驗證報告：被拒絕的列逐筆列出欄位與原因（TC-B01-10）。 */
+/** 上傳驗證報告：被拒絕的列逐筆列出欄位與原因（TC-B01-10），分頁顯示。 */
 export function ReportView({ report, title }: { report: ValidationReport; title: string }) {
+  const { rows, pager } = usePaged(report.rejected, { label: `${title}：被拒絕的資料列分頁` });
   const clean = report.rejected_row_count === 0;
   const dropped = report.warnings.some((w) => typeof w !== 'string' && w.code === 'unknown_columns');
   const failed = report.errors.length > 0;
@@ -36,7 +38,7 @@ export function ReportView({ report, title }: { report: ValidationReport; title:
               </tr>
             </thead>
             <tbody>
-              {report.rejected.map((r, i) => (
+              {rows.map((r, i) => (
                 <tr key={`${r.row}-${i}`}>
                   <th scope="row" className="num">
                     {r.row + 1}
@@ -50,6 +52,7 @@ export function ReportView({ report, title }: { report: ValidationReport; title:
           </table>
         </div>
       )}
+      {!clean && pager}
     </section>
   );
 }

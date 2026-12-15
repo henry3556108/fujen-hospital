@@ -1,6 +1,7 @@
 // 建立訓練任務精靈（/training/new，設計稿 A06、B03、B04）：選訓練種類 → 確認資料 → 確認並送出。合併原本三套表單（建模管理的訓練設定、
-// 標註頁「標註後直接訓練」、資料集頁「用這份資料建立訓練任務」）。右側「送出前確認」隨時列出目前的選擇；
-// 「開始訓練」一併儲存設定並送出，送出後直接進入該次訓練頁；「儲存設定」只存設定，回到訓練設定。
+// 標註頁「標註後直接訓練」、資料集頁「用這份資料建立訓練任務」）。右側「設定摘要」隨時列出目前的選擇（不放按鈕）；
+// 「下一步」「確認設定」都在左側表單最下面；「確認設定」打開「送出前確認」面板，
+// 面板裡「開始訓練」一併儲存設定並送出，送出後直接進入該次訓練頁；「儲存設定」只存設定，回到訓練設定。
 // query：?labelDataset=<id>、?tabular=<datasetId>、?from=<runId>、?setting=<id> 帶入預設值。
 import { useEffect, useState, type ReactNode } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
@@ -225,9 +226,9 @@ function Wizard({ api }: { api: TrainingApi }) {
       .finally(() => setChecking(false));
   }
 
-  // 第一、二步的按鈕照設計稿放在右側「送出前確認」底部（第三步由 SettingForm 放）
+  // 第一、二步的按鈕放在左側表單最下面（2026-12-15 版面規則：主要按鈕跟著表單，不放右欄）
   const stepActions = step === 1 ? (
-    <div className="trn-side-actions">
+    <div className="trn-form-actions">
       <button type="button" className="btn btn--primary" onClick={() => setStep(2)}>
         下一步：確認資料
       </button>
@@ -236,7 +237,7 @@ function Wizard({ api }: { api: TrainingApi }) {
       </Link>
     </div>
   ) : (
-    <div className="trn-side-actions">
+    <div className="trn-form-actions">
       <button type="button" className="btn btn--primary" disabled={checking} onClick={nextFromData}>
         下一步：確認並送出
       </button>
@@ -252,27 +253,20 @@ function Wizard({ api }: { api: TrainingApi }) {
         <Stepper steps={STEPS} current={step - 1} label="建立訓練任務的步驟" />
       </div>
       {start.notice ? <Alert tone="info">{start.notice}</Alert> : null}
-      <ApiErrorAlert error={error} />
+      {step < 3 ? <ApiErrorAlert error={error} /> : null}
 
       {step < 3 ? (
-        <div className="trn-eq"><SplitLayout side={
-          <WizardSide>
-            {summary(form)}
-            {stepActions}
-            <p className="trn-summary-note"><Icon name="info" />送出後可在訓練紀錄查看進度。</p>
-          </WizardSide>
-        }>
+        <SplitLayout side={<WizardSide>{summary(form)}</WizardSide>}>
           <div className="stack">
             {purposeSection}
             {step === 2 ? (
               <DataStep api={api} cat={cat} form={form} setForm={setForm} labelDatasets={labelDatasets} datasets={datasets} problem={dataIssue} />
             ) : null}
+            {stepActions}
           </div>
-        </SplitLayout></div>
+        </SplitLayout>
       ) : (
-        <>
-          {submitting ? <p role="status">正在送出訓練，完成後會打開這次訓練的頁面…</p> : null}
-          <fieldset className="fieldset-plain" disabled={submitting}>
+        <fieldset className="fieldset-plain" disabled={submitting}>
           <SettingForm
             key={formKey}
             api={api}
@@ -301,16 +295,19 @@ function Wizard({ api }: { api: TrainingApi }) {
                   ) : null}
                 </>
               ),
-              side: (f, actions) => (
-                <WizardSide>
+              side: (f) => <WizardSide>{summary(f)}</WizardSide>,
+              // 「送出前確認」面板：摘要、標註確認狀態、送出失敗的訊息（設定名稱與按鈕由表單放在下面）
+              confirm: (f) => (
+                <>
                   {summary(f)}
                   {isImageKind(f.kind) ? <ReadyNote ds={labelList.find((d) => String(d.id) === f.labelDatasetId) ?? null} /> : null}
                   {f.kind === 'tabular_regression' ? (
                     <p className="trn-summary-note"><Icon name="info" />結果以預測誤差呈現（例如：MAE、RMSE）。</p>
                   ) : null}
-                  {actions}
                   <p className="trn-summary-note"><Icon name="info" />送出後可在訓練紀錄查看進度。</p>
-                </WizardSide>
+                  {submitting ? <p role="status">正在送出訓練，完成後會打開這次訓練的頁面…</p> : null}
+                  <ApiErrorAlert error={error} />
+                </>
               ),
               extra: fakeAllowed ? (
                 <div className="field field--inline">
@@ -323,8 +320,7 @@ function Wizard({ api }: { api: TrainingApi }) {
               ) : null,
             }}
           />
-          </fieldset>
-        </>
+        </fieldset>
       )}
     </div>
   );
@@ -332,7 +328,7 @@ function Wizard({ api }: { api: TrainingApi }) {
 
 function WizardSide({ children }: { children: ReactNode }) {
   return (
-    <SidePanel title="送出前確認">
+    <SidePanel title="設定摘要">
       <div className="stack">{children}</div>
     </SidePanel>
   );
@@ -390,6 +386,12 @@ function LabelDatasetCard({ ds }: { ds: LabelDataset }) {
   );
 }
 
+/** 摘要的 Feature 欄位：欄位多時只列前幾個（「age、bmi、sex…等 42 個」），避免右欄被撐得很長。 */
+export function featureSummary(features: readonly string[], shown = 5): string {
+  if (features.length <= shown) return `${features.join('、')}（${features.length} 個）`;
+  return `${features.slice(0, shown).join('、')}…等 ${features.length} 個`;
+}
+
 const pctText = (n: number, total: number) => `${Math.round((n / total) * 1000) / 10}%`;
 
 /** 右側摘要：專案、訓練種類、資料集、筆數、分割比例（表格另有目標、特徵、驗證方式、演算法、遺漏值處理）。 */
@@ -418,7 +420,7 @@ function SummaryItems({ form, projectName, labelDataset, dataset, step }: {
   } else {
     if (step > 1) items.push({ label: '資料集', value: dataset ? `${dataset.name}（${dataset.valid_rows} 筆）` : '—' });
     if (form.target) items.push({ label: 'Target 欄位', value: form.target });
-    if (form.features.length) items.push({ label: 'Feature 欄位', value: form.features.join('、') });
+    if (form.features.length) items.push({ label: 'Feature 欄位', value: featureSummary(form.features) });
   }
   if (step > 1) {
     const kfold = !image && form.validationMethod === 'kfold';

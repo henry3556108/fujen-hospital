@@ -88,7 +88,8 @@ describe('八-1 模型來源', () => {
 describe('八-4 GPU 類型＝平台管理的 GPU 群組', () => {
   it('lists GPU groups with their GPU model; groups without the model service are disabled', async () => {
     server.use(installedCatalog());
-    await renderApp('/llm/models', 'ca01');
+    const { user } = await renderApp('/llm/models', 'ca01');
+    await user.click(within((await screen.findByRole('rowheader', { name: 'gemma-test' })).closest('tr')!).getByRole('button', { name: '載入設定' }));
     const form = await screen.findByRole('form', { name: 'gemma-test 載入設定' });
     const group = await within(form).findByRole('group', { name: 'GPU 類型' });
     const shared = await within(group).findByLabelText(/gpu-shared（共享・NVIDIA-RTX-PRO-6000-Blackwell-Workstation-Edition・1 張）/);
@@ -110,6 +111,7 @@ describe('八-4 GPU 類型＝平台管理的 GPU 群組', () => {
       }),
     );
     const { user } = await renderApp('/llm/models', 'ca01');
+    await user.click(within((await screen.findByRole('rowheader', { name: 'gemma-test' })).closest('tr')!).getByRole('button', { name: '載入設定' }));
     const form = await screen.findByRole('form', { name: 'gemma-test 載入設定' });
     await user.click(await within(form).findByLabelText('只用 CPU'));
     await user.click(within(form).getByRole('button', { name: '儲存載入設定' }));
@@ -148,12 +150,13 @@ describe('八-2 全系統公開的 Prompt', () => {
         ])),
     );
     const { user } = await renderApp('/llm/prompts', 'ca01');
+    await user.click(await screen.findByRole('button', { name: '新增 Prompt Template' }));
     const form = await screen.findByRole('form', { name: '新增 Prompt Template' });
     expect(within(form).getByRole('option', { name: '全系統公開（所有登入的帳號都看得到）' })).toBeInTheDocument();
     await user.type(within(form).getByLabelText('標題（必填）'), '全院範本');
     await user.type(within(form).getByLabelText(/內容（必填/), '請說明');
     await user.selectOptions(within(form).getByLabelText('可見範圍'), 'global');
-    await user.click(within(form).getByRole('button', { name: '新增 Prompt Template' }));
+    await user.click(within(screen.getByRole('dialog', { name: '新增 Prompt Template' })).getByRole('button', { name: '新增' }));
     await waitFor(() => expect(sent[0]).toMatchObject({ visibility: 'global' }));
     await user.click(screen.getByRole('tab', { name: '全系統公開' }));
     const table = screen.getByRole('table', { name: 'Prompt Template' });
@@ -225,7 +228,8 @@ describe('八-8 發布內部服務帶入 Playground 的設定', () => {
     expect(summary).toHaveTextContent('RAG 知識庫院內作業規範');
     await user.type(within(form).getByLabelText('服務代號（小寫英數字與 -）'), 'desk-qa');
     await user.type(within(form).getByLabelText('名稱'), '服務台問答');
-    await user.click(within(form).getByRole('button', { name: '發布' }));
+    // 發布鈕在滑出面板底部（表單外，以 form 屬性送出）
+    await user.click(within(screen.getByRole('dialog', { name: '發布為內部服務' })).getByRole('button', { name: '發布' }));
     await waitFor(() => expect(sent).toHaveLength(1));
     expect(sent[0]).toMatchObject({ slug: 'desk-qa', model: 'fake-llm-chat', kb_id: 1, prompt_id: 1 });
   });

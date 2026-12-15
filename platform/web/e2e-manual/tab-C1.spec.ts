@@ -94,8 +94,8 @@ test('C1 上傳表格並看懂資料', async ({ browser }) => {
   await expect(box).toBeVisible();
   if (!(await box.isChecked())) await box.check(); // 重跑時先恢復（鏡頭外）
   await s.step('取消勾選 study_accession 隱藏這欄', box, 'click');
-  await expect(p.getByText(/已隱藏 1 個：study_accession/).first()).toBeVisible();
-  await s.step('上方寫出已隱藏的欄位', p.getByText(/已隱藏 1 個：study_accession/).first(), undefined, {
+  await expect(p.getByText(/已隱藏 1 個$/).first()).toBeVisible();
+  await s.step('上方寫出已隱藏幾個欄位', p.getByText(/已隱藏 1 個$/).first(), undefined, {
     detail: '隱藏只影響自己的檢視，會自動儲存，不會刪除欄位，也不影響模型用的欄位。要恢復時重新勾選，或按「全部顯示」。',
   });
 

@@ -3,7 +3,7 @@ import { useEffect, useState } from 'react';
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { useResource } from '../../api/useResource';
 import { Alert, ApiErrorAlert } from '../../components/Alert';
-import { Card, EmptyState, Icon, SidePanel, SplitLayout } from '../../components/ui';
+import { Card, EmptyState, Icon, SidePanel, SplitLayout, Toast } from '../../components/ui';
 import { useTrainingApi, type TrainingRun, type TrainingSetting } from './api';
 import { useHasPermission } from './ModelExport';
 import { PackageImport, mappingText } from './PackageImport';
@@ -79,7 +79,9 @@ export function CodePage() {
   const chosen = Number(params.get('setting')) || null;
   const settings = useResource(() => (api ? api.settings() : Promise.resolve([] as TrainingSetting[])), [api]);
   const [importing, setImporting] = useState(false);
+  // 匯入結果：完整說明留在「匯入專案包」按鈕下面，另用浮動提示通知
   const [notice, setNotice] = useState('');
+  const [toast, setToast] = useState<string | null>(null);
   if (!api) return null;
 
   const setting = (settings.data ?? []).find((s) => s.id === chosen) ?? null;
@@ -87,7 +89,7 @@ export function CodePage() {
   return (
     <div className="stack">
       {/* 設計稿 B08：左邊選設定與說明，右邊操作按鈕欄；沒選設定時也維持兩欄 */}
-      <div className="trn-eq"><SplitLayout
+      <SplitLayout
         sideWidth="300px"
         side={
           <SidePanel title="專案包" sticky={false}>
@@ -97,6 +99,7 @@ export function CodePage() {
                   <Icon name="upload" />
                   匯入專案包
                 </button>
+                {notice ? <Alert tone="success">{notice}</Alert> : null}
               </div>
             ) : (
               <Alert tone="info">修改程式與匯入專案包需要 Coding 權限；沒有時仍可查看各階段由誰控制，並改回用介面設定。</Alert>
@@ -111,7 +114,6 @@ export function CodePage() {
           <p className="text-muted">
             每份訓練設定都有一組各階段處理程式碼（資料匯入、標註、前處理、訓練、部署）。可以匯出修改後再匯入，或匯出整個專案包到別的環境重現研究。
           </p>
-          {notice ? <Alert tone="success">{notice}</Alert> : null}
           <ApiErrorAlert error={settings.error} />
           {settings.data && settings.data.length === 0 ? (
             <p className="text-muted">
@@ -135,11 +137,12 @@ export function CodePage() {
             <EmptyState icon="doc" title="先選一份訓練設定" description="選好後下方會列出五個階段，可以檢視、下載或上傳各階段的程式碼與設定檔，也能匯出整個專案包。" />
           ) : null}
         </Card>
-      </SplitLayout></div>
+      </SplitLayout>
       {importing ? (
         <PackageImport api={api} onClose={() => setImporting(false)}
           onImported={(out) => {
             setImporting(false);
+            setToast(`專案包匯入完成：訓練設定「${out.setting.name}」。`);
             setNotice(`已匯入專案包，建立訓練設定「${out.setting.name}」。${mappingText(out.mapping)}` +
               (out.locked.length ? `由匯入檔控制的階段：${stageNames(out.locked)}。` : '') +
               (out.problem ? `需要處理：${out.problem}` : '可以送出訓練。'));
@@ -150,6 +153,7 @@ export function CodePage() {
       {setting ? (
         <StagesPanel key={setting.id} api={api} setting={setting} onClose={() => choose(null)} onChanged={() => settings.reload()} />
       ) : null}
+      <Toast message={toast} onClose={() => setToast(null)} />
     </div>
   );
 }

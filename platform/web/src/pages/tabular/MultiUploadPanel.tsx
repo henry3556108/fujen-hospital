@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useSession } from '../../auth/SessionContext';
 import { Alert, ApiErrorAlert } from '../../components/Alert';
@@ -73,6 +73,19 @@ export function MultiUploadPanel({
   const [units, setUnits] = useState<Unit[]>([]);
   const [states, setStates] = useState<UnitState[]>([]);
   const [current, setCurrent] = useState(0);
+  // 換到另一組時把那一組的標題捲進畫面（欄位確認表很長，按鈕在最下面）
+  const confirmHead = useRef<HTMLHeadingElement>(null);
+  const jumped = useRef(false);
+  useEffect(() => {
+    if (!jumped.current) return;
+    jumped.current = false;
+    confirmHead.current?.scrollIntoView?.({ block: 'start', behavior: 'smooth' });
+  }, [current]);
+  const jumpTo = (k: number) => {
+    if (k === current) confirmHead.current?.scrollIntoView?.({ block: 'start', behavior: 'smooth' });
+    else jumped.current = true;
+    setCurrent(k);
+  };
   const [created, setCreated] = useState<Created[]>([]);
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<unknown>(null);
@@ -177,7 +190,7 @@ export function MultiUploadPanel({
   }
 
   async function go(k: number) {
-    setCurrent(k);
+    jumpTo(k);
     if (!states[k]?.inferred && uploadId) await infer(k, units[k], uploadId);
   }
 
@@ -187,13 +200,13 @@ export function MultiUploadPanel({
     for (let k = 0; k < units.length; k++) {
       const s = states[k];
       if (!s?.inferred) {
-        setCurrent(k);
+        jumpTo(k);
         if (uploadId) await infer(k, units[k], uploadId);
         return setError(new Error(`第 ${k + 1} 組還沒有確認欄位，請確認後再建立`));
       }
       const report = s.check?.report;
       if (report && (report.errors.length || report.valid_rows === 0)) {
-        setCurrent(k);
+        jumpTo(k);
         return setError(new Error(`第 ${k + 1} 組無法建立：${report.errors[0]?.message ?? '沒有任何一列通過驗證'}`));
       }
     }
@@ -270,7 +283,7 @@ export function MultiUploadPanel({
     const last = current === units.length - 1;
     return (
       <section className="section" aria-labelledby="batch-confirm">
-        <h4 id="batch-confirm">
+        <h4 id="batch-confirm" ref={confirmHead}>
           欄位確認：第 {current + 1}／{units.length} 組
         </h4>
         <ApiErrorAlert error={error} />

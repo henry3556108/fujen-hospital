@@ -19,7 +19,9 @@
 | `Stepper` | 圓圈數字＋連線＋文字；完成＝青綠勾、目前＝藍底數字 | `steps: {label, description?}[], current`（0 起算；=length 全完成）`, label?` | A01 資料→標註→結果、A06 頂端三步 |
 | `OptionCard` / `OptionCardGroup` | 卡片式單選（原生 radio） | `name, value, title, description?, icon?, selected, disabled?, onSelect`；Group：`legend, hideLegend?` | A06「1. 選擇研究目的」 |
 | `SplitLayout` + `SidePanel` + `InfoList` | 主內容＋右側資訊／編輯欄（窄螢幕移到下方）；欄位清單 | Split：`side, sideWidth?`；Panel：`title, actions?, onClose?, footer?, sticky?`；InfoList：`items: {label,value}[]` | A04 資料集資訊、A06 送出前確認、B02 設定詳情（複製／修改／刪除放 actions） |
-| `SlideOver` | 從右滑出的面板，遮罩、Esc／點遮罩關閉、焦點管理 | `open, title, onClose, children, footer?, width?, closeOnBackdrop?` | A02「加入資料」、逐筆詳情 |
+| `SlideOver` | 從右滑出的面板，遮罩、Esc／點遮罩／✕ 關閉、焦點管理；`dirty` 時關閉前先問「還沒儲存，確定要關閉嗎？」 | `open, title, onClose, children, footer?, width?, closeOnBackdrop?, dirty?, dirtyMessage?` | A02「加入資料」、逐筆詳情、點選列後的編輯表單 |
+| `Toast` | 右上浮動提示（不受捲動位置影響，幾秒後消失）；動作成功的通知 | `message, onClose, tone?: success\|info\|warning, duration?` | — |
+| `usePaged` | 前端分頁 hook（API 一次回傳全部、又必須逐筆呈現的清單） | `usePaged(items, { pageSize?, label? })` → `{ rows, pager }` | — |
 | `ProgressBar` | 單條進度（預設青綠） | `value, max, label, showValue?, showPercent?, tone?: secondary\|primary\|pending, hideLabel?` | A01「已確認 92 / 120」、A03 頂端 |
 | `ConfirmProgress` | 已確認／待確認雙段＋百分比 | `confirmed, pending, total?, totalLabel?`（例「筆影像」）`, unit?` | A04 表格上方「120 筆影像｜已確認｜待確認」 |
 | `SegmentBar` | 分段條（70/15/15） | `label, segments: {label,value,tone?}[]` | B02 資料切分、A06 資料分割 |
@@ -42,3 +44,11 @@
 - `DicomThumb` 走 `${VITE_API_BASE}/dicomweb/projects/{pid}/studies/{study}/series/{series}/thumbnail`，帶目前登入的 Bearer token；沒給 series 會先查 `/studies/{study}/series` 取第一個（同研究只查一次）。測試裡用 `DicomThumbView`（自己給 `base`、`getToken`）。
 - 新圖示：`lungs upload download database image check copy refresh external logout clock chevron-down/left/right`。
 - 深色主題：`<html data-theme="dark">`；`data-theme="light"` 強制淺色；不設定時跟隨系統。
+
+## 版面規則（2026-12-15 捲動與側欄整理）
+- **點選後才要設定或看詳情的內容一律用 `SlideOver`**（列的「編輯」「詳情」、新增表單、載入設定…），不要放在頁面右欄或附加在頁尾。表單有修改時傳 `dirty`。面板裡的「取消」鈕用 `useSlideOverClose()` 取得關閉函式（同樣會先問未存）。
+- **錯誤**顯示在送出鈕旁邊（SlideOver 的 footer 上方或面板內按鈕旁）；**成功**就關閉面板，用 `Toast` 通知。不要再把 `notice` 放在頁首。
+- **長表單**（新增訓練、資料清洗、上傳 CSV）：主要按鈕放在表單最下面；按下後用 `SlideOver` 顯示「送出前確認」與最後的送出鈕。
+- **必須逐筆呈現的明細**（紀錄、歷史、逐檔結果）一律分頁：後端支援就用後端分頁，否則 `usePaged`。
+- **一頁最多一個內層捲動框**；其他長內容改成可收合，或點了才用 `SlideOver` 顯示。
+- `SidePanel` 只放常駐的摘要資訊；sticky 時高度不超過視窗、內容在欄內捲動。不要用 `align-items: stretch` 把右欄拉成等高（sticky 會失效）。

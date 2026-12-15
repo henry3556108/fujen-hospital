@@ -15,7 +15,7 @@ import { downloadAndSave, useHasPermission } from '../training/ModelExport';
 import { useUserLookup } from '../../api/userLookup';
 import { UserPicker } from '../../components/UserPicker';
 import { platformTokenSteps } from '../../components/apiToken';
-import { Card, CodeBlock } from '../../components/ui';
+import { Card, CodeBlock, SlideOver, Toast, usePaged } from '../../components/ui';
 import { TryCall } from './TryCall';
 import { TryPredict } from './TryPredict';
 import '../training/training.css';
@@ -49,14 +49,19 @@ function Deployments({ api, modelId }: { api: TrainingApi; modelId?: number }) {
     () => (canTrain ? api.deployments().then((list) => (modelId ? list.filter((d) => d.model_id === modelId) : list)) : Promise.resolve([])),
     [api, canTrain, modelId],
   );
+  // 成功用右上 Toast；錯誤顯示在觸發的按鈕旁（模型清單、部署表單、已部署清單、修改授權面板）
   const [done, setDone] = useState('');
-  const [error, setError] = useState<unknown>(null);
+  type Where = 'models' | 'deploy' | 'list' | 'access';
+  const [failure, setFailure] = useState<{ where: Where; error: unknown } | null>(null);
+  const errorAt = (where: Where) => (failure?.where === where ? failure.error : null);
+  // 線上推論測試成功後遞增，讓推論紀錄重新載入
+  const [called, setCalled] = useState(0);
   const [params] = useSearchParams();
   const wanted = modelId ?? (Number(params.get('model')) || null);
   const [form, setForm] = useState({ model: wanted ? String(wanted) : '', title: '', users: '', all: false });
   const formRef = useRef<HTMLFormElement>(null);
   const [prefilled, setPrefilled] = useState(false);
-  // 從建模管理「部署並設定權限」進來：預選模型、建議顯示名稱、捲到部署表單
+  // 從建模管理「部署並設定權限」進來：預選模型、建議顯示名稱、捲到部署表單（表單固定在頁面上，不是點列後才打開的，所以不用滑出面板）
   useEffect(() => {
     if (!wanted || prefilled || !models.data) return;
     const m = models.data.find((x) => x.id === wanted);
@@ -68,7 +73,8 @@ function Deployments({ api, modelId }: { api: TrainingApi; modelId?: number }) {
       formRef.current?.querySelector<HTMLInputElement>('#dep-users')?.focus();
     }, 0);
   }, [wanted, prefilled, models.data]);
-  const [editing, setEditing] = useState<{ id: number; users: string; all: boolean } | null>(null);
+  // 修改授權帳號（滑出面板）：saved 是打開時的設定，用來判斷有沒有還沒儲存的修改
+  const [editing, setEditing] = useState<{ id: number; users: string; all: boolean; saved: { users: string; all: boolean } } | null>(null);
   const [removing, setRemoving] = useState<Deployment | null>(null);
   const [viewing, setViewing] = useState<number | null>(null);
   // 剛部署的結果：部署清單重新載入前，說明文字也要顯示實際部署的顯示名稱（walk B #14）
@@ -84,13 +90,13 @@ function Deployments({ api, modelId }: { api: TrainingApi; modelId?: number }) {
     : undefined;
   const shownTitle = form.title.trim() || (deployedSelected ? titleOf(deployedSelected) : selected ? suggestTitle(selected.name) : '這個模型');
 
-  async function act(call: () => Promise<string>) {
-    setError(null);
+  async function act(where: Where, call: () => Promise<string>) {
+    setFailure(null);
     setDone('');
     try {
       setDone(await call());
     } catch (err) {
-      setError(err);
+      setFailure({ where, error: err });
     }
   }
 
@@ -100,9 +106,9 @@ function Deployments({ api, modelId }: { api: TrainingApi; modelId?: number }) {
     const users = parseUsers(form.users);
     if (!users.length && !form.all) {
       setDone('');
-      return setError(new Error('請填要授權的帳號，例如 md01；或勾選「開放給所有帳號」'));
+      return setFailure({ where: 'deploy', error: new Error('請填要授權的帳號，例如 md01；或勾選「開放給所有帳號」') });
     }
-    void act(async () => {
+    void act('deploy', async () => {
       const d = await api.deploy({ model_id: selected.id, title: form.title.trim() || suggestTitle(selected.name), allowed_users: users,
         ...(form.all ? { open_to_all: true } : {}) });
       setLastDeployed(d);
@@ -116,7 +122,7 @@ function Deployments({ api, modelId }: { api: TrainingApi; modelId?: number }) {
   function saveAccess(e: FormEvent) {
     e.preventDefault();
     if (!editing) return;
-    void act(async () => {
+    void act('access', async () => {
       const d = await api.setAccess(editing.id, parseUsers(editing.users), editing.all);
       deployments.reload();
       setEditing(null);
@@ -128,7 +134,7 @@ function Deployments({ api, modelId }: { api: TrainingApi; modelId?: number }) {
     const target = removing;
     setRemoving(null);
     if (!target) return;
-    void act(async () => {
+    void act('list', async () => {
       await api.undeploy(target.id);
       deployments.reload();
       models.reload();
@@ -141,8 +147,7 @@ function Deployments({ api, modelId }: { api: TrainingApi; modelId?: number }) {
       {!canTrain ? (
         <Alert tone="info">部署模型、下載模型需要 Training 權限；如需使用，請聯絡專案負責人或系統管理者。要用模型預測，請到「推論」。</Alert>
       ) : null}
-      {done ? <Alert tone="success">{done}</Alert> : null}
-      <ApiErrorAlert error={error} />
+      <Toast message={done} onClose={() => setDone('')} duration={10_000} />
 
       {modelId ? null : (
       <section className="card section" aria-labelledby="dep-models-title">
@@ -174,7 +179,7 @@ function Deployments({ api, modelId }: { api: TrainingApi; modelId?: number }) {
                     </td>
                     {canTrain ? (
                       <td className="row-actions">
-                        <button type="button" className="btn btn--small btn--secondary" onClick={() => void act(() => downloadAndSave(() => api.downloadModel(m.id)))}>
+                        <button type="button" className="btn btn--small btn--secondary" onClick={() => void act('models', () => downloadAndSave(() => api.downloadModel(m.id)))}>
                           下載模型「{displayName(m)}」
                         </button>
                       </td>
@@ -185,6 +190,7 @@ function Deployments({ api, modelId }: { api: TrainingApi; modelId?: number }) {
             </table>
           </div>
         )}
+        <ApiErrorAlert error={errorAt('models')} />
       </section>
       )}
 
@@ -226,6 +232,7 @@ function Deployments({ api, modelId }: { api: TrainingApi; modelId?: number }) {
             </div>
           </div>
           <OpenToAll id="dep-all" fresh checked={form.all} onChange={(all) => setForm({ ...form, all })} />
+          <ApiErrorAlert error={errorAt('deploy')} />
           <div className="row-actions">
             <button type="submit" className="btn btn--primary">
               部署並設定權限
@@ -240,6 +247,7 @@ function Deployments({ api, modelId }: { api: TrainingApi; modelId?: number }) {
         <section className="card section" aria-labelledby="dep-list-title">
           <h2 id="dep-list-title">已部署的模型</h2>
           <ApiErrorAlert error={deployments.error} />
+          <ApiErrorAlert error={errorAt('list')} />
           {deployments.data && deployments.data.length === 0 ? <p className="text-muted">還沒有部署任何模型。</p> : null}
           {deployments.data && deployments.data.length > 0 ? (
             <div className="table-wrap">
@@ -278,7 +286,11 @@ function Deployments({ api, modelId }: { api: TrainingApi; modelId?: number }) {
                       </td>
                       <td className="row-actions">
                         <button type="button" className="btn btn--small btn--secondary" disabled={Boolean(d.stage_lock)}
-                          onClick={() => setEditing({ id: d.id, users: d.allowed_users.join(', '), all: Boolean(d.open_to_all) })}>
+                          onClick={() => {
+                            const saved = { users: d.allowed_users.join(', '), all: Boolean(d.open_to_all) };
+                            setFailure(null);
+                            setEditing({ id: d.id, ...saved, saved });
+                          }}>
                           修改授權帳號「{titleOf(d)}」
                         </button>
                         <button type="button" className="btn btn--small btn--secondary" aria-pressed={viewing === d.id}
@@ -294,29 +306,6 @@ function Deployments({ api, modelId }: { api: TrainingApi; modelId?: number }) {
                 </tbody>
               </table>
             </div>
-          ) : null}
-          {editing ? (
-            <form aria-label="修改授權帳號" onSubmit={saveAccess} className="stack" noValidate>
-              <div className="field">
-                <label htmlFor="dep-access">
-                  「{titleOf(deployments.data?.find((d) => d.id === editing.id))}」授權帳號（以逗號分隔）
-                </label>
-                <UserPicker id="dep-access" value={editing.users} lookup={lookup} onChange={(users) => setEditing({ ...editing, users })} />
-              </div>
-              <OpenToAll id="dep-access-all" checked={editing.all} onChange={(all) => setEditing({ ...editing, all })} />
-              <div className="row-actions">
-                <button type="submit" className="btn btn--primary">
-                  儲存授權帳號
-                </button>
-                <button type="button" className="btn btn--secondary" onClick={() => setEditing(null)}>
-                  取消
-                </button>
-              </div>
-            </form>
-          ) : null}
-          {viewing !== null && deployments.data?.some((d) => d.id === viewing) ? (
-            <DeploymentRecords key={viewing} api={api} deployment={deployments.data.find((d) => d.id === viewing)!}
-              onDownload={(id) => void act(() => downloadAndSave(() => api.downloadRecord(id)))} onClose={() => setViewing(null)} />
           ) : null}
           {deployments.data && deployments.data.length > 0 ? (
             <details className="training-details" data-testid="it-details">
@@ -354,10 +343,45 @@ function Deployments({ api, modelId }: { api: TrainingApi; modelId?: number }) {
             </details>
           ) : null}
           {deployments.data && deployments.data.length > 0 ? (
-            <TryCall key={deployments.data.map((d) => d.id).join(',')} api={api} deployments={deployments.data} modelOf={modelOf} />
+            <TryCall key={`call-${deployments.data.map((d) => d.id).join(',')}`} api={api} deployments={deployments.data} modelOf={modelOf}
+              onDone={() => setCalled((n) => n + 1)} />
+          ) : null}
+          {/* 推論紀錄放在線上推論測試下面：紀錄再長也不會把測試表單往下推；測試成功後自動重新載入 */}
+          {viewing !== null && deployments.data?.some((d) => d.id === viewing) ? (
+            <DeploymentRecords key={`records-${viewing}`} api={api} deployment={deployments.data.find((d) => d.id === viewing)!} refresh={called}
+              onDownload={(id) => void act('list', () => downloadAndSave(() => api.downloadRecord(id)))} onClose={() => setViewing(null)} />
           ) : null}
         </section>
       ) : null}
+
+      <SlideOver
+        open={editing !== null}
+        title={`修改授權帳號「${titleOf(deployments.data?.find((d) => d.id === editing?.id))}」`}
+        onClose={() => setEditing(null)}
+        dirty={!!editing && (editing.users !== editing.saved.users || editing.all !== editing.saved.all)}
+        dirtyMessage="授權帳號還沒儲存。"
+      >
+        {editing ? (
+          <form aria-label="修改授權帳號" onSubmit={saveAccess} className="stack" noValidate>
+            <div className="field">
+              <label htmlFor="dep-access">
+                「{titleOf(deployments.data?.find((d) => d.id === editing.id))}」授權帳號（以逗號分隔）
+              </label>
+              <UserPicker id="dep-access" value={editing.users} lookup={lookup} onChange={(users) => setEditing({ ...editing, users })} />
+            </div>
+            <OpenToAll id="dep-access-all" checked={editing.all} onChange={(all) => setEditing({ ...editing, all })} />
+            <ApiErrorAlert error={errorAt('access')} />
+            <div className="row-actions">
+              <button type="submit" className="btn btn--primary">
+                儲存授權帳號
+              </button>
+              <button type="button" className="btn btn--secondary" onClick={() => setEditing(null)}>
+                取消
+              </button>
+            </div>
+          </form>
+        ) : null}
+      </SlideOver>
 
       {removing ? (
         <ConfirmDialog title="停止部署" confirmLabel="停止部署" onConfirm={undeploy} onCancel={() => setRemoving(null)}>
@@ -393,16 +417,22 @@ function OpenToAll({ id, checked, onChange, fresh = false }: { id: string; check
 }
 
 /** 招標七-9：一個部署的推論紀錄（經部署端點的呼叫，含下方的線上推論測試）。 */
-function DeploymentRecords({ api, deployment, onDownload, onClose }: {
-  api: TrainingApi; deployment: Deployment; onDownload: (id: number) => void; onClose: () => void;
+function DeploymentRecords({ api, deployment, refresh, onDownload, onClose }: {
+  api: TrainingApi; deployment: Deployment; refresh: number; onDownload: (id: number) => void; onClose: () => void;
 }) {
-  const records = useResource(() => api.deploymentRecords(deployment.id), [api, deployment.id]);
+  const records = useResource(() => api.deploymentRecords(deployment.id), [api, deployment.id, refresh]);
+  const { rows, pager } = usePaged(records.data, { label: '推論紀錄分頁' });
   const title = titleOf(deployment);
+  const box = useRef<HTMLElement>(null);
+  // 從部署列打開：紀錄在線上推論測試下面，捲過去讓使用者看得到
+  useEffect(() => {
+    box.current?.scrollIntoView?.({ block: 'nearest' });
+  }, []);
   return (
-    <section className="stack" aria-label={`「${title}」的推論紀錄`}>
+    <section ref={box} className="stack" aria-label={`「${title}」的推論紀錄`}>
       <h3>「{title}」的推論紀錄</h3>
       <p className="field__hint">
-        經這個部署端點的呼叫（程式呼叫與下方的「線上推論測試」），新的在前。同樣的紀錄也列在模型的「推論服務歷史紀錄」，「方式」欄顯示「程式呼叫」。
+        經這個部署端點的呼叫（程式呼叫與上方的「線上推論測試」），新的在前。同樣的紀錄也列在模型的「推論服務歷史紀錄」，「方式」欄顯示「程式呼叫」。
       </p>
       <ApiErrorAlert error={records.error} />
       {!records.data && !records.error ? <p role="status">載入中…</p> : null}
@@ -421,7 +451,7 @@ function DeploymentRecords({ api, deployment, onDownload, onClose }: {
               </tr>
             </thead>
             <tbody>
-              {records.data.map((r) => (
+              {rows.map((r) => (
                 <tr key={r.id}>
                   <td>#{r.id}</td>
                   <td>{r.user}</td>
@@ -441,6 +471,7 @@ function DeploymentRecords({ api, deployment, onDownload, onClose }: {
           </table>
         </div>
       ) : null}
+      {pager}
       <div className="row-actions">
         <button type="button" className="btn btn--secondary btn--small" onClick={() => records.reload()}>
           重新整理

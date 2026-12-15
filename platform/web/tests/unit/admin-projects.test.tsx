@@ -9,6 +9,13 @@ async function projectTable() {
   return screen.findByRole('table', { name: '專案列表' });
 }
 
+/** 按頁首「新增專案 ＋」打開滑出面板 */
+async function openCreate(user: { click: (el: Element) => Promise<void> }) {
+  await user.click(screen.getByRole('button', { name: '新增專案 ＋' }));
+  const panel = await screen.findByRole('dialog', { name: '新增專案' });
+  return within(panel).getByRole('form', { name: '新增專案' });
+}
+
 function rowFor(table: HTMLElement, name: string) {
   return within(table).getByRole('row', { name: new RegExp(name) });
 }
@@ -25,6 +32,7 @@ describe('admin projects', () => {
   it('TC-A03-01 creates a project', async () => {
     const { user } = await renderApp('/admin/projects');
     await projectTable();
+    await openCreate(user);
     await user.type(screen.getByLabelText(/^專案名稱/), 'P4-new');
     await user.type(screen.getByLabelText('說明'), '新專案');
     await user.click(screen.getByRole('button', { name: '新增專案' }));
@@ -36,6 +44,7 @@ describe('admin projects', () => {
   it('新增專案後不重新整理，「測試工作」的「送出到專案」就有新專案（walk A1 #20）', async () => {
     const { user } = await renderApp('/admin/projects');
     await projectTable();
+    await openCreate(user);
     await user.type(screen.getByLabelText(/^專案名稱/), 'P5-測試工作');
     await user.click(screen.getByRole('button', { name: '新增專案' }));
     expect(await screen.findByText('已新增專案「P5-測試工作」')).toBeInTheDocument();
@@ -48,6 +57,7 @@ describe('admin projects', () => {
   it('四-6：新增專案時貼上 Accession Number 清單，建立後清單立即生效', async () => {
     const { user } = await renderApp('/admin/projects');
     await projectTable();
+    await openCreate(user);
     const form = screen.getByRole('form', { name: '新增專案' });
     await user.type(within(form).getByLabelText(/^專案名稱/), 'P5-acc');
     await user.type(within(form).getByLabelText(/^限制專案能存取的影像/), 'ACC0001{enter}ACC0002{enter}ACC0001');
@@ -57,12 +67,14 @@ describe('admin projects', () => {
     const p = mockDb().projects.find((x) => x.name === 'P5-acc')!;
     const res = await fetch(`http://localhost/api/projects/${p.id}/imaging/accession-allowlist`, { headers: { Authorization: 'Bearer test-token:admin01' } });
     expect(await res.json()).toEqual({ accession_numbers: ['ACC0001', 'ACC0002'] });
-    expect(within(form).getByLabelText(/^限制專案能存取的影像/)).toHaveValue('');
+    // 成功後面板直接關閉，結果用 Toast 顯示
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: '新增專案' })).toBeNull());
   });
 
   it('四-6：上傳 .csv 清單檔帶入文字框；格式不符時提示並由後端拒絕（不建立專案）', async () => {
     const { user } = await renderApp('/admin/projects');
     await projectTable();
+    await openCreate(user);
     const form = screen.getByRole('form', { name: '新增專案' });
     await user.type(within(form).getByLabelText(/^專案名稱/), 'P6-csv');
     const file = new File(['accession_number,note\nZZB0301,a\nZZB0302,b\nBAD*1,c\n'], 'list.csv', { type: 'text/csv' });
@@ -73,6 +85,22 @@ describe('admin projects', () => {
     await user.click(within(form).getByRole('button', { name: '新增專案' }));
     expect(await within(form).findByRole('alert')).toHaveTextContent('Accession 格式錯誤：BAD*1');
     expect(mockDb().projects.some((x) => x.name === 'P6-csv')).toBe(false);
+  });
+
+  it('新增專案在滑出面板：有輸入時關閉先確認；成功後關閉並以 Toast 顯示', async () => {
+    const { user } = await renderApp('/admin/projects');
+    await projectTable();
+    let form = await openCreate(user);
+    await user.type(within(form).getByLabelText(/^專案名稱/), 'P7-draft');
+    await user.keyboard('{Escape}');
+    const ask = await screen.findByRole('dialog', { name: '還沒儲存，確定要關閉嗎？' });
+    await user.click(within(ask).getByRole('button', { name: '繼續編輯' }));
+    form = screen.getByRole('form', { name: '新增專案' });
+    expect(within(form).getByLabelText(/^專案名稱/)).toHaveValue('P7-draft');
+    await user.click(within(form).getByRole('button', { name: '新增專案' }));
+    expect(await screen.findByRole('status')).toHaveTextContent('已新增專案「P7-draft」');
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: '新增專案' })).toBeNull());
+    expect(screen.queryByRole('dialog', { name: '還沒儲存，確定要關閉嗎？' })).toBeNull();
   });
 
   it('四-6：編輯專案表單沒有 Accession 欄位（改清單在專案的分頁）', async () => {
@@ -86,6 +114,7 @@ describe('admin projects', () => {
   it('409 duplicate name shows an inline message with icon and text', async () => {
     const { user } = await renderApp('/admin/projects');
     await projectTable();
+    await openCreate(user);
     await user.type(screen.getByLabelText(/^專案名稱/), 'P1-lung-ct');
     await user.click(screen.getByRole('button', { name: '新增專案' }));
     const alert = await screen.findByRole('alert');
@@ -97,6 +126,7 @@ describe('admin projects', () => {
   it('422 validation error lists the field and marks the input invalid', async () => {
     const { user } = await renderApp('/admin/projects');
     await projectTable();
+    await openCreate(user);
     await user.click(screen.getByRole('button', { name: '新增專案' }));
     const alert = await screen.findByRole('alert');
     expect(alert).toHaveTextContent('資料驗證失敗');
@@ -108,6 +138,7 @@ describe('admin projects', () => {
     server.use(http.post('*/api/admin/projects', () => HttpResponse.json({ detail: '需要 Admin 權限' }, { status: 403 })));
     const { user } = await renderApp('/admin/projects');
     await projectTable();
+    await openCreate(user);
     await user.type(screen.getByLabelText(/^專案名稱/), 'X');
     await user.click(screen.getByRole('button', { name: '新增專案' }));
     const alert = await screen.findByRole('alert');
@@ -185,6 +216,7 @@ describe('admin projects', () => {
   it('GPU group is picked from the defined groups (not typed)', async () => {
     const { user } = await renderApp('/admin/projects');
     await projectTable();
+    await openCreate(user);
     const form = screen.getByRole('form', { name: '新增專案' });
     const picker = within(form).getByRole('combobox', { name: 'GPU 群組' });
     await waitFor(() =>

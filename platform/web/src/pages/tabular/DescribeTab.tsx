@@ -89,7 +89,7 @@ export function boxSentence(b: BoxStats): string {
   } else {
     text += '沒有離群值。';
   }
-  return `${text}四分位數以線性內插計算，與上表的 P25、中位數、P75 相同。`;
+  return `${text}四分位數以線性內插計算，與下方描述性統計表的 P25、中位數、P75 相同。`;
 }
 
 /** TC-B04-01 描述性統計與分布；數值與 API（pandas）回傳值相同，只做顯示用的四捨五入。 */
@@ -104,13 +104,28 @@ export function DescribeTab() {
   const stat = (v: number | undefined) => (v === undefined ? '—' : <span title={String(v)}>{formatStat(v)}</span>);
   const overview = stats.data ? facts(stats.data.columns, stats.data.row_count, dataset.schema.columns, stats.data.columns) : [];
 
+  // 分布（選欄位看圖）放在逐欄統計表上方：表很長，放下面要捲到底才找得到
   return (
     <>
+      <section className="card" aria-labelledby="distribution-title">
+        <h3 id="distribution-title">分布</h3>
+        <div className="field field--inline">
+          <label htmlFor="dist-column">欄位</label>
+          <select id="dist-column" className="select" value={column} onChange={(e) => setColumn(e.target.value)}>
+            {dataset.columns.map((c) => (
+              <option key={c.name} value={c.name}>
+                {c.name}（{KIND_LABELS[c.kind] ?? c.kind}）
+              </option>
+            ))}
+          </select>
+        </div>
+        {column && <Distribution key={column} column={column} numeric={kind === 'numeric'} />}
+      </section>
       <ApiErrorAlert error={stats.error} />
       {stats.loading && !stats.data && <p role="status">載入中…</p>}
       {stats.data && (
         <>
-          <p role="status">
+          <p role="status" className="section">
             共 {stats.data.row_count} 列、{stats.data.columns.length} 欄
           </p>
           <div className="table-wrap">
@@ -198,21 +213,6 @@ export function DescribeTab() {
           </details>
         </>
       )}
-
-      <section className="card section" aria-labelledby="distribution-title">
-        <h3 id="distribution-title">分布</h3>
-        <div className="field field--inline">
-          <label htmlFor="dist-column">欄位</label>
-          <select id="dist-column" className="select" value={column} onChange={(e) => setColumn(e.target.value)}>
-            {dataset.columns.map((c) => (
-              <option key={c.name} value={c.name}>
-                {c.name}（{KIND_LABELS[c.kind] ?? c.kind}）
-              </option>
-            ))}
-          </select>
-        </div>
-        {column && <Distribution key={column} column={column} numeric={kind === 'numeric'} />}
-      </section>
     </>
   );
 }

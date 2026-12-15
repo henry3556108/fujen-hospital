@@ -4,7 +4,7 @@ import { AUDIT_CATEGORIES, AUDIT_CATEGORY_LABELS, type AuditCategory, type Audit
 import { useResource } from '../../api/useResource';
 import { useSession } from '../../auth/SessionContext';
 import { ApiErrorAlert } from '../../components/Alert';
-import { Icon, InfoList, SidePanel, SplitLayout } from '../../components/ui';
+import { Icon, InfoList, SlideOver } from '../../components/ui';
 import './admin.css';
 
 const RESULT_LABELS: Record<string, string> = {
@@ -156,20 +156,14 @@ function query(f: Filters, page: number, size: number): string {
 
 const formatAt = (iso: string) => formatTime(iso);
 
-/** 右側「操作詳情」：欄位、變更前後（攤平）、原始內容可展開 */
+/** 點選一筆紀錄後從右滑出的「操作詳情」：欄位、變更前後（攤平）、原始內容可展開 */
 function DetailPanel({ entry, onClose }: { entry: AuditEntry | null; onClose: () => void }) {
-  if (!entry) {
-    return (
-      <SidePanel title="操作詳情">
-        <p className="text-muted">點選左側一筆紀錄，查看完整內容與變更前後。</p>
-      </SidePanel>
-    );
-  }
+  if (!entry) return null;
   const source = sourceLabel(entry.source_ip);
   const { changes, fields } = flattenAuditDetail(entry.detail);
   const raw = JSON.stringify(entry.detail ?? {}, null, 2);
   return (
-    <SidePanel title="操作詳情" onClose={onClose}>
+    <SlideOver open title="操作詳情" onClose={onClose} width="40rem">
       <InfoList
         items={[
           { label: '編號', value: entry.id },
@@ -220,7 +214,7 @@ function DetailPanel({ entry, onClose }: { entry: AuditEntry | null; onClose: ()
           <pre className="mono">{raw}</pre>
         </details>
       )}
-    </SidePanel>
+    </SlideOver>
   );
 }
 
@@ -301,119 +295,112 @@ export function AuditPage() {
       </form>
 
       <ApiErrorAlert error={data.error} />
-      <SplitLayout sideWidth="22rem" side={<DetailPanel entry={selected} onClose={() => setSelectedId(null)} />}>
-        <section className="ui-card adm-card" aria-labelledby="audit-list-title">
-          <div className="ui-card__head">
-            <h2 id="audit-list-title" className="ui-card__title">
-              稽核紀錄{d ? `（${d.total} 筆）` : ''}
-            </h2>
-          </div>
-          <div className="table-wrap">
-            <table aria-label="稽核紀錄" className="adm-audit-table">
-              <thead>
+      <DetailPanel entry={selected} onClose={() => setSelectedId(null)} />
+      <section className="ui-card adm-card" aria-labelledby="audit-list-title">
+        <div className="ui-card__head">
+          <h2 id="audit-list-title" className="ui-card__title">
+            稽核紀錄{d ? `（${d.total} 筆）` : ''}
+          </h2>
+        </div>
+        <div className="table-wrap">
+          <table aria-label="稽核紀錄" className="adm-audit-table">
+            <thead>
+              <tr>
+                <th scope="col">編號</th>
+                <th scope="col">時間</th>
+                <th scope="col">操作者</th>
+                <th scope="col">類別</th>
+                <th scope="col">動作</th>
+                <th scope="col">對象</th>
+                <th scope="col">結果</th>
+                <th scope="col">來源</th>
+                <th scope="col">內容</th>
+              </tr>
+            </thead>
+            <tbody>
+              {d && d.items.length === 0 && (
                 <tr>
-                  <th scope="col">編號</th>
-                  <th scope="col">時間</th>
-                  <th scope="col">操作者</th>
-                  <th scope="col">類別</th>
-                  <th scope="col">動作</th>
-                  <th scope="col">對象</th>
-                  <th scope="col">結果</th>
-                  <th scope="col">來源</th>
-                  <th scope="col">內容</th>
+                  <td colSpan={9}>沒有符合條件的紀錄。</td>
                 </tr>
-              </thead>
-              <tbody>
-                {d && d.items.length === 0 && (
-                  <tr>
-                    <td colSpan={9}>沒有符合條件的紀錄。</td>
+              )}
+              {d?.items.map((e) => {
+                const source = sourceLabel(e.source_ip);
+                const hasDetail = JSON.stringify(e.detail ?? {}) !== '{}';
+                const active = e.id === selectedId;
+                return (
+                  <tr
+                    key={e.id}
+                    className={`adm-row--clickable ${active ? 'adm-row--selected' : ''}`}
+                    tabIndex={0}
+                    aria-selected={active}
+                    onClick={() => setSelectedId(e.id)}
+                    onKeyDown={(ev) => {
+                      if (ev.key === 'Enter' || ev.key === ' ') {
+                        ev.preventDefault();
+                        setSelectedId(e.id);
+                      }
+                    }}
+                  >
+                    <td className="mono">{e.id}</td>
+                    <td>
+                      <time dateTime={e.at}>{formatAt(e.at)}</time>
+                    </td>
+                    <th scope="row">{e.actor}</th>
+                    <td>{categoryLabel(e.category)}</td>
+                    <td className="mono">
+                      {e.action}
+                      {ACTION_LABELS[e.action] && <div className="text-muted">{actionLabel(e.action)}</div>}
+                    </td>
+                    <td className="mono">{e.target}</td>
+                    <td>{resultLabel(e.result)}</td>
+                    <td>
+                      {source.text}
+                      {source.raw && <div className="text-muted mono">{source.raw}</div>}
+                    </td>
+                    <td>
+                      {browserOf(e) && <div>{browserOf(e)}</div>}
+                      {/* 完整內容在點選列後的「操作詳情」面板，表格裡不再逐列展開 */}
+                      {hasDetail ? <span className="adm-link-hint">點選查看詳情</span> : '—'}
+                    </td>
                   </tr>
-                )}
-                {d?.items.map((e) => {
-                  const source = sourceLabel(e.source_ip);
-                  const detail = JSON.stringify(e.detail ?? {});
-                  const active = e.id === selectedId;
-                  return (
-                    <tr
-                      key={e.id}
-                      className={`adm-row--clickable ${active ? 'adm-row--selected' : ''}`}
-                      tabIndex={0}
-                      aria-selected={active}
-                      onClick={() => setSelectedId(e.id)}
-                      onKeyDown={(ev) => {
-                        if (ev.key === 'Enter' || ev.key === ' ') {
-                          ev.preventDefault();
-                          setSelectedId(e.id);
-                        }
-                      }}
-                    >
-                      <td className="mono">{e.id}</td>
-                      <td>
-                        <time dateTime={e.at}>{formatAt(e.at)}</time>
-                      </td>
-                      <th scope="row">{e.actor}</th>
-                      <td>{categoryLabel(e.category)}</td>
-                      <td className="mono">
-                        {e.action}
-                        {ACTION_LABELS[e.action] && <div className="text-muted">{actionLabel(e.action)}</div>}
-                      </td>
-                      <td className="mono">{e.target}</td>
-                      <td>{resultLabel(e.result)}</td>
-                      <td>
-                        {source.text}
-                        {source.raw && <div className="text-muted mono">{source.raw}</div>}
-                      </td>
-                      <td>
-                        {browserOf(e) && <div>{browserOf(e)}</div>}
-                        {detail === '{}' ? (
-                          '—'
-                        ) : (
-                          <details onClick={(ev) => ev.stopPropagation()}>
-                            <summary>查看</summary>
-                            <pre className="mono">{JSON.stringify(e.detail, null, 2)}</pre>
-                          </details>
-                        )}
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+        <div className="adm-pager">
+          <p role="status">{d ? `共 ${d.total} 筆，第 ${d.page}／${pages} 頁` : data.loading ? '載入中…' : ''}</p>
+          <div className="adm-pager__controls">
+            <button type="button" className="btn btn--secondary btn--small" disabled={page <= 1 || data.loading} onClick={() => setPage((p) => p - 1)}>
+              上一頁
+            </button>
+            <button
+              type="button"
+              className="btn btn--secondary btn--small"
+              disabled={!d || page >= pages || data.loading}
+              onClick={() => setPage((p) => p + 1)}
+            >
+              下一頁
+            </button>
+            <label htmlFor="audit-size">每頁</label>
+            <select
+              id="audit-size"
+              className="select"
+              value={size}
+              onChange={(e) => {
+                setSize(Number(e.target.value));
+                setPage(1);
+              }}
+            >
+              {PAGE_SIZES.map((n) => (
+                <option key={n} value={n}>
+                  {n} 筆
+                </option>
+              ))}
+            </select>
           </div>
-          <div className="adm-pager">
-            <p role="status">{d ? `共 ${d.total} 筆，第 ${d.page}／${pages} 頁` : data.loading ? '載入中…' : ''}</p>
-            <div className="adm-pager__controls">
-              <button type="button" className="btn btn--secondary btn--small" disabled={page <= 1 || data.loading} onClick={() => setPage((p) => p - 1)}>
-                上一頁
-              </button>
-              <button
-                type="button"
-                className="btn btn--secondary btn--small"
-                disabled={!d || page >= pages || data.loading}
-                onClick={() => setPage((p) => p + 1)}
-              >
-                下一頁
-              </button>
-              <label htmlFor="audit-size">每頁</label>
-              <select
-                id="audit-size"
-                className="select"
-                value={size}
-                onChange={(e) => {
-                  setSize(Number(e.target.value));
-                  setPage(1);
-                }}
-              >
-                {PAGE_SIZES.map((n) => (
-                  <option key={n} value={n}>
-                    {n} 筆
-                  </option>
-                ))}
-              </select>
-            </div>
-          </div>
-        </section>
-      </SplitLayout>
+        </div>
+      </section>
     </div>
   );
 }

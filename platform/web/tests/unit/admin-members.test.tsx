@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { screen, within } from '@testing-library/react';
+import { screen, waitFor, within } from '@testing-library/react';
 import { http, HttpResponse } from 'msw';
 import { server } from '../../src/mocks/server';
 import { mockDb } from '../../src/mocks/handlers';
@@ -11,13 +11,19 @@ function checkedPerms(form: HTMLElement) {
   return PERMS.filter((p) => (within(form).getByRole('checkbox', { name: new RegExp(`^${p}`) }) as HTMLInputElement).checked);
 }
 
-// 成員頁在管理區的單一專案頁（/admin/projects/:id/members），專案由路由決定
-async function openPage(projectId = 1) {
+// 成員頁在管理區的單一專案頁（/admin/projects/:id/members），專案由路由決定。
+// openPanel：按「＋ 新增成員」打開滑出面板，回傳面板裡的表單
+async function openPage(projectId = 1, openPanel = true) {
   const r = await renderApp(`/admin/projects/${projectId}/members`);
   const table = await screen.findByRole('table', { name: '目前的專案成員' });
   if (projectId === 1) await within(table).findByRole('row', { name: /ra01/ });
   else await within(table).findByText('這個專案還沒有成員。');
-  const form = screen.getByRole('form', { name: '設定專案成員' });
+  let form = null as unknown as HTMLElement;
+  if (openPanel) {
+    await r.user.click(screen.getByRole('button', { name: '＋ 新增成員' }));
+    const panel = await screen.findByRole('dialog', { name: '新增成員' });
+    form = within(panel).getByRole('form', { name: '設定專案成員' });
+  }
   return { ...r, form, table };
 }
 
@@ -39,7 +45,8 @@ function captureWrites() {
 
 describe('admin project members', () => {
   it('loads the current members with role and permissions; no outdated notice', async () => {
-    const { table } = await openPage();
+    const { table } = await openPage(1, false);
+    expect(screen.queryByRole('form', { name: '設定專案成員' })).toBeNull(); // 表單只在面板裡
     expect(screen.queryByText(/列出專案成員的 API/)).toBeNull();
     const rows = within(table).getAllByRole('row').slice(1);
     expect(rows.map((r) => within(r).getAllByRole('cell')[0].textContent)).toEqual([
@@ -67,8 +74,9 @@ describe('admin project members', () => {
   });
 
   it('the 編輯 button in the table prefills the form', async () => {
-    const { user, form, table } = await openPage();
+    const { user, table } = await openPage(1, false);
     await user.click(within(table).getByRole('button', { name: '編輯 pi01' }));
+    const form = within(await screen.findByRole('dialog', { name: '編輯成員' })).getByRole('form', { name: '設定專案成員' });
     expect((within(form).getByLabelText('角色') as HTMLSelectElement).value).toBe('principal_investigator');
     expect(checkedPerms(form)).toEqual(PERMS);
   });
@@ -102,7 +110,7 @@ describe('admin project members', () => {
     await user.selectOptions(within(form).getByLabelText('帳號'), 'ra01（已是成員）');
     await user.click(within(form).getByRole('checkbox', { name: /^Training/ }));
     await user.click(within(form).getByRole('button', { name: '儲存變更' }));
-    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(screen.queryByRole('dialog', { name: '變更角色' })).toBeNull();
     expect(await screen.findByText(/已將「ra01」設定為「P1-lung-ct」的 Research Assistant/)).toBeInTheDocument();
     expect(await within(table).findByRole('row', { name: /ra01.*Labeling、Prediction/ })).toBeInTheDocument();
   });
@@ -117,12 +125,12 @@ describe('admin project members', () => {
     await user.selectOptions(within(form).getByLabelText('角色'), 'medical_doctor');
     await user.click(within(form).getByRole('checkbox', { name: /^Training/ }));
     await user.click(within(form).getByRole('button', { name: '加入專案' }));
-    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(screen.queryByRole('dialog', { name: '變更角色' })).toBeNull();
     expect(await within(table).findByRole('row', { name: /md01/ })).toHaveTextContent('Project、Labeling、Training、Prediction');
   });
 
   it('removes a member after confirmation (DELETE)', async () => {
-    const { user, table } = await openPage();
+    const { user, table } = await openPage(1, false);
     await user.click(within(table).getByRole('button', { name: '移除 vw01' }));
     const dialog = screen.getByRole('dialog', { name: '移除專案成員' });
     expect(dialog).toHaveTextContent('vw01');
@@ -157,6 +165,20 @@ describe('admin project members', () => {
     await user.click(within(form).getByRole('button', { name: '加入專案' }));
     alert = await within(form).findByRole('alert');
     expect(alert).toHaveTextContent('沒有權限');
+  });
+
+  it('edit panel: unsaved permission change asks before closing; save closes it and shows a toast', async () => {
+    const { user, table } = await openPage(1, false);
+    await user.click(within(table).getByRole('button', { name: '編輯 ra01' }));
+    let panel = await screen.findByRole('dialog', { name: '編輯成員' });
+    await user.click(within(panel).getByRole('checkbox', { name: /^Training/ }));
+    await user.click(within(panel).getByRole('button', { name: '關閉' }));
+    await user.click(within(await screen.findByRole('dialog', { name: '還沒儲存，確定要關閉嗎？' })).getByRole('button', { name: '繼續編輯' }));
+    panel = screen.getByRole('dialog', { name: '編輯成員' });
+    await user.click(within(panel).getByRole('button', { name: '儲存變更' }));
+    expect(await screen.findByText(/已將「ra01」設定為/)).toBeInTheDocument();
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: '編輯成員' })).toBeNull());
+    expect(document.querySelector('.ui-toast')).toHaveTextContent('已將「ra01」設定為「P1-lung-ct」的 Research Assistant');
   });
 
   it('the permissions hint has no development note', async () => {
