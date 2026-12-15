@@ -136,6 +136,21 @@ describe('後台：佇列順序', () => {
     expect(within(table).queryByRole('button', { name: '暫存工作 14' })).toBeNull();
   });
 
+  it('auto-refreshes every 5 seconds while jobs are active, keeping an unapplied order (smoke G5-08)', async () => {
+    await submitJobs(5);
+    const { user } = await renderApp('/admin/compute/queues', 'admin01');
+    const table = await screen.findByRole('table', { name: '佇列 gpu-exclusive' });
+    expect(screen.getByText(/每 5 秒自動更新/)).toBeInTheDocument();
+    await user.click(await within(table).findByRole('button', { name: '下移工作 4' }));
+    const apply = screen.getByRole('button', { name: '套用 gpu-exclusive 的順序' });
+    await new Promise((r) => setTimeout(r, 5600));   // 經過一次自動更新
+    expect(apply).toBeEnabled();   // 尚未套用的順序還在
+    await user.click(apply);
+    expect(await screen.findByText(/已套用/)).toBeInTheDocument();
+    advanceMockClock(31);      // 執行中的兩件結束，下一號開始（不按重新整理）
+    await waitFor(() => expect(within(table).getAllByRole('row').filter((r) => /執行中/.test(r.textContent ?? '')).map((r) => r.querySelector('th')?.textContent)).toEqual(['3', '5']), { timeout: 8000 });
+  }, 30_000);
+
   it('non-admin users cannot open the page', async () => {
     await renderApp('/admin/compute/queues', 'pi01');
     expect(await screen.findByRole('heading', { name: '無法存取此功能' })).toBeInTheDocument();

@@ -18,6 +18,7 @@ import { ConfirmDialog } from '../../components/ConfirmDialog';
 import { Card, InfoList, PageHeader, SlideOver, Toast, usePaged } from '../../components/ui';
 import { AccessDenied } from '../SimplePages';
 import { ProjectAccessInfo } from '../../components/ProjectAccessInfo';
+import { ProjectAuditSection } from '../admin/AuditPage';
 
 interface ManagedMember {
   user_id: number;
@@ -291,6 +292,8 @@ function ProjectSettings({ projectId }: { projectId: number }) {
             </div>
             {memberPager}
           </Card>
+
+          <ProjectAuditSection projectId={projectId} />
 
         </>
       )}

@@ -2,24 +2,26 @@ import { execSync } from 'node:child_process';
 import { expect, test } from '@playwright/test';
 import { SIDE, sideNav } from '../e2e-acceptance/helpers';
 import { psql } from '../e2e-acceptance/ops';
-import { PROJECT, writeSubs, type Sub } from './demo-hcc-common';
+import { PROJECT, SMOKE, importExpertTumors, writeSubs, type Sub } from './demo-hcc-common';
 import { flat } from './img-common';
 import { startScenario } from './kit';
 
 // 演示 08　訓練腫瘤分割模型（GPU 號碼牌與 VRAM）（B-05、C-01）：pi01 新增訓練 → 影像分割、已確認的 tumor 標註
 // → ResNet50、Resize 256 → VRAM 預估 → 號碼牌 → 排隊順位 → 完成看 Dice 與預測對照。
-// smoke：訓練中每分鐘記一次 GPU 功耗（nvidia-smi），超過 POWER_LIMIT_W（預設 380）就從頁面取消訓練。
+// 訓練中每分鐘記一次 GPU 功耗（nvidia-smi），超過 POWER_LIMIT_W（預設 380）就從頁面取消訓練。
+// DEMO_SMOKE=1：開頭（鏡頭外）自動匯入專家腫瘤標註（importExpertTumors，已有的略過），訓練回合數 1。
+// 正式錄影前請先跑 demo-08-probe-expert-labels（或從「標註資料集 → 匯入 DICOM-SEG」匯入），旁白「其他病人的腫瘤由專家事先標好」。
 export const SUBS: Sub[] = [
   { zh: '接著用醫師確認過的標註，訓練腫瘤分割模型。', en: 'Next, train a tumor segmentation model using doctor-confirmed annotations.' },
-  { zh: '平台會依模型和影像大小，預估需要多少 GPU 記憶體。', en: 'The platform estimates how much GPU memory the job needs.' },
+  { zh: '平台會依模型和影像大小，預估需要多少 GPU 記憶體，並照預估保留，實際用量通常更少。', en: 'The platform estimates the GPU memory the job needs and reserves it; actual use is usually lower.' },
   { zh: '每個訓練都會拿到一個號碼牌，照號碼順序使用 GPU。', en: 'Each job gets a ticket number and uses the GPU in that order.' },
   { zh: '排隊時可以看到前面還有幾位，以及在等什麼資源。', en: 'While waiting, you can see your position and which resource you are waiting for.' },
-  { zh: '完成後比較模型畫的腫瘤和醫師標的腫瘤。', en: "When done, compare the model's tumor outline with the doctor's." },
+  { zh: '完成後，測試資料的切片並排比較：醫師標的腫瘤和模型畫的腫瘤。', en: "When done, test slices are shown side by side: the doctor's tumor outline and the model's." },
 ];
 writeSubs('08', SUBS);
 
 const NAME = process.env.DEMO_SEG_RUN || `腫瘤分割-${new Date().toISOString().slice(11, 16).replace(':', '')}`;
-const EPOCHS = process.env.DEMO_EPOCHS || '';
+const EPOCHS = process.env.DEMO_EPOCHS || (SMOKE ? '1' : '');
 const LIMIT_W = Number(process.env.POWER_LIMIT_W || 380);
 const power = () => {
   try {
@@ -33,6 +35,11 @@ test('demo-08 訓練腫瘤分割模型', async ({ browser }) => {
   test.setTimeout(150 * 60_000);
   const s = await startScenario(browser, { id: 'demo-08', title: '訓練腫瘤分割模型（GPU 號碼牌與 VRAM）', role: 'pi01', manual: '演示影片', project: PROJECT });
   const p = s.page;
+  if (SMOKE) {
+    const t = Date.now();
+    const [ok, skipped, errors] = await importExpertTumors(browser);
+    console.log(`[demo-08] smoke：匯入專家腫瘤標註 新增 ${ok}、已有略過 ${skipped}，${Math.round((Date.now() - t) / 1000)} 秒；錯誤：${errors.join(' | ') || '無'}`);
+  }
   console.log(`[demo-08] 已確認 tumor 分割標註：${psql(`SELECT count(*) FROM label_annotations WHERE project_id=(SELECT id FROM projects WHERE name='${PROJECT}') AND kind='segmentation' AND status='confirmed' AND superseded_by IS NULL AND payload::text LIKE '%"tumor"%'`)} 筆`);
 
   await s.step(SUBS[0].zh, sideNav(p).getByRole('link', { name: SIDE.training, exact: true }), 'click');
@@ -48,13 +55,20 @@ test('demo-08 訓練腫瘤分割模型', async ({ browser }) => {
     const card = p.getByTestId('label-dataset-summary');
     if (await card.count()) console.log(`[demo-08] 資料集：${flat(await card.innerText())}`);
   } else console.log(`[demo-08] 第 2 步：${flat(await p.locator('main').innerText()).slice(0, 400)}`);
+  // G3-19：Label 依資料集實際出現的類別列出（含筆數）；全不選後只勾 tumor
+  const picker = p.getByRole('group', { name: 'Label 清單' });
+  if (await picker.count()) {
+    console.log(`[demo-08] Label 清單：${flat(await picker.innerText())}`);
+    await s.step('Label 按「全不選」', p.getByRole('button', { name: '全不選', exact: true }), 'click');
+    await s.step('只勾 tumor', picker.getByLabel(/^tumor（/), 'click');
+  } else console.log('[demo-08] 沒有 Label 清單（沒有選標註資料集？）');
   await s.step('按「下一步：確認並送出」', p.getByRole('button', { name: '下一步：確認並送出' }), 'click');
   const form = p.getByRole('form', { name: '確認並送出' });
   await expect(form).toBeVisible();
   const advImg = form.locator('summary', { hasText: /^進階設定：影像範圍、Label、Resize/ });
   if ((await advImg.locator('..').getAttribute('open')) === null) await s.step('展開「影像範圍、Label、Resize」', advImg, 'click');
   console.log(`[demo-08] 預設 Label＝${await form.locator('#ts-labels').inputValue()}、Resize＝${await form.locator('#ts-resize-h').inputValue()}×${await form.locator('#ts-resize-w').inputValue()}`);
-  await s.step('Label 填 tumor', form.locator('#ts-labels'), { fill: 'tumor' });
+  if ((await form.locator('#ts-labels').inputValue()).trim() !== 'tumor') await s.step('Label 填 tumor', form.locator('#ts-labels'), { fill: 'tumor' });
   await s.step('Resize 高 256', form.locator('#ts-resize-h'), { fill: '256' });
   await s.step('Resize 寬 256', form.locator('#ts-resize-w'), { fill: '256' });
   const advTrain = form.locator('summary', { hasText: /^進階設定：訓練回合/ });
@@ -120,7 +134,12 @@ test('demo-08 訓練腫瘤分割模型', async ({ browser }) => {
   console.log(`[demo-08] 結果頁：${flat(await p.locator('main').innerText()).slice(0, 2500)}`);
   await p.screenshot({ path: `${process.env.MANUAL_ROOT}/demo-08-result.png`, fullPage: true });
   const verdict = p.getByTestId('verdict');
-  if (await verdict.count()) await s.step(SUBS[4].zh, verdict.first(), undefined);
-  else await s.note(SUBS[4].zh);
+  if (await verdict.count()) await s.step('Dice：模型畫的腫瘤和醫師標的重疊程度', verdict.first(), undefined);
+  // G3-22：結果頁「預測與標註比較」：每列 原圖／醫師標註／模型預測
+  const compare = p.getByRole('region', { name: '預測與標註比較' });
+  if (await compare.count()) {
+    console.log(`[demo-08] 預測與標註比較：${flat(await compare.innerText()).slice(0, 400)}`);
+    await s.step(SUBS[4].zh, compare, undefined, { zoom: false });
+  } else await s.note(SUBS[4].zh);
   await s.finish();
 });

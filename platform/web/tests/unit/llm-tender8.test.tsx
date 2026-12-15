@@ -235,6 +235,30 @@ describe('八-8 發布內部服務帶入 Playground 的設定', () => {
   });
 });
 
+describe('G4-04 Chat with Knowledge Base 也能直接選 Prompt Template', () => {
+  it('KB 模式左欄有 Prompt Template，選了之後送出帶 prompt_id 與 kb_id', async () => {
+    const sent: Record<string, unknown>[] = [];
+    server.use(
+      http.post(`${P}/chat`, async ({ request }) => {
+        const b = (await request.json()) as Record<string, unknown>;
+        sent.push(b);
+        return HttpResponse.json({ session_id: 1, mode: 'kb', model: 'm', call_id: 2, latency_ms: 1,
+          message: { id: 2, role: 'assistant', content: '時間軸', sources: [], call_id: 2 } });
+      }),
+    );
+    const { user } = await renderApp('/llm/chat', 'ca01');
+    await user.click(await screen.findByRole('tab', { name: 'Chat with Knowledge Base' }));
+    await user.selectOptions(await screen.findByLabelText('RAG 知識庫'), '1');
+    await user.click(screen.getByRole('tab', { name: '公開 Prompt' }));
+    await user.click(await screen.findByRole('button', { name: '出院摘要' }));
+    expect(screen.getByText('使用 Prompt：')).toBeInTheDocument();
+    await user.type(screen.getByRole('textbox', { name: /訊息|輸入/ }), '整理時間軸');
+    await user.click(screen.getByRole('button', { name: /^送出/ }));
+    await waitFor(() => expect(sent).toHaveLength(1));
+    expect(sent[0]).toMatchObject({ mode: 'kb', kb_id: 1, prompt_id: 1 });
+  });
+});
+
 describe('B14 Prompt 下拉選單不重複可見範圍', () => {
   it('標題已以「（公開）」結尾時不再加一次', async () => {
     const { promptOptionLabel } = await import('../../src/pages/llm/api');

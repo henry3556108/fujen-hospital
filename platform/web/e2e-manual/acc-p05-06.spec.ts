@@ -101,7 +101,7 @@ curl -sS --cacert ca.crt -X POST -H "Authorization: Bearer $TOKEN" \\
     return txt;
   }
 
-  const r1 = await importCsv(p, DIAG_ACC, 'accession_number', '影像編號（Accession Number）', DS_ACC);
+  const r1 = await importCsv(p, DIAG_ACC, 'accession_number', '檢查編號（Accession）', DS_ACC);
   await s.step('按「查看這份標註資料集」', p.getByTestId('csv-result').getByRole('link', { name: '查看這份標註資料集' }), 'click');
   const sum = p.getByTestId('dataset-summary');
   await expect(sum).toBeVisible({ timeout: 30_000 });

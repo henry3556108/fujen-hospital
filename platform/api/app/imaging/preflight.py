@@ -122,10 +122,10 @@ def preflight(session: Session, project_id: int, items: Sequence[tuple[str, byte
             e.update(status="duplicate", reason="這張影像（SOP Instance UID）已在專案裡，預設不再上傳")
         elif allowed and not accession:
             e.update(status="invalid_accession",
-                     reason="本專案設有 Accession Number 清單，這張影像沒有 Accession Number，上傳會列為失敗")
+                     reason="本專案設有檢查編號（Accession）清單，這張影像沒有檢查編號，上傳會列為失敗")
         elif allowed and accession not in allowed:
             e.update(status="pending_review",
-                     reason=f"Accession Number {accession} 不在本專案清單內，上傳後要等計畫主持人或系統管理者審核")
+                     reason=f"檢查編號（Accession）{accession} 不在本專案清單內，上傳後要等計畫主持人或系統管理者審核")
 
     others = [e for e in out if e["kind"] in ("nifti", "itk", "makesense") and e["status"] == "new"]
     if others:

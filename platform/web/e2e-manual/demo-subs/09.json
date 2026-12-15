@@ -8,8 +8,8 @@
     "en": "Enter one patient's data to see the 2-year death probability and key factors."
   },
   {
-    "zh": "臨床醫師用模型一次預測 5 位病人，每位都附死亡機率。",
-    "en": "The clinician predicts 5 patients at once, each with a death probability."
+    "zh": "臨床醫師一次預測 5 位沒參與訓練的測試病人，每位都附兩年內死亡機率。",
+    "en": "The clinician predicts 5 held-out test patients at once, each with a 2-year death probability."
   },
   {
     "zh": "有實際結果時，平台自動對照、算出預測對了幾位。",

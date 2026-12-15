@@ -5,9 +5,14 @@ import type { Browser } from '@playwright/test';
 import { psql } from '../e2e-acceptance/ops';
 import { apiAs, type Api } from './llm-common';
 
-// 演示影片 10、11（LLM：病歷整理與研究文件問答、病歷自動轉成研究資料）G4 smoke 共用。
-// 用 G4 自己的 smoke 專案，不動正式專案。鏡頭外前置（建專案、成員、清掉上次資料）都以 admin01 的網頁身分呼叫 API。
-export const PROJECT = process.env.DEMO_PROJECT || 'SMOKE-G4-肝癌 TACE 預後研究';
+// 演示影片 10、11（LLM：病歷整理與研究文件問答、病歷自動轉成研究資料）共用。
+// 專案名稱讀 DEMO_PROJECT（smoke 用 SMOKE-…）；沒設時是正式錄影的「肝癌 TACE 預後研究」。
+// 鏡頭外前置（建專案、成員、清掉上次資料）都以 admin01 的網頁身分呼叫 API。
+// 正式專案（名稱不是 SMOKE- 開頭）只補上還不是成員的帳號，不覆寫既有成員的角色與權限。
+export const PROJECT = process.env.DEMO_PROJECT || '肝癌 TACE 預後研究';
+/** DEMO_SMOKE=1：smoke 只跑少數病人（11：批次 3 位、單病人 UI 1 位）；正式錄影不設 */
+export const SMOKE = process.env.DEMO_SMOKE === '1';
+const IS_SMOKE_PROJECT = PROJECT.startsWith('SMOKE-');
 export const LLM_DATA = process.env.LLM_DATA || '/home/manager/demo-data/llm-docs';
 export const CLINICAL_CSV = process.env.DEMO_CLINICAL_CSV || '/home/manager/demo-data/hcc-tace-seg/臨床資料.csv';
 
@@ -35,16 +40,18 @@ const must = (r: { status: number; body: unknown }, what: string) => {
   if (r.status >= 300) throw new Error(`${what}失敗：HTTP ${r.status} ${JSON.stringify(r.body).slice(0, 200)}`);
 };
 
-/** 鏡頭外（admin01）：確保 G4 smoke 專案存在、5 位成員與權限正確。回傳專案編號。 */
+/** 鏡頭外（admin01）：確保專案存在、5 位成員與權限正確（正式專案只補缺的成員）。回傳專案編號。 */
 export async function ensureProject(admin: Api): Promise<number> {
   if (!projectIdOf(PROJECT)) {
-    must(await admin.call('POST', '/api/admin/projects', { name: PROJECT, description: '演示影片 smoke（G4）：病歷整理、研究文件問答、病歷轉研究資料（模擬資料）', gpu_group: 'gpu-shared' }), '建立 G4 smoke 專案');
+    const description = IS_SMOKE_PROJECT ? '演示影片 smoke：病歷整理、研究文件問答、病歷轉研究資料（模擬資料）' : '肝細胞癌 TACE 治療後預後研究（模擬資料）';
+    must(await admin.call('POST', '/api/admin/projects', { name: PROJECT, description, gpu_group: 'gpu-shared' }), `建立專案「${PROJECT}」`);
   }
   const pid = projectIdOf(PROJECT);
-  if (!pid) throw new Error('建立 G4 smoke 專案失敗');
+  if (!pid) throw new Error(`建立專案「${PROJECT}」失敗`);
   for (const [user, role, permissions] of MEMBERS) {
     const uid = Number(psql(`select id from users where username='${user}'`));
     if (!uid) throw new Error(`找不到帳號 ${user}`);
+    if (!IS_SMOKE_PROJECT && psql(`select 1 from memberships where project_id=${pid} and user_id=${uid}`)) continue;
     must(await admin.call('PUT', `/api/admin/projects/${pid}/members/${uid}`, { role, permissions }), `設定成員 ${user}`);
   }
   return pid;

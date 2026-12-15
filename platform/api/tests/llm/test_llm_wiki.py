@@ -44,7 +44,7 @@ def test_tc_b08_02_edit_version_and_search_three_times_each(client, llm, pages, 
     # 頁面在 Wiki 裡放在專案的前綴下
     assert llm.wiki.pages[page["id"]].path == f"projects/{project.id}/sop/outpatient"
     session.expire_all()
-    actions = [a.action for a in session.scalars(select(AuditLog).where(AuditLog.category == "dataset"))]
+    actions = [a.action for a in session.scalars(select(AuditLog).where(AuditLog.category == "llm", AuditLog.action.like("llm.wiki.page.%")))]
     assert actions.count("llm.wiki.page.create") == 3 and actions.count("llm.wiki.page.update") == 3
 
 
@@ -67,7 +67,7 @@ def test_tc_b08_04_wiki_ask_goes_through_wiki_api_not_vector_search(client, llm,
     assert call["request"]["messages"] == sent and call["response"]["choices"][0]["message"]["content"] == body["answer"]
     session.expire_all()
     audit = session.scalars(select(AuditLog).where(AuditLog.action == "llm.wiki.ask")).one()
-    assert audit.category == "inference" and audit.detail["pages"] == [pages[1]["id"]]
+    assert audit.category == "llm" and audit.detail["pages"] == [pages[1]["id"]]
 
 
 def test_wiki_ask_by_search_uses_wiki_search_then_fetch(client, llm, pages, coder, base):

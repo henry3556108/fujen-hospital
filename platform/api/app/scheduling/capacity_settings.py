@@ -23,6 +23,10 @@ log = logging.getLogger(__name__)
 POOL_LABELS = {capacity.EXCLUSIVE: "獨佔池", capacity.SHARED: "共享池"}
 
 
+# 部署時自動建立、還沒有人改過的設定，「最後修改」顯示這個（smoke G5-12：原本顯示「—」）
+SYSTEM_ACTOR = "系統（部署時自動建立）"
+
+
 def ensure_settings(session: Session) -> GpuCapacitySettings:
     """取得設定列；第一次使用時建立（搬舊設定），也一併建立兩個池的號碼牌計數器。不 commit 以外的變更。"""
     row = session.get(GpuCapacitySettings, 1)
@@ -35,7 +39,7 @@ def ensure_settings(session: Session) -> GpuCapacitySettings:
         resident_reserve=dict(capacity.DEFAULT_RESIDENT_RESERVE), blocks=[],
         max_concurrent_shared=old.time_slice_replicas if old else capacity.DEFAULT_MAX_CONCURRENT_SHARED,
         job_timeout_minutes=old.job_timeout_minutes if old else capacity.DEFAULT_JOB_TIMEOUT_MINUTES,
-        updated_by="", updated_at=utcnow())
+        updated_by=SYSTEM_ACTOR, updated_at=utcnow())
     session.add(row)
     for pool in POOLS:
         if session.get(GpuTicket, pool) is None:
@@ -65,7 +69,7 @@ def settings_dict(s: CapacitySettings, cards: list[Card] | None = None) -> dict:
 
 def row_out(row: GpuCapacitySettings, cards: list[Card] | None = None) -> dict:
     return settings_dict(to_settings(row), cards) | {
-        "updated_by": row.updated_by or "", "updated_at": row.updated_at.isoformat() if row.updated_at else None}
+        "updated_by": row.updated_by or SYSTEM_ACTOR, "updated_at": row.updated_at.isoformat() if row.updated_at else None}
 
 
 def cards_of(backend) -> list[Card]:

@@ -438,6 +438,8 @@ function SummaryItems({ form, projectName, labelDataset, dataset, step }: {
         ),
       });
     }
+    const labels = splitLabels(form.labels);
+    if (step > 1 && labels.length) items.push({ label: 'Label', value: `${labels.slice(0, 5).join('、')}${labels.length > 5 ? `…等 ${labels.length} 類` : ''}` });
   } else {
     if (step > 1) items.push({ label: '資料集', value: dataset ? `${dataset.name}（${dataset.valid_rows} 筆）` : '—' });
     if (form.target) items.push({ label: 'Target 欄位', value: form.target });
@@ -447,7 +449,9 @@ function SummaryItems({ form, projectName, labelDataset, dataset, step }: {
     const kfold = !image && form.validationMethod === 'kfold';
     items.push({
       label: image ? '資料分群比例' : '驗證方式',
-      value: kfold ? `${form.folds} 折交叉驗證（測試集 ${form.test}%）` : (
+      value: !image && form.splitBy === 'column'
+        ? `依欄位「${form.splitColumn || '（未選）'}」切分${kfold ? `，標成 train 的列做 ${form.folds} 折交叉驗證` : ''}`
+        : kfold ? `${form.folds} 折交叉驗證（測試集 ${form.test}%）` : (
         <span className="trn-class-lines">
           <span>訓練集 {form.train}%</span>
           <span>驗證集 {form.validation}%</span>
@@ -559,7 +563,71 @@ function ImageData({ datasets, form, setForm }: { datasets: Res<LabelDataset[]>;
         </select>
       </div>
       {chosen ? <LabelDatasetCard ds={chosen} /> : null}
+      {chosen ? <LabelPicker ds={chosen} value={form.labels} onChange={(labels) => setForm({ ...form, labels })} /> : null}
     </div>
+  );
+}
+
+/** 標註很少的類別（筆數）：低於這個數字訓練不出來，畫面提示可以一鍵取消。 */
+export const RARE_LABEL_COUNT = 10;
+
+const splitLabels = (text: string) => text.split(/[,，、\n]+/).map((s) => s.trim()).filter(Boolean);
+
+/** 標註資料集實際出現的類別與筆數（依筆數多到少；資料集有指定類別時照指定的順序）。 */
+export function labelChoices(ds: Pick<LabelDataset, 'classes' | 'current'>): { name: string; count: number }[] {
+  const counts = ds.current.by_class ?? {};
+  const list = classesOf(ds).map((name) => ({ name, count: counts[name] ?? 0 }));
+  return ds.classes.length ? list : list.sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
+}
+
+/** 標註很少的類別：至少有一類達到 RARE_LABEL_COUNT 筆時，其餘未達的類別。 */
+export function rareLabels(choices: { name: string; count: number }[]): string[] {
+  if (!choices.some((c) => c.count >= RARE_LABEL_COUNT)) return [];
+  return choices.filter((c) => c.count < RARE_LABEL_COUNT).map((c) => c.name);
+}
+
+/**
+ * G3-19：Label 改成勾選（依標註資料集實際出現的類別，附筆數），可全選／全不選、一鍵取消標註很少的類別。
+ * 例如自動影像標注帶進 16 類器官各 1～3 筆、腫瘤 600 筆時，按「只保留常見類別」就只剩 tumor。
+ */
+export function LabelPicker({ ds, value, onChange }: { ds: Pick<LabelDataset, 'classes' | 'current'>; value: string; onChange: (labels: string) => void }) {
+  const choices = labelChoices(ds);
+  const selected = splitLabels(value);
+  const names = choices.map((c) => c.name);
+  // 保留選取順序＝清單順序（分割遮罩依這個順序編號）；不在清單內的（手動輸入的）放最後
+  const write = (next: string[]) => onChange([...names.filter((n) => next.includes(n)), ...next.filter((n) => !names.includes(n))].join(', '));
+  const toggle = (name: string) => write(selected.includes(name) ? selected.filter((n) => n !== name) : [...selected, name]);
+  const rare = rareLabels(choices);
+  const rareSelected = rare.filter((n) => selected.includes(n));
+  if (!choices.length) return null;
+  return (
+    <fieldset className="fieldset-plain stack" aria-describedby="wizard-labels-hint">
+      <legend>要訓練的 Label（已選 {selected.filter((n) => names.includes(n)).length}／{choices.length} 類）</legend>
+      <div className="checkbox-row">
+        <button type="button" className="btn btn--secondary btn--small" onClick={() => write(names)}>全選</button>
+        <button type="button" className="btn btn--secondary btn--small" onClick={() => write([])}>全不選</button>
+        {rare.length ? (
+          <button type="button" className="btn btn--secondary btn--small" disabled={!rareSelected.length}
+            onClick={() => write(selected.filter((n) => !rare.includes(n)))}>
+            只保留 {RARE_LABEL_COUNT} 筆以上的類別
+          </button>
+        ) : null}
+      </div>
+      <div role="group" aria-label="Label 清單" className="checkbox-row" data-testid="wizard-labels">
+        {choices.map((c) => (
+          <label key={c.name} className="checkbox">
+            <input type="checkbox" checked={selected.includes(c.name)} onChange={() => toggle(c.name)} />
+            {c.name}（{c.count} 筆）
+          </label>
+        ))}
+      </div>
+      <span id="wizard-labels-hint" className="field__hint">
+        依這個標註資料集實際標到的類別列出；沒勾的類別在分割時當成背景。
+        {rareSelected.length
+          ? ` ${rareSelected.length} 類標註不到 ${RARE_LABEL_COUNT} 筆（${rareSelected.slice(0, 5).join('、')}${rareSelected.length > 5 ? '…' : ''}），通常訓練不出來，建議取消勾選。`
+          : ''}
+      </span>
+    </fieldset>
   );
 }
 
@@ -625,7 +693,7 @@ export function classesOf(ds: Pick<LabelDataset, 'classes' | 'current'>): string
 export function labelsProblem(f: Pick<FormState, 'kind' | 'labels'>): string | null {
   if (!isImageKind(f.kind)) return null;
   const labels = f.labels.split(/[,，、\n]+/).map((s) => s.trim()).filter(Boolean);
-  if (f.kind === 'image_classification' && labels.length < 2) return '分類至少要有 2 個類別。請選標註資料集，或在「進階設定」的 Label 填入類別（以逗號分隔）。';
-  if (labels.length === 0) return '請選標註資料集，或在「進階設定」的 Label 填入類別。';
+  if (f.kind === 'image_classification' && labels.length < 2) return '分類至少要有 2 個類別。請選標註資料集並勾選至少 2 個 Label，或在「進階設定」的 Label 填入類別（以逗號分隔）。';
+  if (labels.length === 0) return '請至少勾選一個 Label（選標註資料集後在「要訓練的 Label」勾選），或在「進階設定」的 Label 填入類別。';
   return null;
 }

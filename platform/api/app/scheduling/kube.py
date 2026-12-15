@@ -143,6 +143,7 @@ def _workload_pod(spec: JobSpec, tolerations: list, gpu: dict, env: list[dict], 
         "containers": [{
             "name": "job", "image": spec.image, "imagePullPolicy": "IfNotPresent",
             "command": list(spec.command),
+            "terminationMessagePolicy": "FallbackToLogsOnError",   # 失敗時把最後幾行紀錄帶進工作訊息
             "env": env,
             "resources": {"requests": requests, "limits": limits},
             "securityContext": {"allowPrivilegeEscalation": False, "capabilities": {"drop": ["ALL"]}},
@@ -212,7 +213,8 @@ def build_job_manifest(spec: JobSpec, *, namespace: str, image: str, pinned: "Pi
                 "spec": job_spec}
     # 假工作：在記憶體型 emptyDir 寫入 memory_mb 的資料（算進 Pod 記憶體），睡 duration 秒，再以 0 或 1 結束
     script = (f"dd if=/dev/zero of=/scratch/alloc bs=1M count={spec.memory_mb} 2>/dev/null; "
-              f"sleep {spec.duration_seconds}; exit {1 if spec.fail else 0}")
+              f"sleep {spec.duration_seconds}; "
+              + ("echo '測試工作：依設定以失敗結束' >&2; exit 1" if spec.fail else "exit 0"))
     requests = {"cpu": spec.cpu_request, "memory": f"{spec.memory_mb + 16}Mi"} | gpu
     limits = {"memory": f"{max(spec.memory_mb + 48, spec.memory_limit_mb or 0)}Mi"} | gpu
     if spec.cpu_limit:
@@ -230,6 +232,7 @@ def build_job_manifest(spec: JobSpec, *, namespace: str, image: str, pinned: "Pi
                 "terminationGracePeriodSeconds": 1,
                 "containers": [{
                     "name": "job", "image": image, "command": ["sh", "-c", script],
+                    "terminationMessagePolicy": "FallbackToLogsOnError",
                     "env": _env((), gpu_env),
                     "resources": {"requests": requests, "limits": limits},
                     "volumeMounts": [{"name": "scratch", "mountPath": "/scratch"}],
@@ -285,15 +288,52 @@ def job_state(job) -> tuple[JobStatus, str]:
         if cond.type == "Complete":
             return JobStatus.SUCCEEDED, ""
         if cond.type == "Failed":
-            if cond.reason == "DeadlineExceeded":
-                return JobStatus.FAILED, "超過執行時限"
-            return JobStatus.FAILED, f"工作失敗：{cond.reason or ''}".strip("：")
+            return JobStatus.FAILED, failure_text(cond.reason)
     if job.spec.suspend:
         return JobStatus.QUEUED, ""
     # Kueue 已放行但容器還沒起來（拉映像、排程中）仍算排隊；有 Pod ready 才算執行
     if status and (status.ready or 0) >= 1:
         return JobStatus.RUNNING, ""
     return JobStatus.QUEUED, ""
+
+
+# Kubernetes Job 失敗原因代碼 → 中文說明（smoke G5-10：不要讓使用者看到 BackoffLimitExceeded）
+FAILURE_REASONS = {
+    "BackoffLimitExceeded": "工作執行失敗：容器以錯誤結束",
+    "DeadlineExceeded": "超過執行時限",
+    "PodFailurePolicy": "工作執行失敗：符合失敗規則，不再重試",
+    "MaxFailedIndexesExceeded": "工作執行失敗：失敗的子工作超過上限",
+    "FailedIndexes": "工作執行失敗：部分子工作失敗",
+}
+
+
+def failure_text(reason: str | None) -> str:
+    if reason in FAILURE_REASONS:
+        return FAILURE_REASONS[reason]
+    return f"工作執行失敗（原因代碼 {reason}）" if reason else "工作執行失敗"
+
+
+def failure_detail(pods, *, max_lines: int = 3, max_chars: int = 240) -> str:
+    """失敗 Pod 的容器結束碼與最後幾行紀錄（容器 terminationMessagePolicy＝FallbackToLogsOnError 時，
+    terminated.message 是紀錄的最後部分；不另外讀 log，不需要 pods/log 權限）。沒有資訊時回空字串。"""
+    for pod in pods or []:
+        statuses = (pod.status.container_statuses or []) if pod.status else []
+        for cs in statuses:
+            for st in (cs.state, cs.last_state):
+                t = getattr(st, "terminated", None) if st is not None else None
+                if t is None or (t.exit_code or 0) == 0:
+                    continue
+                parts = [f"容器結束碼 {t.exit_code}"]
+                if t.reason and t.reason not in ("Error", "Completed"):
+                    parts[0] += f"（{t.reason}）"
+                lines = [ln.strip() for ln in (t.message or "").splitlines() if ln.strip()][-max_lines:]
+                if lines:
+                    tail = "／".join(lines)
+                    if len(tail) > max_chars:
+                        tail = "…" + tail[-max_chars:]
+                    parts.append(f"最後的紀錄：{tail}")
+                return "；".join(parts)
+    return ""
 
 
 OOM_MESSAGE = "記憶體不足（OOMKilled），請調低影像尺寸或批次大小"
@@ -516,6 +556,8 @@ class KubernetesJobBackend:
         pods = self.core.list_namespaced_pod(self.namespace, label_selector=f"job-name={name}").items
         if state == JobStatus.FAILED and oom_killed(pods):
             message = OOM_MESSAGE
+        elif state == JobStatus.FAILED and (detail := failure_detail(pods)):
+            message = f"{message}（{detail}）"
         node = next((p.spec.node_name for p in pods if p.spec and p.spec.node_name), None)
         started, finished = job_times(job, pods)
         return BackendJob(state=state, node=node, message=message, started_at=started, finished_at=finished,
@@ -655,6 +697,24 @@ class KubernetesJobBackend:
                                   pod_pool=pod_pool, node=p.spec.node_name,
                                   phase=(p.status.phase if p.status else "") or ""))
         return rows
+
+    def service_workloads(self) -> list:
+        """系統監控「服務狀態」：平台命名空間的 Deployment／StatefulSet 期望與就緒副本數（只讀，
+        權限同路由檢查的 ai-platform-api-routing Role）。"""
+        from app.scheduling.health import ServiceWorkload
+
+        if self.apps is None:
+            from kubernetes import client
+            self.apps = client.AppsV1Api(getattr(self.core, "api_client", None))
+        ns = self.platform_namespace
+        out = []
+        for kind, items in (("Deployment", self.apps.list_namespaced_deployment(ns).items),
+                            ("StatefulSet", self.apps.list_namespaced_stateful_set(ns).items)):
+            for w in items:
+                desired = w.spec.replicas if w.spec and w.spec.replicas is not None else 1
+                ready = (w.status.ready_replicas if w.status else 0) or 0
+                out.append(ServiceWorkload(kind=kind, name=w.metadata.name, desired=desired, ready=ready))
+        return out
 
     def list_job_names(self) -> dict[str, float]:
         """工作命名空間裡平台建立的 Job（帶 platform/job-id 標籤）：名稱 → 建立時間（epoch 秒）。

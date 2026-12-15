@@ -21,7 +21,7 @@ const PAGES: { name: string; path: string; ready: { role: 'table' | 'form' | 'li
   { name: 'imaging-import', path: '/data/imaging/import', ready: { role: 'form', name: 'DICOM' } },
   { name: 'imaging-jobs', path: '/data/imaging/jobs', ready: { role: 'table', name: '匯入工作列表' } },
   { name: 'imaging-files', path: '/data/imaging/files', ready: { role: 'table', name: '檔案列表' } },
-  { name: 'imaging-allowlist', path: '/data/imaging/allowlist', ready: { role: 'form', name: '設定 Accession Number 清單' } },
+  { name: 'imaging-allowlist', path: '/data/imaging/allowlist', ready: { role: 'form', name: '設定檢查編號（Accession）清單' } },
   { name: 'imaging-pacs', path: '/data/imaging/pacs', ready: { role: 'form', name: '查詢 PACS' } },
   { name: 'tabular-datasets', path: '/data/tabular', ready: { role: 'form', name: '上傳 CSV' } },
   { name: 'tabular-preview', path: '/data/tabular/2/preview', ready: { role: 'table', name: '資料預覽' } },

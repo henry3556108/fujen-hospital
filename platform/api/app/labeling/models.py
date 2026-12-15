@@ -22,7 +22,7 @@ class Annotation(Base):
     sop_instance_uid: Mapped[str | None] = mapped_column(String(64), default=None)
     kind: Mapped[str] = mapped_column(String(16))             # classification | segmentation | detection
     payload: Mapped[dict] = mapped_column(JSON)
-    source: Mapped[str] = mapped_column(String(16), default="manual")   # manual | csv | autolabel
+    source: Mapped[str] = mapped_column(String(16), default="manual")   # manual | csv | fhir | autolabel | dicom_seg
     rating: Mapped[int | None] = mapped_column(default=None)  # 1–5
     version: Mapped[int] = mapped_column(default=1)
     autolabel_run_id: Mapped[int | None] = mapped_column(default=None)

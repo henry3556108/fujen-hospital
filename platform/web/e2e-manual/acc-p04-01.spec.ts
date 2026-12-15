@@ -184,7 +184,7 @@ test('P04-01 DICOM 批次匯入程式', async ({ browser }) => {
   await s.step('按左側選單的「數據管理」回到影像清單', sideNav(p).getByRole('link', { name: SIDE.data, exact: true }), 'click');
   const table = p.getByRole('table', { name: '影像清單' });
   await expect(table.locator('tbody tr').first()).toBeVisible({ timeout: 30_000 });
-  await fillStep(s, `「Accession Number」輸入 -${t}`, p.locator('#f-accession'), `-${t}`);
+  await fillStep(s, `「檢查編號（Accession）」輸入 -${t}`, p.locator('#f-accession'), `-${t}`);
   await s.step('按「套用篩選」', p.getByRole('button', { name: /套用篩選/ }), 'click');
   await expect(table).toContainText(A1, { timeout: 30_000 });
   await s.step(`影像清單出現 ${A1}、${A2}`, table, undefined, { zoom: false });

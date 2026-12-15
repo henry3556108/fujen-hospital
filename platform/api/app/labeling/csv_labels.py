@@ -11,7 +11,7 @@ from dataclasses import dataclass
 KEYS = ("patient_id", "accession_number")
 KEY_ALIASES = {
     "patient_id": ("patient_id", "patientid", "病歷號", "病歷號碼", "chart_no", "mrn"),
-    "accession_number": ("accession_number", "accessionnumber", "accession", "影像編號", "檢查單號"),
+    "accession_number": ("accession_number", "accessionnumber", "accession", "影像編號", "檢查單號", "檢查編號"),
 }
 LABEL_ALIASES = ("diagnosis", "label", "診斷", "診斷結果")
 MAX_BYTES = 5 * 1024 * 1024
@@ -55,7 +55,7 @@ def _find(header: list[str], wanted: str | None, aliases: tuple[str, ...], what:
 
 def parse(data: bytes, *, key: str, key_column: str | None = None, label_column: str | None = None) -> list[CsvRow]:
     if key not in KEYS:
-        raise CsvError("key 必須是 patient_id（病歷號）或 accession_number（影像編號）")
+        raise CsvError("key 必須是 patient_id（病歷號）或 accession_number（檢查編號）")
     if not data.strip():
         raise CsvError("CSV 是空的")
     if len(data) > MAX_BYTES:

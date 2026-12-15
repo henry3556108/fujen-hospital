@@ -13,7 +13,7 @@ from app.fhir.client import FhirClient, FhirError, FhirUnavailable
 from app.fhir.router import get_fhir
 from app.labeling import batch as autolabel_batch
 from app.labeling import datasets as label_datasets
-from app.labeling import service
+from app.labeling import seg_import, service
 from app.labeling.autolabel import AutolabelClient, autolabel_from_env
 from app.labeling.csv_labels import CsvError
 from app.labeling.payloads import InvalidPayload
@@ -27,7 +27,7 @@ can_read = require_project_permission(Permission.PROJECT)
 can_label = require_project_permission(Permission.LABELING)
 
 Kind = Literal["classification", "segmentation", "detection"]
-Source = Literal["manual", "csv", "fhir", "autolabel"]
+Source = Literal["manual", "csv", "fhir", "autolabel", "dicom_seg"]
 _UID = r"^[0-9]+(\.[0-9]+)*$"
 
 
@@ -150,6 +150,31 @@ def classification_fhir(body: FhirClassifyIn, request: Request, ctx: ProjectCont
         except FhirError as exc:
             ctx.session.rollback()
             raise HTTPException(502, f"FHIR Server 回報錯誤：{exc.message}")
+
+
+MAX_SEG_BYTES = 512 * 1024 * 1024       # 一次匯入的 SEG 檔總大小上限
+
+
+@router.post("/import/dicom-seg", status_code=201)
+def import_dicom_seg(request: Request, files: list[UploadFile] = File(...), mapping: str | None = Form(None),
+                     only_mapped: bool = Form(False), ctx: ProjectContext = Depends(can_label)) -> dict:
+    """匯入 DICOM-SEG（一或多個檔）為分割標註（source=dicom_seg，已確認）：依 frame 參照的影像 SOP UID
+    對到本專案（檢查編號（Accession）清單內）的影像，同一張影像的 segment 合併成一筆。
+    mapping：類別對照「Mass=tumor, Liver=liver」；only_mapped=true 只匯入有對照的類別。重匯不重複建立。"""
+    blobs: list[tuple[str, bytes]] = []
+    total = 0
+    for f in files:
+        data = f.file.read()
+        total += len(data)
+        if total > MAX_SEG_BYTES:
+            raise HTTPException(413, f"一次匯入的檔案超過 {MAX_SEG_BYTES // 1024 // 1024} MB，請分批匯入")
+        name = f.filename or "seg.dcm"
+        scanning.ensure_clean(request, name, data)
+        blobs.append((name, data))
+    with _errors():
+        return seg_import.import_dicom_seg(
+            ctx.session, project_id=ctx.project.id, actor=ctx.user.username, source_ip=client_ip(request),
+            files=blobs, mapping=seg_import.parse_mapping(mapping), only_mapped=only_mapped)
 
 
 @router.post("/annotations/{annotation_id}/confirm")

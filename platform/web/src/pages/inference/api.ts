@@ -52,6 +52,10 @@ export interface Model {
     missing?: 'impute' | 'drop';
     /** 平台訓練時實際的套件版本（名稱→版本；舊模型沒有） */
     libraries?: Record<string, string>;
+    /** 顯示名稱（訓練設定的 tabular.labels）：Target、類別值、欄位的中文名稱；沒設的模型沒有 */
+    labels?: { target?: string; classes?: Record<string, string>; columns?: Record<string, string> };
+    /** 前處理 One-Hot 產生的欄位 → [原始欄位, 類別值]（2026-12 起的結構式模型） */
+    onehot?: Record<string, [string, string]>;
   };
 }
 

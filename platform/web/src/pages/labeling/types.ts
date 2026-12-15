@@ -1,7 +1,7 @@
 // 與 platform/api/app/labeling 的回應形狀一致。
 
 export type AnnotationKind = 'classification' | 'segmentation' | 'detection';
-export type AnnotationSource = 'manual' | 'csv' | 'fhir' | 'autolabel';
+export type AnnotationSource = 'manual' | 'csv' | 'fhir' | 'autolabel' | 'dicom_seg';
 /** 標註狀態：自動影像標注先是草稿（待確認），人工與診斷表匯入直接是已確認；
  *  同影像同模型重跑時，還沒人改過的舊草稿變成已取代（保留內容、可還原，不進待處理與訓練） */
 export type AnnotationStatus = 'draft' | 'confirmed' | 'superseded';
@@ -115,6 +115,27 @@ export interface CsvResult {
   results: CsvRowResult[];
   /** 這次匯入寫進的標註資料集 */
   dataset_id?: number | null;
+}
+
+/** 匯入 DICOM-SEG 的結果（POST /labels/import/dicom-seg） */
+export interface SegImportResult {
+  files: number;
+  files_ok: number;
+  /** 讀不到或不是 SEG 的檔案數 */
+  failed: number;
+  frames: number;
+  frames_used: number;
+  /** SEG 裡有遮罩的影像張數 */
+  images: number;
+  created: number;
+  updated: number;
+  /** 內容與上次匯入相同 */
+  skipped: number;
+  /** 本專案找不到（或不在檢查編號（Accession）清單內）的影像張數 */
+  unmatched: number;
+  labels: string[];
+  annotation_ids: number[];
+  errors: { file: string; reason: string }[];
 }
 
 // ---------- 標註資料集 ----------
@@ -235,6 +256,7 @@ export const SOURCE_LABELS: Record<AnnotationSource, string> = {
   csv: 'CSV 匯入',
   fhir: 'FHIR 匯入',
   autolabel: '自動影像標注',
+  dicom_seg: 'DICOM-SEG 匯入',
 };
 
 export function isSegmentation(a: Annotation): a is Annotation & { payload: SegmentationPayload } {

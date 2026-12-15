@@ -1,13 +1,14 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { expect, request as pwRequest, test } from '@playwright/test';
+import { expect, request as pwRequest, test, type Locator } from '@playwright/test';
 import { SIDE, sideNav } from '../e2e-acceptance/helpers';
 import { ROOT, startScenario } from './kit';
-import { CLINICAL_CSV, PROJECT, SHARE_TITLE, TARGET, testPatientsCsv, writeSubs, type Sub } from './demo-clinical-common';
+import { CHANCE, CLINICAL_CSV, PROJECT, SHARE_TITLE, TARGET, testPatientsCsv, writeSubs, type Sub } from './demo-clinical-common';
 
 // 演示影片 09 分享模型給臨床同事與推論（B-06）—— 結構式模型部分（影像分割推論另由其他段落做）：
 //   pi01：07 的模型 → 部署並設定權限（顯示名稱「肝癌死亡風險預測」、授權 md01）→ 推論分頁填一位病人試用預測
 //   md01：模型部署與推論服務 → 打開模型 → 推論 → 上傳 5 位測試病人 CSV → 「5 位中預測對 N 位」→ 下載
+//         （07 依 split 欄切分，SYN-42-1021～1025 沒參與訓練，是真正的新病人；機率欄寫「兩年內死亡機率」、影響因素寫中文欄名）
 //   ca01：模型部署 →「給資訊人員：程式呼叫方式」看端點 → API 存取權杖申請權杖 → curl 呼叫（終端機面板）→ 刪除權杖
 // 接在 07 之後（訓練編號讀 <MANUAL_ROOT>/demo-07-run.txt）。
 //   SHARE_USERS：授權帳號（做法 B 預設「md01, ca01」：ca01 也要能用程式呼叫推論，只授權 md01 時 ca01 會被擋 403，見 G2-13）
@@ -21,7 +22,7 @@ const CA = process.env.DEMO_CA || 'ca01';
 export const SUBS: Sub[] = [
   { zh: '王醫師把模型分享給臨床的同事使用。', en: 'Dr. Wang shares the model with clinical colleagues.' },
   { zh: '輸入一位病人的資料，就看到兩年內死亡機率和主要影響因素。', en: "Enter one patient's data to see the 2-year death probability and key factors." },
-  { zh: '臨床醫師用模型一次預測 5 位病人，每位都附死亡機率。', en: 'The clinician predicts 5 patients at once, each with a death probability.' },
+  { zh: '臨床醫師一次預測 5 位沒參與訓練的測試病人，每位都附兩年內死亡機率。', en: 'The clinician predicts 5 held-out test patients at once, each with a 2-year death probability.' },
   { zh: '有實際結果時，平台自動對照、算出預測對了幾位。', en: 'When actual outcomes exist, the platform checks them and counts correct predictions.' },
   { zh: '資訊人員也可以用 API，把模型接到其他系統。', en: 'IT staff can call the model through an API from other systems.' },
 ];
@@ -112,18 +113,18 @@ test('demo-09 分享模型給臨床同事與推論（結構式）', async ({ bro
   await expect(one).toBeVisible({ timeout: 30_000 });
   const pt = patientRow('SYN-42-1024');
   const fields: string[] = [];
+  // 表單只列模型用到的原始欄位（G4B-06）；標籤可能是中文名稱（「年齡（age）」），欄名從 id（try-<欄名>）取
+  const columnOf = async (el: Locator) => ((await el.getAttribute('id')) ?? '').replace(/^try-/, '');
   for (const input of await one.getByRole('spinbutton').all()) {
-    const name = (await input.getAttribute('aria-label')) || (await input.evaluate((e) => (e as HTMLInputElement).labels?.[0]?.innerText ?? '')).trim();
+    const name = await columnOf(input);
     fields.push(name);
-    if (name in pt && pt[name] !== '' && pt[name] !== 'NA') {
-      if (['age', 'afp', 'tr_size'].includes(name)) await s.step(C[1], input, { fill: pt[name] });
-      else await input.fill(pt[name]);
-    }
+    if (name in pt && pt[name] !== '' && pt[name] !== 'NA') await s.step(C[1], input, { fill: pt[name] });
   }
   for (const sel of await one.getByRole('combobox').all()) {
-    const name = (await sel.getAttribute('aria-label')) || (await sel.evaluate((e) => (e as HTMLSelectElement).labels?.[0]?.innerText ?? '')).trim();
+    const name = await columnOf(sel);
     fields.push(`${name}(選單)`);
-    if (name in pt && pt[name] !== '') await sel.selectOption(pt[name]).catch(() => undefined);
+    const options = await sel.locator('option').evaluateAll((os) => os.map((o) => (o as HTMLOptionElement).value));
+    if (name in pt && options.includes(pt[name])) await s.step(C[1], sel, { select: pt[name] });
   }
   log(`一位病人表單欄位：${fields.join('、')}；填 SYN-42-1024 的值`);
   await s.step(C[1], one.getByRole('button', { name: '預測', exact: true }), 'click');
@@ -152,7 +153,7 @@ test('demo-09 分享模型給臨床同事與推論（結構式）', async ({ bro
   await s.wait(C[2], () => expect(res).toBeVisible({ timeout: 180_000 }), { manual: false });
   log(`多位病人結果：${flat(await res.innerText()).slice(0, 1200)}`);
   // 先強調「死亡機率（%）」欄與「主要影響因素」欄（字幕 C[2]：每位都附死亡機率），再講「預測對幾位」（C[3]），字幕順序才不會來回跳。
-  const probHead = res.getByRole('columnheader', { name: /的機率/ }).first();
+  const probHead = res.getByRole('columnheader', { name: new RegExp(`^${CHANCE}$|的機率`) }).first();
   if (await probHead.count()) {
     log(`批次機率欄表頭：${flat(await probHead.innerText())}`);
     await s.step(C[2], probHead, undefined);

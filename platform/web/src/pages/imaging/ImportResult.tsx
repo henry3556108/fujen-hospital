@@ -143,7 +143,7 @@ export function ImportResult({
         </p>
         {pending > 0 && (
           <p className="rd-import__note" role="note">
-            有 {pending} 個檔案的 Accession Number 不在本專案清單內：影像已存進平台，但要等計畫主持人或系統管理者審核通過，才會出現在影像清單。
+            有 {pending} 個檔案的檢查編號（Accession）不在本專案清單內：影像已存進平台，但要等計畫主持人或系統管理者審核通過，才會出現在影像清單。
             審核進度見 <Link to="/data/imaging/reviews">待審核</Link>。
           </p>
         )}

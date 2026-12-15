@@ -499,13 +499,23 @@ function sharedMessage(d: Deployment): string {
   return `已把「${titleOf(d)}」授權給 ${people}。他們登入後點左側「模型部署與推論服務」，打開模型「${titleOf(d)}」就能預測。` + outsideNote(d);
 }
 
+/**
+ * 呼叫範例的一列資料：送「原始欄位」（模型卡的 inputs，與「一位病人」表單相同），不是 One-Hot 之後的欄位
+ * （tumor_nodul_multinodular 這類欄位推論服務會自己算）。類別欄填第一個可用的值、數字欄填訓練集的最小值，
+ * 照抄就能呼叫成功；舊模型沒有 inputs 時用 features。
+ */
+export function exampleRow(model?: Model): Record<string, string | number> {
+  const inputs = model?.card.inputs?.length ? model.card.inputs : null;
+  if (!inputs) return Object.fromEntries((model?.card.features ?? ['欄位名稱']).map((f) => [f, '…']));
+  return Object.fromEntries(inputs.map((i) => [i.name, i.type === 'category' ? (i.values[0] ?? '…') : (i.min ?? '…')]));
+}
+
 /** 呼叫方式範例（curl）：結構式送 JSON rows，影像以 multipart 上傳 files。 */
 export function curlExample(deployment: Pick<Deployment, 'endpoint'>, model?: Model): string {
   const image = model ? isImageModel(model.kind) : false;
-  const features = model?.card.features ?? ['欄位名稱'];
   return image
     ? `curl -X POST "$GATEWAY${deployment.endpoint}" \\\n  -H "Authorization: Bearer $TOKEN" \\\n  -F "files=@IM0001.dcm"`
-    : `curl -X POST "$GATEWAY${deployment.endpoint}" \\\n  -H "Authorization: Bearer $TOKEN" \\\n  -H "Content-Type: application/json" \\\n  -d '${JSON.stringify({ rows: [Object.fromEntries(features.map((f) => [f, '…']))] })}'`;
+    : `curl -X POST "$GATEWAY${deployment.endpoint}" \\\n  -H "Authorization: Bearer $TOKEN" \\\n  -H "Content-Type: application/json" \\\n  -d '${JSON.stringify({ rows: [exampleRow(model)] })}'`;
 }
 
 /** gRPC 方法全名（platform/api/app/grpc_inference/inference.proto） */
@@ -529,8 +539,7 @@ export function grpcurlExample(deployment: Pick<Deployment, 'name'>, model?: Mod
       'EOF',
     ].join('\n');
   }
-  const features = model?.card.features ?? ['欄位名稱'];
-  const body = JSON.stringify({ deployment: deployment.name, rows: [Object.fromEntries(features.map((f) => [f, '…']))] });
+  const body = JSON.stringify({ deployment: deployment.name, rows: [exampleRow(model)] });
   return [
     ...head,
     `grpcurl -proto inference.proto -cacert ca.crt \\`,
@@ -559,7 +568,7 @@ function ProtoDownload({ api }: { api: TrainingApi }) {
 /** Python 呼叫範例（requests）：與 curl 相同的端點與欄位。 */
 export function pythonCallExample(deployment: Pick<Deployment, 'endpoint'>, model?: Model): string {
   const image = model ? isImageModel(model.kind) : false;
-  const features = model?.card.features ?? ['欄位名稱'];
+  const row = exampleRow(model);
   const head = [
     'import os',
     'import requests',
@@ -571,7 +580,7 @@ export function pythonCallExample(deployment: Pick<Deployment, 'endpoint'>, mode
   ];
   const body = image
     ? ['with open("IM0001.dcm", "rb") as f:', '    r = requests.post(url, headers=headers, files=[("files", f)])']
-    : [`rows = [{${features.map((f) => `"${f}": ...`).join(', ')}}]`, 'r = requests.post(url, headers=headers, json={"rows": rows})'];
+    : [`rows = [{${Object.entries(row).map(([f, v]) => `"${f}": ${v === '…' ? '...' : JSON.stringify(v)}`).join(', ')}}]`, 'r = requests.post(url, headers=headers, json={"rows": rows})'];
   return [...head, ...body, 'r.raise_for_status()', 'print(r.json())'].join('\n');
 }
 

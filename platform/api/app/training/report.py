@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import math
+import re
 from datetime import datetime, timezone
 from html import escape
 from typing import Any
@@ -42,7 +43,7 @@ CURVE_METHOD = {"kfold": "K 折交叉驗證", "holdout": "驗證集", "cv3": "�
 METRICS = {
     "accuracy": ("準確率", "預測正確的比例（0～1）。越接近 1 越好；請和「全部都猜最常見的那一類」的比例比較，高出越多越有用。"),
     "f1_macro": ("F1 分數（各類平均）", "同時考慮「抓得到」與「抓得準」，各類別平均（0～1）。越接近 1 越好；類別人數不平均時比準確率可靠。"),
-    "auc": ("AUC（ROC 曲線下面積）", "隨機挑一位陽性與一位陰性，模型把陽性排在前面的機率。0.5 等於亂猜，0.7 以上尚可，0.8 以上良好，0.9 以上優秀；明顯低於 0.5 代表預測方向與標註相反，請檢查標註或正類設定。"),
+    "auc": ("AUC（ROC 曲線下面積）", "隨機挑一位陽性與一位陰性，模型把陽性排在前面的機率。0.5 等於亂猜，0.7 以上尚可，0.8 以上良好，0.9 以上優秀；明顯低於 0.5 代表預測方向與標註相反，請檢查標註或正類設定；但評估的病人很少（例如每折只有幾位）時，AUC 會大幅波動，低於 0.5 多半只是樣本太少。"),
     "sensitivity": ("敏感度", "實際為陽性的人當中，模型抓到的比例（0～1）。越高代表越少漏掉病人。"),
     "specificity": ("特異度", "實際為陰性的人當中，模型正確判為陰性的比例（0～1）。越高代表越少誤報。"),
     "baseline_accuracy": ("比較基準：全部猜訓練資料最常見的類別", "什麼都不學、每個人都猜訓練資料中最常見的那一類時的準確率。模型的準確率要明顯高於它才有用。"),
@@ -300,10 +301,41 @@ def curve_svg(curve: dict) -> str:
     return plot.svg()
 
 
+def _png_src(value: Any) -> str | None:
+    """charts.json 的 base64 PNG → data URI；格式不對（不是 base64）就不放，避免報告插入任意內容。"""
+    text = str(value or "")
+    return f"data:image/png;base64,{text}" if re.fullmatch(r"[A-Za-z0-9+/=]+", text) else None
+
+
+def segmentation_examples_html(charts: dict) -> str:
+    """G3-22：影像分割的「預測與標註比較」：每列 原圖／醫師標註／模型預測 三張並排與該切片 Dice。"""
+    examples = charts.get("segmentation_examples") or []
+    head = ("<h3>預測與標註比較</h3><p>從測試資料挑幾張有醫師標註的切片：左邊原圖、中間醫師標註、右邊模型預測，"
+            "顏色重疊越多越好。</p>")
+    if not examples:
+        return head + "<p>測試資料中沒有含標註範圍的切片，無法並排比較。</p>"
+    legend = "、".join(f'<span style="color:{_e(c)}">■</span> {_e(label)}'
+                      for label, c in zip(charts.get("labels") or [], charts.get("colors") or []))
+    rows = []
+    for e in examples:
+        cells = []
+        for key, title in (("image", "原圖"), ("truth", "醫師標註"), ("predicted", "模型預測")):
+            src = _png_src(e.get(key))
+            cells.append(f'<td><img src="{src}" alt="{title}" width="200"></td>' if src else "<td>—</td>")
+        dice = "—" if e.get("dice") is None else _fmt(e["dice"], 2)
+        rows.append(f"<tr><th scope=\"row\">{_e(e.get('group'))}<br><span class=\"pct\">Dice {dice}</span></th>"
+                    + "".join(cells) + "</tr>")
+    return (head + (f"<p>{legend}</p>" if legend else "") + '<table class="seg"><tr><th>病例</th><th>原圖</th>'
+            "<th>醫師標註</th><th>模型預測</th></tr>" + "".join(rows) + "</table>")
+
+
 def _charts(charts: dict | None, target: str) -> str:
     if not charts:
         return "<p>這次訓練沒有圖表資料（影像訓練、快速測試或舊版訓練只提供指標）。</p>"
-    parts = [f"<p class=\"note\">{SUBSET_NOTES.get(charts.get('subset'), '')}（{charts.get('rows', 0)} 筆）</p>"]
+    unit = "張切片" if charts.get("segmentation_examples") is not None else "筆"
+    parts = [f"<p class=\"note\">{SUBSET_NOTES.get(charts.get('subset'), '')}（{charts.get('rows', 0)} {unit}）</p>"]
+    if charts.get("segmentation_examples") is not None:
+        parts.append(segmentation_examples_html(charts))
     if charts.get("confusion_matrix"):
         parts.append("<h3>混淆矩陣</h3><p>每一列是實際類別、每一欄是模型預測；對角線（左上到右下）是預測正確的筆數，"
                      "越集中在對角線越好。</p>" + confusion_table(charts["confusion_matrix"]))
@@ -357,13 +389,20 @@ svg { max-width: 100%; height: auto; display: block; margin: 8px 0; }
 """
 
 
-def positive_text(metrics: dict, target: str | None) -> str:
-    """二元分類：說出陽性類別（類別排序後的第二個），預測時顯示的機率就是這一類的機率。"""
+def positive_text(metrics: dict, target: str | None, labels: dict | None = None) -> str:
+    """二元分類：說出陽性類別（類別排序後的第二個），預測時顯示的機率就是這一類的機率。
+    設了顯示名稱（labels）時用中文名稱，與推論結果的說法相同（service.chance_phrase）。"""
     positive = (metrics.get("labels") or {}).get("positive")
     if positive is None or not target:
         return ""
-    return (f"陽性＝{target} 為「{positive}」：敏感度、特異度、ROC 曲線，以及預測時顯示的"
-            f"「{target}＝{positive} 的機率」都以這一類計算。")
+    labels = labels or {}
+    named = (labels.get("classes") or {}).get(str(positive))
+    if named:
+        return (f"陽性＝{named}（{target} 為「{positive}」）：敏感度、特異度、ROC 曲線，以及預測時顯示的"
+                f"「{named}機率」都以這一類計算。")
+    shown = labels.get("target") or target
+    return (f"陽性＝{shown} 為「{positive}」：敏感度、特異度、ROC 曲線，以及預測時顯示的"
+            f"「{shown}＝{positive} 的機率」都以這一類計算。")
 
 
 def data_text(data: dict | None) -> str:
@@ -409,14 +448,26 @@ def _numbers(value: Any) -> dict[str, float]:
 
 def _sources(metrics: dict) -> list[tuple[str, dict[str, float]]]:
     """結論用的數字來源，依可靠程度：K 折平均、測試集、驗證集、訓練集。"""
+    return [(label, scores) for label, scores, _ in _sources_with_rows(metrics)]
+
+
+TRAIN_LABEL = "訓練集，可能過度樂觀"
+
+
+def _sources_with_rows(metrics: dict) -> list[tuple[str, dict[str, float], int | None]]:
+    """同 _sources，另附評估人數（K 折是每折的驗證人數，與網頁 evaluationRows 相同）。"""
     out = []
     cv = metrics.get("cv")
+    rows = metrics.get("rows") if isinstance(metrics.get("rows"), dict) else {}
     if isinstance(cv, dict) and cv.get("folds"):
-        out.append((f"{cv['folds']} 折平均", {k: v["mean"] for k, v in cv.items() if isinstance(v, dict) and "mean" in v}))
-    for split, label in (("test", "測試集"), ("validation", "驗證集"), ("train", "訓練集，可能過度樂觀")):
+        per_fold = int(cv["rows"]) // int(cv["folds"]) if isinstance(cv.get("rows"), int) and cv.get("rows") else None
+        out.append((f"{cv['folds']} 折平均", {k: v["mean"] for k, v in cv.items() if isinstance(v, dict) and "mean" in v},
+                    per_fold))
+    for split, label in (("test", "測試集"), ("validation", "驗證集"), ("train", TRAIN_LABEL)):
         scores = _numbers(metrics.get(split))
         if scores:
-            out.append((label, scores))
+            n = rows.get(split)
+            out.append((label, scores, n if isinstance(n, int) and not isinstance(n, bool) else None))
     return out
 
 
@@ -429,9 +480,21 @@ def _step(value: float, levels: list[tuple[float, str]], last: str) -> str:
     return next((name for at, name in levels if value >= at), last)
 
 
-def grade(name: str, value: float, baseline: float | None = None) -> str | None:
-    """等級門檻與網頁 platform/web/src/pages/training/metrics.ts 的 grade() 相同。"""
+# 評估用的病人少於這個數（K 折時是每折的驗證人數）時 AUC 波動很大（與網頁 metrics.ts 的 SMALL_SAMPLE 相同）
+SMALL_SAMPLE = 15
+AUC_UNSTABLE = "樣本太少，指標不穩定"
+
+
+def grade(name: str, value: float, baseline: float | None = None, rows: int | None = None) -> str | None:
+    """等級門檻與網頁 platform/web/src/pages/training/metrics.ts 的 grade() 相同。
+    rows：評估用的人數。AUC 在少於 SMALL_SAMPLE 人時：低於 0.55 說「樣本太少，指標不穩定」，不說「接近亂猜」或
+    「方向相反」（幾位病人就能讓 AUC 掉到 0.5 以下，不代表設定錯誤）；其他等級後面加註「但樣本太少，指標不穩定」。"""
     if name == "auc":
+        if rows is not None and 0 < rows < SMALL_SAMPLE:
+            if value < 0.55:
+                return f"{AUC_UNSTABLE}（只用 {rows} 人評估，接近或低於 0.5 多半是隨機波動）"
+            level = _step(value, [(0.9, "優秀"), (0.8, "良好"), (0.7, "尚可"), (0.55, "偏弱")], "")
+            return f"{level}，但{AUC_UNSTABLE}（只用 {rows} 人評估）"
         return _step(value, [(0.9, "優秀"), (0.8, "良好"), (0.7, "尚可"), (0.55, "偏弱"), (0.45, "接近亂猜")], AUC_REVERSED)
     if name == "r2":
         return _step(value, [(0.9, "優秀"), (0.7, "良好"), (0.5, "尚可"), (0.2, "偏弱"), (0, "幾乎沒有預測能力")], R2_NEGATIVE)
@@ -454,12 +517,15 @@ def headline_number(name: str, value: float) -> str:
 
 def verdict(kind: str, metrics: dict, executor: str = "template") -> str:
     """一句結論，例如「良好（AUC 0.84，5 折平均）」；與網頁的訓練清單、結果頁同一個數字與等級。沒有指標時回空字串。"""
-    sources = _sources(metrics or {})
+    sources = _sources_with_rows(metrics or {})
+    # 有 K 折或測試／驗證集時不拿訓練集的分數當結論（與網頁 primaryScore 相同；G2-04）
+    held = [s for s in sources if s[0] != TRAIN_LABEL]
+    sources = held or sources
     for name in PRIMARY.get(kind, ()):
-        for label, scores in sources:
+        for label, scores, rows in sources:
             if name in scores:
                 value = scores[name]
-                g = "快速測試，沒有意義" if executor == "fake" else grade(name, value, scores.get("baseline_accuracy"))
+                g = "快速測試，沒有意義" if executor == "fake" else grade(name, value, scores.get("baseline_accuracy"), rows)
                 shown = {"auc": "AUC", "r2": "R²", "mae": "MAE", "rmse": "RMSE"}.get(name, METRICS.get(name, (name,))[0])
                 numbers = f"{shown} {headline_number(name, value)}，{label}"
                 return f"{g}（{numbers}）" if g else numbers
@@ -559,7 +625,7 @@ def build(*, run: dict, charts: dict | None, generated_by: str, now: datetime | 
 <h2>模型表現</h2>
 {f'<p class="verdict"><strong>整體表現：{_e(verdict(run["kind"], metrics, run.get("executor", "template")))}</strong></p>' if verdict(run["kind"], metrics) else ''}
 {f'<p class="data-usage">{_e(data_text(metrics.get("data")))}</p>' if metrics.get("data") else ''}
-{f'<p class="positive">{_e(positive_text(metrics, tabular.get("target")))}</p>' if positive_text(metrics, tabular.get("target")) else ''}
+{f'<p class="positive">{_e(positive_text(metrics, tabular.get("target"), tabular.get("labels")))}</p>' if positive_text(metrics, tabular.get("target")) else ''}
 {_metric_rows(metrics)}
 {f'<h2>K 折交叉驗證</h2>{_cv_rows(cv)}' if isinstance(cv, dict) else ''}
 <h2>圖表</h2>

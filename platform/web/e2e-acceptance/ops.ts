@@ -90,7 +90,7 @@ export const PROJECT_TABS = {
   basic: '基本資料與 GPU 群組',
   members: '成員與權限',
   labelGroups: '標註群組',
-  allowlist: 'Accession Number 清單',
+  allowlist: '檢查編號（Accession）清單',
 } as const;
 
 /** 管理區「專案」→ 點專案名稱 → 專案頁分頁 */

@@ -16,7 +16,7 @@ const DESC: Record<string, string> = {
   ZZ素材_A共享: '示範專案：共享 GPU',
   ZZ素材_影像匯入: '示範專案：影像匯入（合成資料）',
   ZZ素材_PACS: '示範專案：PACS 查詢取像（合成資料）',
-  ZZ素材_影像清單: '示範專案：Accession Number 清單（合成資料）',
+  ZZ素材_影像清單: '示範專案：檢查編號（Accession）清單（合成資料）',
   ZZ素材_影像配對: '示範專案：影像與標註配對匯入（合成資料）',
 };
 

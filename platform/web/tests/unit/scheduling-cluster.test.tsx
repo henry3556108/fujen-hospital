@@ -214,7 +214,26 @@ describe('專案工作', () => {
     await user.click(screen.getByRole('button', { name: '重新整理' }));
     const table = screen.getByRole('table', { name: '工作列表' });
     await waitFor(() => expect(row(table, '^1 ')).toHaveTextContent('失敗'));
-    expect(row(table, '^1 ')).toHaveTextContent('工作以非 0 結束');
+    expect(row(table, '^1 ')).toHaveTextContent('工作執行失敗：容器以錯誤結束（容器結束碼 1');
+    expect(row(table, '^1 ')).not.toHaveTextContent('BackoffLimitExceeded');
+  });
+
+  it('立即失敗：執行中的測試工作現在就以失敗結束，下一件接著執行（smoke G5-14）', async () => {
+    const { user } = await renderApp('/admin/compute/jobs', 'admin01');
+    const form = await screen.findByRole('form', { name: '送出工作' });
+    await user.clear(within(form).getByLabelText('執行秒數（1–3600）'));
+    await user.type(within(form).getByLabelText('執行秒數（1–3600）'), '600');
+    for (let i = 1; i <= 3; i++) {
+      await user.click(within(form).getByRole('button', { name: '送出工作' }));
+      await screen.findByText(new RegExp(`已送出工作 ${i}`));
+    }
+    const table = screen.getByRole('table', { name: '工作列表' });
+    await waitFor(() => expect(row(table, '^3 ')).toHaveTextContent('等待中'));
+    expect(within(row(table, '^3 ')).queryByRole('button', { name: /立即失敗/ })).toBeNull();
+    await user.click(within(table).getByRole('button', { name: '讓工作 1 立即失敗' }));
+    expect(await screen.findByText('工作 1 已立即以失敗結束，區塊已釋放')).toBeInTheDocument();
+    await waitFor(() => expect(row(table, '^1 ')).toHaveTextContent('要求立即以失敗結束'));
+    await waitFor(() => expect(row(table, '^3 ')).toHaveTextContent('執行中'));
   });
 
   it('data-cleaning jobs go to the CPU queue without a GPU group', async () => {
@@ -344,8 +363,11 @@ describe('GPU Dashboard', () => {
 
     await renderApp('/admin', 'admin01');
     const status = await screen.findByRole('list', { name: '系統狀態' });
-    await waitFor(() => expect(status).toHaveTextContent(`GPU 實體卡與區塊${line}`));
+    // 管理後台 Dashboard：GPU 拆兩行（實體卡與區塊／使用中），另列「平台服務」（smoke G1-04）
+    await waitFor(() => expect(status).toHaveTextContent('GPU 實體卡與區塊實體卡 1 張・區塊 3 個獨佔 1／2 塊使用中・共享 0.0 GB／18.3 GB'));
     expect(status).not.toHaveTextContent('份數');
+    await waitFor(() => expect(status).toHaveTextContent('平台服務全部正常（9 項）'));
+    expect(await screen.findByRole('list', { name: '服務狀態' })).toHaveTextContent('登入服務（Keycloak）正常');
   });
 
   it('舊版 API：single node with the shared pool pinned to GPU 0: each card shows its own pool and slots, resident services first', async () => {
@@ -443,6 +465,17 @@ describe('GPU Dashboard', () => {
 });
 
 describe('監控儀表板', () => {
+  it('系統監控列出服務狀態與目前的告警（smoke G5-03／G5-04）', async () => {
+    const { user } = await renderApp('/admin/monitoring', 'admin01');
+    const services = await screen.findByRole('list', { name: '服務狀態' });
+    expect(services).toHaveTextContent('平台 API正常');
+    expect(services).toHaveTextContent('影像伺服器（Orthanc）正常');
+    expect(screen.getByText('目前沒有觸發中的告警。')).toBeInTheDocument();
+    const form = await screen.findByRole('form', { name: '發送測試告警' });
+    await user.click(within(form).getByRole('button', { name: '發送測試告警' }));
+    await screen.findByText(/已送出測試告警/);
+  });
+
   it('without configured addresses only Grafana is a link; Prometheus and Alertmanager are cluster-internal; no Mailpit', async () => {
     await renderApp('/admin/monitoring', 'admin01');
     const tools = await screen.findByRole('list', { name: '監控工具' });

@@ -15,7 +15,7 @@ export interface MetricInfo {
 export const METRICS: Record<string, MetricInfo> = {
   accuracy: { label: '準確率', percent: true, help: '預測正確的比例。越接近 100% 越好；請和「全部都猜最常見的那一類」比較，高出越多越有用。' },
   f1_macro: { label: 'F1 分數（各類平均）', help: '同時考慮「抓得到」與「抓得準」，各類別平均（0～1）。越接近 1 越好；類別人數不平均時比準確率可靠。' },
-  auc: { label: 'AUC（ROC 曲線下面積）', help: '隨機挑一位陽性與一位陰性，模型把陽性排在前面的機率。0.5 等於亂猜，0.7 以上尚可，0.8 以上良好，0.9 以上優秀；明顯低於 0.5 代表預測方向與標註相反，請檢查標註或正類設定。' },
+  auc: { label: 'AUC（ROC 曲線下面積）', help: '隨機挑一位陽性與一位陰性，模型把陽性排在前面的機率。0.5 等於亂猜，0.7 以上尚可，0.8 以上良好，0.9 以上優秀；明顯低於 0.5 代表預測方向與標註相反，請檢查標註或正類設定；但評估的病人很少（例如每折只有幾位）時，AUC 會大幅波動，低於 0.5 多半只是樣本太少。' },
   sensitivity: { label: '敏感度', percent: true, help: '實際為陽性的人當中，模型抓到的比例。越高代表越少漏掉病人。' },
   specificity: { label: '特異度', percent: true, help: '實際為陰性的人當中，模型正確判為陰性的比例。越高代表越少誤報。' },
   baseline_accuracy: { label: '比較基準：全部猜訓練集最常見的類別', percent: true, help: '什麼都不學、每個人都猜訓練集中最常見的那一類時的準確率。模型的準確率要明顯高於它才有用。' },
@@ -113,8 +113,10 @@ export function sourcesOf(run: Pick<TrainingRun, 'metrics'>): Source[] {
 /** 主要分數（清單排序用，與結論同一個數字）：K 折用平均；否則測試集，再否則驗證集。越大越好。 */
 export function primaryScore(run: { kind: string; metrics: TrainingRun['metrics'] | null | undefined }): { name: string; value: number; source: string } | null {
   const sources = sourcesOf({ metrics: run.metrics ?? {} });
+  // 有 K 折或測試／驗證集時不拿訓練集的分數當結論（G2-04：交叉驗證的 AUC 算不出來時，曾退回訓練集 AUC 1.00「優秀」）
+  const held = sources.some((s) => s.key !== 'train') ? sources.filter((s) => s.key !== 'train') : sources;
   for (const name of PRIMARY_METRICS[run.kind as TrainingKind] ?? []) {
-    for (const s of sources) {
+    for (const s of held) {
       if (typeof s.scores[name] === 'number') return { name, value: s.scores[name], source: s.label };
     }
   }
@@ -150,11 +152,24 @@ export const AUC_REVERSED = '比亂猜還差（預測方向與標註相反，請
 /** R² 為負：比每次都猜平均值還差 */
 export const R2_NEGATIVE = '比每次都猜平均值還差';
 
+/** 評估用的病人少於這個數（K 折時是每一折的驗證人數）時，AUC 波動很大：結論加註「樣本太少，指標不穩定」 */
+export const SMALL_SAMPLE = 15;
+export const AUC_UNSTABLE = '樣本太少，指標不穩定';
+
 const step = (value: number, levels: [number, string][], last: string) => levels.find(([at]) => value >= at)?.[1] ?? last;
 
-/** 等級：與 platform/api/app/training/report.py 的 verdict() 相同的門檻。 */
-export function grade(name: string, value: number, baseline?: number): string | null {
-  if (name === 'auc') return step(value, [[0.9, '優秀'], [0.8, '良好'], [0.7, '尚可'], [0.55, '偏弱'], [0.45, '接近亂猜']], AUC_REVERSED);
+/**
+ * 等級：與 platform/api/app/training/report.py 的 verdict() 相同的門檻。
+ * rows：評估用的人數（K 折是每折的驗證人數）。AUC 在少於 SMALL_SAMPLE 人時：低於 0.55 說「樣本太少，指標不穩定」，
+ * 不說「接近亂猜」或「預測方向與標註相反」（幾位病人就能讓 AUC 掉到 0.5 以下，不代表設定錯誤）；其他等級後面加註。
+ */
+export function grade(name: string, value: number, baseline?: number, rows?: number | null): string | null {
+  if (name === 'auc') {
+    const small = typeof rows === 'number' && rows > 0 && rows < SMALL_SAMPLE;
+    if (small && value < 0.55) return `${AUC_UNSTABLE}（只用 ${rows} 人評估，接近或低於 0.5 多半是隨機波動）`;
+    if (small) return `${step(value, [[0.9, '優秀'], [0.8, '良好'], [0.7, '尚可'], [0.55, '偏弱']], '')}，但${AUC_UNSTABLE}（只用 ${rows} 人評估）`;
+    return step(value, [[0.9, '優秀'], [0.8, '良好'], [0.7, '尚可'], [0.55, '偏弱'], [0.45, '接近亂猜']], AUC_REVERSED);
+  }
   if (name === 'r2') return step(value, [[0.9, '優秀'], [0.7, '良好'], [0.5, '尚可'], [0.2, '偏弱'], [0, '幾乎沒有預測能力']], R2_NEGATIVE);
   if (name === 'accuracy' && typeof baseline === 'number') {
     return step(value - baseline + 1e-9, [[0.2, '良好'], [0.1, '尚可'], [0.05, '偏弱']], '沒有比全部猜最常見的類別好');
@@ -179,7 +194,7 @@ export function verdict(run: TrainingRun): Verdict | null {
   if (!score) return null;
   const source = sourcesOf(run).find((s) => s.label === score.source)!;
   const baseline = source.scores.baseline_accuracy;
-  const g = run.executor === 'fake' ? '快速測試，沒有意義' : grade(score.name, score.value, baseline);
+  const g = run.executor === 'fake' ? '快速測試，沒有意義' : grade(score.name, score.value, baseline, evaluationRows(run, source.key));
   const numbers = `${primaryText(score.name, score.value)}，${source.label}`;
   return { name: score.name, value: score.value, source, grade: g, text: g ? `${g}（${numbers}）` : numbers };
 }
@@ -196,6 +211,16 @@ export interface CountUnit {
 
 export function countUnit(run: Pick<TrainingRun, 'kind'>): CountUnit {
   return run.kind?.startsWith('image_') ? { unit: '張', noun: '影像', each: '每張都' } : { unit: '人', noun: '人', each: '每個人都' };
+}
+
+/** 一個結論來源用幾人評估：K 折是每折的驗證人數（交叉驗證人數 ÷ 折數），其他是該切分的人數。 */
+export function evaluationRows(run: Pick<TrainingRun, 'metrics'>, key: Source['key']): number | null {
+  if (key === 'cv') {
+    const cv = cvOf(run);
+    return cv && cv.rows && cv.folds ? Math.floor(cv.rows / cv.folds) : null;
+  }
+  const rows = obj(run.metrics.rows ?? run.metrics.samples);
+  return typeof rows[key] === 'number' ? (rows[key] as number) : null;
 }
 
 export function rowsOf(run: TrainingRun, split: string): number | null {
@@ -261,7 +286,7 @@ export function plainSentence(run: TrainingRun, split: string, name: string, val
   }
   if (name === 'sensitivity') return `實際為「${String(labels.positive ?? '陽性')}」的${noun}，模型抓到 ${Math.round(value * 100)}%`;
   if (name === 'specificity') return `實際不是「${String(labels.positive ?? '陽性')}」的${noun}，模型正確排除 ${Math.round(value * 100)}%`;
-  if (name === 'auc') return grade('auc', value) ?? '';
+  if (name === 'auc') return grade('auc', value, undefined, n) ?? '';
   if (name === 'r2') return value < 0 ? `${R2_NEGATIVE}（R² 為負）` : `模型解釋了目標高低差異的 ${Math.round(value * 100)}%`;
   if (name === 'rmse' || name === 'mae') return `預測平均差 ${formatNumber(value, 3)}（單位同 Target 欄位）`;
   return '';
@@ -376,12 +401,34 @@ export function baselineSentence(run: TrainingRun, source: Source): string {
   return '';
 }
 
+/**
+ * 特徵給人看的名稱：設了欄位中文名稱時用中文；前處理 One-Hot 產生的欄位（tumor_nodul_multinodular）寫成
+ * 「原始欄位＝值」（tumor_nodul＝multinodular，或「腫瘤數目＝multinodular」）。原始欄位取自訓練設定的 One-Hot 步驟，
+ * 不靠底線猜。
+ */
+export function featureText(run: Pick<TrainingRun, 'config'>, name: string, onehot?: Record<string, [string, string]> | null): string {
+  const tabular = run.config?.tabular;
+  if (!tabular) return name;
+  const columns = tabular.labels?.columns ?? {};
+  if (columns[name]) return columns[name];
+  // 訓練時記下的 One-Hot 對照（charts.json 的 onehot）最準；舊訓練沒有時才用前處理步驟的欄位比對
+  const known = onehot?.[name];
+  if (known) return `${columns[known[0]] ?? known[0]}＝${known[1]}`;
+  const sources = (tabular.steps ?? []).filter((st) => st.id === 'onehot').flatMap((st) => st.columns ?? []).sort((a, b) => b.length - a.length);
+  const source = sources.find((c) => name.startsWith(`${c}_`));
+  return source ? `${columns[source] ?? source}＝${name.slice(source.length + 1)}` : name;
+}
+
 /** 二元分類：說出陽性類別，預測時顯示的機率就是這一類的機率（與報表 report.positive_text 同一句）。 */
 export function positiveSentence(run: TrainingRun): string {
   const positive = obj(run.metrics?.labels).positive;
   const target = run.config?.tabular?.target;
   if (positive === undefined || positive === null || !target) return '';
-  return `陽性＝${target} 為「${String(positive)}」：敏感度、特異度、ROC 曲線，以及預測時顯示的「${target}＝${String(positive)} 的機率」都以這一類計算。`;
+  const labels = run.config?.tabular?.labels;
+  const named = labels?.classes?.[String(positive)];
+  if (named) return `陽性＝${named}（${target} 為「${String(positive)}」）：敏感度、特異度、ROC 曲線，以及預測時顯示的「${named}機率」都以這一類計算。`;
+  const shown = labels?.target || target;
+  return `陽性＝${shown} 為「${String(positive)}」：敏感度、特異度、ROC 曲線，以及預測時顯示的「${shown}＝${String(positive)} 的機率」都以這一類計算。`;
 }
 
 /** 由混淆矩陣算出的計數（F3）：[分子, 分母]。二分類才有敏感度、特異度；陽性類別沒給時用第二個類別（與訓練範本相同）。 */

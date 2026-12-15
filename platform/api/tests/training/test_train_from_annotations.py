@@ -87,6 +87,23 @@ def test_segmentation_mask_is_renumbered_by_selected_labels(client, pi, project,
     assert json.dumps(sorted(np.unique(saved).tolist())) == "[0, 1, 2]"
 
 
+
+def test_segmentation_with_only_some_labels_selected(client, pi, project, backend, orthanc, synth, store):
+    """G3-19：資料集有多類（器官＋腫瘤），只勾 tumor 時 tumor＝1，其他類別一律當背景。"""
+    upload_dicom(client, pi, project.id, synth, range(1, 2))
+    mask = np.zeros((64, 64), dtype=int)
+    mask[10:20, 10:20] = 17           # tumor 是標註裡的第 17 類
+    mask[30:40, 30:40] = 6            # liver
+    study, series, sop = slices(synth, 1)[0]
+    annotate(client, pi, project.id, study, series, sop, "segmentation",
+             {"shape": [64, 64], "encoding": "rle", "rle": rle_from_mask(mask.ravel().tolist()),
+              "label_names": {"background": 0, "liver": 6, "tumor": 17}})
+    run = start(client, pi, project.id, body("segmentation", ["tumor"]))
+    items = version(client, pi, run)["items"]
+    saved = np.load(io.BytesIO(store.get(blob_key(project.id, items[0]["files"]["mask"]["sha256"]))))
+    assert saved[15, 15] == 1 and saved[35, 35] == 0
+    assert sorted(np.unique(saved).tolist()) == [0, 1]
+
 def test_annotations_outside_the_allowlist_are_not_frozen(client, pi, admin, project, backend, orthanc, synth):
     upload_dicom(client, pi, project.id, synth, range(1, 5))
     for no in range(1, 5):

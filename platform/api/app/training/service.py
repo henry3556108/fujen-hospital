@@ -453,6 +453,20 @@ def check_tabular_frame(frame, setting: dict[str, Any]) -> None:
     group = (setting.get("validation") or {}).get("group_column")
     if group is not None and group not in frame.columns:
         raise Invalid(f"分組切分的欄位「{group}」不在資料集裡（分組欄位要用原始資料的欄位，例如病歷號）")
+    split_column = (setting.get("validation") or {}).get("split_column")
+    if split_column is not None:
+        if split_column not in frame.columns:
+            raise Invalid(f"切分欄位「{split_column}」不在資料集裡（要用原始資料的欄位，例如 split）")
+        allowed = {"train", "training", "訓練", "訓練集", "validation", "valid", "val", "驗證", "驗證集",
+                   "test", "testing", "測試", "測試集"}
+        values = [str(v).strip().lower() for v in frame[split_column].dropna()]
+        bad = sorted({v for v in values if v not in allowed})
+        if bad or len(values) != len(frame):
+            shown = "、".join(bad[:5]) or "空白"
+            raise Invalid(f"切分欄位「{split_column}」有無法辨識的值：{shown}；每一列要填 train（訓練）、"
+                          "validation（驗證）或 test（測試）")
+        if "train" not in values and "training" not in values and "訓練" not in values and "訓練集" not in values:
+            raise Invalid(f"切分欄位「{split_column}」沒有標成 train（訓練）的列，無法訓練")
     target = out[spec["target"]].dropna()
     if setting["kind"] == "tabular_classification" and target.astype(str).nunique() < 2:
         raise Invalid(f"目標欄位「{spec['target']}」只有一種類別，無法訓練分類模型")
@@ -1030,7 +1044,7 @@ def run_log(store: ObjectStore, run: TrainingRun) -> str:
 
 
 def run_charts(store: ObjectStore, run: TrainingRun) -> dict[str, Any]:
-    """結果圖表資料（範本另外寫的 charts.json）；影像分割與偵測、fake-trainer、舊訓練沒有時為 None。"""
+    """結果圖表資料（範本另外寫的 charts.json；影像分割是預測與標註並排圖）；偵測、fake-trainer、舊訓練沒有時為 None。"""
     done = run.status == JobStatus.SUCCEEDED.value
     charts = _json_artifact(store, run, "charts.json") if done else None
     return {"run_id": run.id, "kind": run.kind, "charts": charts,
@@ -1410,25 +1424,49 @@ def _same_label(a: Any, b: str) -> bool:
         return False
 
 
+def chance_phrase(target: str | None, positive: str, labels: dict | None = None) -> str:
+    """二元分類的機率怎麼稱呼。訓練時設了陽性類別的顯示名稱（例如 1 →「兩年內死亡」）就說「兩年內死亡機率」；
+    只設了 Target 的顯示名稱就說「兩年內死亡＝1 的機率」；都沒設時與先前相同「death_within_24m＝1 的機率」。"""
+    labels = labels or {}
+    shown = plain_label(positive)
+    classes = labels.get("classes") or {}
+    named = classes.get(shown) or classes.get(str(positive))
+    if named:
+        return f"{named}機率"
+    return f"{labels.get('target') or target or '結果'}＝{shown} 的機率"
+
+
+def plain_label(value: Any) -> str:
+    """整數類別在舊模型存成「1.0」（前處理把整數 Target 轉成小數）：說明文字寫成「1」。"""
+    text = str(value)
+    return re.sub(r"^(-?\d+)\.0+$", r"\1", text)
+
+
 def factors_text(factors: list[dict] | None, prediction: Any, *, target: str | None, positive: str | None,
-                 classify: bool) -> str:
+                 classify: bool, labels: dict | None = None) -> str:
     """每位病人的主要因素（推論服務以 SHAP 算出）寫成一句白話，例如
-    「age 72 → 提高 diagnosis＝1 的機率；smoker current → 提高 diagnosis＝1 的機率」。
+    「age 72 → 提高 diagnosis＝1 的機率；smoker＝current → 提高 diagnosis＝1 的機率」。
+    類別欄（前處理 One-Hot 併回原本欄位的因素，category＝True）寫成「欄位＝值」；訓練時設了欄位的顯示名稱
+    （labels.columns）就用中文名稱，例如「腫瘤數目＝multinodular」。
     二元分類說陽性的機率，多類別說預測的那一類，迴歸說預測值。沒有解釋（舊模型、無法預測）時是空字串。"""
     if not factors or prediction is None:
         return ""
-    what = target or "結果"
+    labels = labels or {}
+    columns, classes = labels.get("columns") or {}, labels.get("classes") or {}
+    what = labels.get("target") or target or "結果"
     parts = []
     for f in factors:
         up = f.get("direction") == "up"
         value = f.get("value")
-        shown = f"{f.get('feature')} {value}" if value is not None else f"{f.get('feature')} 缺值"
+        name = columns.get(str(f.get("feature")), f.get("feature"))
+        joint = "＝" if f.get("category") else " "
+        shown = f"{name}{joint}{value}" if value is not None else f"{name} 缺值"
         if f.get("missing") and value is not None:
-            shown = f"{f.get('feature')} 缺值（以 {value} 計算）"
+            shown = f"{name} 缺值（以 {value} 計算）"
         if positive is not None:
-            effect = f"{'提高' if up else '降低'} {what}＝{positive} 的機率"
+            effect = f"{'提高' if up else '降低'} {chance_phrase(target, positive, labels)}"
         elif classify:
-            effect = f"{'支持' if up else '不利於'}預測為「{prediction}」"
+            effect = f"{'支持' if up else '不利於'}預測為「{classes.get(str(prediction), prediction)}」"
         else:
             effect = f"使預測的 {what} {'升高' if up else '降低'}"
         parts.append(f"{shown} → {effect}")
@@ -1437,7 +1475,7 @@ def factors_text(factors: list[dict] | None, prediction: Any, *, target: str | N
 
 def _tabular_result(header: list[str], rows: list[list[str]], answer: dict[str, Any], *,
                     target: str | None = None, positive: str | None = None,
-                    classify: bool = True) -> tuple[bytes, dict]:
+                    classify: bool = True, labels: dict | None = None) -> tuple[bytes, dict]:
     """在原始資料後面加預測欄。分類模型另加「預測類別的機率」欄（0～1，`prediction_probability`，意義不變）；
     二元分類（positive 不是 None）再加「陽性類別的機率」欄 `prediction_positive_probability`，放在 `prediction`
     前面，最後三欄維持 `prediction, prediction_probability, prediction_note`（驗收測試與外部程式依賴）。
@@ -1460,11 +1498,11 @@ def _tabular_result(header: list[str], rows: list[list[str]], answer: dict[str, 
     out_rows = []
     for index, (row, p, prob, note) in enumerate(zip(rows, predictions, probabilities, notes)):
         factors = [factors_text(explanations[index], p, target=target, positive=positive if binary else None,
-                                classify=classify)] if with_factors else []
+                                classify=classify, labels=labels)] if with_factors else []
         chance = None
         if p is not None and prob is not None and binary:
             chance = prob if _same_label(p, positive) else round(1 - prob, 4)
-            note = f"{target or '結果'}＝{positive} 的機率 {chance:.0%}" + (f"（{note}）" if note else "")
+            note = f"{chance_phrase(target, positive, labels)} {chance:.0%}" + (f"（{note}）" if note else "")
         elif p is not None and prob is not None:   # 補過缺值的列：機率後面附上補了什麼
             note = f"預測為「{p}」的機率 {prob:.0%}" + (f"（{note}）" if note else "")
         out_rows.append(row + (["" if chance is None else chance] if binary else []) + factors + ["" if p is None else p]
@@ -1507,7 +1545,8 @@ def _run_inference(session: Session, state, backend: InferenceBackend, *, model:
             answer = _predict(backend, session, store, model, lambda: backend.predict_tabular(model.id, tabular))
             data, extra = _tabular_result(header, rows, answer, target=(model.card or {}).get("target"),
                                           positive=positive_label(model),
-                                          classify=model.kind == "tabular_classification")
+                                          classify=model.kind == "tabular_classification",
+                                          labels=(model.card or {}).get("labels"))
             fmt, count = "csv", len(rows)
         else:
             answer = _predict(backend, session, store, model, lambda: backend.predict_images(model.id, images))

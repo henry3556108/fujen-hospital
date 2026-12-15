@@ -12,6 +12,7 @@ from sqlalchemy.orm import Session
 
 from app import integration_tokens, scanning
 from app.audit import AuditCategory, record
+from app.deps import _is_trusted_proxy as _trusted_peer
 from app.deps import ProjectContext, client_ip, current_user, get_session, require_admin, require_project_permission
 from app.fhir import etl, gateway, graph, service, traffic
 from app.fhir.client import FhirClient, FhirError, FhirUnavailable, fhir_from_env
@@ -112,7 +113,9 @@ def validate_resource(resource: dict = Body(...), ctx: ProjectContext = Depends(
         service.check_resource_type(str(resource.get("resourceType")))
         fhir.ensure_tenant(ctx.project.id)
         issues = fhir.validate(ctx.project.id, resource)
-    return {"valid": not issues, "issues": issues}
+    from app.fhir.outcome import explain_issue
+    return {"valid": not issues, "issues": issues,
+            "reasons": list(dict.fromkeys(explain_issue({"diagnostics": i}) for i in issues))}
 
 
 @projects.get("/graph")
@@ -363,6 +366,35 @@ def delete_schedule(schedule_id: int, request: Request, ctx: ProjectContext = De
     return Response(status_code=204)
 
 
+# ---------- FHIR → 結構式資料集（G1-14） ----------
+
+class ExportIn(BaseModel):
+    name: str = Field(min_length=1, max_length=128)
+
+
+@projects.post("/export-dataset", status_code=201)
+def export_dataset(body: ExportIn, request: Request,
+                   ctx: ProjectContext = Depends(require_project_permission(Permission.TRAINING)),
+                   fhir: FhirClient = Depends(get_fhir)) -> dict:
+    """把本專案 FHIR 的 Patient／Observation（／Encounter）攤平成一位病人一列，建成結構式資料集。
+    權限與「數據管理 → 上傳結構式資料」相同（Training）。"""
+    from tabular.errors import TabularError
+    from app.fhir import export
+    name = body.name.strip()
+    if not name:
+        raise HTTPException(422, "請輸入資料集名稱")
+    try:
+        with _errors():
+            ds, report, summary = export.export_dataset(ctx, fhir, request.app.state.store, name=name,
+                                                        source_ip=client_ip(request))
+    except export.ExportError as exc:
+        raise HTTPException(exc.status_code, exc.message)
+    except TabularError as exc:
+        raise HTTPException(422, exc.to_dict())
+    from app.tabular_api import service as tabular
+    return {"dataset": tabular.dataset_out(ds), "report": report, **summary}
+
+
 # ---------- 流量告警 ----------
 
 @projects.get("/alerts")
@@ -404,6 +436,20 @@ def gateway_metadata(project_id: int, request: Request, user: User = Depends(cur
         body = gateway.capability_statement(request, project_id, user, session, client)
     content = b"" if request.method == "HEAD" else json.dumps(body, ensure_ascii=False).encode()
     return Response(content=content, media_type="application/fhir+json")
+
+
+@router.post("/authz/fhir-result", status_code=204)
+def gateway_result(request: Request, body: Any = Body(...), session: Session = Depends(get_session)) -> Response:
+    """Gateway（APISIX http-logger）回報 FHIR 請求的結果，寫「上游拒絕」的稽核（gateway.record_response）。
+    只收叢集內代理送來的（直接連線位址在 TRUSTED_PROXY_CIDRS 內）；路徑不在 Gateway 的任何路由上，外部連不到。
+    每筆都要對得到剛才 forward-auth 放行的存取紀錄才採信，所以不能憑空造出稽核。"""
+    if not _trusted_peer(request.client.host if request.client else None):
+        raise HTTPException(403, "只接受 Gateway 回報")
+    entries = body if isinstance(body, list) else [body]
+    for entry in entries[:1000]:
+        gateway.record_response(session, entry)
+    session.commit()
+    return Response(status_code=204)
 
 
 router.include_router(projects)

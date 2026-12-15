@@ -3,31 +3,35 @@
 import { useState, type FormEvent } from 'react';
 import { Alert, ApiErrorAlert } from '../../components/Alert';
 import { displayName, useInferenceApi, type Model, type ModelInput } from '../inference/api';
-import { noteRest, percent, positiveLabel, sameLabel } from '../inference/positive';
+import { chancePhrase, classText, columnText, noteRest, percent, positiveLabel, sameLabel } from '../inference/positive';
 
 function inputsOf(model: Model): ModelInput[] {
   if (model.card.inputs?.length) return model.card.inputs;
   return (model.card.features ?? []).map((name) => ({ name, type: 'number', min: null, max: null }));
 }
 
-type TryResult = { prediction: string; probability: string; note: string; positive?: string };
+type TryResult = { prediction: string; probability: string; note: string; positive?: string; factors?: string };
 
 /**
- * 即時推論的結果句。二元分類一律說陽性類別的機率（「diagnosis＝1 的機率 6%（模型預測為「0」）」），
+ * 即時推論的結果句。二元分類一律說陽性類別的機率（「diagnosis＝1 的機率 6%（模型預測為「0」）」；
+ * 訓練時設了顯示名稱時「兩年內死亡機率 27%（模型預測為「0（兩年後仍存活）」）」），
  * 多類別說預測類別的機率；補過缺值時說補了什麼。
  */
 export function resultText(model: Model, result: TryResult): string {
   if (result.prediction === '') return result.note || '無法推論';
-  const target = model.card.target ?? '結果';
+  const labels = model.card.labels;
+  const target = labels?.target || model.card.target || '結果';
   const filled = noteRest(result.note);
   const positive = positiveLabel(model);
+  const classify = model.kind === 'tabular_classification';
+  const predicted = classify ? classText(result.prediction, labels) : result.prediction;
   let text: string;
   if (result.probability !== '' && positive !== null) {
     const p = Number(result.probability);
     const chance = result.positive !== undefined && result.positive !== '' ? Number(result.positive) : sameLabel(result.prediction, positive) ? p : 1 - p;
-    text = `${target}＝${positive} 的機率 ${percent(chance)}（模型預測為「${result.prediction}」）`;
+    text = `${chancePhrase(model.card.target ?? '結果', positive, labels)} ${percent(chance)}（模型預測為「${predicted}」）`;
   } else if (result.probability !== '') {
-    text = `${target} 預測為「${result.prediction}」的機率 ${percent(Number(result.probability))}`;
+    text = `${target} 預測為「${predicted}」的機率 ${percent(Number(result.probability))}`;
   } else {
     text = `${target} 的預測值：${result.prediction}`;
   }
@@ -71,7 +75,8 @@ export function TryPredict({ models, initial, fixed = false, onDone }: { models:
       const col = table.prediction_column;
       const row = table.rows[0];
       const cell = (name: string) => (at(name) >= 0 ? row[at(name)] ?? '' : '');
-      setResult({ prediction: cell(col), probability: cell(`${col}_probability`), positive: cell(`${col}_positive_probability`), note: cell(`${col}_note`) });
+      setResult({ prediction: cell(col), probability: cell(`${col}_probability`), positive: cell(`${col}_positive_probability`), note: cell(`${col}_note`),
+        factors: cell(`${col}_factors`) });
       onDone?.();
     } catch (err) {
       setError(err);
@@ -102,7 +107,7 @@ export function TryPredict({ models, initial, fixed = false, onDone }: { models:
       <div className="form-grid">
         {inputs.map((i) => (
           <div key={i.name} className="field">
-            <label htmlFor={`try-${i.name}`}>{i.name}</label>
+            <label htmlFor={`try-${i.name}`}>{columnText(i.name, model.card.labels) !== i.name ? `${columnText(i.name, model.card.labels)}（${i.name}）` : i.name}</label>
             {i.type === 'category' ? (
               <select id={`try-${i.name}`} className="select" value={values[i.name] ?? ''} onChange={(e) => setValues({ ...values, [i.name]: e.target.value })}>
                 <option value="">請選擇</option>
@@ -136,6 +141,12 @@ export function TryPredict({ models, initial, fixed = false, onDone }: { models:
           <span className="try-result" data-testid="try-result">
             {resultText(model, result)}
           </span>
+          {result.factors ? (
+            <span className="try-factors" data-testid="try-factors">
+              <br />
+              主要影響因素：{result.factors}
+            </span>
+          ) : null}
         </Alert>
       ) : null}
     </form>

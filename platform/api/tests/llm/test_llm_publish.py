@@ -48,7 +48,7 @@ def test_tc_b07_07_granted_caller_succeeds_three_times(client, llm, service, cal
     assert sent["messages"][0]["content"].startswith("你是院內規範問答服務。")
     session.expire_all()
     audits = session.scalars(select(AuditLog).where(AuditLog.action == "llm.service.invoke")).all()
-    assert [(a.category, a.actor, a.result) for a in audits] == [("inference", "his-gateway", "success")] * 3
+    assert [(a.category, a.actor, a.result) for a in audits] == [("llm", "his-gateway", "success")] * 3
     calls = session.scalars(select(LlmCallRecord).where(LlmCallRecord.origin == "service")).all()
     assert len(calls) == 3 and {c.origin_ref for c in calls} == {"sop-qa"} and {c.context_source for c in calls} == {"vector"}
 

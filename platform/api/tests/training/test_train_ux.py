@@ -392,7 +392,7 @@ def test_split_by_is_normalised_and_random_is_not_written():
                                                  "group_column": " patient_id "}})
     assert group["validation"] == {"method": "kfold", "folds": 3, "split_by": "group", "group_column": "patient_id"}
     entry = next(k for k in cfg.catalogue()["kinds"] if k["kind"] == "tabular_regression")
-    assert [m["split_by"] for m in entry["split_by"]] == ["random", "group"]
+    assert [m["split_by"] for m in entry["split_by"]] == ["random", "group", "column"]
 
 
 @pytest.mark.parametrize("kind,validation,message", [

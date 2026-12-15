@@ -143,7 +143,7 @@ export function DicomReceivePage() {
           items={[
             { label: '平台 DICOM 節點', value: 'AE Title PLATFORM；院內設備連主機 IP 的 DICOM 連接埠（依部署設定，預設 30424）' },
             { label: '可用的 DICOM 指令', value: '只收不查：C-ECHO（測試連線）、C-STORE（送影像）。不接受 C-FIND、C-MOVE、C-GET' },
-            { label: '查詢影像', value: '請用 DICOMweb（QIDO-RS），需帶平台權杖；只回你有權限的專案與 Accession 範圍內的研究' },
+            { label: '查詢影像', value: '請用 DICOMweb（QIDO-RS），需帶平台權杖；只回你有權限的專案與檢查編號（Accession）清單範圍內的研究' },
             { label: '自動檢查', value: o ? (o.poll_seconds > 0 ? `每 ${o.poll_seconds} 秒` : '未開啟（請按「立即檢查」）') : '—' },
             { label: '最後檢查', value: o?.checked_at ? formatTime(o.checked_at) : '尚未檢查' },
             {
@@ -186,7 +186,7 @@ export function DicomReceivePage() {
                 <th scope="col">收到時間</th>
                 <th scope="col">呼叫端 AE Title</th>
                 <th scope="col">來源 IP</th>
-                <th scope="col">Accession Number</th>
+                <th scope="col">檢查編號（Accession）</th>
                 <th scope="col">病歷號</th>
                 <th scope="col">Modality</th>
                 <th scope="col">狀態</th>
@@ -449,7 +449,7 @@ function PendingCard({
         const pending = r.jobs.reduce((n, j) => n + (j.counts.pending ?? 0), 0);
         onChanged(
           pending
-            ? `已指派 ${chosen.length} 個研究到專案「${name}」：${imported} 張可在該專案的「數據管理 → 影像清單」看到；${pending} 張的 Accession Number 不在該專案清單內，已送計畫主持人或系統管理者審核，見「數據管理 → 待審核」。`
+            ? `已指派 ${chosen.length} 個研究到專案「${name}」：${imported} 張可在該專案的「數據管理 → 影像清單」看到；${pending} 張的檢查編號（Accession）不在該專案清單內，已送計畫主持人或系統管理者審核，見「數據管理 → 待審核」。`
             : `已指派 ${chosen.length} 個研究（${imported} 張影像）到專案「${name}」，可在該專案的「數據管理 → 影像清單」看到。`,
         );
         setAssigning(false);
@@ -496,7 +496,7 @@ function PendingCard({
               <th scope="col">
                 <span className="visually-hidden">選取</span>
               </th>
-              <th scope="col">Accession Number</th>
+              <th scope="col">檢查編號（Accession）</th>
               <th scope="col">病歷號</th>
               <th scope="col">Study Date</th>
               <th scope="col">Study Description</th>

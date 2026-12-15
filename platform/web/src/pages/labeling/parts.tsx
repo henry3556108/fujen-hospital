@@ -81,8 +81,9 @@ export function Rating({
   );
 }
 
-export function Legend({ colorOf }: { colorOf: Record<string, number> }) {
-  const labels = Object.keys(colorOf).sort();
+/** 圖例：只列 labels（專案或這個研究實際用到的標籤，G3-08）；不給就列 colorOf 的全部。顏色仍依 colorOf，與畫面一致。 */
+export function Legend({ colorOf, labels: only }: { colorOf: Record<string, number>; labels?: readonly string[] }) {
+  const labels = (only ?? Object.keys(colorOf)).filter((l) => l in colorOf).sort();
   if (labels.length === 0) return null;
   return (
     <ul className="legend" aria-label="標籤顏色">

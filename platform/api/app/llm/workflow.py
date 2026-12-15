@@ -8,10 +8,18 @@ LangGraph 以 checkpointer 保存每一步的狀態；平台另外把每個節�
   template   把樣板（{欄位}）填好寫進 output
   retrieve   以 query 檢索知識庫，結果寫進 output
   wiki       以 Wiki API 取一頁文件，內容寫進 output
-  llm        把 prompt 交給模型，回答寫進 output；context 指到的欄位會當成參考資料
+  llm        把 prompt 交給模型，回答寫進 output；context 指到的欄位會當成參考資料。
+             取樣參數用節點自己的 temperature（預設 0）、seed（預設 42）、max_tokens（預設 2048），
+             不吃執行者在 Playground 的文字產生設定參數：同一份定義誰來跑、跑幾次都用同一組參數（抽取類流程要可重現）。
   condition  依狀態決定下一個節點（then／else）
 """
+import json
+import logging
+import os
 import re
+import threading
+from concurrent.futures import ThreadPoolExecutor
+from datetime import timedelta
 from typing import Annotated, TypedDict
 
 from langgraph.checkpoint.memory import MemorySaver
@@ -20,14 +28,13 @@ from langgraph.graph import END, START, StateGraph
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.audit import AuditCategory, record
-from app.llm import knowledge, prompts
+from app.audit import AuditCategory, patient_detail, record
+from app.llm import knowledge
 from app.llm.calls import call_llm
 from app.llm.chat import choose_model
 from app.llm.client import LlmError
 from app.llm.errors import Conflict, Invalid, LlmServiceError, NotFound
 from app.llm.models import LlmCallRecord, Workflow, WorkflowNodeRecord, WorkflowRun
-from app.llm.params import to_openai
 from app.llm.services import LlmServices
 from app.models import utcnow
 from app.llm.util import iso
@@ -41,6 +48,14 @@ _ID = re.compile(r"^[A-Za-z][A-Za-z0-9_-]{0,63}$")
 _KEY = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,63}$")
 _PLACEHOLDER = re.compile(r"\{([A-Za-z_][A-Za-z0-9_]*)\}")
 _PROVENANCE = "_context_sources"     # 狀態裡記錄各欄位脈絡來源的保留欄位
+# llm 節點的取樣參數預設值（不看執行者的 Playground 設定）
+NODE_TEMPERATURE = 0.0
+NODE_SEED = 42
+NODE_MAX_TOKENS = 2048
+# 背景執行（wait=false）超過這麼久還是「執行中」，視為中斷（例如 API 重新啟動），改標失敗
+STALE_MINUTES = int(os.environ.get("LLM_WORKFLOW_STALE_MINUTES", "60"))
+
+log = logging.getLogger(__name__)
 
 
 def render(template: str, state: dict) -> str:
@@ -123,6 +138,15 @@ def validate(session: Session, *, project_id: int, definition: dict) -> dict:
                 check_text(node, "system")
             if node.get("context") is not None and node["context"] not in known:
                 raise Invalid(f"節點 {node['id']} 的 context 指向未定義的欄位：{node['context']}")
+            temperature = node.get("temperature", NODE_TEMPERATURE)
+            if isinstance(temperature, bool) or not isinstance(temperature, (int, float)) or not 0 <= temperature <= 2:
+                raise Invalid(f"節點 {node['id']} 的 temperature 需在 0 到 2 之間")
+            seed = node.get("seed", NODE_SEED)
+            if isinstance(seed, bool) or not isinstance(seed, int) or seed < 0:
+                raise Invalid(f"節點 {node['id']} 的 seed 必須是 0 以上的整數")
+            max_tokens = node.get("max_tokens", NODE_MAX_TOKENS)
+            if isinstance(max_tokens, bool) or not isinstance(max_tokens, int) or not 1 <= max_tokens <= 8192:
+                raise Invalid(f"節點 {node['id']} 的 max_tokens 需在 1 到 8192 之間")
         elif kind == "condition":
             if need(node, "key") not in known:
                 raise Invalid(f"節點 {node['id']} 的 key 指向未定義的欄位：{node['key']}")
@@ -187,11 +211,17 @@ def _public(state: dict) -> dict:
     return {k: v for k, v in state.items() if not k.startswith("_")}
 
 
+def node_params(node: dict) -> dict:
+    """llm 節點送給模型的取樣參數：只看節點定義（沒寫用預設值），不看執行者的 Playground 設定。"""
+    return {"temperature": float(node.get("temperature", NODE_TEMPERATURE)),
+            "max_tokens": int(node.get("max_tokens", NODE_MAX_TOKENS)),
+            "seed": int(node.get("seed", NODE_SEED))}
+
+
 class _Runner:
-    def __init__(self, session: Session, services: LlmServices, *, run: WorkflowRun, model: str, params: dict,
-                 system_prompt: str):
+    def __init__(self, session: Session, services: LlmServices, *, run: WorkflowRun, model: str):
         self.session, self.services, self.run = session, services, run
-        self.model, self.params, self.system_prompt = model, params, system_prompt
+        self.model = model
         self.seq = 0
 
     def wrap(self, node: dict):
@@ -244,7 +274,7 @@ class _Runner:
         return {node["output"]: page.content, _PROVENANCE: provenance}, None
 
     def _llm(self, node, state):
-        system = [render(node["system"], state) if node.get("system") else self.system_prompt]
+        system = [render(node["system"], state) if node.get("system") else ""]
         source, refs = "none", []
         if node.get("context"):
             origin = state.get(_PROVENANCE, {}).get(node["context"], {})
@@ -255,7 +285,7 @@ class _Runner:
             {"role": "user", "content": render(node["prompt"], state)}]
         call, result = call_llm(self.session, self.services, project_id=self.run.project_id,
                                 username=self.run.username, origin="workflow", origin_ref=self._ref(node),
-                                model=node.get("model") or self.model, messages=messages, params=self.params,
+                                model=node.get("model") or self.model, messages=messages, params=node_params(node),
                                 context_source=source, context_refs=refs)
         return {node["output"]: result.content}, call.id
 
@@ -380,8 +410,8 @@ def run_out(session: Session, run: WorkflowRun, *, detail: bool = True) -> dict:
     return out
 
 
-def run_workflow(session: Session, services: LlmServices, *, project_id: int, actor: str, source_ip: str | None,
-                 workflow_id: int, input: dict, continue_from: int | None = None) -> WorkflowRun:
+def _start(session: Session, *, project_id: int, actor: str, workflow_id: int, input: dict,
+           continue_from: int | None) -> tuple[WorkflowRun, dict]:
     workflow = get_workflow(session, project_id=project_id, workflow_id=workflow_id)
     definition = workflow.definition
     unknown = [k for k in input if k not in definition["state"]]
@@ -394,15 +424,17 @@ def run_workflow(session: Session, services: LlmServices, *, project_id: int, ac
             raise Conflict("只能接續已成功完成的執行")
         initial.update(previous.final_state or {})
     initial.update(input)
-
-    params = prompts.get_generation_params(session, project_id=project_id, username=actor)
     run = WorkflowRun(workflow_id=workflow.id, project_id=project_id, username=actor, status="running",
                       definition=definition, input=input)
     session.add(run)
     session.flush()
-    runner = _Runner(session, services, run=run, model=choose_model(session, services, None),
-                     params=to_openai(params), system_prompt=params.system_prompt)
-    graph = build_graph(definition, runner)
+    return run, initial
+
+
+def _execute(session: Session, services: LlmServices, run: WorkflowRun, initial: dict, *,
+             source_ip: str | None) -> WorkflowRun:
+    runner = _Runner(session, services, run=run, model=choose_model(session, services, None))
+    graph = build_graph(run.definition, runner)
     config = {"configurable": {"thread_id": f"run-{run.id}"}, "recursion_limit": MAX_STEPS}
     try:
         final = graph.invoke({"values": initial}, config)
@@ -413,8 +445,96 @@ def run_workflow(session: Session, services: LlmServices, *, project_id: int, ac
         run.status, run.error = "failed", f"超過步數上限（{MAX_STEPS}），請檢查條件節點是否形成無窮迴圈"
     run.finished_at = utcnow()
     session.add(run)
-    record(session, actor=actor, category=AuditCategory.INFERENCE, action="llm.workflow.run",
-           target=f"workflow:{workflow.id}", result="success" if run.status == "succeeded" else "failed",
-           source_ip=source_ip, detail={"run_id": run.id, "nodes_executed": runner.seq, "error": run.error})
+    record(session, actor=run.username, category=AuditCategory.INFERENCE, action="llm.workflow.run",
+           target=f"workflow:{run.workflow_id}", result="success" if run.status == "succeeded" else "failed",
+           source_ip=source_ip, detail={"project_id": run.project_id, "run_id": run.id,
+                                        "nodes_executed": runner.seq, "error": run.error,
+                                        **patient_detail(json.dumps(run.input or {}, ensure_ascii=False,
+                                                                    default=str))})
     session.commit()
     return run
+
+
+def run_workflow(session: Session, services: LlmServices, *, project_id: int, actor: str, source_ip: str | None,
+                 workflow_id: int, input: dict, continue_from: int | None = None) -> WorkflowRun:
+    """同步執行：跑完才回傳（API 呼叫端、批次腳本用）。"""
+    run, initial = _start(session, project_id=project_id, actor=actor, workflow_id=workflow_id, input=input,
+                          continue_from=continue_from)
+    with _ACTIVE_LOCK:
+        _ACTIVE.add(run.id)
+    try:
+        return _execute(session, services, run, initial, source_ip=source_ip)
+    finally:
+        with _ACTIVE_LOCK:
+            _ACTIVE.discard(run.id)
+
+
+# ---------------------------------------------------------------- 背景執行（G4-12）
+# 網頁按「執行流程」時不等整個流程跑完：先建一筆「執行中」的紀錄就回傳，流程在背景跑，網頁輪詢 GET runs/{id}。
+# 長流程（例如十個 27B 節點）不再卡在一個長連線上，閘道或瀏覽器中斷連線也不影響結果。
+
+_POOL = ThreadPoolExecutor(max_workers=int(os.environ.get("LLM_WORKFLOW_WORKERS", "2")),
+                           thread_name_prefix="llm-workflow")
+_ACTIVE: set[int] = set()
+_ACTIVE_LOCK = threading.Lock()
+# 這個 API 程序啟動的時間：比它早開始、又不在 _ACTIVE 的「執行中」紀錄，一定是重新啟動前留下的（API 只有一份，api.yaml replicas: 1；
+# 多份時另一份可能正在跑，要改成只看 STALE_MINUTES）
+_BOOT = utcnow()
+
+
+def _pool(state):
+    return getattr(state, "llm_workflow_pool", None) or _POOL
+
+
+def start_workflow(session: Session, services: LlmServices, state, *, project_id: int, actor: str,
+                   source_ip: str | None, workflow_id: int, input: dict,
+                   continue_from: int | None = None) -> WorkflowRun:
+    """背景執行：建立「執行中」的紀錄並 commit（輪詢才查得到），流程交給背景執行緒，立即回傳。"""
+    run, initial = _start(session, project_id=project_id, actor=actor, workflow_id=workflow_id, input=input,
+                          continue_from=continue_from)
+    session.commit()
+    with _ACTIVE_LOCK:
+        _ACTIVE.add(run.id)
+    try:
+        _pool(state).submit(_background, state, services, run.id, initial, source_ip)
+    except Exception:
+        with _ACTIVE_LOCK:
+            _ACTIVE.discard(run.id)
+        raise
+    return run
+
+
+def _background(state, services: LlmServices, run_id: int, initial: dict, source_ip: str | None) -> None:
+    try:
+        with state.sessionmaker() as session:
+            run = session.get(WorkflowRun, run_id)
+            try:
+                _execute(session, services, run, initial, source_ip=source_ip)
+            except Exception as exc:  # noqa: BLE001  背景沒有呼叫端可以接錯誤：一律寫進執行紀錄
+                log.warning("工作流執行 %s 失敗：%s", run_id, exc, exc_info=True)
+                session.rollback()
+                run = session.get(WorkflowRun, run_id)
+                run.status, run.error, run.finished_at = "failed", f"執行時發生錯誤：{exc}"[:512], utcnow()
+                session.commit()
+    finally:
+        with _ACTIVE_LOCK:
+            _ACTIVE.discard(run_id)
+
+
+def expire_stale(session: Session, runs: list[WorkflowRun]) -> None:
+    """這個程序沒有在跑的「執行中」紀錄：API 啟動前就開始的（重新啟動中斷），或超過 STALE_MINUTES 的，改標失敗，
+    網頁才不會一直等、「執行流程」按鈕也不會一直鎖住。"""
+    limit = utcnow() - timedelta(minutes=STALE_MINUTES)
+    changed = False
+    for run in runs:
+        if run.status != "running" or run.started_at is None:
+            continue
+        started = run.started_at if run.started_at.tzinfo else run.started_at.replace(tzinfo=limit.tzinfo)
+        with _ACTIVE_LOCK:
+            active = run.id in _ACTIVE
+        if not active and (started < _BOOT or started < limit):
+            run.status, run.finished_at = "failed", utcnow()
+            run.error = "執行中斷（伺服器重新啟動或逾時），請重新執行"
+            changed = True
+    if changed:
+        session.commit()

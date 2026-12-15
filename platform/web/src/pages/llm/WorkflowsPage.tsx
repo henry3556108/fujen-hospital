@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent, type Ref } from 'react';
+import { ApiError, isInterrupted } from '../../api/client';
 import { useResource } from '../../api/useResource';
 import { ApiErrorAlert, Alert, Badge, Card, CodeBlock, ConfirmDialog, EmptyState, Icon, SegmentedTabs, SlideOver, tabPanelId, type BadgeTone, type IconName } from '../../components/ui';
 import type { Workflow, WorkflowNode, WorkflowRun } from './api';
@@ -11,7 +12,7 @@ const EXAMPLE = JSON.stringify(
     state: { question: '' },
     nodes: [
       { id: 'retrieve', type: 'retrieve', kb_id: 1, query: '{question}', output: 'context' },
-      { id: 'draft', type: 'llm', prompt: '請回答：{question}', context: 'context', output: 'draft' },
+      { id: 'draft', type: 'llm', prompt: '請回答：{question}', context: 'context', output: 'draft', temperature: 0 },
       { id: 'final', type: 'template', template: '答覆：{draft}', output: 'answer' },
     ],
     edges: [['retrieve', 'draft'], ['draft', 'final']],
@@ -35,6 +36,9 @@ const NODE_STATUS: Record<string, { label: string; tone: BadgeTone }> = {
   running: { label: '執行中', tone: 'info' },
   skipped: { label: '略過', tone: 'neutral' },
 };
+
+/** 背景執行時多久讀一次結果 */
+export const POLL_MS = 2000;
 
 const nodeStatus = (s: string) => NODE_STATUS[s] ?? { label: s, tone: 'neutral' as BadgeTone };
 
@@ -144,8 +148,17 @@ function RunSummary({ run, def, sectionRef }: { run: WorkflowRun; def: Definitio
           #{run.id}
           {run.started_at ? ` · ${fmtDateTime(run.started_at)}` : ''}
         </span>
-        <Badge tone={run.status === 'succeeded' ? 'success' : 'error'}>{run.status === 'succeeded' ? '執行成功' : '執行失敗'}</Badge>
+        {run.status === 'running' ? (
+          <Badge tone="info">執行中</Badge>
+        ) : (
+          <Badge tone={run.status === 'succeeded' ? 'success' : 'error'}>{run.status === 'succeeded' ? '執行成功' : '執行失敗'}</Badge>
+        )}
       </div>
+      {run.status === 'running' && (
+        <p role="status" className="text-muted">
+          流程在伺服器上執行中，完成後結果會自動顯示；可以先離開這一頁，回來時會讀回結果。
+        </p>
+      )}
       {run.status === 'failed' && run.error && <Alert tone="error">{run.error}</Alert>}
       <ol className="llm-run__nodes" aria-label="執行紀錄">
         {(run.nodes ?? []).map((n) => (
@@ -174,7 +187,7 @@ function RunDetail({ run }: { run: WorkflowRun }) {
   return (
     <div className="stack">
       <p>
-        執行 #{run.id}：{run.status === 'succeeded' ? '成功' : `失敗（${run.error}）`}
+        執行 #{run.id}：{run.status === 'running' ? '執行中' : run.status === 'succeeded' ? '成功' : `失敗（${run.error}）`}
         {run.finished_at ? ` · 結束於 ${fmtDateTime(run.finished_at)}` : ''}
       </p>
       <ol className="llm-node-results" aria-label="逐節點結果">
@@ -228,7 +241,11 @@ export function WorkflowsPage() {
   const [run, setRun] = useState<WorkflowRun | null>(null);
   const [error, setError] = useState<unknown>(null);
   const [done, setDone] = useState('');
-  const [busy, setBusy] = useState(false);
+  // 送出中（等「執行中」的紀錄回來）；之後的等待由輪詢負責
+  const [posting, setPosting] = useState(false);
+  // 輪詢遇到找不到紀錄、沒有權限等錯誤就停下（記下是哪一筆），按鈕不再鎖住
+  const [stalled, setStalled] = useState<number | null>(null);
+  const busy = posting || (run?.status === 'running' && stalled !== run.id);
   const [removing, setRemoving] = useState<Workflow | null>(null);
   const [showDef, setShowDef] = useState(false);
   // 按「執行流程」後把結果捲進畫面（結果就在按鈕下方）
@@ -273,6 +290,43 @@ export function WorkflowsPage() {
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [llm, current?.id]);
+
+  // 背景執行：結果還是「執行中」就定時讀一次，直到成功或失敗。讀取失敗（暫時斷線）就下一輪再試；換流程或離開頁面就停。
+  const pollKey = run?.status === 'running' && stalled !== run.id ? run.id : null;
+  useEffect(() => {
+    if (pollKey === null || !current) return;
+    let cancelled = false;
+    let timer: ReturnType<typeof setTimeout>;
+    const tick = () => {
+      timer = setTimeout(() => {
+        llm!
+          .workflowRun(current.id, pollKey)
+          .then((r) => {
+            if (cancelled) return;
+            if (r.status === 'running') tick();
+            else {
+              setRun(r);
+              setJustRan(true);
+            }
+          })
+          .catch((err) => {
+            if (cancelled) return;
+            // 暫時連不上（中斷、閘道逾時、伺服器錯誤）下一輪再讀；找不到紀錄、沒有權限等就停下來顯示原因
+            if (isInterrupted(err) || (err instanceof ApiError && err.status >= 500)) tick();
+            else {
+              setStalled(pollKey);
+              setError(err);
+            }
+          });
+      }, POLL_MS);
+    };
+    tick();
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [llm, pollKey]);
 
   const draftDef = useMemo(() => parse(form.definition), [form.definition]);
   const previewDef: Definition | null = draftDef ?? current?.definition ?? null;
@@ -323,15 +377,27 @@ export function WorkflowsPage() {
       setError(new Error(`輸入不是合法的 JSON：${(err as Error).message}`));
       return;
     }
-    setBusy(true);
+    setPosting(true);
+    const lastId = run?.id ?? 0;
     try {
-      setRun(await llm!.runWorkflow(current.id, body));
-      setJustRan(true);
+      // 伺服器建立「執行中」的紀錄就回傳，流程在背景跑；結果由上面的輪詢讀回
+      const started = await llm!.runWorkflow(current.id, body);
+      setRun(started);
+      if (started.status !== 'running') setJustRan(true);
     } catch (err) {
-      setError(err);
+      // 送出時連線中斷：伺服器可能已經建立了這次執行，先讀最近一筆接上，找不到才顯示錯誤
+      const found = isInterrupted(err) ? await latestRun(current.id).catch(() => null) : null;
+      if (found && found.id > lastId) setRun(found);
+      else setError(err);
     } finally {
-      setBusy(false);
+      setPosting(false);
     }
+  }
+
+  async function latestRun(workflowId: number): Promise<WorkflowRun | null> {
+    const runs = await llm!.workflowRuns(workflowId);
+    const latest = [...runs].sort((a, b) => b.id - a.id)[0];
+    return latest ? llm!.workflowRun(workflowId, latest.id) : null;
   }
 
   async function remove() {
@@ -421,7 +487,10 @@ export function WorkflowsPage() {
                 </div>
                 <div className="field">
                   <label htmlFor="wf-def">定義（JSON：state、nodes、edges；節點種類 template、retrieve、wiki、llm、condition）</label>
-                  <textarea id="wf-def" className="input llm-mono" rows={14} spellCheck={false} value={form.definition} onChange={(e) => setForm({ ...form, definition: e.target.value })} />
+                  <textarea id="wf-def" className="input llm-mono" rows={14} spellCheck={false} aria-describedby="wf-def-hint" value={form.definition} onChange={(e) => setForm({ ...form, definition: e.target.value })} />
+                  <p id="wf-def-hint" className="field__hint">
+                    llm 節點的取樣參數寫在節點裡：temperature（0～2，預設 0）、seed（預設 42）、max_tokens（預設 2048）；不使用 Playground 的文字產生設定參數與 System Prompt，結果不受執行者個人設定影響。
+                  </p>
                 </div>
                 <div className="row-actions">
                   <button type="submit" className="btn btn--primary">
@@ -462,9 +531,9 @@ export function WorkflowsPage() {
                     <button type="button" className="btn btn--secondary" onClick={() => setShowDef(true)}>
                       <Icon name="doc" /> 檢視定義 JSON
                     </button>
-                    {busy && (
+                    {posting && (
                       <span role="status" className="text-muted">
-                        流程執行中，完成後結果會顯示在下方…
+                        送出中…
                       </span>
                     )}
                   </div>

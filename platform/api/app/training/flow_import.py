@@ -150,7 +150,7 @@ def _map_image(ctx: ProjectContext, files: dict[str, bytes], source: dict[str, A
         known = {s.study_instance_uid for s in list_studies(session, pid)}
         missing = [s for s in studies if s not in known]
         if missing:
-            errors.append(f"研究不在本專案或不在 Accession 清單內：{'、'.join(missing[:10])}")
+            errors.append(f"研究不在本專案或不在檢查編號（Accession）清單內：{'、'.join(missing[:10])}")
     return {"mode": "studies", "source": {"type": "dicom", "studies": studies,
                                           "label_source": source.get("label_source")}}
 

@@ -9,7 +9,7 @@ import { sideNav } from '../e2e-acceptance/helpers';
 // 演示影片 10　病歷整理與研究文件問答（B-07）：pi01（王醫師）。
 // 研究文件知識庫問答（排除條件、資料使用規範，回答附出處）→ 病人紀錄知識庫＋提示範本整理治療歷程時間軸
 // → 問病歷沒寫的事（答「病歷中沒有提到」）→（admin01）稽核看剛才的 LLM 查詢 → 把時間軸發布成內部服務（API）。
-// 全部用 G4 自己的 smoke 專案與模擬資料。模型用平台預設（已設為 gemma-3-27b-it-qat-q4_0-gguf）。
+// 專案讀 DEMO_PROJECT（smoke 用 SMOKE-…，正式錄影預設「肝癌 TACE 預後研究」），全部模擬資料。模型用平台預設（gemma-3-27b-it-qat-q4_0-gguf）。
 const KB_DOCS = 'TACE 研究文件';
 const KB_REC = '病人紀錄';
 const PROMPT = '治療歷程時間軸';
@@ -50,7 +50,7 @@ test('demo-10 病歷整理與研究文件問答', async ({ browser }) => {
   let pid = 0;
   try {
     pid = await ensureProject(admin);
-    log(`G4 smoke 專案 #${pid}`);
+    log(`專案「${PROJECT}」#${pid}`);
     await cleanup(admin, pid, { kbs: [KB_DOCS, KB_REC], prompts: [PROMPT], services: [SLUG] });
   } finally {
     await admin.close();
@@ -123,16 +123,17 @@ test('demo-10 病歷整理與研究文件問答', async ({ browser }) => {
   await s.step('按「新增」', p.getByRole('dialog').getByRole('button', { name: '新增', exact: true }), 'click');
   await expect(p.getByRole('status').filter({ hasText: `已新增 Prompt Template「${PROMPT}」` })).toBeVisible({ timeout: 30_000 });
 
-  // 8. 整理治療歷程時間軸（Prompt 範本只在 Free Chat 左側；先套用再切到 Chat with KB，套用會保留）
+  // 8. 整理治療歷程時間軸：Chat with Knowledge Base 左欄上面選病人紀錄知識庫、下面直接套用 Prompt Template（G4-04）
   await s.step('回到「LLM Playground」', llmTabLink(p, 'LLM Playground'), 'click');
-  await s.step('先切到「Free Chat」套用範本', modes.getByRole('tab', { name: 'Free Chat', exact: true }), 'click');
-  await s.step('左側 Prompt 按「公開 Prompt」', p.getByRole('tablist', { name: 'Prompt 範圍' }).getByRole('tab', { name: '公開 Prompt', exact: true }), 'click');
-  await s.step(C[6], p.getByRole('list', { name: 'Prompt 清單' }).getByRole('button', { name: PROMPT }), 'click');
-  const composer = p.getByRole('form', { name: '送出訊息' });
-  await expect(composer).toContainText(`使用 Prompt：${PROMPT}`);
-  await s.step('上方切到「Chat with Knowledge Base」', modes.getByRole('tab', { name: 'Chat with Knowledge Base', exact: true }), 'click');
+  await expect(modes.getByRole('tab', { name: 'Chat with Knowledge Base', exact: true })).toBeVisible({ timeout: 15_000 });
+  if ((await modes.getByRole('tab', { name: 'Chat with Knowledge Base', exact: true }).getAttribute('aria-selected')) !== 'true') {
+    await s.step('上方切到「Chat with Knowledge Base」', modes.getByRole('tab', { name: 'Chat with Knowledge Base', exact: true }), 'click');
+  }
   const optRec = (await kbSel.locator('option', { hasText: KB_REC }).first().getAttribute('value')) ?? '';
   await s.step(`左側「RAG 知識庫」選 ${KB_REC}`, kbSel, { select: optRec });
+  await s.step('左側下方 Prompt Template 按「公開 Prompt」', p.getByRole('tablist', { name: 'Prompt 範圍' }).getByRole('tab', { name: '公開 Prompt', exact: true }), 'click');
+  await s.step(C[6], p.getByRole('list', { name: 'Prompt 清單' }).getByRole('button', { name: PROMPT }), 'click');
+  const composer = p.getByRole('form', { name: '送出訊息' });
   await expect(composer).toContainText(`使用 Prompt：${PROMPT}`);
   const timelineReply = await ask(s, p, input, C[7], `請整理 ${PATIENT} 這位病人的治療歷程時間軸。`, log, false);
   const timelineText = flat(await timelineReply.innerText());
@@ -184,7 +185,7 @@ test('demo-10 病歷整理與研究文件問答', async ({ browser }) => {
     }
   }
 
-  // 11. 稽核：LLM 查詢（需 admin01；平台的 LLM 查詢歸在「推論」類別、action llm.chat）
+  // 11. 稽核：LLM 查詢（admin01；有「LLM」類別就用它，沒有就用「推論」；動作 llm.chat。稽核頁的改版由另一組負責，見 G4-05／06）
   const piHasAudit = await sideNav(p).getByRole('link', { name: '稽核與審核', exact: true }).count();
   log(`pi01 是否有「稽核與審核」入口：${piHasAudit > 0 ? '有' : '沒有（需 admin01）'}`);
   await s.switchUser('admin01');
@@ -199,16 +200,18 @@ test('demo-10 病歷整理與研究文件問答', async ({ browser }) => {
   const catSel = filter.getByLabel('類別');
   const catOpts = await catSel.locator('option').allInnerTexts();
   log(`稽核類別選項：${catOpts.map((t) => t.trim()).join('、')}`);
-  // LLM 查詢歸在「推論（inference）」；選它來顯示 llm.chat
-  await catSel.selectOption('inference').catch(async () => { await catSel.selectOption({ label: catOpts.find((t) => /推論|inference/i.test(t))?.trim() || '' }); });
+  const llmCat = catOpts.find((t) => /^\s*(LLM|大型語言模型)/i.test(t))?.trim();
+  if (llmCat) await catSel.selectOption({ label: llmCat });
+  else await catSel.selectOption('inference').catch(async () => { await catSel.selectOption({ label: catOpts.find((t) => /推論|inference/i.test(t))?.trim() || '' }); });
+  log(`稽核類別選：${llmCat || '推論'}`);
   await s.step(C[11], filter.getByRole('button', { name: '查詢' }), 'click');
   const table = p.getByRole('table', { name: '稽核紀錄' });
   await expect(table).toBeVisible({ timeout: 30_000 });
   const llmRows = table.getByRole('row').filter({ hasText: 'llm.chat' });
   const n = await llmRows.count();
-  log(`稽核「推論」類別中 llm.chat 筆數：${n}`);
+  log(`稽核類別「${llmCat || '推論'}」中 llm.chat 筆數：${n}`);
   if (n > 0) {
-    await s.step('列出剛才的 LLM 查詢（llm.chat）', llmRows.first(), undefined, { zoom: false, detail: '平台把 LLM 查詢歸在「推論」類別，動作為 llm.chat；可看到帳號、時間與對象。' });
+    await s.step('列出剛才的 LLM 查詢（llm.chat）', llmRows.first(), undefined, { zoom: false, detail: `LLM 查詢的動作為 llm.chat（類別「${llmCat || '推論'}」）；可看到帳號、時間與對象。` });
     await llmRows.first().click();
     const detail = p.getByRole('dialog').first();
     if (await detail.count()) {
@@ -217,11 +220,11 @@ test('demo-10 病歷整理與研究文件問答', async ({ browser }) => {
       await p.keyboard.press('Escape').catch(() => undefined);
     }
   } else {
-    await s.note('稽核「推論」類別：此時尚未出現 llm.chat（見 ISSUES）');
+    await s.note(`稽核類別「${llmCat || '推論'}」：此時尚未出現 llm.chat（見 ISSUES）`);
   }
 
-  s.section('完成後的樣子', `研究文件知識庫「${KB_DOCS}」回答排除條件與資料使用規範都附參考來源；病人紀錄知識庫「${KB_REC}」＋提示範本「${PROMPT}」整理出 ${PATIENT} 的治療歷程時間軸並附引用段落；問病歷沒寫的事回「病歷中沒有提到」；稽核（推論類別）看得到剛才的 llm.chat；時間軸已發布成內部服務 POST /api/llm-services/${SLUG}/invoke，ca01 可呼叫。`);
-  s.section('稽核與腳本說明', '稽核頁需要系統管理者（admin01）才能開，pi01 無法自己看；平台沒有獨立的「LLM」稽核類別，LLM 查詢歸在「推論」類別、動作 llm.chat。詳見 ISSUES。');
+  s.section('完成後的樣子', `研究文件知識庫「${KB_DOCS}」回答排除條件與資料使用規範都附參考來源；病人紀錄知識庫「${KB_REC}」＋提示範本「${PROMPT}」整理出 ${PATIENT} 的治療歷程時間軸並附引用段落；問病歷沒寫的事回「病歷中沒有提到」；稽核看得到剛才的 llm.chat；時間軸已發布成內部服務 POST /api/llm-services/${SLUG}/invoke，ca01 可呼叫。`);
+  s.section('稽核與腳本說明', '稽核頁由系統管理者（admin01）示範；LLM 查詢的動作是 llm.chat。Prompt Template 在 Chat with Knowledge Base 左欄就能直接套用，不必先到 Free Chat。詳見 ISSUES。');
   await s.finish();
   fs.writeFileSync(path.join(ROOT, 'demo-10-facts.txt'), facts.join('\n') + '\n');
 });

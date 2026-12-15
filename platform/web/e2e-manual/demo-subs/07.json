@@ -8,8 +8,16 @@
     "en": "with no coding required."
   },
   {
+    "zh": "先幫結果和欄位取中文名稱，之後會寫成「兩年內死亡機率」。",
+    "en": "Give the outcome and columns plain names, so results read \"risk of death within two years\"."
+  },
+  {
     "zh": "資料少於 1,000 筆，平台自動建議用 5 折交叉驗證。",
     "en": "With fewer than 1,000 rows, the platform suggests 5-fold cross-validation."
+  },
+  {
+    "zh": "依資料標好的 split 欄，5 位病人留到最後測試，不參與訓練。",
+    "en": "Following the split column, 5 patients are held out for the final test and never used in training."
   },
   {
     "zh": "每個參數都有白話說明；",
@@ -24,12 +32,16 @@
     "en": "Training progress updates automatically."
   },
   {
-    "zh": "只有 25 位病人，模型接近亂猜（AUC 約 0.5），平台如實呈現。",
-    "en": "With only 25 patients the model is near chance (AUC ~0.5), reported honestly."
+    "zh": "只有 25 位病人，平台提醒樣本太少、指標不穩定，如實呈現。",
+    "en": "With only 25 patients, the platform warns the scores are unstable, and says so honestly."
   },
   {
     "zh": "這些圖說明模型主要依據哪些因素做判斷。",
     "en": "These charts show which factors drive the model's predictions."
+  },
+  {
+    "zh": "測試的 5 位病人，逐一列出實際結果和預測機率。",
+    "en": "Each of the 5 test patients is listed with the actual outcome and predicted risk."
   },
   {
     "zh": "報表、模型檔和原始碼都可以下載保存。",

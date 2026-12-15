@@ -45,6 +45,13 @@ interface Progress {
   batches: number;
 }
 
+/** 匯入工作目前已處理（新增、重複、失敗、待審核）的檔案數 */
+export function jobTotal(job: ImportJob): number {
+  return Object.values(job.counts).reduce<number>((n, v) => n + (typeof v === 'number' ? v : 0), 0);
+}
+/** 重試撞到 409 後，等原請求寫完的次數與間隔（測試可調小） */
+export const SETTLE = { tries: 30, intervalMs: 2000 };
+
 /** 送出失敗時是否值得自動重試一次：連線中斷、閘道逾時、伺服器錯誤 */
 function retryable(err: unknown): boolean {
   return isInterrupted(err) || (err instanceof ApiError && err.status >= 500);
@@ -204,16 +211,41 @@ function UploadForm({ onDirty }: { onDirty?: (dirty: boolean) => void }) {
     };
   }, [phase]);
 
-  async function sendBatch(endpoint: 'dicom' | 'files', list: Item[], jobId: number | undefined): Promise<ImportJob> {
+  async function sendBatch(endpoint: 'dicom' | 'files', list: Item[], job: ImportJob | undefined): Promise<ImportJob> {
     const form = new FormData();
     for (const it of list) form.append('files', it.file, it.path);
-    const url = `${base}/${endpoint}${jobId ? `?job_id=${jobId}` : ''}`;
+    const url = `${base}/${endpoint}${job ? `?job_id=${job.id}` : ''}`;
+    let first: unknown;
     try {
       return await api.postForm<ImportJob>(url, form);
     } catch (err) {
       if (!retryable(err)) throw err;
-      return api.postForm<ImportJob>(url, form);      // 自動重試一次（重複的影像伺服器會判為重複，不會存兩份）
+      first = err;
     }
+    try {
+      return await api.postForm<ImportJob>(url, form);      // 自動重試一次（重複的影像伺服器會判為重複，不會存兩份）
+    } catch (err) {
+      // G3-03：第一次是連線中斷（閘道記 499／504、瀏覽器沒收到回應），伺服器其實已收下這一批、還在寫入；
+      // 重試和原請求撞到唯一鍵回 409「資料重複」。這不是失敗：改讀這筆匯入工作，等原請求寫完再算數。
+      if (job && isInterrupted(first) && err instanceof ApiError && err.status === 409) {
+        const settled = await settleJob(job, list.length);
+        if (settled) return settled;
+        // 等不到這一批寫完：結果未確認，列為送不出去（可重傳；已寫進去的會判為重複）
+        throw new Error('伺服器還沒處理完這一批，結果未確認；請稍後到匯入紀錄確認，或按「重傳失敗的檔案」');
+      }
+      throw err;
+    }
+  }
+
+  /** 重讀匯入工作，等「已處理的檔案數」至少多出這一批（原請求可能還在寫），最多等約 1 分鐘；等不到回 null */
+  async function settleJob(before: ImportJob, added: number): Promise<ImportJob | null> {
+    const want = jobTotal(before) + added;
+    let job = await api.get<ImportJob>(`${base}/jobs/${before.id}`);
+    for (let i = 0; i < SETTLE.tries && jobTotal(job) < want; i++) {
+      await new Promise((r) => setTimeout(r, SETTLE.intervalMs));
+      job = await api.get<ImportJob>(`${base}/jobs/${before.id}`);
+    }
+    return jobTotal(job) >= want ? job : null;
   }
 
   /** 依序送出各批；回傳每種檔案最後的匯入工作與送不出去的檔案 */
@@ -227,7 +259,7 @@ function UploadForm({ onDirty }: { onDirty?: (dirty: boolean) => void }) {
       if (stopRef.current) break;
       setProgress({ sent, total, batch: i + 1, batches: list.length });
       try {
-        current[b.endpoint] = await sendBatch(b.endpoint, b.items, current[b.endpoint]?.id);
+        current[b.endpoint] = await sendBatch(b.endpoint, b.items, current[b.endpoint]);
         setJobs((prev) => ({ ...prev, ...current }));
       } catch (err) {
         const reason = err instanceof Error ? `這一批送不出去：${err.message}` : '這一批送不出去';
@@ -456,10 +488,10 @@ function PlanSummary({ plan, includeDuplicates, onIncludeDuplicates }: { plan: P
         )}
         {counts.pending > 0 && (
           <li className="rd-preflight__warn">
-            待審核 {counts.pending} 張：{plan.pendingAccessions.join('、')} 不在本專案 Accession Number 清單內，上傳後要等計畫主持人或系統管理者審核，通過前不會出現在影像清單
+            待審核 {counts.pending} 張：{plan.pendingAccessions.join('、')} 不在本專案檢查編號（Accession）清單內，上傳後要等計畫主持人或系統管理者審核，通過前不會出現在影像清單
           </li>
         )}
-        {counts.invalid > 0 && <li className="rd-preflight__warn">{counts.invalid} 張沒有 Accession Number，本專案設有清單，上傳會列為失敗</li>}
+        {counts.invalid > 0 && <li className="rd-preflight__warn">{counts.invalid} 張沒有檢查編號（Accession），本專案設有清單，上傳會列為失敗</li>}
         {counts.unreadable > 0 && <li className="rd-preflight__warn">{counts.unreadable} 個檔案讀不到內容（可能損壞），上傳會列為失敗並寫出原因</li>}
         {labelTotal > 0 && (
           <li>
@@ -494,7 +526,7 @@ function PlanSummary({ plan, includeDuplicates, onIncludeDuplicates }: { plan: P
                 <ul>
                   {p.studies.map((st) => (
                     <li key={st.uid}>
-                      {st.accession || '（無 Accession Number）'}　{[formatDicomDate(st.date), st.description].filter(Boolean).join('　')}
+                      {st.accession || '（無檢查編號）'}　{[formatDicomDate(st.date), st.description].filter(Boolean).join('　')}
                       {st.status === 'pending_review' && <strong>（待審核）</strong>}
                       {st.status === 'duplicate' && <span className="text-muted">（已在專案）</span>}
                       <ul>

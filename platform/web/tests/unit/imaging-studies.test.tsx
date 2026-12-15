@@ -44,7 +44,7 @@ describe('研究列表', () => {
     expect(document.getElementById('f-date-label')).toHaveAttribute('title', expect.stringContaining('DICOM 欄位 Study Date'));
     expect(screen.getByLabelText('Study Date 起')).toHaveAttribute('title', 'DICOM 欄位 Study Date（起）');
     expect(screen.getByLabelText('Study Date 迄')).toHaveAttribute('title', 'DICOM 欄位 Study Date（迄）');
-    for (const id of ['f-accession', 'f-modality', 'f-study-desc', 'f-series-desc']) {
+    for (const id of ['f-accession', 'f-patient-id', 'f-modality', 'f-study-desc', 'f-series-desc']) {
       expect(document.querySelector(`label[for="${id}"]`)).toHaveAttribute('title', expect.stringContaining('DICOM 欄位'));
     }
   });
@@ -63,7 +63,9 @@ describe('研究列表', () => {
     ['Study Description', async (u) => u.type(screen.getByLabelText(/^Study Description/), 'chest'), 'study_description=chest', (r) => /CHEST/.test(r[3]), 3],
     ['Series Description', async (u) => u.type(screen.getByLabelText(/^Series Description/), 'lung'), 'series_description=lung', (r) => /LUNG/.test(r[4]), 2],
     // 招標四-6：Accession Number（影像編號）搜尋，部分文字即可
-    ['Accession Number', async (u) => u.type(screen.getByLabelText(/^Accession Number/), 'acc0012'), 'accession_number=acc0012', (r) => /ACC0012/.test(r[0]), 1],
+    ['檢查編號（Accession）', async (u) => u.type(screen.getByLabelText(/^檢查編號（Accession）/), 'acc0012'), 'accession_number=acc0012', (r) => /ACC0012/.test(r[0]), 1],
+    // G3-04：病歷號篩選，部分文字即可
+    ['病歷號', async (u) => u.type(screen.getByLabelText(/^病歷號/), 'pat0013'), 'patient_id=pat0013', (r) => r[5] === 'PAT0013', 1],
     [
       'Study Date',
       async (u) => {
@@ -213,15 +215,19 @@ describe('研究明細', () => {
     expect(info).toHaveTextContent('/dicomweb/projects/1/studies/1.2.826.0.1.3680043.10.9999.88.1.13');
     const series = screen.getByRole('table', { name: '序列列表' });
     expect(within(series).getByRole('row', { name: /AX T1/ })).toHaveTextContent('5');
+    // G3-05：研究明細可直接用 OHIF 開（同一分頁）
+    const ohif = screen.getByRole('link', { name: '用 OHIF 檢視' });
+    expect(ohif).toHaveAttribute('href', expect.stringContaining('StudyInstanceUIDs=1.2.826.0.1.3680043.10.9999.88.1.13'));
+    expect(ohif).not.toHaveAttribute('target');
   });
 
   it('404 for a study outside the project', async () => {
     await renderApp('/data/imaging/studies/1.2.3', 'vw01');
-    expect(await screen.findByRole('alert')).toHaveTextContent('找不到研究，或不在本專案的 Accession Number 清單內');
+    expect(await screen.findByRole('alert')).toHaveTextContent('找不到研究，或不在本專案的檢查編號（Accession）清單內');
   });
 });
 
-describe('Accession Number 清單', () => {
+describe('檢查編號（Accession）清單', () => {
   it('parseAccessions splits on newlines, commas and spaces and removes duplicates', () => {
     expect(parseAccessions(' ACC0011\nACC0012, ACC0011  ACC0013，ACC0014\n\n')).toEqual(['ACC0011', 'ACC0012', 'ACC0013', 'ACC0014']);
     expect(parseAccessions('  \n ')).toEqual([]);
@@ -230,8 +236,8 @@ describe('Accession Number 清單', () => {
   it('TC-B01-08 admin sets the list (admin editor); studies outside it disappear from the list and by URL', async () => {
     const { user } = await renderApp('/admin/allowlist', 'admin01');
     expect(await screen.findByText(/未設定清單/)).toBeInTheDocument();
-    const form = screen.getByRole('form', { name: '設定 Accession Number 清單' });
-    await user.type(within(form).getByLabelText(/^Accession Number/), 'ACC0011\nACC0013');
+    const form = screen.getByRole('form', { name: '設定檢查編號（Accession）清單' });
+    await user.type(within(form).getByLabelText(/^檢查編號（一行一筆/), 'ACC0011\nACC0013');
     await user.click(within(form).getByRole('checkbox', { name: /已確認變更範圍/ }));
     {
       // Accession Number 清單儲存前要勾「已確認變更範圍」（F7）
@@ -243,8 +249,8 @@ describe('Accession Number 清單', () => {
     const dialog = await screen.findByRole('dialog', { name: '這次修改會影響專案裡已有的影像' });
     expect(dialog).toHaveTextContent(/會從影像清單隱藏，並自動送到「待審核」/);
     await user.click(within(dialog).getByRole('button', { name: '確定儲存' }));
-    expect(await screen.findByText('已儲存 Accession Number 清單，共 2 筆')).toBeInTheDocument();
-    expect(within(screen.getByRole('list', { name: '清單內的 Accession Number' })).getAllByRole('listitem').map((l) => l.textContent)).toEqual([
+    expect(await screen.findByText('已儲存檢查編號（Accession）清單，共 2 筆')).toBeInTheDocument();
+    expect(within(screen.getByRole('list', { name: '清單內的檢查編號' })).getAllByRole('listitem').map((l) => l.textContent)).toEqual([
       'ACC0011',
       'ACC0013',
     ]);
@@ -265,8 +271,8 @@ describe('Accession Number 清單', () => {
 
   it('TC-B01-08 after the list is set, a study outside it is 404 by direct URL', async () => {
     const admin = await renderApp('/admin/allowlist', 'admin01');
-    const form = await screen.findByRole('form', { name: '設定 Accession Number 清單' });
-    await admin.user.type(within(form).getByLabelText(/^Accession Number/), 'ACC0011');
+    const form = await screen.findByRole('form', { name: '設定檢查編號（Accession）清單' });
+    await admin.user.type(within(form).getByLabelText(/^檢查編號（一行一筆/), 'ACC0011');
     await admin.user.click(within(form).getByRole('checkbox', { name: /已確認變更範圍/ }));
     {
       // Accession Number 清單儲存前要勾「已確認變更範圍」（F7）
@@ -275,7 +281,7 @@ describe('Accession Number 清單', () => {
     }
     await admin.user.click(within(form).getByRole('button', { name: '儲存清單' }));
     await admin.user.click(await screen.findByRole('button', { name: '確定儲存' }));
-    await screen.findByText('已儲存 Accession Number 清單，共 1 筆');
+    await screen.findByText('已儲存檢查編號（Accession）清單，共 1 筆');
     admin.unmount();
     await renderApp('/data/imaging/studies/1.2.826.0.1.3680043.10.9999.88.1.12', 'pi01');
     expect(await screen.findByRole('alert')).toHaveTextContent('找不到研究');
@@ -283,8 +289,8 @@ describe('Accession Number 清單', () => {
 
   it('invalid accession is rejected with 422', async () => {
     const { user } = await renderApp('/admin/allowlist', 'admin01');
-    const form = await screen.findByRole('form', { name: '設定 Accession Number 清單' });
-    await user.type(within(form).getByLabelText(/^Accession Number/), 'ACC*');
+    const form = await screen.findByRole('form', { name: '設定檢查編號（Accession）清單' });
+    await user.type(within(form).getByLabelText(/^檢查編號（一行一筆/), 'ACC*');
     await user.click(within(form).getByRole('checkbox', { name: /已確認變更範圍/ }));
     {
       // Accession Number 清單儲存前要勾「已確認變更範圍」（F7）
@@ -292,7 +298,7 @@ describe('Accession Number 清單', () => {
       if (ok && !(ok as HTMLInputElement).checked) await user.click(ok);
     }
     await user.click(within(form).getByRole('button', { name: '儲存清單' }));
-    expect(await within(form).findByRole('alert')).toHaveTextContent('Accession 格式錯誤：ACC*');
+    expect(await within(form).findByRole('alert')).toHaveTextContent('檢查編號（Accession）格式錯誤：ACC*');
   });
 
   it('the research area shows the list read-only, even for admin', async () => {
@@ -301,7 +307,7 @@ describe('Accession Number 清單', () => {
     cleanup();
     await renderApp('/data/imaging/allowlist', 'pi01');
     expect(await screen.findByText('清單由系統管理者設定，需要調整請聯絡系統管理者。')).toBeInTheDocument();
-    expect(screen.queryByRole('form', { name: '設定 Accession Number 清單' })).toBeNull();
+    expect(screen.queryByRole('form', { name: '設定檢查編號（Accession）清單' })).toBeNull();
     await waitFor(() => expect(screen.getByText(/未設定清單/)).toBeInTheDocument());
   });
 });

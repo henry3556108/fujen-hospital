@@ -3,7 +3,8 @@
 /* ---------- B21 GPU 卡片 ---------- */
 .sch-gpu-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(15rem, 1fr));
+  /* auto-fit：只有 1～2 張卡時卡片拉寬，型號不會斷成多行（smoke G5-11）；3 張以上每張至少 26rem */
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 26rem), 1fr));
   gap: var(--space-4);
   margin: 0;
   padding: 0;
@@ -394,4 +395,63 @@
   display: flex;
   flex-wrap: wrap;
   gap: var(--space-2);
+}
+
+/* 服務狀態（系統監控、管理 Dashboard 共用；smoke G5-04、G1-04） */
+.sch-mon-services {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(15rem, 1fr));
+  gap: var(--space-2) var(--space-4);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.sch-mon-services--compact {
+  grid-template-columns: repeat(auto-fill, minmax(13rem, 1fr));
+}
+
+.sch-mon-service {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-bg-subtle);
+}
+
+.sch-mon-service__name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sch-mon-service .ui-dot {
+  flex: none;
+  white-space: nowrap;
+}
+
+/* 測試工作列表（smoke G5-13）：13 欄在 1440 寬會擠，短欄不換行、訊息欄給最小寬度，操作欄固定在右側不會被切掉 */
+.sch-jobs th,
+.sch-jobs td {
+  white-space: nowrap;
+}
+
+.sch-jobs .sch-jobs__msg {
+  white-space: normal;
+  min-width: 16rem;
+}
+
+.sch-jobs .sch-jobs__ops {
+  position: sticky;
+  right: 0;
+  background: var(--card-bg);
+  box-shadow: -1px 0 0 var(--color-border);
+}
+
+.sch-jobs .gpu-wait {
+  white-space: normal;
 }

@@ -100,7 +100,10 @@ function Coefficients({ rows, ratio }: { rows: Coefficient[]; ratio?: 'odds_rati
   );
 }
 
-function ResultView({ r }: { r: Result }) {
+/** 存活時間的單位（只影響顯示）：資料裡的數字是天、週、月或年，由使用者指定；未指定時說「單位同欄位」 */
+const TIME_UNITS = ['天', '週', '月', '年'] as const;
+
+function ResultView({ r, unit = '' }: { r: Result; unit?: string }) {
   const dropped = r.n_dropped ? `（因缺值排除 ${r.n_dropped} 筆）` : '';
   if (r.model === 'logistic') {
     return (
@@ -137,7 +140,7 @@ function ResultView({ r }: { r: Result }) {
     return (
       <>
         <p role="status">
-          Kaplan-Meier：時間 {r.duration}，事件 {r.event}
+          Kaplan-Meier：時間 {r.duration}（{unit ? `單位：${unit}` : '單位同欄位，未指定'}），事件 {r.event}
           {r.group_by ? `，依 ${r.group_by} 分組` : ''}，樣本 {r.n} 筆{dropped}
         </p>
         {r.logrank && (
@@ -161,7 +164,7 @@ function ResultView({ r }: { r: Result }) {
                   事件數
                 </th>
                 <th scope="col" className="num">
-                  中位存活時間
+                  中位存活時間（{unit || `單位同 ${r.duration}`}）
                 </th>
               </tr>
             </thead>
@@ -171,7 +174,7 @@ function ResultView({ r }: { r: Result }) {
                   <th scope="row">{g.group}</th>
                   <td className="num">{g.n}</td>
                   <td className="num">{g.events}</td>
-                  <td className="num">{g.median_survival === null ? '未達' : f(g.median_survival)}</td>
+                  <td className="num">{g.median_survival === null ? '未達' : `${f(g.median_survival)}${unit ? ` ${unit}` : ''}`}</td>
                 </tr>
               ))}
             </tbody>
@@ -179,7 +182,7 @@ function ResultView({ r }: { r: Result }) {
         </div>
         <LineChart
           title="存活曲線"
-          xLabel={r.duration}
+          xLabel={unit ? `${r.duration}（${unit}）` : r.duration}
           yLabel="存活機率"
           step
           yRange={[0, 1]}
@@ -294,8 +297,11 @@ export function StatsTab() {
   const [target, setTarget] = useState('');
   const [features, setFeatures] = useState<string[]>([]);
   const [extra, setExtra] = useState('');
-  const [duration, setDuration] = useState(has('time_to_event', ''));
-  const [event, setEvent] = useState(has('event', ''));
+  // 存活時間與事件欄位的預設：常見欄名（time_to_event、os…；event、death…），選錯型別的會在欄位資訊載入後自動清掉
+  const guess = (patterns: RegExp[]) => dataset.columns.map((c) => c.name).find((n) => patterns.some((p) => p.test(n))) ?? '';
+  const [duration, setDuration] = useState(has('time_to_event', guess([/^os$/i, /^overall_?survival/i, /^survival_?time/i])));
+  const [event, setEvent] = useState(has('event', guess([/^death/i, /^dead/i, /^died/i, /死亡/])));
+  const [timeUnit, setTimeUnit] = useState('');
   const [group, setGroup] = useState('');
   const [result, setResult] = useState<Result | null>(null);
   const [error, setError] = useState<unknown>(null);
@@ -426,6 +432,18 @@ export function StatsTab() {
             <>
               {select('stats-duration', '存活時間欄位', 'duration', duration, setDuration)}
               {select('stats-event', '事件欄位（0／1）', 'event', event, setEvent)}
+              <div className="field">
+                <label htmlFor="stats-time-unit">存活時間的單位</label>
+                <select id="stats-time-unit" className="select" value={timeUnit} aria-describedby="stats-time-unit-hint" onChange={(e) => setTimeUnit(e.target.value)}>
+                  <option value="">未指定</option>
+                  {TIME_UNITS.map((u) => (
+                    <option key={u} value={u}>
+                      {u}
+                    </option>
+                  ))}
+                </select>
+                <span id="stats-time-unit-hint" className="field__hint">只影響結果的標示（中位存活時間、曲線的橫軸），不換算數值。</span>
+              </div>
               {model === 'kaplan-meier' && select('stats-group', '分組欄位', 'group', group, setGroup, '不分組')}
             </>
           ) : (
@@ -503,7 +521,7 @@ export function StatsTab() {
       {result && (
         <section className="card section" aria-label="分析結果">
           <h3>分析結果</h3>
-          <ResultView r={result} />
+          <ResultView r={result} unit={survival ? timeUnit : ''} />
         </section>
       )}
     </>

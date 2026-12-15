@@ -3,8 +3,10 @@ import { useResource } from '../../api/useResource';
 import { useSession } from '../../auth/SessionContext';
 import { platformEnv } from '../../runtimeConfig';
 import { Alert, ApiErrorAlert, Badge, Card, Icon, StatTile } from '../../components/ui';
+import { formatTime } from '../../components/format';
 import { SchedulingPage } from './SchedulingRoutes';
 import { blockCountText, useGpuBlocks } from './gpuBlocks';
+import { SEVERITY_TONE, ServiceStatusList, useMonitoringStatus } from './serviceStatus';
 import {
   gpuShareSummary,
   mibToGb,
@@ -13,6 +15,7 @@ import {
   type AlertRouting,
   type ClusterNode,
   type GpuAllocation,
+  type MonitoringStatus,
   type TestAlertResult,
 } from './types';
 
@@ -234,6 +237,59 @@ function AlertRoutingCard() {
   );
 }
 
+function ServiceStatusCard({ status }: { status: MonitoringStatus['services'] }) {
+  const ok = status.items.filter((s) => s.state === 'ok').length;
+  const total = status.items.filter((s) => s.state !== 'stopped').length;
+  return (
+    <Card title="服務狀態" extra={<span className="text-muted">{status.error ? '' : `正常 ${ok}／${total}・每 15 秒更新`}</span>}>
+      <ServiceStatusList status={status} />
+    </Card>
+  );
+}
+
+function ActiveAlertsCard({ alerts }: { alerts: MonitoringStatus['alerts'] }) {
+  return (
+    <Card title="目前的告警" flush extra={<span className="text-muted">讀自 Alertmanager，解除後自動移除</span>}>
+      {alerts.error ? (
+        <div className="sch-mon-routing__note">
+          <Alert tone="warning">{alerts.error}</Alert>
+        </div>
+      ) : alerts.items.length === 0 ? (
+        <p className="sch-mon-routing__note">目前沒有觸發中的告警。</p>
+      ) : (
+        <div className="table-wrap">
+          <table aria-label="目前的告警">
+            <thead>
+              <tr>
+                <th scope="col">開始時間</th>
+                <th scope="col">告警分類</th>
+                <th scope="col">嚴重度</th>
+                <th scope="col">內容</th>
+              </tr>
+            </thead>
+            <tbody>
+              {alerts.items.map((a, i) => (
+                <tr key={`${a.name}-${a.starts_at}-${i}`}>
+                  <td>{formatTime(a.starts_at)}</td>
+                  <td>{a.category_label}</td>
+                  <td>
+                    <Badge tone={SEVERITY_TONE[a.severity] ?? 'neutral'}>{a.severity_label}</Badge>
+                    {a.test && <span className="text-muted">（測試）</span>}
+                  </td>
+                  <td>
+                    {a.summary || a.name}
+                    <span className="text-muted mono sch-mon-routing__cat">{a.name}</span>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </Card>
+  );
+}
+
 /** 平台自己知道的叢集狀態（節點與 GPU 份數）；CPU、記憶體曲線與告警規則在外部監控工具內 */
 function ClusterSnapshot() {
   const { api } = useSession();
@@ -278,9 +334,20 @@ function ClusterSnapshot() {
 /** TC-C02-03 的入口（設計稿 B23）：監控圖表、告警規則與通知在外部工具內編輯與保存，這頁提供入口與叢集摘要。 */
 export function MonitoringPage() {
   const links = monitoringLinks();
+  const status = useMonitoringStatus();
   return (
     <SchedulingPage title="系統監控" subtitle="監控運算資源與服務狀態" tabs={false}>
       <ClusterSnapshot />
+      {status.error ? (
+        <ApiErrorAlert error={status.error} />
+      ) : !status.data ? (
+        <p role="status">載入服務狀態…</p>
+      ) : (
+        <>
+          <ServiceStatusCard status={status.data.services} />
+          <ActiveAlertsCard alerts={status.data.alerts} />
+        </>
+      )}
       <AlertRoutingCard />
       <Card title="監控工具" extra={<span className="text-muted">在新分頁開啟，需使用各工具自己的帳號登入</span>}>
         <ul className="sch-mon-links" aria-label="監控工具">
@@ -315,7 +382,7 @@ export function MonitoringPage() {
             在 Grafana 瀏覽所有儀表板（開新分頁）
           </a>
         </p>
-        <p className="text-muted">「平台叢集總覽」顯示各節點池 CPU、GPU 份數（已配置／總共）、執行中的 GPU 工作。告警規則、重複通知抑制與通知管道在 Alertmanager 設定。</p>
+        <p className="text-muted">「平台叢集總覽」第一屏是 GPU 使用率、顯示記憶體與功耗曲線，下面是 GPU 區塊（獨佔區塊使用中、共享池 VRAM 與件數）、各節點池 CPU、記憶體與執行中的 GPU 工作。告警規則、重複通知抑制與通知管道在 Alertmanager 設定。</p>
       </Card>
     </SchedulingPage>
   );

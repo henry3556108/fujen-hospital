@@ -4,8 +4,8 @@
     "en": "Next, train a tumor segmentation model using doctor-confirmed annotations."
   },
   {
-    "zh": "平台會依模型和影像大小，預估需要多少 GPU 記憶體。",
-    "en": "The platform estimates how much GPU memory the job needs."
+    "zh": "平台會依模型和影像大小，預估需要多少 GPU 記憶體，並照預估保留，實際用量通常更少。",
+    "en": "The platform estimates the GPU memory the job needs and reserves it; actual use is usually lower."
   },
   {
     "zh": "每個訓練都會拿到一個號碼牌，照號碼順序使用 GPU。",
@@ -16,7 +16,7 @@
     "en": "While waiting, you can see your position and which resource you are waiting for."
   },
   {
-    "zh": "完成後比較模型畫的腫瘤和醫師標的腫瘤。",
-    "en": "When done, compare the model's tumor outline with the doctor's."
+    "zh": "完成後，測試資料的切片並排比較：醫師標的腫瘤和模型畫的腫瘤。",
+    "en": "When done, test slices are shown side by side: the doctor's tumor outline and the model's."
   }
 ]

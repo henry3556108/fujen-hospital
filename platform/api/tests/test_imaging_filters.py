@@ -75,3 +75,20 @@ def test_tender_4_6_accession_number_in_scope(client, orthanc, project, member):
                     json={"name": "ACC0002", "filters": {"accession_number": "ACC0002"}})
     assert r.status_code == 201, r.text
     assert r.json()["study_count"] == 1
+
+
+def test_g3_04_patient_id(loaded):
+    """G3-04：影像清單可依病歷號篩選（部分文字、不分大小寫）；資料範圍也能存這個條件。"""
+    assert _uids(loaded(patient_id="PAT0003")) == [study_uid(3)]
+    assert _uids(loaded(patient_id="pat000")) == _expected(lambda m: True)
+    assert _uids(loaded(patient_id="NOPE")) == []
+
+
+def test_g3_04_patient_id_in_scope(client, orthanc, project, member):
+    p1 = project()
+    h = member("ra01", p1)
+    upload(client, h, p1.id, [f for no in STUDIES for f in study_files(no)])
+    r = client.post(f"/api/projects/{p1.id}/imaging/scopes", headers=h,
+                    json={"name": "PAT0002", "filters": {"patient_id": "PAT0002"}})
+    assert r.status_code == 201, r.text
+    assert r.json()["study_count"] == 1

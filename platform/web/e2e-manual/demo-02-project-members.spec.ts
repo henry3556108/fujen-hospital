@@ -5,10 +5,11 @@ import { startScenario } from './kit';
 import { adminApi } from './ops-common';
 
 // 演示影片 02　建立研究專案與成員權限（A-03）：admin01 建專案、綁 GPU 群組、加 5 位成員；vw01 看到的功能與被擋。
-// 專案名稱：正式錄影用「肝癌 TACE 預後研究」；smoke 用 DEMO_PROJECT（預設 SMOKE-G1-肝癌 TACE 預後研究）。
+// 專案名稱：DEMO_PROJECT；沒設時用正式名稱「肝癌 TACE 預後研究」。
 // 同名專案已存在時，鏡頭外先刪除再重建（只刪這個名稱）。
+// 研究助理依規格預設有 Training（docs/test-cases/acceptance-test-cases.md 角色預設權限），所以「不能訓練」舉醫師的例子（smoke G1-08）。
 
-const NAME = process.env.DEMO_PROJECT || 'SMOKE-G1-肝癌 TACE 預後研究';
+const NAME = process.env.DEMO_PROJECT || '肝癌 TACE 預後研究';
 const GPU_GROUP = process.env.DEMO_GPU_GROUP || 'gpu-shared';
 const MEMBERS: [string, string][] = [
   ['pi01', 'Principal Investigator'],
@@ -29,7 +30,7 @@ export const SUBS = [
   { zh: '選擇帳號 pi01，角色選「計畫主持人」。', en: 'Choose account pi01 and the role "Principal Investigator".' },
   { zh: '權限依角色自動帶入，按「加入專案」。', en: 'Permissions are filled in by role; click "Add to project".' },
   { zh: '依序加入醫師、研究助理、程式助理和檢視者。', en: 'Then add the doctor, research assistant, coder assistant and viewer.' },
-  { zh: '例如研究助理能上傳資料，但不能訓練模型；', en: 'For example, assistants can upload data but cannot train models;' },
+  { zh: '例如醫師能標註影像，但不能訓練模型；', en: 'For example, doctors can label images but cannot train models;' },
   { zh: '檢視者只能看結果。', en: 'viewers can only see results.' },
   { zh: '打開成員設定，改了一半。', en: 'Open a member\'s settings and change something.' },
   { zh: '直接點面板左邊的灰色區域。', en: 'Click the grey area to the left of the panel.' },
@@ -109,8 +110,11 @@ test('demo-02 建立研究專案與成員權限', async ({ browser }) => {
   console.log(`[demo-02] 成員表：${(await members.locator('tbody tr').allInnerTexts()).map((x) => x.replace(/\s+/g, ' ')).join(' ／ ')}`);
 
   const raRow = members.getByRole('row').filter({ has: p.getByRole('rowheader', { name: 'ra01' }) });
+  const mdRow = members.getByRole('row').filter({ has: p.getByRole('rowheader', { name: 'md01' }) });
   const vwRow = members.getByRole('row').filter({ has: p.getByRole('rowheader', { name: 'vw01' }) });
-  await s.step(C[10], raRow);
+  await expect(mdRow).toContainText('Labeling');
+  await expect(mdRow).not.toContainText('Training');
+  await s.step(C[10], mdRow);
   await s.step(C[11], vwRow);
 
   // 沒存的修改：開 ra01 的編輯面板，取消勾一項權限，點左邊遮罩

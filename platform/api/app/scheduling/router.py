@@ -11,7 +11,7 @@ from app.deps import ProjectContext, client_ip, get_session, require_admin, requ
 from app.models import User
 from app.permissions import Permission
 from app.audit import AuditCategory, record
-from app.scheduling import alert_routing, alert_test, capacity_settings, estimate as vram, resources, service, tickets
+from app.scheduling import alert_routing, alert_test, capacity_settings, health, estimate as vram, resources, service, tickets
 from app.scheduling.backend import JobBackend, backend_from_env
 from app.scheduling.models import GpuGroup
 
@@ -141,6 +141,17 @@ def cancel_job(job_id: int, request: Request,
     with _errors():
         job = service.cancel_job(ctx.session, backend, project_id=ctx.project.id, job_id=job_id,
                                  actor=ctx.user.username, source_ip=client_ip(request))
+    return service.job_out(job)
+
+
+@router.post("/api/projects/{project_id}/jobs/{job_id}/fail-now")
+def fail_job_now(job_id: int, request: Request,
+                 ctx: ProjectContext = Depends(require_project_permission(Permission.TRAINING)),
+                 backend: JobBackend = Depends(get_backend)) -> dict:
+    """測試工作立即以失敗結束（示範失敗釋放，不必等執行秒數跑完）。"""
+    with _errors():
+        job = service.fail_test_job_now(ctx.session, backend, project_id=ctx.project.id, job_id=job_id,
+                                        user=ctx.user, source_ip=client_ip(request))
     return service.job_out(job)
 
 
@@ -325,6 +336,38 @@ def get_alert_routing(request: Request, admin: User = Depends(require_admin)) ->
         return alert_routing.read_routing(state.alert_config_reader)
     except alert_routing.RoutingUnavailable as exc:
         raise HTTPException(503, str(exc))
+
+
+def get_alert_reader(request: Request) -> health.AlertReader | None:
+    state = request.app.state
+    if not hasattr(state, "alert_reader"):
+        url = alert_test.url_from_env()
+        state.alert_reader = health.http_alert_reader(url) if url else None
+    return state.alert_reader
+
+
+@router.get("/api/admin/monitoring/status")
+def monitoring_status(admin: User = Depends(require_admin), backend: JobBackend | None = Depends(optional_backend),
+                      reader: health.AlertReader | None = Depends(get_alert_reader)) -> dict:
+    """系統監控「服務狀態」（各元件就緒數）與「目前的告警」（Alertmanager）；兩部分各自降級，讀不到回 error。"""
+    services: dict = {"items": [], "error": None}
+    try:
+        if backend is None:
+            raise RuntimeError("沒有連接叢集（JOB_BACKEND 未設定）")
+        services["items"] = health.service_status(backend.service_workloads())
+    except Exception as exc:  # noqa: BLE001
+        services["error"] = f"無法讀取服務狀態：{str(exc)[:200]}"
+    alerts: dict = {"items": [], "error": None}
+    if reader is None:
+        alerts["error"] = "尚未設定 Alertmanager 位址（ALERTMANAGER_URL 或 JOB_BACKEND=kubernetes）"
+    else:
+        try:
+            alerts["items"] = health.alert_rows(reader())
+        except health.AlertsUnavailable as exc:
+            alerts["error"] = str(exc)
+        except Exception as exc:  # noqa: BLE001
+            alerts["error"] = f"無法讀取告警：{exc}"
+    return {"services": services, "alerts": alerts}
 
 
 class TestAlertIn(BaseModel):

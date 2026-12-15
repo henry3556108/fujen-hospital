@@ -4,8 +4,8 @@
     "en": "The radiologist starts annotating tumors on the CT."
   },
   {
-    "zh": "用筆刷沿著腫瘤塗出範圍，可以調整筆刷大小和透明度。",
-    "en": "Paint the tumor region with a brush; size and opacity are adjustable."
+    "zh": "用筆刷沿著腫瘤塗出範圍，可以調整筆刷大小和標註透明度。",
+    "en": "Paint the tumor region with a brush; brush size and overlay transparency are adjustable."
   },
   {
     "zh": "每次儲存都會留下版本，之後可以比較或還原。",

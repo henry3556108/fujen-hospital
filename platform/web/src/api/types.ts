@@ -147,7 +147,9 @@ export const AUDIT_CATEGORIES = [
   'dataset',
   'training',
   'inference',
+  'llm',
   'data_exchange',
+  'monitoring',
   'login',
 ] as const;
 export type AuditCategory = (typeof AUDIT_CATEGORIES)[number];
@@ -160,7 +162,9 @@ export const AUDIT_CATEGORY_LABELS: Record<AuditCategory, string> = {
   dataset: '資料集',
   training: '訓練',
   inference: '推論',
+  llm: 'LLM',
   data_exchange: '資料交換',
+  monitoring: '系統監控',
   login: '登入',
 };
 
@@ -175,6 +179,9 @@ export interface AuditEntry {
   result: string;
   source_ip: string | null;
   detail: Record<string, unknown>;
+  /** 這筆紀錄所屬的專案（對象 project:{id}… 或內容的 project_id）；與帳號、登入等無關專案的紀錄為 null */
+  project_id?: number | null;
+  project_name?: string | null;
 }
 
 export interface AuditPage {

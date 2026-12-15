@@ -1,4 +1,4 @@
-// 六-3「部分影像」研究清單（walk A2 #3）：只列所選標註資料集內的研究、依影像編號自然排序、可搜尋。
+// 六-3「部分影像」研究清單（walk A2 #3）：只列所選標註資料集內的研究、依檢查編號自然排序、可搜尋。
 import { describe, expect, it } from 'vitest';
 import { studyChoices } from '../../src/pages/training/SettingForm';
 
@@ -12,7 +12,7 @@ const all = [
 ];
 
 describe('studyChoices', () => {
-  it('沒有選標註資料集：全部研究，依影像編號自然排序，沒有編號的放最後', () => {
+  it('沒有選標註資料集：全部研究，依檢查編號自然排序，沒有編號的放最後', () => {
     expect(studyChoices(all, null).map((s) => s.accession || s.uid)).toEqual(['ZZC2', 'ZZC0003', 'ZZC10', 'ZZC0014', 'ZZC0017', '1.99']);
   });
 

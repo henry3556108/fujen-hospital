@@ -2,7 +2,7 @@
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.audit import AuditCategory, record
+from app.audit import AuditCategory, patient_detail, record
 from app.llm import knowledge, prompts
 from app.llm.calls import allowed_models, call_llm
 from app.llm.client import LlmError
@@ -131,7 +131,9 @@ def chat(session: Session, services: LlmServices, *, project_id: int, actor: str
         # 失敗不留下半段對話；只留稽核與呼叫紀錄
         session.rollback()
         record(session, actor=actor, category=AuditCategory.INFERENCE, action="llm.chat", target=target,
-               result="failed", source_ip=source_ip, detail={"mode": mode, "model": model, "reason": exc.code})
+               result="failed", source_ip=source_ip,
+               detail={"project_id": project_id, "mode": mode, "model": model, "kb_id": kb_id, "reason": exc.code,
+                       **patient_detail(message)})
         session.commit()
         raise
 
@@ -148,7 +150,8 @@ def chat(session: Session, services: LlmServices, *, project_id: int, actor: str
     session.flush()
     record(session, actor=actor, category=AuditCategory.INFERENCE, action="llm.chat",
            target=f"chat:{conversation.id}", source_ip=source_ip,
-           detail={"mode": mode, "model": model, "kb_id": kb_id, "prompt_id": prompt_id, "call_id": call.id})
+           detail={"project_id": project_id, "mode": mode, "model": model, "kb_id": kb_id, "prompt_id": prompt_id,
+                   "call_id": call.id, **patient_detail(message, sources)})
     session.commit()
     return {"session_id": conversation.id, "mode": mode, "model": model, "message": message_out(reply),
             "call_id": call.id, "usage": result.usage, "latency_ms": call.latency_ms,

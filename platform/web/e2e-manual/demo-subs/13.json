@@ -4,8 +4,20 @@
     "en": "IT staff monitor the whole platform from here."
   },
   {
-    "zh": "Grafana 提供更詳細的歷史曲線。",
-    "en": "Grafana provides detailed historical charts."
+    "zh": "每項服務是否正常，一眼就看得到。",
+    "en": "The health of every service is visible at a glance."
+  },
+  {
+    "zh": "Grafana 一打開就是 GPU 使用率、記憶體和功耗曲線。",
+    "en": "Grafana opens with GPU utilization, memory and power charts."
+  },
+  {
+    "zh": "GPU 區塊的使用情形與平台頁面一致。",
+    "en": "GPU block usage matches what the platform shows."
+  },
+  {
+    "zh": "觸發中的告警也會列在系統監控頁。",
+    "en": "Active alerts are also listed on the monitoring page."
   },
   {
     "zh": "異常時平台會發出告警並通知負責人。",

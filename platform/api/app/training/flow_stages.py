@@ -177,7 +177,7 @@ def check_import(ctx: ProjectContext, state, setting: TrainingSetting, files: di
                     known = {s.study_instance_uid for s in list_studies(ctx.session, setting.project_id)}
                     missing = [u for u in normal["studies"] if u not in known]
                     if missing:
-                        errors.append(f"import.json：研究不在本專案或不在 Accession 清單內：{'、'.join(missing[:10])}")
+                        errors.append(f"import.json：研究不在本專案或不在檢查編號（Accession）清單內：{'、'.join(missing[:10])}")
     schema = _parse(files, "schema.json", errors, required=False)
     if current["type"] != "tabular" and "schema.json" in files:
         errors.append("schema.json 只用在結構式資料，影像訓練設定不需要")

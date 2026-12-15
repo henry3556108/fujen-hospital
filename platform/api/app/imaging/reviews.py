@@ -27,10 +27,10 @@ STATUS_LABELS = {"pending": "審核中", "approved": "審核通過", "rejected":
 
 
 def pending_reason(accession: str) -> str:
-    return f"Accession Number {accession} 不在本專案清單內，已送計畫主持人／管理者審核；通過後才會出現在影像清單"
+    return f"檢查編號（Accession）{accession} 不在本專案清單內，已送計畫主持人／管理者審核；通過後才會出現在影像清單"
 
 
-BLANK_REASON = "本專案設有 Accession Number 清單，這張影像沒有 Accession Number，無法送審；請洽系統管理者"
+BLANK_REASON = "本專案設有檢查編號（Accession）清單，這張影像沒有檢查編號，無法送審；請洽系統管理者"
 
 
 def is_reviewer(session: Session, user: User, project_id: int) -> bool:
@@ -232,7 +232,7 @@ def sync_with_allowlist(session: Session, *, project_id: int, wanted: set[str], 
         for acc in sorted(a for a in _accession_counts(session, project_id) if a and a not in wanted):
             if _pending_row(session, project_id, acc) is None:
                 row = ensure_pending(session, project_id=project_id, accession=acc, actor=actor, source_ip=source_ip)
-                row.note = "修改 Accession 清單後不在清單內，自動送審"
+                row.note = "修改檢查編號（Accession）清單後不在清單內，自動送審"
                 requested.append(acc)
     for row in session.scalars(select(AccessionReview).where(AccessionReview.project_id == project_id,
                                                              AccessionReview.status == "pending")).all():
@@ -240,7 +240,7 @@ def sync_with_allowlist(session: Session, *, project_id: int, wanted: set[str], 
             continue
         row.summary = _summary(session, _studies(session, project_id, row.accession_number))
         row.status, row.reviewed_by, row.reviewed_at = "approved", actor, utcnow()
-        row.note = "管理者修改 Accession 清單時已加入清單" if wanted else "管理者清空 Accession 清單（不再限制）"
+        row.note = "管理者修改檢查編號（Accession）清單時已加入清單" if wanted else "管理者清空檢查編號（Accession）清單（不再限制）"
         record(session, actor=actor, category=AuditCategory.DATASET, action="imaging.review_approve",
                target=f"project:{project_id}", source_ip=source_ip,
                detail={"review_id": row.id, "accession_number": row.accession_number, "via": "allowlist",

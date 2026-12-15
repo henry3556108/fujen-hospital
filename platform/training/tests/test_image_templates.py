@@ -90,6 +90,11 @@ def test_tc_b05_01_image_segmentation_trains(segmentation_dataset, tmp_path, bac
     assert card["model"] == {"backbone": "simple", "title": "簡易卷積網路（simple）", "pretrained": None}, \
         "舊設定沒有 backbone：沿用原本的小模型"
     assert all(card["metrics"]["samples"][k] > 0 for k in ("train", "validation", "test"))
+    charts = json.loads((tmp_path / "out" / "charts.json").read_text())
+    assert charts["subset"] == "test" and charts["labels"] == ["class_1", "class_2"]
+    examples = charts["segmentation_examples"]
+    assert 1 <= len(examples) <= 4, "G3-22：測試集挑幾張有標註的切片做預測／標註並排"
+    assert all(set(e) >= {"group", "dice", "image", "truth", "predicted"} for e in examples)
 
 
 def test_tc_b05_01_image_detection_trains(detection_dataset, tmp_path, backend):

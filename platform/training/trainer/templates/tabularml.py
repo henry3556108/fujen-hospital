@@ -373,27 +373,44 @@ def _display(value: Any) -> str | None:
 
 
 def explain_rows(model: Any, state: dict, x: pd.DataFrame, raw: pd.DataFrame | None = None, *,
-                 seconds: float | None = None, explainer: Explainer | None = None) -> list[list[dict] | None]:
+                 seconds: float | None = None, explainer: Explainer | None = None,
+                 onehot: dict | None = None) -> list[list[dict] | None]:
     """每位病人的主要因素（推論用）：|SHAP| 最大的 TOP_FACTORS 個特徵，各自把預測推高（up）或拉低（down）。
     二元分類是「陽性」的機率，多類別是預測的那一類，迴歸是預測值。特徵值優先顯示前處理前的原始值
-    （例如標準化前的年齡），原始資料沒有這個欄位（例如前處理產生的 One-Hot 欄）才顯示模型看到的值。
-    有時限時，來不及算的列為 None。"""
+    （例如標準化前的年齡），原始資料沒有這個欄位才顯示模型看到的值。
+    onehot（tabularkit.onehot_sources）：前處理 One-Hot 產生的多個欄位（tumor_nodul_multinodular、
+    tumor_nodul_uninodular…）SHAP 相加併回原本的欄位（tumor_nodul），值顯示這位病人的原始值（multinodular），
+    並標 category＝True，說明時寫成「tumor_nodul＝multinodular」。有時限時，來不及算的列為 None。"""
     explainer = explainer or Explainer(model, state)
     values = _pick_class(explainer.explain(x, seconds=seconds), model, x)
+    onehot = onehot or {}
+    # 欄位分組：One-Hot 欄併回原始欄（原始資料裡要有這一欄才併，否則照舊逐欄說明）
+    groups: dict[str, list[int]] = {}
+    for j, column in enumerate(explainer.columns):
+        source = onehot.get(column)
+        key = source[0] if source and raw is not None and source[0] in raw.columns else column
+        groups.setdefault(key, []).append(j)
+    names = list(groups)
     out: list[list[dict] | None] = [None] * len(x)
     for i in range(len(values)):
-        order = np.argsort(-np.abs(values[i]), kind="stable")[:TOP_FACTORS]
+        summed = np.array([float(np.sum(values[i, groups[name]])) for name in names])
+        order = np.argsort(-np.abs(summed), kind="stable")[:TOP_FACTORS]
         factors = []
-        for j in order:
-            if abs(values[i, j]) < 1e-9:
+        for k in order:
+            if abs(summed[k]) < 1e-9:
                 continue
-            column = explainer.columns[j]
+            name = names[k]
+            merged = len(groups[name]) > 1 or explainer.columns[groups[name][0]] != name
+            column = name if merged else explainer.columns[groups[name][0]]
             shown = raw[column].iloc[i] if raw is not None and column in raw.columns else x[column].iloc[i]
             factor = {"feature": column, "value": _display(shown),
-                      "direction": "up" if values[i, j] > 0 else "down", "impact": round(float(values[i, j]), 6)}
+                      "direction": "up" if summed[k] > 0 else "down", "impact": round(float(summed[k]), 6)}
+            if merged:
+                factor["category"] = True
             if factor["value"] is None:     # 原始資料缺值：模型用的是補上的值（前處理或模型內的補值）
                 factor["missing"] = True
-                factor["value"] = _display(x[column].iloc[i])
+                if not merged:
+                    factor["value"] = _display(x[column].iloc[i])
             factors.append(factor)
         out[i] = factors
     return out

@@ -55,6 +55,8 @@ export interface ViewportProps {
   colorOf: Record<string, number>;
   /** 器官顯示篩選：只畫這些分割標籤的顏色；null／不給＝全部顯示。只影響畫面，不改遮罩 */
   onlyLabels?: ReadonlySet<string> | null;
+  /** 分割遮罩的不透明度 0～1（G3-07：工作台「標註透明度」滑桿）；不給＝0.47（原本固定值） */
+  maskOpacity?: number;
   active: boolean;
   tool: Tool;
   /** 草稿的像素格；畫框與塗抹的座標以它為準 */
@@ -91,6 +93,7 @@ type Pixels = Int16Array | Uint16Array | Uint8Array;
 export function Viewport(props: ViewportProps) {
   const { dicomweb, studyUid, instance, window: windowSetting, rotation, invert, overlays, colorOf, active, tool } = props;
   const onlyLabels = props.onlyLabels ?? null;
+  const maskAlpha = Math.round(Math.min(1, Math.max(0, props.maskOpacity ?? 120 / 255)) * 255);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const [pixels, setPixels] = useState<Pixels | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -172,7 +175,7 @@ export function Viewport(props: ViewportProps) {
           const name = nameOf.get(v) ?? '';
           if (onlyLabels && !onlyLabels.has(name)) continue;
           const rgb = annotationRgb(colorOf[name] ?? v);
-          data.data.set(rgb ? [rgb[0], rgb[1], rgb[2], 120] : [255, 255, 255, 120], i * 4);
+          data.data.set(rgb ? [rgb[0], rgb[1], rgb[2], maskAlpha] : [255, 255, 255, maskAlpha], i * 4);
         }
         layer.getContext('2d')!.putImageData(data, 0, 0);
         ctx.drawImage(layer, 0, 0);
@@ -216,7 +219,7 @@ export function Viewport(props: ViewportProps) {
       ctx.strokeRect(Math.min(ax, bx), Math.min(ay, by), Math.abs(bx - ax), Math.abs(by - ay));
       ctx.setLineDash([]);
     }
-  }, [pixels, effective, invert, rotation, transform, overlays, colorOf, onlyLabels, preview, instance, module]);
+  }, [pixels, effective, invert, rotation, transform, overlays, colorOf, onlyLabels, maskAlpha, preview, instance, module]);
 
   function toImage(e: ReactPointerEvent<HTMLCanvasElement>): [number, number] {
     const rect = e.currentTarget.getBoundingClientRect();

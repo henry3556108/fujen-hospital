@@ -40,10 +40,20 @@ export interface ValidationMethod {
   folds?: { minimum: number; maximum: number; default: number };
 }
 
-export type SplitBy = 'random' | 'stratified' | 'group';
+export type SplitBy = 'random' | 'stratified' | 'group' | 'column';
 
-/** 切分方式：random（預設，設定裡不寫）、stratified（依 Target 分層，只限分類）、group（依欄位分組，例如病歷號） */
-export type Validation = ({ method: 'holdout' } | { method: 'kfold'; folds: number }) & { split_by?: SplitBy; group_column?: string };
+/**
+ * 切分方式：random（預設，設定裡不寫）、stratified（依 Target 分層，只限分類）、group（依欄位分組，例如病歷號）、
+ * column（依欄位切分：資料的 split_column 欄已標好 train／validation／test，比例設定不適用）
+ */
+export type Validation = ({ method: 'holdout' } | { method: 'kfold'; folds: number }) & { split_by?: SplitBy; group_column?: string; split_column?: string };
+
+/** 顯示名稱（只影響畫面與說明文字）：Target 的中文名稱、類別值的名稱（例如 1 →「兩年內死亡」）、欄位的中文名稱 */
+export interface DisplayLabels {
+  target?: string;
+  classes?: Record<string, string>;
+  columns?: Record<string, string>;
+}
 
 export interface SplitByEntry {
   split_by: SplitBy;
@@ -112,7 +122,9 @@ export interface TrainingConfig {
   /** missing：缺值處理（impute 補值、drop 不使用有缺值的病人）；沒有＝drop */
   tabular?: { target: string; features: string[]; steps: Step[]; algorithm: string; missing?: MissingChoice;
     /** 六-8：套用資料集設定時選了保留自己的 Target；值是當時資料集的 Target（比對差異用，不影響訓練） */
-    keep_target?: string };
+    keep_target?: string;
+    /** 顯示名稱；沒設時畫面用欄名與類別值 */
+    labels?: DisplayLabels };
   augmentation?: Augmentation;
   hyperparameters: Hyperparameters;
 }
@@ -348,6 +360,17 @@ export interface RunPage {
   limit: number;
 }
 
+/** 逐筆預測表：病歷號（id_column 的值）、實際、預測、機率（二元分類是陽性類別的機率） */
+export interface PredictionRows {
+  subset: 'test' | 'validation' | 'train';
+  id_column: string | null;
+  total: number;
+  sampled: boolean;
+  probability: 'positive' | 'predicted' | null;
+  positive?: string;
+  rows: { row: number | null; id: string | null; actual: string | number | null; predicted: string | number | null; probability?: number | null }[];
+}
+
 /** charts.json（platform/training/trainer/templates/tabularkit.py 的 charts()）。 */
 export interface Charts {
   version: number;
@@ -367,6 +390,26 @@ export interface Charts {
   shap?: ShapChart | null;
   /** 學習曲線（tabularml.learning_curve）；舊訓練沒有 */
   learning_curve?: LearningCurve | null;
+  /** 逐筆預測（tabularkit.prediction_rows，圖表用的那一份，通常是測試集）；舊訓練沒有 */
+  predictions?: PredictionRows | null;
+  /** 前處理 One-Hot 產生的欄位 → [原始欄位, 類別值]（tabularkit.onehot_sources）；舊訓練沒有 */
+  onehot?: Record<string, [string, string]> | null;
+  /** 影像分割（image_segmentation.py）：前景類別與疊色、預測與標註並排圖；舊訓練與其他種類沒有 */
+  labels?: string[];
+  colors?: string[];
+  segmentation_examples?: SegmentationExample[];
+}
+
+/** G3-22：一張測試切片的並排比較（三張 base64 PNG：原圖、原圖＋醫師標註、原圖＋模型預測） */
+export interface SegmentationExample {
+  id: string;
+  /** 病例（同一位病人的切片同一組） */
+  group: string;
+  /** 這張切片的 Dice；預測與標註都沒有前景時為 null */
+  dice: number | null;
+  image: string;
+  truth: string;
+  predicted: string;
 }
 
 export interface ShapChart {
@@ -481,7 +524,7 @@ export interface TrainingApi {
   packageImport(file: File, choice: PackageChoice): Promise<PackageImported>;
   /** 標註資料集（建立訓練任務精靈選資料用） */
   labelDatasets(): Promise<LabelDataset[]>;
-  /** 標註資料集內（有已確認標註）的研究，依影像編號排序 */
+  /** 標註資料集內（有已確認標註）的研究，依檢查編號（Accession）排序 */
   labelDatasetStudies(id: number): Promise<{ study_instance_uid: string; accession_number: string }[]>;
 }
 

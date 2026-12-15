@@ -89,7 +89,13 @@ export function primaryAction(
   return { kind: 'none' };
 }
 
-function CanDo({ items }: { items: NavArea[] }) {
+/** 數據管理的說明依權限：匯入影像需要 Labeling 權限（ImportPage），沒有時只能查看（smoke G1-12：檢視者不能加入） */
+export function areaHint(key: string, canImport: boolean): string {
+  if (key === 'data' && !canImport) return '查看影像與結構式資料';
+  return AREA_HINTS[key] ?? '';
+}
+
+function CanDo({ items, canImport }: { items: NavArea[]; canImport: boolean }) {
   const list = items.filter((a) => a.key !== 'home');
   return (
     <Card title="可以做的事" className="home-section">
@@ -103,7 +109,7 @@ function CanDo({ items }: { items: NavArea[] }) {
                 <Icon name={a.icon} />
                 <span>
                   <span className="home-cando__title">{a.label}</span>
-                  <span className="home-cando__desc">{AREA_HINTS[a.key]}</span>
+                  <span className="home-cando__desc">{areaHint(a.key, canImport)}</span>
                 </span>
               </Link>
             </li>
@@ -233,7 +239,7 @@ export function HomePage() {
         </section>
       )}
 
-      {(!ov || action.kind === 'none') && !overview.loading && <CanDo items={nav} />}
+      {(!ov || action.kind === 'none') && !overview.loading && <CanDo items={nav} canImport={can('labeling')} />}
 
       {ov && (showRecent || showTraining || showModels || showPredictions) && (
         <div className="home-grid">

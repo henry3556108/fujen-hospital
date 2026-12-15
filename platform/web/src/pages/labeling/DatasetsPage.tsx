@@ -38,6 +38,7 @@ import {
   type AnnotationSource,
   type LabelDataset,
   type LabelDatasetVersion,
+  type SegImportResult,
 } from './types';
 import './labeling.css';
 
@@ -88,7 +89,8 @@ function Datasets({ labeling }: { labeling: LabelingApi }) {
   const [removing, setRemoving] = useState<LabelDataset | null>(null);
   const [removeError, setRemoveError] = useState<unknown>(null);
   const [removed, setRemoved] = useState('');
-  const [panel, setPanel] = useState<'create' | 'import' | null>(null);
+  const [panel, setPanel] = useState<'create' | 'import' | 'seg' | null>(null);
+  const [segDone, setSegDone] = useState('');
   const reload = () => {
     datasets.reload();
     summary.reload();
@@ -111,6 +113,7 @@ function Datasets({ labeling }: { labeling: LabelingApi }) {
     <>
       <ApiErrorAlert error={datasets.error} />
       <Toast message={removed} onClose={() => setRemoved('')} />
+      <Toast message={segDone} onClose={() => setSegDone('')} />
       <Card
         title="全部資料集"
         flush
@@ -122,6 +125,9 @@ function Datasets({ labeling }: { labeling: LabelingApi }) {
             </button>
             <button type="button" className="btn btn--secondary" onClick={() => setPanel('import')}>
               匯入診斷結果
+            </button>
+            <button type="button" className="btn btn--secondary" onClick={() => setPanel('seg')}>
+              匯入 DICOM-SEG
             </button>
           </div>
         }
@@ -195,6 +201,15 @@ function Datasets({ labeling }: { labeling: LabelingApi }) {
       ) : null}
       <CreateDataset open={panel === 'create'} onClose={() => setPanel(null)} labeling={labeling} existing={list} onCreated={reload} />
       <ImportPanel open={panel === 'import'} onClose={() => setPanel(null)} labeling={labeling} studies={summary.data?.studies ?? []} datasets={list} onDone={reload} />
+      <SegImportPanel
+        open={panel === 'seg'}
+        onClose={() => setPanel(null)}
+        labeling={labeling}
+        onDone={(message) => {
+          setSegDone(message);
+          reload();
+        }}
+      />
     </>
   );
 }
@@ -229,6 +244,130 @@ function ImportPanel({ open, onClose, labeling, studies, datasets, defaultDatase
           <FhirImport labeling={labeling} datasets={datasets} defaultDatasetId={defaultDatasetId} onDone={onDone} bare />
         )}
       </div>
+    </SlideOver>
+  );
+}
+
+/** 匯入結果的一句話（Toast 與面板共用） */
+export function segImportSummary(r: SegImportResult): string {
+  const parts = [`新增 ${r.created} 張、更新 ${r.updated} 張、內容相同略過 ${r.skipped} 張`];
+  if (r.unmatched) parts.push(`本專案找不到 ${r.unmatched} 張`);
+  if (r.failed) parts.push(`${r.failed} 個檔案無法匯入`);
+  const labels = r.labels.length ? `；類別：${r.labels.join('、')}` : '';
+  return `已匯入 DICOM-SEG 分割標註：${parts.join('，')}${labels}。`;
+}
+
+/**
+ * 匯入 DICOM-SEG（滑出面板，G3-12）：專家用其他軟體畫好的分割（例如腫瘤 Mass）匯成平台的分割標註（已確認）。
+ * 依 SEG 參照的影像（SOP Instance UID）對到本專案已上傳的影像；同一張影像的多個類別合併成一筆；重匯不重複建立。
+ */
+function SegImportPanel({ open, onClose, labeling, onDone }: {
+  open: boolean;
+  onClose: () => void;
+  labeling: LabelingApi;
+  onDone: (message: string) => void;
+}) {
+  const [files, setFiles] = useState<File[]>([]);
+  const [mapping, setMapping] = useState('');
+  const [onlyMapped, setOnlyMapped] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<unknown>(null);
+  const [result, setResult] = useState<SegImportResult | null>(null);
+  const dirty = !busy && !result && (files.length > 0 || mapping.trim() !== '');
+
+  function close() {
+    setFiles([]);
+    setMapping('');
+    setOnlyMapped(false);
+    setError(null);
+    setResult(null);
+    onClose();
+  }
+
+  async function submit(e: FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    if (files.length === 0) return setError(new Error('請選擇 DICOM-SEG 檔（.dcm）'));
+    if (onlyMapped && !mapping.trim()) return setError(new Error('勾選「只匯入有對照的類別」時，請填寫類別對照，例如 Mass=tumor'));
+    setBusy(true);
+    setError(null);
+    setResult(null);
+    try {
+      const r = await labeling.importDicomSeg(files, mapping.trim() || undefined, onlyMapped);
+      const message = segImportSummary(r);
+      if (r.errors.length === 0 && r.created + r.updated + r.skipped > 0) {
+        onDone(message);
+        close();
+      } else {
+        // 有問題的檔案或對不到的影像：結果留在面板，讓使用者看原因
+        setResult(r);
+        if (r.created + r.updated > 0) onDone(message);
+      }
+    } catch (err) {
+      setError(err);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <SlideOver open={open} title="匯入 DICOM-SEG 分割標註" onClose={close} dirty={dirty} dirtyMessage="DICOM-SEG 還沒匯入。" width="40rem">
+      <form aria-label="匯入 DICOM-SEG" onSubmit={submit} noValidate className="stack">
+        <p className="text-muted">
+          把專家用其他軟體畫好的分割（DICOM-SEG，例如腫瘤 Mass）匯成本專案的分割標註，匯入後直接算已確認，可以用來訓練。
+          SEG 參照的原始影像要先上傳到本專案；同一張影像的多個類別合併成一筆，重新匯入會更新，不會重複。
+        </p>
+        <div className="field">
+          <label htmlFor="seg-files">DICOM-SEG 檔（可多選）</label>
+          <input
+            id="seg-files"
+            type="file"
+            multiple
+            accept=".dcm,application/dicom"
+            className="input"
+            onChange={(e) => setFiles(Array.from(e.currentTarget.files ?? []))}
+          />
+          {files.length ? <span className="field__hint">已選 {files.length} 個檔案</span> : null}
+        </div>
+        <div className="field">
+          <label htmlFor="seg-mapping">類別對照（選填）</label>
+          <input
+            id="seg-mapping"
+            className="input"
+            placeholder="Mass=tumor"
+            value={mapping}
+            onChange={(e) => setMapping(e.currentTarget.value)}
+            aria-describedby="seg-mapping-hint"
+          />
+          <span id="seg-mapping-hint" className="field__hint">
+            把 SEG 的類別名稱（Segment Label）改成專案用的名稱，多組用逗號分隔，例如 Mass=tumor, Liver=liver；留空就用原本的名稱。
+          </span>
+        </div>
+        <label className="checkbox">
+          <input type="checkbox" checked={onlyMapped} onChange={(e) => setOnlyMapped(e.currentTarget.checked)} />
+          只匯入有對照的類別（例如只要腫瘤，不要肝臟與血管）
+        </label>
+        <ApiErrorAlert error={error} />
+        {result ? (
+          <div data-testid="seg-result" className="stack">
+            <Alert tone={result.created + result.updated + result.skipped > 0 ? 'warning' : 'error'}>{segImportSummary(result)}</Alert>
+            {result.errors.length ? (
+              <ul aria-label="沒有匯入的原因">
+                {result.errors.map((er, i) => (
+                  <li key={i}>
+                    {er.file ? `${er.file}：` : ''}
+                    {er.reason.startsWith(`${er.file}：`) ? er.reason.slice(er.file.length + 1) : er.reason}
+                  </li>
+                ))}
+              </ul>
+            ) : null}
+          </div>
+        ) : null}
+        <div className="row-actions">
+          <button type="submit" className="btn btn--primary" disabled={busy}>
+            {busy ? '匯入中…' : '匯入'}
+          </button>
+        </div>
+      </form>
     </SlideOver>
   );
 }
@@ -513,7 +652,7 @@ function Dataset({ labeling, id }: { labeling: LabelingApi; id: number }) {
                   <table aria-label="資料集內的標註">
                     <thead>
                       <tr>
-                        <th scope="col">影像編號</th>
+                        <th scope="col">檢查編號（Accession）</th>
                         <th scope="col">來源</th>
                         <th scope="col">分類</th>
                         <th scope="col">確認狀態</th>

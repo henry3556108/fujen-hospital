@@ -294,7 +294,7 @@ test('P04-04 PACS 查詢取像、DICOM 接收與 DICOMweb', async ({ browser }) 
   await s.step('（ra01）按左側選單的「數據管理」', sideNav(p).getByRole('link', { name: SIDE.data, exact: true }), 'click');
   const list = p.getByRole('table', { name: '影像清單' });
   await expect(list.locator('tbody tr').first()).toBeVisible({ timeout: 30_000 });
-  await fillStep(s, `「Accession Number」輸入 -${t}`, p.locator('#f-accession'), `-${t}`);
+  await fillStep(s, `「檢查編號（Accession）」輸入 -${t}`, p.locator('#f-accession'), `-${t}`);
   await s.step('按「套用篩選」', p.getByRole('button', { name: /套用篩選/ }), 'click');
   await expect(list).toContainText(ACC_D, { timeout: 30_000 });
   console.log(`[P04-04] 影像清單：${flat(await list.innerText()).slice(0, 500)}`);

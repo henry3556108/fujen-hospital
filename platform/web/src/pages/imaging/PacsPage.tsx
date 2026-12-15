@@ -117,7 +117,7 @@ export function PacsPage({ embedded = false }: { embedded?: boolean }) {
   return (
     <>
       {!embedded && <h2>PACS 查詢取像</h2>}
-      <p className="text-muted">專案有 Accession Number 清單時，只會列出清單內的影像。</p>
+      <p className="text-muted">專案有檢查編號（Accession）清單時，只會列出清單內的影像。</p>
       <form aria-label="查詢 PACS" className="card" onSubmit={query} noValidate>
         <ApiErrorAlert error={error} />
         <div className="form-grid">
@@ -126,7 +126,7 @@ export function PacsPage({ embedded = false }: { embedded?: boolean }) {
             <input id="p-modality" className="input" value={q.Modality} onChange={set('Modality')} placeholder="例如 CT" />
           </div>
           <div className="field">
-            <label htmlFor="p-accession">Accession Number</label>
+            <label htmlFor="p-accession">檢查編號（Accession）</label>
             <input id="p-accession" className="input" value={q.AccessionNumber} onChange={set('AccessionNumber')} />
           </div>
           <div className="field">
@@ -176,7 +176,7 @@ export function PacsPage({ embedded = false }: { embedded?: boolean }) {
               <thead>
                 <tr>
                   <th scope="col">Study Date</th>
-                  <th scope="col">Accession</th>
+                  <th scope="col">檢查編號（Accession）</th>
                   <th scope="col">Patient ID</th>
                   <th scope="col">Sex</th>
                   <th scope="col">Modality</th>

@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } fro
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { useResource } from '../../api/useResource';
 import { Alert, ApiErrorAlert } from '../../components/Alert';
+import { Icon } from '../../components/Icon';
 import { ConfirmDialog } from '../../components/ConfirmDialog';
 import { Badge, Card, ProgressBar, Toggle, usePaged } from '../../components/ui';
 import { ohifUrl, useLabelingApi, type LabelingApi } from './api';
@@ -160,6 +161,8 @@ function Workbench({
   const [shownWindow, setShownWindow] = useState<WindowSetting | null>(null);
   const [invert, setInvert] = useState(false);
   const [showAnnotations, setShowAnnotations] = useState(true);
+  /** 分割遮罩透明度（%）：0＝不透明、90＝幾乎看不到；預設 55% 接近原本的固定值 */
+  const [maskTransparency, setMaskTransparency] = useState(55);
   // 器官顯示篩選（只顯示這些分割標籤的顏色）；null＝全部顯示。純顯示，不改標註、不存檔，換張時保留
   const [onlyLabels, setOnlyLabels] = useState<ReadonlySet<string> | null>(null);
   const [zoom, setZoom] = useState(1);
@@ -211,9 +214,15 @@ function Workbench({
       setMaskDraft(null);
       setHistory([]);
       setIndex(target);
-      setMessage(`第 ${target + 1} / ${list.length} 張`);
+      const sop = list[target]?.sopInstanceUid;
+      const pending = all.find((a) => a.sop_instance_uid === sop && a.kind !== 'classification' && isDraft(a));
+      setMessage(
+        pending
+          ? `第 ${target + 1} / ${list.length} 張：有待確認的草稿 #${pending.id}（${SOURCE_LABELS[pending.source]}），直接畫會修改這份草稿`
+          : `第 ${target + 1} / ${list.length} 張`,
+      );
     },
-    [list.length, index, dirty],
+    [list, index, dirty, all],
   );
 
   function applyWindow(w: WindowSetting, name?: string) {
@@ -305,9 +314,21 @@ function Workbench({
   }
 
   // ---------- 草稿 ----------
+  /** G3-14：這張影像上待確認的草稿（例如自動影像標注）。換張後直接畫框／塗抹時接著編輯它，不另開一筆新標註。 */
+  function pendingOnCurrent(kind: 'detection' | 'segmentation'): Annotation | undefined {
+    if (!current) return undefined;
+    return all.find((a) => a.kind === kind && a.sop_instance_uid === current.sopInstanceUid && isDraft(a));
+  }
+
   function ensureBoxDraft(): BoxDraft | null {
     if (!current) return null;
-    return boxDraft ?? { editingId: null, shape: [current.rows, current.columns], boxes: [], dirty: false };
+    if (boxDraft) return boxDraft;
+    const pending = pendingOnCurrent('detection');
+    if (pending && isDetection(pending)) {
+      setMessage(`接著編輯這張的草稿 #${pending.id}（${SOURCE_LABELS[pending.source]}，待確認，存檔後即確認）`);
+      return { editingId: pending.id, shape: pending.payload.shape, boxes: pending.payload.boxes.map((b) => ({ ...b })), dirty: false };
+    }
+    return { editingId: null, shape: [current.rows, current.columns], boxes: [], dirty: false };
   }
 
   function addBox(box: [number, number, number, number]) {
@@ -331,8 +352,27 @@ function Workbench({
       setMessage('請先填寫標籤再塗抹。');
       return;
     }
+    // G3-14：還沒有編輯中的遮罩、但這張有待確認的分割草稿 → 接著改那份草稿（存檔＝更新同一筆、版本加 1）
+    const pending = maskDraft ? undefined : pendingOnCurrent('segmentation');
+    const fromPending: MaskDraft | null =
+      pending && isSegmentation(pending)
+        ? {
+            editingId: pending.id,
+            shape: pending.payload.shape,
+            mask: rleDecode(pending.payload.rle, pending.payload.shape[0] * pending.payload.shape[1]),
+            labelNames: { ...pending.payload.label_names },
+            revision: 0,
+            dirty: false,
+          }
+        : null;
+    if (fromPending) {
+      // 座標是以影像像素格算的；草稿的像素格不同時換算過去
+      x = (x * fromPending.shape[1]) / current.columns;
+      y = (y * fromPending.shape[0]) / current.rows;
+      setMessage(`接著編輯這張的草稿 #${pending!.id}（${SOURCE_LABELS[pending!.source]}，待確認，存檔後即確認）`);
+    }
     setMaskDraft((draft) => {
-      const base: MaskDraft = draft ?? {
+      const base: MaskDraft = draft ?? fromPending ?? {
         editingId: null,
         shape: [current.rows, current.columns],
         mask: new Uint8Array(current.rows * current.columns),
@@ -623,6 +663,13 @@ function Workbench({
     return [...new Set([...DEFAULT_LABELS, ...fromProject, ...fromStudy, ...fromDraft])].filter((l) => l !== 'background').sort();
   }, [summary.data, all, boxDraft, maskDraft]);
   const colorOf = useMemo(() => colorIndexes(labelOptions), [labelOptions]);
+  // G3-08：圖例只列本專案（或這個研究、編輯中的草稿）實際用到的標籤；DEFAULT_LABELS 只是標籤選單的建議值，沒用過就不列
+  const legendLabels = useMemo(() => {
+    const fromProject = Object.values(summary.data?.labels ?? {}).flatMap((m) => Object.keys(m));
+    const fromStudy = all.flatMap((a) => labelsText(a).split('、').filter(Boolean));
+    const fromDraft = [...(boxDraft?.boxes.map((b) => b.label) ?? []), ...(maskDraft ? usedLabels(maskDraft.mask, maskDraft.labelNames) : [])];
+    return [...new Set([...fromProject, ...fromStudy, ...fromDraft])].filter((l) => l !== 'background');
+  }, [summary.data, all, boxDraft, maskDraft]);
 
   // 器官顯示篩選的清單：目前影像上各分割標籤的像素數（已存的標註＋編輯中的草稿），
   // 以及正在篩選、但這張沒有的標籤（才能在這裡取消）
@@ -728,7 +775,7 @@ function Workbench({
   const inScope = scopeUids.data ? studies.filter((s) => scopeUids.data!.has(s.study_instance_uid)) : studies;
   const progress = scopeId !== null ? progressOf(inScope) : progressOf(inScope, summary.data?.pending, summary.data?.confirmed);
   const study = studies.find((s) => s.study_instance_uid === studyUid);
-  const caseName = study?.accession_number || '（無影像編號）';
+  const caseName = study?.accession_number || '（無檢查編號）';
   const position = `第 ${list.length ? index + 1 : 0} / ${list.length} 張`;
 
   // 右側面板的狀態與評分：正在編輯的那筆；沒有就用這裡（目前影像或整個研究）最新一筆同種類的標註
@@ -778,9 +825,22 @@ function Workbench({
               <ProgressBar label="已確認" value={progress.confirmed} max={progress.total} />
             </div>
           ) : null}
-          <a className="btn btn--secondary btn--small lb-topbar__advanced" href={ohifUrl(labeling.projectId, studyUid)} target="_blank" rel="noreferrer">
-            進階檢視（OHIF）<span className="visually-hidden">，在新分頁開啟</span>
-          </a>
+          {/* G3-05：預設在同一分頁開啟（用瀏覽器「上一頁」回到工作台，錄影也錄得到）；旁邊的小按鈕才開新分頁 */}
+          <span className="lb-topbar__advanced">
+            <a className="btn btn--secondary btn--small" href={ohifUrl(labeling.projectId, studyUid)} title="在同一分頁開啟；看完按瀏覽器的「上一頁」回到工作台">
+              進階檢視（OHIF）
+            </a>
+            <a
+              className="btn btn--ghost btn--small"
+              href={ohifUrl(labeling.projectId, studyUid)}
+              target="_blank"
+              rel="noreferrer"
+              aria-label="進階檢視（OHIF），在新分頁開啟"
+              title="在新分頁開啟"
+            >
+              <Icon name="external" />
+            </a>
+          </span>
         </div>
         {loadError ? (
           <Alert tone="error" title="無法載入影像">
@@ -964,6 +1024,7 @@ function Workbench({
                         badges={badgesFor(instance)}
                         colorOf={colorOf}
                         onlyLabels={onlyLabels}
+                        maskOpacity={1 - maskTransparency / 100}
                         active={cell === 0}
                         tool={cell === 0 || tool === 'pan' || tool === 'zoom' || tool === 'window' ? tool : 'none'}
                         draftShape={(mode === 'segmentation' ? maskDraft?.shape : boxDraft?.shape) ?? undefined}
@@ -1000,8 +1061,24 @@ function Workbench({
                 <span className="lb-viewer__toggle">
                   <Toggle checked={showAnnotations} onChange={setShowAnnotations} label="顯示標註範圍" />
                 </span>
+                {/* G3-07：分割遮罩透明度；只影響畫面，不改標註 */}
+                <span className="lb-viewer__opacity">
+                  <label htmlFor="wb-mask-transparency">標註透明度</label>
+                  <input
+                    id="wb-mask-transparency"
+                    type="range"
+                    min={0}
+                    max={90}
+                    step={5}
+                    value={maskTransparency}
+                    disabled={!showAnnotations}
+                    onChange={(e) => setMaskTransparency(Number(e.target.value))}
+                    aria-valuetext={`${maskTransparency}%`}
+                  />
+                  <output htmlFor="wb-mask-transparency">{maskTransparency}%</output>
+                </span>
               </div>
-              <Legend colorOf={colorOf} />
+              <Legend colorOf={colorOf} labels={legendLabels} />
             </section>
           </div>
 

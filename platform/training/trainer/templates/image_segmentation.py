@@ -18,7 +18,12 @@
   hyperparameters      backbone、epochs、batch_size、learning_rate、freeze_epochs、filters（只用於 simple）、
                        augmentation_copies
   split、seed          以病例為單位切分
+
+charts.json：segmentation_examples：測試集（沒有就驗證集）中醫師標註有前景的切片，最多 4 張，
+             每張附原圖、原圖＋醫師標註、原圖＋模型預測三張 PNG（base64）與該切片 Dice，給結果頁並排比較。
 """
+import base64
+import io
 from pathlib import Path
 
 import numpy as np
@@ -66,6 +71,66 @@ def dice(predicted: np.ndarray, truth: np.ndarray, classes: int) -> float | None
     return float(np.mean(scores)) if scores else None
 
 
+EXAMPLE_LIMIT = 4
+EXAMPLE_SIZE = 256
+# 疊色（RGB）：類別 1、2、… 依序取用；與工作台常用的紅、綠、藍、黃相近
+PALETTE = ((230, 57, 70), (46, 196, 182), (69, 123, 230), (244, 196, 48), (155, 93, 229), (255, 133, 27))
+ALPHA = 0.45
+
+
+def _png(rgb: np.ndarray) -> str:
+    from PIL import Image
+
+    image = Image.fromarray(rgb.astype("uint8"), "RGB")
+    if max(image.size) > EXAMPLE_SIZE:
+        image.thumbnail((EXAMPLE_SIZE, EXAMPLE_SIZE), Image.NEAREST)
+    buffer = io.BytesIO()
+    image.save(buffer, format="PNG", optimize=True)
+    return base64.b64encode(buffer.getvalue()).decode("ascii")
+
+
+def _gray(image: np.ndarray) -> np.ndarray:
+    """正規化後的影像（0～1，可能帶通道維度）→ (高, 寬, 3) 的 0～255。"""
+    plane = np.asarray(image, dtype="float32")
+    if plane.ndim == 3:
+        plane = plane[..., 0]
+    lo, hi = float(plane.min()), float(plane.max())
+    plane = (plane - lo) / (hi - lo) if hi > lo else np.zeros_like(plane)
+    return np.repeat((plane * 255)[..., None], 3, axis=2)
+
+
+def _overlay(base: np.ndarray, mask: np.ndarray) -> np.ndarray:
+    out = base.copy()
+    for c in range(1, int(mask.max()) + 1):
+        where = mask == c
+        if where.any():
+            color = np.array(PALETTE[(c - 1) % len(PALETTE)], dtype="float32")
+            out[where] = out[where] * (1 - ALPHA) + color * ALPHA
+    return out
+
+
+def segmentation_examples(part: list[dict], predicted: np.ndarray, truth: np.ndarray, classes: int,
+                          limit: int = EXAMPLE_LIMIT) -> list[dict]:
+    """挑醫師標註有前景的切片（盡量每位病人一張，前景面積大的優先），產生並排比較用的三張圖。"""
+    candidates = [i for i in range(len(part)) if (truth[i] > 0).any()]
+    candidates.sort(key=lambda i: -int((truth[i] > 0).sum()))
+    chosen: list[int] = []
+    for i in candidates:                       # 先每個病例一張
+        if len(chosen) < limit and part[i]["group"] not in {part[j]["group"] for j in chosen}:
+            chosen.append(i)
+    for i in candidates:                       # 病例不夠再補
+        if len(chosen) < limit and i not in chosen:
+            chosen.append(i)
+    out = []
+    for i in chosen:
+        base = _gray(part[i]["image"])
+        out.append({"id": str(part[i]["id"]), "group": str(part[i]["group"]),
+                    "dice": dice(predicted[i], truth[i], classes),
+                    "image": _png(base), "truth": _png(_overlay(base, truth[i])),
+                    "predicted": _png(_overlay(base, predicted[i]))})
+    return out
+
+
 def train(config: dict, data_dir: Path, out_dir: Path) -> dict:
     manifest = imagekit.apply_labels(runtime.load_manifest(data_dir), config)
     size, augmentation = imagekit.image_config(config)
@@ -101,12 +166,21 @@ def train(config: dict, data_dir: Path, out_dir: Path) -> dict:
                                               "metrics": ["accuracy"]})
 
     metrics = {"samples": {name: len(part) for name, part in parts.items()}, "training_samples": len(training)}
+    outputs = {}
     for name, part in parts.items():
         if part:
             predicted = model.predict(imagekit.stack(part), verbose=0).argmax(axis=-1)
             truth = masks(part)
+            outputs[name] = (predicted, truth)
             metrics[name] = {"pixel_accuracy": float((predicted == truth).mean()),
                              "dice": dice(predicted, truth, classes)}
+    # 並排比較圖：測試集有資料用測試集，否則驗證集（訓練集看過答案，不拿來比）
+    subset = next((name for name in ("test", "validation") if name in outputs), None)
+    if subset is not None:
+        runtime.write_json(Path(out_dir) / "charts.json", {
+            "version": 1, "kind": config["kind"], "subset": subset, "rows": len(parts[subset]),
+            "labels": labels, "colors": ["#%02x%02x%02x" % PALETTE[i % len(PALETTE)] for i in range(len(labels))],
+            "segmentation_examples": segmentation_examples(parts[subset], *outputs[subset], classes)})
     imagekit.save_h5(model, out_dir, include_optimizer=backbone == imagekit.SIMPLE)
     return runtime.finish(out_dir, config=config, manifest=manifest, model_file="model.h5", model_format="h5",
                           metrics=metrics, splits=splits, libraries=imagekit.LIBRARIES,

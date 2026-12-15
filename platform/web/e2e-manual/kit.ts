@@ -82,7 +82,9 @@ interface Seg {
   shot?: string;
 }
 
-const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+/** DEMO_FAST=1：smoke 用快速模式（不錄影、不截圖、游標不動畫、不停頓），只驗證流程走得通 */
+export const FAST = process.env.DEMO_FAST === '1';
+const sleep = (ms: number) => (FAST ? Promise.resolve() : new Promise((r) => setTimeout(r, ms)));
 const pad2 = (n: number) => String(n).padStart(2, '0');
 const ease = (t: number) => (t < 0.5 ? 2 * t * t : 1 - (-2 * t + 2) ** 2 / 2);
 
@@ -377,6 +379,7 @@ export class Scenario {
   /** 手冊截圖（不含游標），回傳 Markdown 用的相對路徑（相對於片段檔） */
   private async screenshot(): Promise<string> {
     this.shots += 1;
+    if (FAST) return '';
     const name = `${this.opts.id}-${pad2(this.shots)}.jpg`;
     fs.mkdirSync(this.imgDir, { recursive: true });
     const ids = ['__kit_cursor', '__kit_caption', '__kit_role', '__kit_term'];
@@ -396,6 +399,11 @@ export class Scenario {
 
   /** 平滑移動滑鼠（假游標跟著走） */
   private async moveTo(x: number, y: number, ms = 550) {
+    if (FAST) {
+      await this.page.mouse.move(x, y);
+      this.mouse = { x, y };
+      return;
+    }
     const from = { ...this.mouse };
     const n = Math.max(8, Math.round(ms / 22));
     for (let i = 1; i <= n; i++) {
@@ -435,6 +443,10 @@ export class Scenario {
   }
 
   private async settle(extra = 0) {
+    if (FAST) {
+      await this.page.waitForLoadState('networkidle', { timeout: 1500 }).catch(() => undefined);
+      return;
+    }
     await this.page.waitForLoadState('networkidle', { timeout: 3000 }).catch(() => undefined);
     await sleep(450 + extra);
   }
@@ -468,7 +480,7 @@ export class Scenario {
     if ('fill' in action) {
       await el.click();
       await el.fill('');
-      if (action.fill.length <= 60) await el.pressSequentially(action.fill, { delay: 45 });
+      if (!FAST && action.fill.length <= 60) await el.pressSequentially(action.fill, { delay: 45 });
       else await el.fill(action.fill);
       return;
     }
@@ -572,7 +584,7 @@ export async function startScenario(browser: Browser, opts: ScenarioOptions): Pr
     deviceScaleFactor: 1,
     locale: 'zh-TW',
     timezoneId: 'Asia/Taipei',
-    ...(opts.video === false ? {} : { recordVideo: { dir: tmpVideo, size: { width: W, height: H } } }),
+    ...(opts.video === false || FAST ? {} : { recordVideo: { dir: tmpVideo, size: { width: W, height: H } } }),
   });
   await ctx.addInitScript(cursorScript);
   if (opts.burnCaptions) await ctx.addInitScript(overlayScript);

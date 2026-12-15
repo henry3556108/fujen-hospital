@@ -40,8 +40,8 @@
     "en": "Then add the doctor, research assistant, coder assistant and viewer."
   },
   {
-    "zh": "例如研究助理能上傳資料，但不能訓練模型；",
-    "en": "For example, assistants can upload data but cannot train models;"
+    "zh": "例如醫師能標註影像，但不能訓練模型；",
+    "en": "For example, doctors can label images but cannot train models;"
   },
   {
     "zh": "檢視者只能看結果。",

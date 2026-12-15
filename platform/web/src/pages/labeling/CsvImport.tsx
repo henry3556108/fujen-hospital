@@ -17,7 +17,7 @@ const ROW_STATUS: Record<CsvRowStatus, string> = {
 
 const KEY_ALIASES: Record<CsvKey, string[]> = {
   patient_id: ['patient_id', 'patientid', '病歷號', '病歷號碼', 'chart_no', 'mrn'],
-  accession_number: ['accession_number', 'accessionnumber', 'accession', '影像編號', '檢查單號'],
+  accession_number: ['accession_number', 'accessionnumber', 'accession', '影像編號', '檢查單號', '檢查編號'],
 };
 const LABEL_ALIASES = ['diagnosis', 'label', '診斷', '診斷結果'];
 
@@ -140,7 +140,7 @@ export function CsvImport({
         </h2>
       )}
       <p className="text-muted">
-        用醫師既有的診斷表（CSV）一次完成分類標註。第一列是欄名，需要有病歷號或影像編號一欄，以及診斷一欄。匯入的標註直接算已確認；重新匯入會更新，不會重複。
+        用醫師既有的診斷表（CSV）一次完成分類標註。第一列是欄名，需要有病歷號或檢查編號（Accession）一欄，以及診斷一欄。匯入的標註直接算已確認；重新匯入會更新，不會重複。
       </p>
       <form className="lb-csv-form" aria-label="匯入診斷結果" onSubmit={submit} noValidate>
         <div className="form-grid">
@@ -152,7 +152,7 @@ export function CsvImport({
             <label htmlFor="csv-key">用哪一種編號對照影像</label>
             <select id="csv-key" className="select" value={key} onChange={(e) => setKey(e.target.value as CsvKey)}>
               <option value="patient_id">病歷號</option>
-              <option value="accession_number">影像編號（Accession Number）</option>
+              <option value="accession_number">檢查編號（Accession）</option>
             </select>
           </div>
           <div className="field">

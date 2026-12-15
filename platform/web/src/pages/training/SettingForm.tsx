@@ -143,6 +143,7 @@ function useSettingForm({ api, catalogue, initial, editing, onSaved, locks = [],
       return setError(new Error('請至少勾選一個研究，或改選「全部影像」'));
     }
     if (!image && form.splitBy === 'group' && !form.groupColumn) return setError(new Error('請選擇分組欄位（例如病歷號），或改用其他切分方式'));
+    if (!image && form.splitBy === 'column' && !form.splitColumn) return setError(new Error('請選擇切分欄位（例如 split），或改用其他切分方式'));
     const problem = wizard?.check?.(form);
     if (problem) return setError(new Error(problem));
     setBusy(only ? 'save' : 'submit');
@@ -236,6 +237,22 @@ function SplitByChoice({ ctx }: { ctx: FormCtx }) {
           </select>
         </div>
       ) : null}
+      {form.splitBy === 'column' ? (
+        <div className="field">
+          <label htmlFor="ts-split-column">切分欄位</label>
+          <select id="ts-split-column" className="select" value={form.splitColumn} aria-describedby="ts-split-column-hint" onChange={(e) => set('splitColumn', e.target.value)}>
+            <option value="">請選擇（例如 split）</option>
+            {(rawColumns ?? []).filter((c) => c.name !== form.target && !form.features.includes(c.name)).map((c) => (
+              <option key={c.name} value={c.name}>
+                {c.name}
+              </option>
+            ))}
+          </select>
+          <span id="ts-split-column-hint" className="field__hint">
+            每一列的值要是 train（訓練）、validation（驗證）或 test（測試）。下方的訓練／驗證／測試比例不適用；K 折交叉驗證時，標成 train 與 validation 的列一起輪流驗證，test 的列留到最後評分。這個欄位不能當 Feature。
+          </span>
+        </div>
+      ) : null}
     </div>
   );
 }
@@ -244,6 +261,24 @@ function SplitByChoice({ ctx }: { ctx: FormCtx }) {
 function SplitFields({ ctx, seed, hints = true }: { ctx: FormCtx; seed: boolean; hints?: boolean }) {
   const { form, set, kfold } = ctx;
   const h = (text: string) => (hints ? text : undefined);
+  if (form.splitBy === 'column') {
+    // 依欄位切分：資料已標好每一列屬於哪一份，比例不適用
+    return (
+      <>
+        {kfold ? (
+          <NumberField id="ts-folds" label="交叉驗證折數（K）" value={form.folds} onChange={(v) => set('folds', v)} min={2} max={10} step="1"
+            hint={h('標成 train 的列平均分成幾份輪流檢查；一般用 5，資料很少時用 3。')} />
+        ) : null}
+        <p className="field__hint" data-testid="split-column-note">
+          依欄位「{form.splitColumn || '（請在上方選擇）'}」切分：訓練、驗證、測試各有哪些病人由資料決定，不用設定比例。
+        </p>
+        {seed ? (
+          <NumberField id="ts-seed" label="隨機種子" value={form.seed} onChange={(v) => set('seed', v)} min={0}
+            hint="決定 K 折怎麼分組的號碼。用同一個號碼重跑會得到完全相同的結果；一般不用改。" />
+        ) : null}
+      </>
+    );
+  }
   return (
     <>
       {kfold ? (
@@ -408,16 +443,18 @@ function WizardSettingForm(props: Props & { wizard: WizardOptions }) {
         <div className="trn-split-inputs">
           <SplitFields ctx={ctx} seed={false} hints={false} />
         </div>
-        {!kfold && total > 0 ? (
+        {!kfold && total > 0 && form.splitBy !== 'column' ? (
           <SegmentBar label="資料分群比例" segments={[
             { label: '訓練集', value: Number(form.train) || 0 },
             { label: '驗證集', value: Number(form.validation) || 0 },
             { label: '測試集', value: Number(form.test) || 0 },
           ]} />
         ) : null}
-        <p className="field__hint">
-          {kfold ? '先保留測試集，其餘資料做 K 折交叉驗證。' : '訓練、驗證、測試三者合計必須是 100%。'}
-        </p>
+        {form.splitBy === 'column' ? null : (
+          <p className="field__hint">
+            {kfold ? '先保留測試集，其餘資料做 K 折交叉驗證。' : '訓練、驗證、測試三者合計必須是 100%。'}
+          </p>
+        )}
       </fieldset>
     </section>
   );
@@ -632,7 +669,7 @@ interface StudyChoice {
   description: string;
 }
 
-/** 「部分影像」的研究清單：有標註資料集時只取資料集內的研究；依影像編號（自然排序，ZZC2 在 ZZC10 前）排序。 */
+/** 「部分影像」的研究清單：有標註資料集時只取資料集內的研究；依檢查編號（Accession，自然排序，ZZC2 在 ZZC10 前）排序。 */
 export function studyChoices(
   all: { study_instance_uid: string; accession_number?: string | null; modalities: string[]; study_description?: string | null }[] | null | undefined,
   inDataset: { study_instance_uid: string; accession_number: string }[] | null | undefined,
@@ -663,7 +700,7 @@ function ImageSource({ api, form, set, sourceTypes, labelsLocked, preprocessLock
   sourceLocked?: boolean;
 }) {
   const studies = useResource(() => (form.sourceType === 'dicom' ? api.studies() : Promise.resolve([])), [api, form.sourceType]);
-  // 選了標註資料集時只列資料集內的研究（walk A2 六-3）；清單一律依影像編號排序，可搜尋
+  // 選了標註資料集時只列資料集內的研究（walk A2 六-3）；清單一律依檢查編號（Accession）排序，可搜尋
   const inDataset = useResource(
     () =>
       form.sourceType === 'dicom' && form.studiesMode === 'selected' && form.labelDatasetId
@@ -707,10 +744,10 @@ function ImageSource({ api, form, set, sourceTypes, labelsLocked, preprocessLock
             {form.studiesMode === 'selected' ? (
               <div className="stack">
               <div className="field">
-                <label htmlFor="ts-study-search">搜尋影像編號</label>
+                <label htmlFor="ts-study-search">搜尋檢查編號（Accession）</label>
                 <input id="ts-study-search" className="input" type="search" value={query} placeholder="例如 ZZC0001" onChange={(e) => setQuery(e.target.value)} />
                 <span className="field__hint">
-                  {inDataset.data ? '只列所選標註資料集內的研究，' : ''}依影像編號排序；已選 {form.studies.length} 個，共 {studyList.length} 個。
+                  {inDataset.data ? '只列所選標註資料集內的研究，' : ''}依檢查編號排序；已選 {form.studies.length} 個，共 {studyList.length} 個。
                 </span>
               </div>
               <div role="group" aria-label="研究清單" className="training-studies">
@@ -893,6 +930,32 @@ function TabularSource({ api, form, setForm, catalogue, processed, onRows, disab
       </select>
     </div>
   );
+  const labelsPart = form.target ? (
+    <details className="field" data-testid="display-labels">
+      <summary>顯示名稱（選填：推論結果與影響因素用中文說明）</summary>
+      <div className="stack">
+        <div className="field">
+          <label htmlFor="ts-target-label">Target 的中文名稱</label>
+          <input id="ts-target-label" className="input" value={form.targetLabel} maxLength={60} disabled={disabled}
+            placeholder="例如：兩年內死亡" onChange={(e) => setForm((f) => ({ ...f, targetLabel: e.target.value }))} />
+        </div>
+        {form.kind === 'tabular_classification' ? (
+          <div className="field">
+            <label htmlFor="ts-class-labels">類別的中文名稱（每行一個「值＝名稱」）</label>
+            <textarea id="ts-class-labels" className="input" rows={2} value={form.classLabels} disabled={disabled} aria-describedby="ts-class-labels-hint"
+              placeholder={'1＝兩年內死亡\n0＝兩年後仍存活'} onChange={(e) => setForm((f) => ({ ...f, classLabels: e.target.value }))} />
+            <span id="ts-class-labels-hint" className="field__hint">陽性類別（0／1 的 1）有名稱時，機率寫成「兩年內死亡機率 27%」，不再是「{form.target}＝1 的機率」。</span>
+          </div>
+        ) : null}
+        <div className="field">
+          <label htmlFor="ts-column-labels">欄位的中文名稱（每行一個「欄位＝名稱」）</label>
+          <textarea id="ts-column-labels" className="input" rows={3} value={form.columnLabels} disabled={disabled} aria-describedby="ts-column-labels-hint"
+            placeholder={'tumor_nodul＝腫瘤數目\nafp＝甲型胎兒蛋白'} onChange={(e) => setForm((f) => ({ ...f, columnLabels: e.target.value }))} />
+          <span id="ts-column-labels-hint" className="field__hint">用在「一位病人」表單與「主要影響因素」，例如「腫瘤數目＝multinodular → 提高兩年內死亡機率」。只影響顯示，不影響訓練。</span>
+        </div>
+      </div>
+    </details>
+  ) : null;
   const problems = (
     <>
       <ApiErrorAlert error={datasets.error ?? detail.error} />
@@ -975,6 +1038,7 @@ function TabularSource({ api, form, setForm, catalogue, processed, onRows, disab
           <h3 id="ts-target-title" className="trn-section__title">3. {form.kind === 'tabular_regression' ? '設定' : '選定'}Target 欄位</h3>
           {form.kind === 'tabular_regression' ? <p className="trn-section__hint">非數值欄位不能設為迴歸的結果。</p> : null}
           {targetField}
+          {labelsPart}
         </section>
         <section className="trn-section" aria-labelledby="ts-feature-title">
           <h3 id="ts-feature-title" className="trn-section__title">4. 選擇 Feature 欄位</h3>
@@ -995,6 +1059,7 @@ function TabularSource({ api, form, setForm, catalogue, processed, onRows, disab
           <AlgorithmField catalogue={catalogue} form={form} setForm={setForm} disabled={algorithmLocked} />
         </div>
         {prefillNote}
+        {labelsPart}
         {featurePart}
       </div>
     </fieldset>

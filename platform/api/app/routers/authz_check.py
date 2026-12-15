@@ -39,5 +39,5 @@ def _check_dicomweb(request: Request, uri: str, user: User, session: Session) ->
     if Permission.PROJECT not in effective_permissions(session, user, target.project_id):
         raise HTTPException(403, f"你沒有 {Permission.PROJECT.value} 權限")
     if not dicomweb_allowed(session, target):
-        raise HTTPException(403, "研究不在本專案，或不在 Accession 清單內")
+        raise HTTPException(403, "研究不在本專案，或不在檢查編號（Accession）清單內")
     return Response(status_code=200, headers={"X-User": user.username})

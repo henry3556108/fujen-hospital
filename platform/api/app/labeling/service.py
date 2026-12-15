@@ -17,7 +17,7 @@ from app.labeling.models import Annotation, AutolabelRun
 from app.labeling.payloads import KINDS, MAX_LABEL, InvalidPayload, labels_of, normalize
 from app.models import utcnow
 
-SOURCES = ("manual", "csv", "fhir", "autolabel")
+SOURCES = ("manual", "csv", "fhir", "autolabel", "dicom_seg")
 SUPERSEDED = "superseded"     # 自動影像標注重跑時被新結果取代的舊草稿（保留內容，可還原）
 
 
@@ -64,7 +64,7 @@ def resolve_target(session: Session, project_id: int, study_uid: str, series_uid
     """確認研究可存取、series／影像屬於該研究；只給影像時補上它的 series。"""
     study = find_accessible_study(session, project_id, study_uid)
     if study is None:
-        raise NotFound("找不到研究，或不在本專案的 Accession 清單內")
+        raise NotFound("找不到研究，或不在本專案的檢查編號（Accession）清單內")
     series = None
     if series_uid is not None:
         series = session.scalar(select(ImagingSeries).where(ImagingSeries.study_id == study.id,
@@ -310,7 +310,7 @@ def _classify_rows(session: Session, *, project_id: int, actor: str, source_ip: 
             item |= {"status": "conflict",
                      "reason": f"同一個鍵有不同的診斷結果：{'、'.join(sorted(labels_per_key[r.key]))}"}
         elif r.key not in by_key:
-            item |= {"status": "unmatched", "reason": "專案內找不到對應的研究（或不在 Accession 清單內）"}
+            item |= {"status": "unmatched", "reason": "專案內找不到對應的研究（或不在檢查編號（Accession）清單內）"}
         else:
             if r.key not in written:
                 ids = []

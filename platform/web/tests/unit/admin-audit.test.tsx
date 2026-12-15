@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { screen, within } from '@testing-library/react';
 import { renderApp } from '../render';
-import { sourceLabel } from '../../src/pages/admin/AuditPage';
+import { reasonOf, sourceLabel, targetLabel } from '../../src/pages/admin/AuditPage';
+import { mockDb } from '../../src/mocks/handlers';
 
 async function openPage() {
   const r = await renderApp('/admin/audit');
@@ -82,5 +83,24 @@ describe('admin audit view (read-only)', () => {
     expect(sourceLabel('local:bootstrap_admin')).toEqual({ text: '本機指令：登記初始管理者', raw: 'local:bootstrap_admin' });
     expect(sourceLabel('local:other').text).toBe('本機指令：other');
     expect(sourceLabel('10.0.0.5')).toEqual({ text: '10.0.0.5', raw: null });
+  });
+
+  it('filters by project and shows the project name instead of project:<id> (G1-22)', async () => {
+    const { user } = await openPage();
+    const p1 = mockDb().projects[0];
+    await user.selectOptions(screen.getByLabelText('專案'), p1.name);
+    await user.click(screen.getByRole('button', { name: '查詢' }));
+    // P1 的建立＋5 位成員的角色與權限＝11 筆；帳號建立（user:N）不屬於任何專案
+    expect(await screen.findByText('共 11 筆，第 1／1 頁')).toBeInTheDocument();
+    const rows = within(screen.getByRole('table', { name: '稽核紀錄' })).getAllByRole('row').slice(1);
+    expect(rows.every((r) => r.textContent!.includes(`專案「${p1.name}」`))).toBe(true);
+    expect(rows[0]).toHaveTextContent(`project:${p1.id}/user:`);
+  });
+
+  it('labels targets and reasons', () => {
+    expect(targetLabel({ target: 'project:3/user:4', project_name: '肝癌 TACE 預後研究' })).toEqual({ text: '專案「肝癌 TACE 預後研究」', raw: 'project:3/user:4' });
+    expect(targetLabel({ target: 'user:2', project_name: null })).toEqual({ text: 'user:2', raw: null });
+    expect(reasonOf({ detail: { reason: '資料內容不符合 FHIR 規格：性別「woman」不是標準代碼' } })).toMatch(/woman/);
+    expect(reasonOf({ detail: {} })).toBeNull();
   });
 });

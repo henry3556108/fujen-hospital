@@ -80,8 +80,8 @@ describe('inference page', () => {
     const grid = await screen.findByRole('list', { name: '影像推論結果' });
     const cards = within(grid).getAllByTestId('image-result');
     expect(cards).toHaveLength(20);
-    expect(within(cards[0]).getByTestId('result-title')).toHaveTextContent('#1 Accession ACC0001・病歷號 P0001');
-    expect(within(cards[19]).getByTestId('result-title')).toHaveTextContent('#20 Accession ACC0020・病歷號 P0020');
+    expect(within(cards[0]).getByTestId('result-title')).toHaveTextContent('#1 檢查編號 ACC0001・病歷號 P0001');
+    expect(within(cards[19]).getByTestId('result-title')).toHaveTextContent('#20 檢查編號 ACC0020・病歷號 P0020');
     expect(within(cards[0]).getByTestId('result-title')).not.toHaveTextContent('2.25.');
     expect(within(cards[0]).getByTestId('result-file')).toHaveTextContent('影像 UID 2.25.10000001');
   });

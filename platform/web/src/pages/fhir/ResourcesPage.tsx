@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom';
 import { useResource } from '../../api/useResource';
 import { useSession } from '../../auth/SessionContext';
 import { ApiErrorAlert, Card, Icon, Pagination, SegmentedTabs, tabPanelId, usePaged, type IconName } from '../../components/ui';
+import { ExportDatasetCard } from './ExportDatasetCard';
 import { RESOURCE_TYPES, resourceLabel, type FhirGraph, type FhirSummary, type ResourcePage, type ResourceType } from './types';
 
 const PAGE = 20;
@@ -140,6 +141,8 @@ export function ResourcesPage() {
           </li>
         ))}
       </ul>
+
+      <ExportDatasetCard />
 
       <form className="fhir-search" aria-label="以病歷號查詢資源" onSubmit={search}>
         <label htmlFor="fhir-patient">病歷號</label>

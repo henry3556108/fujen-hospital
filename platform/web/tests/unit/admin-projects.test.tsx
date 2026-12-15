@@ -63,7 +63,7 @@ describe('admin projects', () => {
     await user.type(within(form).getByLabelText(/^限制專案能存取的影像/), 'ACC0001{enter}ACC0002{enter}ACC0001');
     expect(within(form).getByText(/目前輸入 2 筆/)).toBeInTheDocument();
     await user.click(within(form).getByRole('button', { name: '新增專案' }));
-    expect(await screen.findByText('已新增專案「P5-acc」，Accession Number 清單共 2 筆')).toBeInTheDocument();
+    expect(await screen.findByText('已新增專案「P5-acc」，檢查編號（Accession）清單共 2 筆')).toBeInTheDocument();
     const p = mockDb().projects.find((x) => x.name === 'P5-acc')!;
     const res = await fetch(`http://localhost/api/projects/${p.id}/imaging/accession-allowlist`, { headers: { Authorization: 'Bearer test-token:admin01' } });
     expect(await res.json()).toEqual({ accession_numbers: ['ACC0001', 'ACC0002'] });
@@ -83,7 +83,7 @@ describe('admin projects', () => {
     expect(within(form).getByLabelText(/^限制專案能存取的影像/)).toHaveValue('ZZB0301\nZZB0302\nBAD*1');
     expect(within(form).getByText(/格式不符 1 筆：BAD\*1/)).toBeInTheDocument();
     await user.click(within(form).getByRole('button', { name: '新增專案' }));
-    expect(await within(form).findByRole('alert')).toHaveTextContent('Accession 格式錯誤：BAD*1');
+    expect(await within(form).findByRole('alert')).toHaveTextContent('檢查編號（Accession）格式錯誤：BAD*1');
     expect(mockDb().projects.some((x) => x.name === 'P6-csv')).toBe(false);
   });
 
@@ -220,10 +220,11 @@ describe('admin projects', () => {
     const form = screen.getByRole('form', { name: '新增專案' });
     const picker = within(form).getByRole('combobox', { name: 'GPU 群組' });
     await waitFor(() =>
+      // 有 GPU 區塊設定：選項用區塊的說法，與 GPU Dashboard 一致（smoke G1-11）
       expect(within(picker).getAllByRole('option').map((o) => o.textContent)).toEqual([
         '不綁定',
-        'gpu-exclusive（獨占，2 張）',
-        'gpu-shared（共享，1 張）',
+        expect.stringMatching(/^gpu-exclusive（獨佔區塊 ×\d+，每塊 \d+\.\d GB）$/),
+        expect.stringMatching(/^gpu-shared（共享區塊，任務上限 \d+\.\d GB）$/),
       ]),
     );
     await user.type(within(form).getByLabelText(/^專案名稱/), 'P4-gpu');
@@ -231,6 +232,19 @@ describe('admin projects', () => {
     await user.click(within(form).getByRole('button', { name: '新增專案' }));
     expect(await screen.findByText('已新增專案「P4-gpu」')).toBeInTheDocument();
     expect(mockDb().projects.find((p) => p.name === 'P4-gpu')?.gpu_group).toBe('gpu-shared');
+  });
+
+  it('searches projects by name or description (smoke G1-05)', async () => {
+    const { user } = await renderApp('/admin/projects');
+    const table = await projectTable();
+    await within(table).findByText('P1-lung-ct');
+    await user.type(screen.getByRole('searchbox', { name: '搜尋專案名稱或說明' }), 'lung');
+    await waitFor(() => expect(within(table).queryByText('P2-tabular')).toBeNull());
+    expect(within(table).getByText('P1-lung-ct')).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: /專案列表（符合 1／\d+ 個）/ })).toBeInTheDocument();
+    await user.clear(screen.getByRole('searchbox', { name: '搜尋專案名稱或說明' }));
+    await user.type(screen.getByRole('searchbox', { name: '搜尋專案名稱或說明' }), 'zzz-none');
+    expect(await within(table).findByText('沒有符合「zzz-none」的專案。')).toBeInTheDocument();
   });
 
   it('editing shows the current group selected and can unbind it', async () => {

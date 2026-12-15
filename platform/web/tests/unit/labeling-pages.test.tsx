@@ -506,12 +506,16 @@ describe('workbench', () => {
     await user.click(within(toolbar).getByRole('button', { name: '重設檢視' }));
     expect(screen.getAllByTestId('viewport')[0]).toHaveAttribute('data-zoom', '1.00');
     // 進階檢視保留 OHIF 連結
-    expect(screen.getByRole('link', { name: /進階檢視/ })).toHaveAttribute('href', expect.stringContaining('StudyInstanceUIDs='));
+    // G3-05：預設同一分頁開啟（錄影錄得到），另有「在新分頁開啟」的小按鈕
+    const same = screen.getByRole('link', { name: '進階檢視（OHIF）' });
+    expect(same).toHaveAttribute('href', expect.stringContaining('StudyInstanceUIDs='));
+    expect(same).not.toHaveAttribute('target');
+    expect(screen.getByRole('link', { name: '進階檢視（OHIF），在新分頁開啟' })).toHaveAttribute('target', '_blank');
   });
 
   it('a study outside the project shows a clear message', async () => {
     await renderArea('/labeling/studies/1.2.3.404', 'md01');
-    expect(await screen.findByText('你沒有權限檢視這個研究，或研究不在本專案的 Accession Number 清單內')).toBeInTheDocument();
+    expect(await screen.findByText('你沒有權限檢視這個研究，或研究不在本專案的檢查編號（Accession）清單內')).toBeInTheDocument();
   });
 });
 
@@ -527,7 +531,7 @@ describe('auto labeling', () => {
     // 全部取消後只勾一個研究
     await user.click(within(form).getByRole('button', { name: '全部取消' }));
     await user.click(within(form).getByRole('checkbox', { name: /ACC0001/ }));
-    await waitFor(() => expect(within(form).getByTestId('batch-estimate')).toHaveTextContent('將處理 3 張，預估不到 1 分鐘'));
+    await waitFor(() => expect(within(form).getByTestId('batch-estimate')).toHaveTextContent(/將處理 3 張（1 個序列），預估不到 1 分鐘/));
     // 指定範圍：第 2～3 張
     await user.click(within(form).getByRole('radio', { name: /指定範圍/ }));
     const from = within(form).getByLabelText('從第幾張');
@@ -589,13 +593,17 @@ describe('auto labeling', () => {
   it('batch mode: too many images cannot be submitted', async () => {
     const mod = await import('../../src/pages/labeling/AutoLabelBatch');
     expect(mod.MAX_BATCH).toBe(5000);
-    expect(mod.estimateText(600, [])).toBe('約 30 分鐘');
-    expect(mod.estimateText(10, [])).toBe('不到 1 分鐘');
-    // 有完成的批次時用批次的實際每張平均（60 張 12 秒 → 每張 0.2 秒），不用偏慢的單張紀錄
-    const slowRuns = [{ duration_ms: 3000 }] as never;
+    // G3-10：沒有紀錄時依序列數估（每序列 8 秒＋每張 0.05 秒）：219 張、3 個序列 → 不到 1 分鐘（實測約 20 秒），不再是約 11 分鐘
+    expect(mod.estimateText(219, [], [], 3)).toBe('不到 1 分鐘');
+    expect(mod.estimateSeconds(219, [], [], 3)).toBeCloseTo(3 * 8 + 219 * 0.05);
+    // 20 位病人、1,722 張 → 約 5 分鐘
+    expect(mod.estimateText(1722, [], [], 20)).toBe('約 5 分鐘');
+    // 單張執行紀錄＝一次整個序列的推論：當每序列秒數
+    const slowRuns = [{ duration_ms: 6000 }] as never;
+    expect(mod.estimateSeconds(100, slowRuns, [], 2)).toBeCloseTo(2 * 6 + 100 * 0.05);
+    // 有完成的批次時用批次的實際每張平均（60 張 12 秒 → 每張 0.2 秒）
     const batch = { finished_at: '2026-12-07T09:19:12Z', created_at: '2026-12-07T09:19:00Z', processed: 60 } as never;
-    expect(mod.estimateText(600, slowRuns)).toBe('約 30 分鐘');
-    expect(mod.estimateText(600, slowRuns, [batch])).toBe('約 2 分鐘');
+    expect(mod.estimateText(600, slowRuns, [batch], 10)).toBe('約 2 分鐘');
   });
 
   it('TC-B03-01 / TC-B03-03 submits, stores, and opens the result for editing', async () => {

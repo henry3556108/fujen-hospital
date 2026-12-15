@@ -91,9 +91,10 @@ def test_tc_c03_01_validate_endpoint(client, admin, base, load):
     assert rows["total"] == 20 and len(rows["items"]) == 20
     for resource in rows["items"]:
         body = {k: v for k, v in resource.items() if k not in ("id", "meta")}
-        assert client.post(f"{base}/validate", headers=admin, json=body).json() == {"valid": True, "issues": []}
+        assert client.post(f"{base}/validate", headers=admin, json=body).json() == {"valid": True, "issues": [], "reasons": []}
     bad = client.post(f"{base}/validate", headers=admin, json={"resourceType": "Patient", "gender": "Q"}).json()
     assert bad["valid"] is False and any("gender" in i for i in bad["issues"])
+    assert bad["reasons"]
     assert client.post(f"{base}/validate", headers=admin, json={"resourceType": "Device"}).status_code == 404
 
 

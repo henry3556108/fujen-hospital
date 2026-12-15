@@ -316,7 +316,8 @@ export interface NodeRecord {
 
 export interface WorkflowRun {
   id: number;
-  status: 'succeeded' | 'failed';
+  /** running：背景執行中（網頁送出後輪詢到不是 running 為止） */
+  status: 'running' | 'succeeded' | 'failed';
   error: string;
   final_state: Record<string, unknown> | null;
   nodes: NodeRecord[];
@@ -479,7 +480,8 @@ export function llmApi(api: ApiClient, projectId: number, options: { auth?: Auth
     createWorkflow: (name: string, definition: unknown, description = '') => api.post<Workflow>(`${base}/workflows`, { name, description, definition }),
     updateWorkflow: (id: number, body: { name: string; description: string; definition: unknown }) => api.put<Workflow>(`${base}/workflows/${id}`, body),
     deleteWorkflow: (id: number) => api.delete(`${base}/workflows/${id}`),
-    runWorkflow: (id: number, input: unknown) => api.post<WorkflowRun>(`${base}/workflows/${id}/runs`, { input }),
+    /** 背景執行（wait:false）：立即回「執行中」的紀錄，之後用 workflowRun 輪詢結果；長流程不會被閘道或瀏覽器中斷 */
+    runWorkflow: (id: number, input: unknown) => api.post<WorkflowRun>(`${base}/workflows/${id}/runs`, { input, wait: false }),
     workflowRuns: (id: number) => api.get<WorkflowRunSummary[]>(`${base}/workflows/${id}/runs`),
     workflowRun: (id: number, runId: number) => api.get<WorkflowRun>(`${base}/workflows/${id}/runs/${runId}`),
     // Wiki

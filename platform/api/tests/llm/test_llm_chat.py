@@ -39,7 +39,7 @@ def test_tc_b07_03_twenty_messages_free_chat_and_knowledge_base(client, llm, kb,
     session.expire_all()
     assert len(session.scalars(select(LlmCallRecord).where(LlmCallRecord.status == "success")).all()) == 20
     audits = session.scalars(select(AuditLog).where(AuditLog.action == "llm.chat")).all()
-    assert len(audits) == 20 and {a.category for a in audits} == {"inference"}
+    assert len(audits) == 20 and {a.category for a in audits} == {"llm"}
     # 第 10 則送出時帶著前 9 輪的對話
     assert len([m for m in llm.client.chat_calls[9]["messages"] if m["role"] == "assistant"]) == 9
 
@@ -150,3 +150,15 @@ def test_call_record_content_is_private_to_the_caller(client, llm, coder, admin,
     assert "病人主訴胸痛" not in seen.text
     assert "病人主訴胸痛" in str(client.get(f"{base}/calls/{body['call_id']}", headers=coder).json()["request"])
     assert "request" in client.get(f"{base}/calls/{body['call_id']}", headers=admin).json()
+
+
+def test_chat_audit_records_project_and_queried_patients(client, llm, coder, base, session, project):
+    """G4-06：稽核記下「查了誰」：問句裡的病歷號（不記問句全文），以及專案編號（PI 檢視本專案稽核用）。"""
+    answer = client.post(f"{base}/chat", headers=coder,
+                         json={"mode": "free", "message": "SYN-42-1001 和 SYN-42-1007 的 AFP 各是多少？"})
+    assert answer.status_code == 200, answer.text
+    session.expire_all()
+    audit = session.scalars(select(AuditLog).where(AuditLog.action == "llm.chat")).all()[-1]
+    assert audit.category == "llm" and audit.detail["project_id"] == project.id
+    assert audit.detail["patients"] == ["SYN-42-1001", "SYN-42-1007"]
+    assert "AFP" not in str(audit.detail)

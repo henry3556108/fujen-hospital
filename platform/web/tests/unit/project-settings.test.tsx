@@ -86,4 +86,15 @@ describe('四-4 專案 ID 與 DICOMweb／FHIR 網址', () => {
     await user.click(within(box).getByRole('button', { name: '複製DICOMweb 網址' }));
     expect(await within(box).findByText('已複製')).toBeInTheDocument();
   });
+
+  it('PI sees only this project\'s audit records in 專案設定 (G4-05)', async () => {
+    await renderApp('/project-settings', 'pi01');
+    const table = await screen.findByRole('table', { name: '稽核紀錄' });
+    expect(screen.getByRole('heading', { name: /本專案稽核紀錄/ })).toBeInTheDocument();
+    await waitFor(() => expect(within(table).getAllByRole('row').length).toBeGreaterThan(1));
+    const rows = within(table).getAllByRole('row').slice(1);
+    expect(rows.every((r) => r.textContent!.includes('專案「P1-lung-ct」'))).toBe(true);
+    // 沒有專案下拉（專案由路徑決定）
+    expect(screen.queryByLabelText('專案')).toBeNull();
+  });
 });

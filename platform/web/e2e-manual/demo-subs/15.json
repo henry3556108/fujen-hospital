@@ -4,20 +4,24 @@
     "en": "Every action is logged: who did what, and when."
   },
   {
-    "zh": "篩選今天、和專案有關的紀錄。",
-    "en": "Filter today's project-related records."
+    "zh": "選擇專案和開始時間，篩出本專案的紀錄。",
+    "en": "Choose the project and start time to filter this project's records."
   },
   {
     "zh": "按「查詢」。",
     "en": "Click \"Search\"."
   },
   {
-    "zh": "點本專案建立的那一筆。",
-    "en": "Click the record of creating this project."
+    "zh": "對象顯示專案名稱，點一筆看詳情。",
+    "en": "Targets show the project name; click a record for details."
   },
   {
     "zh": "每筆紀錄都能看到細節，用來追查或稽核。",
     "en": "Each record shows details for tracing and audits."
+  },
+  {
+    "zh": "計畫主持人在「專案設定」也能查本專案紀錄。",
+    "en": "The principal investigator can view this project's records in Project settings."
   },
   {
     "zh": "交付文件放在交付資料夾。",
@@ -32,7 +36,11 @@
     "en": "and scanned for vulnerabilities."
   },
   {
-    "zh": "交付包含操作手冊和教育訓練教材。",
-    "en": "Delivery includes user manuals and training materials."
+    "zh": "交付包含操作手冊、授權清單和漏洞掃描報告。",
+    "en": "Delivery includes user manuals, the license list and the vulnerability scan report."
+  },
+  {
+    "zh": "從開專案到資料交換，研究流程都在平台上完成。",
+    "en": "From project setup to data exchange, the whole research workflow runs on the platform."
   }
 ]

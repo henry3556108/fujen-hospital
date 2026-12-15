@@ -6,14 +6,17 @@ const execFileAsync = promisify(execFile);
 import { expect, test } from '@playwright/test';
 import { ROOT, startScenario } from './kit';
 import { apiAs, llmTabLink, sideLink } from './llm-common';
-import { CLINICAL_CSV, LLM_DATA, PROJECT, cleanup, ensureProject, llmBaseFor, setGenerationParams, writeSubs, type Sub } from './demo-llm-common';
+import { CLINICAL_CSV, LLM_DATA, PROJECT, SMOKE, cleanup, ensureProject, llmBaseFor, writeSubs, type Sub } from './demo-llm-common';
 import { sideNav } from '../e2e-acceptance/helpers';
 
 // 演示影片 11　工作流：病歷自動轉成研究資料（B-08）：pi01、ca01、ra01。
 // pi01：Wiki 寫欄位定義 → 開「病歷收案抽取」工作流（input 帶入版）→ 跑 SYN-42-1001（通過）與 SYN-42-1007（需確認）。
-// ca01：用 API 權杖一次跑完 25 位，輸出 CSV（預期 3 位需確認＋2 位缺值，其餘 20 位通過）。
+// ca01：用 API 權杖一次跑完 25 位，輸出 CSV（通常 3 位需確認＋2 位缺值，其餘通過；模型偶爾漏抓單一欄位會多標缺值，數字不寫死）。
 // ra01：開 CSV、看需確認／缺值的病人（修正後接回第 4 支的存活分析）。
-// 用 G4 自己的 smoke 專案與模擬資料；不用知識庫版工作流（向量檢索找單一病人不可靠），用 input 帶入版。
+// 專案讀 DEMO_PROJECT（正式錄影預設「肝癌 TACE 預後研究」），模擬資料；用 input 帶入版工作流（向量檢索找單一病人不可靠）。
+// DEMO_SMOKE=1：UI 只跑 SYN-42-1001，批次只跑 1001（通過）、1007（需確認）、1010（缺值）；正式錄影跑全部 25 位。
+// 工作流的 llm 節點用自己的取樣參數（temperature 0、seed 42），不吃執行者的 Playground 設定（G4-13），所以不必先改帳號的產生參數。
+// 「執行流程」是背景執行：按下後結果區先顯示「執行中」，網頁自動輪詢到「執行成功／失敗」（G4-12）。
 const WIKI_TITLE = 'TACE 研究欄位定義';
 const WIKI_PATH = 'tace/fields';
 const FLOW = '病歷收案抽取';
@@ -21,16 +24,18 @@ const TOKEN_NAME = 'demo-11-收案抽取';
 const INPUT_DIR = path.join(LLM_DATA, '工作流輸入');
 const RECORDS_DIR = path.join(LLM_DATA, '病歷');
 const BATCH = path.join(LLM_DATA, 'batch_extract.py');
+const SMOKE_BATCH = ['SYN-42-1001', 'SYN-42-1007', 'SYN-42-1010'];
 
 export const SUBS: Sub[] = [
-  { zh: '先把團隊共同的欄位定義寫在 Wiki，每個人抄資料的標準才會一致。', en: "The team's field definitions live in the Wiki so everyone extracts data the same way." },
-  { zh: '把收案步驟串成工作流：讀病歷、照定義抽欄位、檢查缺漏、比對既有資料。', en: 'The intake steps become a workflow: read, extract by definition, check gaps, compare.' },
+  { zh: '團隊的欄位定義寫在 Wiki，大家抄資料的標準才一致。', en: "The team's field definitions live in the Wiki so everyone extracts data the same way." },
+  { zh: '收案步驟串成工作流：讀病歷、抽欄位、查缺漏、比對資料。', en: 'The intake steps become a workflow: read, extract, check gaps, compare.' },
+  { zh: '模型參數寫在流程裡，不受執行者個人設定影響。', en: "Model settings live in the workflow, not in each user's personal settings." },
   { zh: '輸入一位病人的病歷和臨床資料那一列，執行工作流。', en: "Enter one patient's record and clinical-table row, then run the workflow." },
   { zh: '每個步驟的輸入和輸出都看得到，哪一步出錯一目了然。', en: "Every step's input and output is visible, so problems are easy to find." },
   { zh: '抽出來的每個值都附上病歷原文，方便確認。', en: 'Each extracted value comes with the original text for checking.' },
   { zh: '數值互相矛盾時，工作流會標出「需確認」，請人確認。', en: 'When values contradict each other, the workflow flags them for review.' },
-  { zh: '工程師用 API 權杖一次處理全部 25 位病人，不用一位一位按。', en: 'IT staff run all 25 patients at once through the API, no clicking one by one.' },
-  { zh: '25 位中 3 位需確認、2 位缺值，其餘 20 位自動通過。', en: 'Of 25 patients, 3 need review and 2 have missing values; the other 20 pass automatically.' },
+  { zh: '工程師用 API 權杖一次跑完 25 位病人。', en: 'IT staff run all 25 patients at once through the API.' },
+  { zh: '只有少數幾位標「需確認」或「缺值」，其餘自動通過。', en: 'Only a few are flagged for review or missing values; the rest pass automatically.' },
   { zh: '研究助理只要人工看這幾位，修正後接回存活分析。', en: 'The research assistant only reviews these few, then feeds corrections back into survival analysis.' },
 ];
 const C = SUBS.map((x) => x.zh);
@@ -47,13 +52,11 @@ test('demo-11 工作流：病歷自動轉成研究資料', async ({ browser }) =
   let pid = 0;
   try {
     pid = await ensureProject(admin);
-    log(`G4 smoke 專案 #${pid}`);
+    log(`專案「${PROJECT}」#${pid}${SMOKE ? '（DEMO_SMOKE：只跑少數病人）' : ''}`);
     await cleanup(admin, pid, { wiki: [WIKI_PATH], workflows: [FLOW] });
   } finally {
     await admin.close();
   }
-  await setGenerationParams(browser, 'pi01', pid, { temperature: 0, max_new_tokens: 2048 });
-  await setGenerationParams(browser, 'ca01', pid, { temperature: 0, max_new_tokens: 2048 });
 
   const s = await startScenario(browser, { id: 'demo-11', title: '工作流：病歷自動轉成研究資料', role: 'pi01', manual: 'demo', project: PROJECT });
   const p = s.page;
@@ -95,19 +98,21 @@ test('demo-11 工作流：病歷自動轉成研究資料', async ({ browser }) =
   const chart = p.getByRole('list', { name: '節點流程圖' });
   if (await chart.count()) await s.step('中間「流程預覽」顯示節點、順序與資料來源', p.locator('.llm-wf__preview'), undefined, { zoom: false });
   const tabs = p.getByRole('tablist', { name: 'LangGraph 工作流分頁' });
+  const defHint = p.locator('#wf-def-hint');
+  if (await defHint.count()) await s.step(C[2], defHint, undefined, { detail: 'llm 節點的 temperature（預設 0）、seed、max_tokens 寫在流程定義裡，不使用 Playground 的文字產生設定參數。' });
 
   // 3. 跑 SYN-42-1001（通過）
-  await runOne(s, p, tabs, 'SYN-42-1001', C[2], C[3], C[4], log, { expectStatus: '通過', expectText: ['BCLC', '1431.8'] });
+  await runOne(s, p, tabs, 'SYN-42-1001', C[3], C[4], C[5], log, { expectStatus: '通過', expectText: ['BCLC', '1431.8'] });
 
-  // 4. 跑 SYN-42-1007（需確認：分期與腫瘤不符）
-  await runOne(s, p, tabs, 'SYN-42-1007', C[2], C[5], C[4], log, { expectStatus: '需確認', expectText: ['BCLC', '需確認'] });
+  // 4. 跑 SYN-42-1007（需確認：分期與腫瘤不符）；smoke 省略（批次會跑到 1007）
+  if (!SMOKE) await runOne(s, p, tabs, 'SYN-42-1007', C[3], C[6], C[5], log, { expectStatus: '需確認', expectText: ['BCLC', '需確認'] });
 
   // 5. ca01：API 權杖一次跑 25 位
   await s.switchUser('ca01', PROJECT);
   await p.goto('/');
   await p.waitForLoadState('networkidle').catch(() => undefined);
   const gateway = (process.env.GATEWAY || process.env.WEB_URL || 'https://192.168.1.97').replace(/\/$/, '');
-  const only = process.env.DEMO_ONLY; // smoke 可先只跑少數病人；不設＝全部 25 位
+  const only = process.env.DEMO_ONLY || (SMOKE ? SMOKE_BATCH.join(',') : ''); // 不設＝全部 25 位
   const outCsv = path.join(ROOT, 'demo-11-收案抽取結果.csv');
   const raw = await issueToken(s, p, log);
   let batchOut = '';
@@ -115,7 +120,8 @@ test('demo-11 工作流：病歷自動轉成研究資料', async ({ browser }) =
     const args = ['-I', BATCH, '--base', gateway, '--project', String(pid), '--workflow', String(wid),
       '--csv', CLINICAL_CSV, '--records', RECORDS_DIR, '--out', outCsv, '--insecure',
       ...(only ? ['--only', only] : [])];
-    await s.wait(C[6], async () => {
+    log(`批次範圍：${only || '全部 25 位'}`);
+    await s.wait(C[7], async () => {
       try {
         const { stdout } = await execFileAsync('python3', args, { env: { ...process.env, FJP_TOKEN: raw }, timeout: 55 * 60_000, maxBuffer: 64 * 1024 * 1024 });
         batchOut = stdout.trim();
@@ -124,12 +130,12 @@ test('demo-11 工作流：病歷自動轉成研究資料', async ({ browser }) =
         batchOut = `${err.stdout || ''}\n${err.stderr || ''}\n${err.message || ''}`.trim();
         log(`batch_extract 失敗：${flat(batchOut).slice(0, 400)}`);
       }
-    }, { detail: `ca01 用 API 權杖呼叫工作流執行端點 POST /api/projects/${pid}/llm/workflows/${wid}/runs，逐位跑完輸出 CSV。` });
+    }, { detail: `ca01 用 API 權杖呼叫工作流執行端點 POST /api/projects/${pid}/llm/workflows/${wid}/runs（同步：跑完才回傳），逐位跑完輸出 CSV。` });
     const lastLines = batchOut.split('\n').filter(Boolean).slice(-8);
     log(`batch 輸出尾段：${lastLines.join(' / ')}`);
     try { log(`batch 後 GPU 功耗：${execFileSync('nvidia-smi', ['--query-gpu=power.draw', '--format=csv,noheader'], { encoding: 'utf8' }).trim()}`); } catch { /* 略 */ }
     const summaryLine = batchOut.split('\n').find((l) => l.includes('完成') && l.includes('位')) || lastLines[lastLines.length - 1] || '（無輸出）';
-    await s.terminal(C[6], '終端機：資訊室的系統', [
+    await s.terminal(C[7], '終端機：資訊室的系統', [
       { cmd: 'export FJP_TOKEN=****（API 權杖，鏡頭外，不顯示）' },
       { cmd: `python3 batch_extract.py --base ${gateway} --project ${pid} --workflow ${wid} \\` },
       { out: '  --csv 臨床資料.csv --records 病歷/ --out 收案抽取結果.csv' },
@@ -165,7 +171,7 @@ test('demo-11 工作流：病歷自動轉成研究資料', async ({ browser }) =
     // 與 answers.csv 的 expected_status 逐位比對
     const mism = diffExpected(outCsv, log);
     log(mism.length ? `與 answers.csv 不符：${mism.join('；')}` : '與 answers.csv 的 expected_status 全部一致');
-    await s.terminal(C[7], '收案抽取結果.csv（研究助理檢視）', [
+    await s.terminal(C[8], '收案抽取結果.csv（研究助理檢視）', [
       { out: `共 ${total} 位：${csvSummary}` },
       ...review.map((r) => ({ out: `需確認　${r}`, mark: true })),
       ...gap.map((g) => ({ out: `缺值　　${g}`, mark: true })),
@@ -180,14 +186,14 @@ test('demo-11 工作流：病歷自動轉成研究資料', async ({ browser }) =
   const dsCount = await ds.count();
   log(`ra01 左側「資料集／結構式資料」入口：${dsCount > 0 ? '有' : '無'}（接回存活分析此 smoke 未完整驗證）`);
   if (dsCount > 0) {
-    await s.step(C[8], ds, 'click').catch(() => undefined);
+    await s.step(C[9], ds, 'click').catch(() => undefined);
     await s.note('確認過的收案資料接回「結構式資料」做存活分析', { detail: '研究助理修正需確認／缺值的病人後，把資料接回第 4 支的資料集做 BCLC 分期存活分析。本 smoke 專案未建 hcc-clinical 資料集，完整上傳接回留待整合測試，見 ISSUES。' });
   } else {
-    await s.note(C[8], { detail: '左側沒有「資料集／結構式資料」入口；接回存活分析留待整合測試，見 ISSUES。' });
+    await s.note(C[9], { detail: '左側沒有「資料集／結構式資料」入口；接回存活分析留待整合測試，見 ISSUES。' });
   }
 
-  s.section('完成後的樣子', `Wiki 有「${WIKI_TITLE}」頁；工作流「${FLOW}」跑 SYN-42-1001 為「通過」、SYN-42-1007 為「需確認」；ca01 用 API 一次跑完 25 位，輸出 CSV（${csvSummary}）；ra01 只需人工看需確認／缺值的病人，修正後接回存活分析。`);
-  s.section('與腳本不符（見 ISSUES）', 'SYN-42-1001 的 AFP 實際是 1431.8（腳本寫 245）；SYN-42-1007 實際「4 顆、最大 8.1 cm」（腳本／附錄寫 6.3 cm）；結果是「3 位需確認＋2 位缺值」共 5 位需人工看，不是只有 3 位。');
+  s.section('完成後的樣子', `Wiki 有「${WIKI_TITLE}」頁；工作流「${FLOW}」跑 SYN-42-1001 為「通過」${SMOKE ? '' : '、SYN-42-1007 為「需確認」'}；ca01 用 API 一次跑完${only ? `（${only}）` : ' 25 位'}，輸出 CSV（${csvSummary}）；ra01 只需人工看需確認／缺值的病人，修正後接回存活分析。`);
+  s.section('與腳本不符（見 ISSUES）', 'SYN-42-1001 的 AFP 實際是 1431.8（腳本寫 245）；SYN-42-1007 實際「4 顆、最大 8.1 cm」（腳本／附錄寫 6.3 cm）；25 位通常是「3 位需確認＋2 位缺值」共 5 位需人工看，模型偶爾漏抓單一欄位會多標一位缺值（偏安全，一律送人工），字幕不寫死數字。');
   await s.finish();
   fs.writeFileSync(path.join(ROOT, 'demo-11-facts.txt'), facts.join('\n') + '\n');
 });
@@ -201,24 +207,28 @@ async function runOne(
   const inputJson = fs.readFileSync(path.join(INPUT_DIR, `${pidStr}.json`), 'utf8');
   await s.step('按「執行輸入」分頁', tabs.getByRole('tab', { name: '執行輸入' }), 'click');
   await s.step(`${capInput}（${pidStr}）`, p.getByLabel('執行輸入（JSON）', { exact: true }), { fill: inputJson }, { detail: '欄位：patient_id（病歷號）、record（病歷全文）、clinical_row（臨床資料表那一列）。' });
-  const runBtn = p.getByRole('button', { name: /執行流程|執行中/ });
-  await s.step('按「執行流程」', p.getByRole('button', { name: /執行流程/, exact: false }).first(), 'click');
   const result = p.getByRole('region', { name: '上次執行結果' });
-  // 等「這一次」執行跑完：按鈕先變「執行中…」(disabled) 再回到「執行流程」(enabled)，避免讀到上一位的舊結果
+  // 記下上一次的執行編號（#N），等「這一次」的結果，避免讀到上一位的舊結果
+  const runNo = async () => Number(/#(\d+)/.exec((await result.count()) ? await result.innerText() : '')?.[1] ?? 0);
+  const before = await runNo();
+  await s.step('按「執行流程」', p.getByRole('button', { name: /執行流程/, exact: false }).first(), 'click');
+  const finished = async () => {
+    const n = await runNo();
+    return n > before && /執行成功|執行失敗/.test(await result.innerText());
+  };
+  // 背景執行：結果區先出現新的一筆「執行中」，網頁自動輪詢到「執行成功／失敗」（G4-12），不必重新整理
   await s.wait(capResult, async () => {
-    await expect(runBtn).toBeDisabled({ timeout: 60_000 }).catch(() => undefined);
-    await expect(runBtn).toBeEnabled({ timeout: 20 * 60_000 });
     try {
-      await expect(result).toContainText(/執行成功|執行失敗/, { timeout: 30_000 });
+      await expect.poll(finished, { timeout: 20 * 60_000, intervals: [1000, 2000] }).toBe(true);
     } catch {
-      // 長時間同步執行時，UI 可能先回「連線中斷…伺服器可能仍在處理，請重新整理頁面確認結果」。
-      // 依畫面指示重新整理、重新選到工作流，到結果區讀伺服器已完成的結果（見 ISSUES G4-12）。
-      log(`${pidStr}：UI 顯示連線中斷／未即時顯示結果，依指示重新整理後確認伺服器結果`);
+      // 保險：重新整理後重新選到工作流，網頁會讀回最近一次執行（還在跑就繼續輪詢）
+      log(`${pidStr}：20 分鐘內沒看到結果，重新整理後再讀一次`);
       await p.reload();
       await p.waitForLoadState('networkidle').catch(() => undefined);
       await llmTabLink(p, 'LangGraph 工作流').click().catch(() => undefined);
       await p.getByRole('list', { name: '工作流列表' }).getByRole('button', { name: new RegExp(FLOW) }).click().catch(() => undefined);
-      await expect(result).toContainText(/執行成功|執行失敗/, { timeout: 10 * 60_000 });
+      await tabs.getByRole('tab', { name: '執行輸入' }).click().catch(() => undefined);
+      await expect.poll(finished, { timeout: 10 * 60_000, intervals: [2000] }).toBe(true);
     }
   });
   const text = flat(await result.innerText());

@@ -50,9 +50,13 @@ describe('LangGraph 工作流：流程圖', () => {
     await user.click(screen.getByRole('tab', { name: '執行輸入' }));
     expect(JSON.parse((screen.getByLabelText('執行輸入（JSON）') as HTMLTextAreaElement).value)).toEqual({ question: '' });
     await user.click(screen.getByRole('button', { name: /執行流程/ }));
+    // G4-12：送出後立即顯示「執行中」（伺服器背景執行），輪詢讀到結果後才顯示「執行成功」
     const result = await screen.findByRole('region', { name: '上次執行結果' });
-    expect(within(result).getByText('執行成功')).toBeInTheDocument();
+    expect(within(result).getByText('執行中')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /執行中…/ })).toBeDisabled();
+    expect(await within(result).findByText('執行成功', {}, { timeout: 5000 })).toBeInTheDocument();
     expect(within(result).getByText('答覆：…')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /執行流程/ })).toBeEnabled();
     await user.click(screen.getByRole('tab', { name: '執行結果' }));
     const nodes = within(screen.getByRole('list', { name: '逐節點結果' })).getAllByRole('listitem');
     expect(nodes).toHaveLength(3);
@@ -64,6 +68,35 @@ describe('LangGraph 工作流：流程圖', () => {
     expect(outputs[0].open).toBe(true);
     expect(within(nodes[0]).getByLabelText('節點輸出').getAttribute('style') ?? '').not.toContain('max-height');
   });
+});
+
+describe('工作流背景執行（G4-12）', () => {
+  it('送出時連線中斷：讀回伺服器已建立的那次執行並等結果，不顯示「連線中斷」', async () => {
+    const { user } = await renderApp('/llm/workflows', 'ca01');
+    const form = await screen.findByRole('form', { name: '新增工作流' });
+    await user.type(within(form).getByLabelText('名稱'), '中斷流程');
+    await user.click(within(form).getByRole('button', { name: '新增工作流' }));
+    await screen.findByRole('form', { name: '流程設定' });
+    let polls = 0;
+    const done = { id: 999, workflow_id: 0, status: 'succeeded', error: '', input: {}, final_state: { answer: '已完成' },
+      started_at: '2026-12-16T00:00:00Z', finished_at: '2026-12-16T00:00:20Z',
+      nodes: [{ seq: 1, node: 'final', type: 'template', status: 'succeeded', state_out: {}, error: '', context_source: null, llm_request: null, llm_response: null }] };
+    server.use(
+      http.post('*/api/projects/:pid/llm/workflows/:id/runs', () => HttpResponse.error()),
+      http.get('*/api/projects/:pid/llm/workflows/:id/runs', () => HttpResponse.json([{ ...done, status: 'running', nodes: undefined }])),
+      http.get('*/api/projects/:pid/llm/workflows/:id/runs/999', () => {
+        polls += 1;
+        if (polls === 2) return HttpResponse.error();            // 輪詢暫時失敗：下一輪再讀
+        return HttpResponse.json(polls < 3 ? { ...done, status: 'running', nodes: [], final_state: null } : done);
+      }),
+    );
+    await user.click(screen.getByRole('tab', { name: '執行輸入' }));
+    await user.click(screen.getByRole('button', { name: /執行流程/ }));
+    const result = await screen.findByRole('region', { name: '上次執行結果' });
+    expect(await within(result).findByText('執行成功', {}, { timeout: 9000 })).toBeInTheDocument();
+    expect(screen.queryByText(/連線中斷/)).toBeNull();
+    expect(polls).toBeGreaterThanOrEqual(3);
+  }, 15000);
 });
 
 describe('對話與 RAG 知識庫', () => {

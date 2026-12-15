@@ -8,8 +8,11 @@ import { ROOT, startScenario, type Scenario } from './kit';
 
 // 演示影片 12　GPU 資源管理（C-01）：獨佔、多個獨佔、排隊不插隊、共享同時執行、超過上限被拒、管理員調整順序、失敗後釋放。
 // 腳本：docs/delivery/演示影片腳本-草稿.md 第 12 支。驗收模式（1 張卡切 3 塊：獨佔 24 GB ×2＋共享）。
-// 「測試工作」分頁只有 Admin 進得去，所以由 admin01 代送（pi01、ra01 進不了管理後台，見 smoke G5 ISSUES）。
-// 前置（鏡頭外、API）：建立 SMOKE-G5-獨佔（gpu-exclusive）、SMOKE-G5-共享（gpu-shared），pi01、md01（原為 ra01）加入成員。
+// 「測試工作」是管理後台「GPU／CPU 伺服器管理」的分頁，只有 Admin 進得去，所以由 admin01 送到各專案
+// （研究者送 GPU 工作是走訓練頁；見 smoke G5-01）。
+// 前置（鏡頭外、API）：建立 <專案>-獨佔（gpu-exclusive，pi01）、<專案>-共享（gpu-shared，ra01）；<專案>＝DEMO_PROJECT，
+// 沒設時用「肝癌 TACE 預後研究」。
+// 失敗釋放：第一件工作執行中按「立即失敗」（測試工作專用，smoke G5-14），不必等它跑完。DEMO_SMOKE=1 時各工作秒數縮短。
 
 export const SUBS: { zh: string; en: string }[] = [
   { zh: '目前一張 GPU 切成 3 個區塊：2 塊獨佔、1 塊共享。', en: 'One GPU is split into three blocks: two exclusive and one shared.' },
@@ -24,8 +27,12 @@ export const SUBS: { zh: string; en: string }[] = [
   { zh: '之後擴充成三張卡時，只要改設定，運作方式不變。', en: 'With three cards later, only the settings change—everything else works the same.' },
 ];
 
-const EXCL = 'SMOKE-G5-獨佔';
-const SHARED = 'SMOKE-G5-共享';
+const BASE = process.env.DEMO_PROJECT || '肝癌 TACE 預後研究';
+const EXCL = `${BASE}-獨佔`;
+const SHARED = `${BASE}-共享`;
+const SMOKE = process.env.DEMO_SMOKE === '1';
+/** 各工作執行秒數：A 撐到「立即失敗」為止；C 調到前面後要在失敗示範前跑完；smoke 縮短 */
+const SEC = SMOKE ? { a: 300, b: 15, c: 15, shared: 30 } : { a: 600, b: 60, c: 30, shared: 120 };
 const OBS = path.join(ROOT, 'observations-12.md');
 const t0 = Date.now();
 
@@ -39,7 +46,7 @@ async function ensureProjects(p: Page): Promise<Record<string, number>> {
   const out: Record<string, number> = {};
   for (const [name, group, user, role] of [
     [EXCL, 'gpu-exclusive', 'pi01', 'principal_investigator'],
-    [SHARED, 'gpu-shared', 'md01', 'medical_doctor'], // 原為 ra01（正式機 ra01 登不進去，G1-19）
+    [SHARED, 'gpu-shared', 'ra01', 'research_assistant'],
   ] as const) {
     let id = psql(`select id from projects where name='${name}'`);
     if (!id) {
@@ -140,7 +147,7 @@ test('12 GPU 資源管理', async ({ browser }) => {
   await p.waitForLoadState('networkidle').catch(() => undefined);
 
   s.section('目的', '示範 GPU 號碼牌排程：獨佔、多個區塊、排隊不插隊、共享同時執行、超過上限被拒、管理員調整順序、失敗後釋放。');
-  s.section('開始前準備', `驗收模式：1 張卡切 3 個區塊（獨佔 24 GB ×2、共享 1 塊）。專案 ${EXCL} 綁 gpu-exclusive、${SHARED} 綁 gpu-shared。測試工作宣告 4 GB。`);
+  s.section('開始前準備', `驗收模式：1 張卡切 3 個區塊（獨佔 24 GB ×2、共享 1 塊）。專案 ${EXCL} 綁 gpu-exclusive（pi01）、${SHARED} 綁 gpu-shared（ra01）。測試工作預設共 4 GB（2 塊時每塊 2 GB）。`);
 
   // 1. GPU 容量與區塊
   await s.step('按左側選單「GPU／CPU 伺服器管理」', sideNav(p).getByRole('link', { name: 'GPU／CPU 伺服器管理', exact: true }), 'click');
@@ -161,29 +168,29 @@ test('12 GPU 資源管理', async ({ browser }) => {
   // 3. 獨佔：1 塊
   await s.step('按「測試工作」分頁', tabs(p).getByRole('link', { name: '測試工作', exact: true }), 'click');
   await expect(p.getByRole('form', { name: '送出工作' })).toBeVisible();
-  const a = await submit(s, '送出 1 塊的工作（會在 6 分鐘後失敗）', { project: EXCL, seconds: 360, count: 1, fail: true }, { showProject: true });
+  const a = await submit(s, '送出 1 塊的工作', { project: EXCL, seconds: SEC.a, count: 1 }, { showProject: true });
   await s.wait('工作直接開始執行', () => waitStatus(p, a.id, '執行中'));
   obs(`A=${a.id} 執行：${await rowText(p, a.id)}`);
   await s.step(SUBS[2].zh, jobRow(p, a.id), undefined, { zoom: false });
 
   // 4. 多個獨佔：2 塊
-  const b = await submit(s, '再送一件要 2 塊的工作', { project: EXCL, seconds: 60, count: 2 }, { showCount: true });
+  const b = await submit(s, '再送一件要 2 塊的工作', { project: EXCL, seconds: SEC.b, count: 2 }, { showCount: true });
   await s.wait('工作等待中，顯示等待原因', () => expect(jobRow(p, b.id).getByText(/等待原因：/)).toBeVisible({ timeout: 60_000 }));
   obs(`B=${b.id} 等待：${await rowText(p, b.id)}`);
   await s.step(SUBS[3].zh, jobRow(p, b.id).locator('.gpu-wait'));
 
   // 5. 排隊不插隊：1 塊
-  const c = await submit(s, '再送一件只要 1 塊的工作', { project: EXCL, seconds: 60, count: 1 });
+  const c = await submit(s, '再送一件只要 1 塊的工作', { project: EXCL, seconds: SEC.c, count: 1 });
   await s.wait('雖然還有空塊，仍在等待', () => expect(jobRow(p, c.id).getByText(/等待原因：/)).toBeVisible({ timeout: 60_000 }));
-  await p.waitForTimeout(6000); // 多看幾輪，確認真的沒有插隊
+  await p.waitForTimeout(SMOKE ? 3000 : 6000); // 多看幾輪，確認真的沒有插隊
   obs(`C=${c.id} 等待：${await rowText(p, c.id)}`);
   obs(`獨佔池容量：${await capacityText(p, 'gpu-exclusive')}`);
   await expect(jobRow(p, c.id).getByText('等待中', { exact: true })).toBeVisible();
   await s.step(SUBS[4].zh, jobRow(p, c.id).locator('.gpu-wait'));
 
   // 6. 共享：2 件 4 GB 同時
-  const d = await submit(s, '送出共享池的工作', { project: SHARED, seconds: 120 }, { showProject: true });
-  const e = await submit(s, '再送一件共享池的工作', { project: SHARED, seconds: 120 });
+  const d = await submit(s, '送出共享池的工作', { project: SHARED, seconds: SEC.shared }, { showProject: true });
+  const e = await submit(s, '再送一件共享池的工作', { project: SHARED, seconds: SEC.shared });
   await s.wait('兩件同時執行', async () => {
     await waitStatus(p, d.id, '執行中');
     await waitStatus(p, e.id, '執行中');
@@ -210,16 +217,13 @@ test('12 GPU 資源管理', async ({ browser }) => {
   const ticketC = await qx.getByRole('row').filter({ has: p.getByRole('rowheader', { name: String(c.id), exact: true }) }).locator('.gpu-ticket').innerText();
   await s.step(`按工作 ${c.id} 的「↑」上移`, p.getByRole('button', { name: `上移工作 ${c.id}` }), 'click');
   await s.step('按「套用順序」', p.getByRole('button', { name: '套用 gpu-exclusive 的順序' }), 'click');
-  obs(`套用後（未重新整理）：${(await qx.innerText()).replace(/\s+/g, ' ')}`);
-  // 佇列頁不會自動更新（smoke G5-08）：按「重新整理」直到看到執行中
+  obs(`套用後：${(await qx.innerText()).replace(/\s+/g, ' ')}`);
+  // 佇列頁有工作在排隊或執行時每 5 秒自動更新（smoke G5-08），不必按「重新整理」
   const tApply = Date.now();
   await s.wait('調整後的工作開始執行', () =>
-    expect(async () => {
-      await p.getByRole('main').getByRole('button', { name: '重新整理' }).click();
-      await expect(qx.getByRole('row').filter({ has: p.getByRole('rowheader', { name: String(c.id), exact: true }) })).toContainText(/執行中|即將開始/, { timeout: 3000 });
-    }).toPass({ timeout: 90_000, intervals: [3000] }),
+    expect(qx.getByRole('row').filter({ has: p.getByRole('rowheader', { name: String(c.id), exact: true }) })).toContainText(/執行中|即將開始/, { timeout: 90_000 }),
   );
-  obs(`套用順序後 ${((Date.now() - tApply) / 1000).toFixed(0)} 秒看到 C 執行中／即將開始（需按重新整理）`);
+  obs(`套用順序後 ${((Date.now() - tApply) / 1000).toFixed(0)} 秒看到 C 執行中／即將開始（自動更新）`);
   const rowC = qx.getByRole('row').filter({ has: p.getByRole('rowheader', { name: String(c.id), exact: true }) });
   expect(await rowC.locator('.gpu-ticket').innerText()).toBe(ticketC);
   obs(`佇列頁（調整後）：${(await qx.innerText()).replace(/\s+/g, ' ')}`);
@@ -230,12 +234,17 @@ test('12 GPU 資源管理', async ({ browser }) => {
   if ((await p.getByLabel('送出到專案').locator('option:checked').innerText()).trim() !== EXCL) {
     await s.step(`「送出到專案」選 ${EXCL}`, p.getByLabel('送出到專案'), { select: { label: EXCL } });
   }
-  const tA = Date.now();
-  await s.wait('等第一件工作失敗', () => waitStatus(p, a.id, '失敗', 10 * 60_000));
+  // 鏡頭外：等調到前面的 C 跑完，失敗釋放的區塊才會讓 B（2 塊）馬上接上
+  const tC = Date.now();
+  await waitStatus(p, c.id, '已完成', 5 * 60_000);
+  obs(`C 完成（等了 ${((Date.now() - tC) / 1000).toFixed(0)} 秒）：${await rowText(p, c.id)}`);
+  await expect(jobRow(p, a.id).getByText('執行中', { exact: true })).toBeVisible();
+  await s.step(`按工作 ${a.id} 的「立即失敗」（測試用）`, p.getByRole('button', { name: `讓工作 ${a.id} 立即失敗` }), 'click');
+  await waitStatus(p, a.id, '失敗', 60_000);
   obs(`A 失敗：${await rowText(p, a.id)}`);
   const tFail = Date.now();
-  await s.wait('下一件工作接著執行', () => waitStatus(p, b.id, '執行中', 5 * 60_000));
-  obs(`B 開始（A 失敗後 ${((Date.now() - tFail) / 1000).toFixed(0)} 秒；等 A 失敗共 ${((tFail - tA) / 1000).toFixed(0)} 秒）：${await rowText(p, b.id)}`);
+  await s.wait('下一件工作接著執行', () => waitStatus(p, b.id, '執行中', 3 * 60_000));
+  obs(`B 開始（A 失敗後 ${((Date.now() - tFail) / 1000).toFixed(0)} 秒）：${await rowText(p, b.id)}`);
   await s.step(SUBS[8].zh, jobsTable(p).locator('tbody'), undefined, { zoom: false });
 
   // 10. 三卡（口白）：回到容量頁

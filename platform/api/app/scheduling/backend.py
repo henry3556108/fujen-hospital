@@ -169,6 +169,8 @@ class JobBackend(Protocol):
     def block_usage(self) -> dict[str, list[tuple[str, int]]]: ...
     def gpu_usage(self) -> dict[str, int]: ...
     def cards(self) -> list[Card]: ...
+    # --- 系統監控「服務狀態」：平台命名空間的 Deployment／StatefulSet 就緒數（只讀） ---
+    def service_workloads(self) -> list: ...
     # --- 孤兒清理：叢集裡所有平台 Job（帶 platform/job-id 標籤）{名稱: 建立時間（epoch 秒）} ---
     def list_job_names(self) -> dict[str, float]: ...
 
@@ -226,6 +228,7 @@ class FakeJobBackend:
         self._layout: Layout | None = None          # configure_capacity 之後才依區塊排程
         self._cards: dict[int, Card] = {}          # add_gpu_card 宣告的卡；沒有時 cards() 回模擬的三卡
         self._gpu_usage: dict[str, int] = {}        # 測試注入的實際 VRAM 用量（Job 名稱 → MiB）
+        self.services: list = []                     # 測試注入的服務狀態（health.ServiceWorkload）
         self._nodes = [
             _FakeNode("ai-platform-control-plane", ""),
             _FakeNode("cpu-web-1", "cpu-web"),
@@ -279,6 +282,9 @@ class FakeJobBackend:
         self._node(name).product = product
 
     # --- JobBackend ---
+    def service_workloads(self) -> list:
+        return list(self.services)
+
     def submit(self, spec: JobSpec) -> None:
         self._jobs[spec.name] = _FakeJob(spec, created=self.now)
         self._queue.append(spec.name)
@@ -538,7 +544,7 @@ class FakeJobBackend:
         if timeout and job.spec.duration_seconds > timeout:
             job.state, job.message = JobStatus.FAILED, "超過執行時限"
         elif job.spec.fail:
-            job.state, job.message = JobStatus.FAILED, "工作以非 0 結束"
+            job.state, job.message = JobStatus.FAILED, "工作執行失敗：容器以錯誤結束（容器結束碼 1，非 0）"
         else:
             job.state = JobStatus.SUCCEEDED
         job.finished = self.now

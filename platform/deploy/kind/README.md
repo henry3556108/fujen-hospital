@@ -113,7 +113,7 @@ kind 不支援擴充既有叢集，所以 `add-node.sh` 用與 kind worker 相�
 - 重複抑制（`monitoring/alertmanager.yaml`）：同一告警群組只寄一次，`repeat_interval` 4 小時內不重寄、不寄「已解除」；
   節點未就緒時抑制同節點上的 warning。`HighPodCpu` 另設 `keep_firing_for: 5m`、`NodeNotReady` 設 1 分鐘：條件短暫低於門檻再回來
   （例如 CPU 在 0.8 核上下抖動）不會被 Alertmanager 當成新事件重寄。反過來說，同一節點在這段時間內再次失聯也算同一件事，不會再寄。
-- Grafana 預設儀表板「平台叢集總覽」：各池 CPU、假 GPU 已配置／可用份數、執行中 GPU 工作（依 Job 標籤）。
+- Grafana 預設儀表板「平台叢集總覽」：第一屏 GPU 使用率／顯示記憶體／功耗，下面 GPU 區塊（獨佔區塊使用中、共享池 VRAM 與件數）、各池 CPU、記憶體、執行中 GPU 工作（依 Job 標籤）。
 
 ## 叢集測試
 

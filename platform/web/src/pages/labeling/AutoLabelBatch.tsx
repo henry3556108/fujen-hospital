@@ -21,33 +21,42 @@ import {
 } from './types';
 
 const POLL_MS = 2000;
-const DEFAULT_SECONDS_PER_IMAGE = 3;
 export const MAX_BATCH = 5000;
 /** 同時讀取幾個研究的序列清單 */
 const LOAD_CONCURRENCY = 4;
 
 type SeriesEntry = { info: SeriesInfo; images: InstanceInfo[] };
 
-/** 預估時間：最近的執行紀錄平均耗時（沒有就每張 3 秒） */
 /**
- * 每張預估秒數：優先用最近完成的批次（實際每張平均，含同一研究共用 AI 結果的加速）；
- * 沒有批次紀錄才用單張執行紀錄（單張會重跑整個序列的推論，偏慢），都沒有就用預設值。
+ * 預估時間（G3-10）。批次裡同一個序列只跑一次 3D 推論、每張再各自存成草稿，所以耗時≈序列數×每序列推論秒數＋張數×每張存檔秒數。
+ * 原本沒有批次紀錄時用「每張 3 秒」，219 張（3 個序列）估成約 11 分鐘，實測約 20 秒。
+ * - 有完成的批次：用實際每張平均（已含同序列共用推論的加速）。
+ * - 沒有批次、有單張執行紀錄：單張執行＝跑一次整個序列的推論，平均耗時當「每序列秒數」。
+ * - 都沒有：每序列 8 秒（正式機實測 5～7 秒）＋每張 0.05 秒。
  */
-export function secondsPerImage(runs: AutolabelRun[] | undefined, batches?: AutolabelBatch[]): number {
+const DEFAULT_SECONDS_PER_SERIES = 8;
+const SECONDS_PER_SAVED_IMAGE = 0.05;
+
+export function estimateSeconds(
+  count: number,
+  runs: AutolabelRun[] | undefined,
+  batches?: AutolabelBatch[],
+  seriesCount = 1,
+): number {
   const done = (batches ?? [])
     .filter((b) => b.finished_at && b.processed > 0)
     .slice(0, 10)
     .map((b) => (Date.parse(b.finished_at as string) - Date.parse(b.created_at)) / 1000 / b.processed)
     .filter((x) => Number.isFinite(x) && x > 0);
-  if (done.length) return done.reduce((a, b) => a + b, 0) / done.length;
+  if (done.length) return (count * done.reduce((a, b) => a + b, 0)) / done.length;
   const recent = (runs ?? []).slice(0, 20).filter((r) => r.duration_ms > 0);
-  return recent.length ? recent.reduce((s, r) => s + r.duration_ms, 0) / recent.length / 1000 : DEFAULT_SECONDS_PER_IMAGE;
+  const perSeries = recent.length ? recent.reduce((s, r) => s + r.duration_ms, 0) / recent.length / 1000 : DEFAULT_SECONDS_PER_SERIES;
+  return Math.max(1, seriesCount) * perSeries + count * SECONDS_PER_SAVED_IMAGE;
 }
 
-export function estimateText(count: number, runs: AutolabelRun[] | undefined, batches?: AutolabelBatch[]): string {
-  const perImage = secondsPerImage(runs, batches);
-  const minutes = Math.ceil((count * perImage) / 60);
-  return count * perImage < 60 ? '不到 1 分鐘' : `約 ${minutes} 分鐘`;
+export function estimateText(count: number, runs: AutolabelRun[] | undefined, batches?: AutolabelBatch[], seriesCount = 1): string {
+  const seconds = estimateSeconds(count, runs, batches, seriesCount);
+  return seconds < 60 ? '不到 1 分鐘' : `約 ${Math.ceil(seconds / 60)} 分鐘`;
 }
 
 function studyName(s: StudySummary): string {
@@ -188,6 +197,8 @@ export function AutoLabelBatchForm({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [chosen, series, seriesUid, whole, from, to, studies]);
 
+  /** 要處理的序列數：同一序列只跑一次推論，預估時間主要看它 */
+  const itemSeries = useMemo(() => new Set(chosen.filter((uid) => items.some((i) => i.study_instance_uid === uid))).size, [chosen, items]);
   const loading = chosen.some((uid) => !series[uid]);
   // 送出前提醒：目前的模型是 3D CT 模型，切面太少或不是 CT 的序列會被服務拒絕（不擋送出）
   const warnings = loading
@@ -363,7 +374,7 @@ export function AutoLabelBatchForm({
         </Alert>
       ) : null}
       <p data-testid="batch-estimate" className="lb-batch-estimate">
-        {loading ? '正在讀取影像清單…' : `將處理 ${items.length} 張，預估${estimateText(items.length, runs, batches)}`}
+        {loading ? '正在讀取影像清單…' : `將處理 ${items.length} 張（${itemSeries} 個序列），預估${estimateText(items.length, runs, batches, itemSeries)}`}
       </p>
       <button type="submit" className="btn btn--primary" disabled={busy || loading || !chosenModel || !items.length || tooMany || rangeBad}>
         {busy ? '送出中…' : `送出批次（${items.length} 張）`}

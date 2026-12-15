@@ -8,7 +8,7 @@ import { TryPredict } from '../deployment/TryPredict';
 import { useResource } from '../../api/useResource';
 import { Alert, ApiErrorAlert } from '../../components/Alert';
 import { ModelName } from './ModelName';
-import { percent, positiveChance, positiveLabel, positiveNote, sameLabel } from './positive';
+import { chancePhrase, classText, percent, positiveChance, positiveLabel, positiveNote, sameLabel } from './positive';
 import {
   KIND_NAMES,
   displayName,
@@ -447,11 +447,16 @@ export function tableColumns(result: Table, model: Model): Shown[] {
   const chance = (row: string[]) => (positive !== null ? positiveChance(row, result.columns, p, positive) : null);
   const actual = check ? result.columns.indexOf(check.column) : -1;
   const lead = [0, ...(actual > 0 ? [actual] : [])].filter((i) => i < at && !added.has(result.columns[i]));
-  const out: Shown[] = lead.map((i) => ({ key: `lead${i}`, head: result.columns[i] === target ? `${result.columns[i]}（實際）` : result.columns[i], important: false, value: raw(i) }));
-  out.push({ key: 'prediction', head: '預測結果', important: true, value: raw(at) });
+  const labels = model.card.labels;
+  const classify = model.kind === 'tabular_classification';
+  // 分類的實際值與預測值：「1.0」寫成「1」，有類別顯示名稱時附上（例如「1（兩年內死亡）」）
+  const label = (i: number) => (row: string[]) => (classify && row[i] ? classText(row[i], labels) : row[i] ?? '');
+  const out: Shown[] = lead.map((i) => ({ key: `lead${i}`, head: result.columns[i] === target ? `${labels?.target || result.columns[i]}（實際）` : result.columns[i], important: false,
+    value: result.columns[i] === target ? label(i) : raw(i) }));
+  out.push({ key: 'prediction', head: '預測結果', important: true, value: label(at) });
   if (prob >= 0) {
     out.push(positive !== null && target
-      ? { key: 'positive', head: `${target}＝${positive} 的機率`, important: true, value: (row) => { const c = chance(row); return c === null ? '' : percent(c); } }
+      ? { key: 'positive', head: chancePhrase(target, positive, labels), important: true, value: (row) => { const c = chance(row); return c === null ? '' : percent(c); } }
       : { key: 'probability', head: '預測類別的機率', important: true, value: (row) => (row[prob] && !Number.isNaN(Number(row[prob])) ? percent(Number(row[prob])) : row[prob] ?? '') });
   }
   if (check) out.push({ key: 'check', head: '預測對／錯', important: true, value: (_, r) => check.marks[r] || '—' });
@@ -459,7 +464,7 @@ export function tableColumns(result: Table, model: Model): Shown[] {
   if (factorsAt >= 0) out.push({ key: 'factors', head: '主要影響因素', important: true, value: (row) => row[factorsAt] ?? '' });
   if (noteAt >= 0) {
     out.push({ key: 'note', head: '說明', important: true,
-      value: (row) => (positive !== null && target ? positiveNote(row[noteAt] ?? '', target, positive, chance(row)) : row[noteAt] ?? '') });
+      value: (row) => (positive !== null && target ? positiveNote(row[noteAt] ?? '', target, positive, chance(row), labels) : row[noteAt] ?? '') });
   }
   result.columns.forEach((c, i) => {
     if (!lead.includes(i) && !added.has(c)) out.push({ key: `c${i}`, head: c, important: false, value: raw(i) });
@@ -489,7 +494,7 @@ function TableResult({ result, model }: { result: Table; model: Model }) {
     window.addEventListener('resize', measure);
     return () => window.removeEventListener('resize', measure);
   }, [result]);
-  const names = [`${p}（預測結果）`, ...(positive !== null && model.card.target ? [`${p}_positive_probability（${model.card.target}＝${positive} 的機率）`] : []),
+  const names = [`${p}（預測結果）`, ...(positive !== null && model.card.target ? [`${p}_positive_probability（${chancePhrase(model.card.target, positive, model.card.labels)}）`] : []),
     ...(result.columns.includes(`${p}_probability`) ? [`${p}_probability（預測類別的機率）`] : []),
     ...(result.columns.includes(`${p}_factors`) ? [`${p}_factors（主要影響因素）`] : []), `${p}_note（說明）`];
   return (
@@ -540,13 +545,13 @@ function TableResult({ result, model }: { result: Table; model: Model }) {
 /** 結果卡標題：序號＋Accession／病歷號（DICOM 有才顯示），沒有就用檔名。 */
 function cardTitle(r: ImageResult, i: number): string {
   const ids = [
-    r.dicom?.accession_number ? `Accession ${r.dicom.accession_number}` : '',
+    r.dicom?.accession_number ? `檢查編號 ${r.dicom.accession_number}` : '',
     r.dicom?.patient_id ? `病歷號 ${r.dicom.patient_id}` : '',
   ].filter(Boolean);
   return `#${i + 1} ${ids.length ? ids.join('・') : r.name}`;
 }
 
-/** DICOM 都有 Instance Number 時依「影像編號、切面順序」排列；上傳的檔名常是亂碼，照檔名排切面會前後跳。 */
+/** DICOM 都有 Instance Number 時依「檢查編號、切面順序」排列；上傳的檔名常是亂碼，照檔名排切面會前後跳。 */
 export function orderResults(results: ImageResult[]): ImageResult[] {
   const n = (r: ImageResult) => Number(r.dicom?.instance_number);
   if (!results.length || !results.every((r) => Number.isFinite(n(r)))) return results;

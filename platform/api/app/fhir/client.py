@@ -258,7 +258,11 @@ def explain_error(diagnostic: str) -> str:
         return f"參照的 {what}在這個專案的 FHIR 資料中不存在，整批未寫入；請先轉入被參照的資料再重新執行（{text}）"
     if code.group(1) == "1092":
         return f"參照的 {what}對到多筆資料，無法判斷要參照哪一筆，整批未寫入（{text}）"
-    return f"FHIR 伺服器拒絕這批資料（{text}）"
+    from app.fhir.outcome import explain_issue    # 常見的格式錯誤（性別代碼、日期…）先給中文原因
+    reason = explain_issue({"diagnostics": text})
+    if reason.startswith("FHIR 伺服器拒絕"):
+        return f"FHIR 伺服器拒絕這批資料（{text}）"
+    return f"FHIR 伺服器拒絕這批資料：{reason}（{text}）"
 
 
 # 刪除租戶時最後才刪的型別（常被其他資源參照）；其他型別先刪

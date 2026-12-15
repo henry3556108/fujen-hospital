@@ -19,7 +19,7 @@ export interface Study {
   instances: number;
 }
 
-/** pending：專案設有 Accession Number 清單、單號不在清單內，已存進來但送計畫主持人／管理者審核 */
+/** pending：專案設有 Accession Number 清單、檢查編號不在清單內，已存進來但送計畫主持人／管理者審核 */
 export type FileStatus = 'imported' | 'pending' | 'duplicate' | 'failed';
 export type ImportStatus = 'succeeded' | 'partial' | 'failed';
 export type ImportKind = 'dicom' | 'files' | 'pacs' | 'dimse' | 'stow';
@@ -148,8 +148,10 @@ export interface StudyFilters {
   study_description: string;
   study_date: string;
   series_description: string;
-  /** 影像編號（Accession Number），部分文字即可 */
+  /** 檢查編號（Accession Number），部分文字即可 */
   accession_number: string;
+  /** 病歷號（Patient ID），部分文字即可 */
+  patient_id: string;
 }
 
 export const EMPTY_FILTERS: StudyFilters = {
@@ -159,6 +161,7 @@ export const EMPTY_FILTERS: StudyFilters = {
   study_date: '',
   series_description: '',
   accession_number: '',
+  patient_id: '',
 };
 
 export const FILE_STATUS_LABELS: Record<FileStatus, string> = { imported: '新增', pending: '待審核', duplicate: '重複', failed: '失敗' };

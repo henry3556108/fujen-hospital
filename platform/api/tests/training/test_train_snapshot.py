@@ -70,7 +70,7 @@ def test_accession_allowlist_limits_what_can_be_frozen(client, pi, admin, projec
     setting = ok(client.post(f"/api/projects/{project.id}/training/settings", headers=pi, json=outside), 201)
     response = client.post(f"/api/projects/{project.id}/training/settings/{setting['id']}/runs", headers=pi,
                            json={"executor": "fake"})
-    assert response.status_code == 422 and "Accession 清單" in response.json()["detail"]
+    assert response.status_code == 422 and "檢查編號（Accession）清單" in response.json()["detail"]
 
 
 def test_freeze_segmentation_cases_and_tabular_dataset(client, pi, project, backend, volumes, table, store):

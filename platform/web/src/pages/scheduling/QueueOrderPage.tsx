@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 import { useResource } from '../../api/useResource';
 import { useSession } from '../../auth/SessionContext';
@@ -45,6 +45,9 @@ const same = (a: number[], b: number[]) => a.length === b.length && a.every((x, 
 /** 每個佇列先顯示的等待中／暫存工作件數；超過時按「顯示全部」展開 */
 const FIRST_N = 10;
 
+/** 自動更新間隔 */
+export const POLL_MS = 5000;
+
 /** 後台佇列順序（設計稿 B22）：每個佇列一欄；執行中的工作固定在前；等待中的可調整先後（套用後依新順序開始）、暫存或恢復排隊。 */
 export function QueueOrderPage() {
   const { api } = useSession();
@@ -56,6 +59,16 @@ export function QueueOrderPage() {
   const [busy, setBusy] = useState(false);
   // 等待中／暫存超過 FIRST_N 件時，已展開全部的佇列
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
+
+  // 有工作在排隊或執行時每 5 秒自動更新（smoke G5-08：套用順序後要看到工作開始執行）。
+  // 只重新讀取、不清掉尚未套用的順序（drafts）；畫面上已有資料時不顯示「載入中」。
+  const { reload } = queues;
+  const active = (queues.data ?? []).some((q) => q.running.length + q.waiting.length > 0);
+  useEffect(() => {
+    if (!active) return;
+    const timer = window.setInterval(reload, POLL_MS);
+    return () => window.clearInterval(timer);
+  }, [active, reload]);
 
   function refresh() {
     setDrafts({});
@@ -93,12 +106,15 @@ export function QueueOrderPage() {
           <Link className="btn btn--secondary" to="/admin/compute/capacity">
             GPU 容量與區塊
           </Link>
-          <button type="button" className="btn btn--secondary" onClick={refresh} disabled={queues.loading || busy}>
+          <button type="button" className="btn btn--secondary" onClick={refresh} disabled={(queues.loading && !queues.data) || busy}>
             重新整理
           </button>
         </>
       }
     >
+      <p className="text-muted" role="status">
+        {active ? '有工作在排隊或執行中，每 5 秒自動更新（尚未套用的順序會保留）。' : '目前沒有排隊或執行中的工作。'}
+      </p>
       <p className="text-muted">
         每個 GPU 池各自發號碼牌（#N），嚴格照順序放行：排第一的工作資源不夠時，後面的也要等，不會插隊。
         執行中的工作不能移動；等待中的工作可用 ↑／↓ 調整後按「套用順序」（號碼牌不變，只改目前順位），

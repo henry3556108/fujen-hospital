@@ -99,7 +99,7 @@ test('演示 2、4、5 段：匯入、標註、GPU 訓練、預測、部署', as
   await clickTab(page, '標註資料集', page.getByRole('navigation', { name: '影像標註分頁' }));
   const auto = page.getByRole('form', { name: '匯入診斷結果' });
   await auto.getByLabel(/^CSV 檔/).setInputFiles(path.join(DATA, '3-影像診斷-demo_diagnosis.csv'));
-  await auto.getByLabel('用哪一種編號對照影像').selectOption({ label: '影像編號（Accession Number）' });
+  await auto.getByLabel('用哪一種編號對照影像').selectOption({ label: '檢查編號（Accession）' });
   await auto.getByRole('button', { name: '匯入', exact: true }).click();
   await expect(page.getByTestId('csv-result')).toBeVisible({ timeout: 60_000 });
   note(TC, `CSV 標註：${(await page.getByTestId('csv-result').innerText()).replace(/\s+/g, ' ').slice(0, 300)}`);

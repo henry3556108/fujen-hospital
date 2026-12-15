@@ -22,6 +22,7 @@ import type {
   NewAnnotation,
   NewAutolabelBatch,
   NewLabelDataset,
+  SegImportResult,
 } from './types';
 import { platformEnv } from '../../runtimeConfig';
 
@@ -96,6 +97,8 @@ export interface LabelingApi {
   classifyCsv(file: File, key: CsvKey, keyColumn?: string, labelColumn?: string, target?: CsvDatasetTarget): Promise<CsvResult>;
   /** 從平台整合的 FHIR Server 依病歷號取得診斷（Condition／DiagnosticReport），做研究層級分類標註 */
   classifyFhir(target?: CsvDatasetTarget, resourceTypes?: FhirDiagnosisType[]): Promise<CsvResult>;
+  /** 匯入 DICOM-SEG（一或多個檔）為分割標註；mapping 例如「Mass=tumor」，onlyMapped 只匯入有對照的類別 */
+  importDicomSeg(files: File[], mapping?: string, onlyMapped?: boolean): Promise<SegImportResult>;
   /** 把自動影像標注的草稿標成已確認 */
   confirm(id: number): Promise<Annotation>;
   datasets(): Promise<LabelDataset[]>;
@@ -137,20 +140,31 @@ export function multipart(
   filename: string,
   data: Uint8Array,
 ): { body: Uint8Array<ArrayBuffer>; contentType: string } {
+  return multipartFiles(fields, [{ field: fileField, filename, data, type: 'text/csv' }]);
+}
+
+/** 同 multipart，可以放多個檔案（測試環境的 FormData 會把檔名換成 blob，所以不用 FormData）。 */
+export function multipartFiles(
+  fields: [string, string][],
+  files: { field: string; filename: string; data: Uint8Array; type: string }[],
+): { body: Uint8Array<ArrayBuffer>; contentType: string } {
   const boundary = `----ai-platform-${Math.random().toString(36).slice(2)}${Date.now().toString(36)}`;
   const enc = new TextEncoder();
   const safe = (text: string) => text.replace(/[\r\n]/g, ' ').replace(/"/g, '%22');
   const chunks: Uint8Array[] = fields.map(([name, value]) =>
     enc.encode(`--${boundary}\r\nContent-Disposition: form-data; name="${safe(name)}"\r\n\r\n${value.replace(/[\r\n]/g, ' ')}\r\n`),
   );
-  chunks.push(
-    enc.encode(
-      `--${boundary}\r\nContent-Disposition: form-data; name="${safe(fileField)}"; filename="${safe(filename)}"\r\n` +
-        'Content-Type: text/csv\r\n\r\n',
-    ),
-    data,
-    enc.encode(`\r\n--${boundary}--\r\n`),
-  );
+  for (const f of files) {
+    chunks.push(
+      enc.encode(
+        `--${boundary}\r\nContent-Disposition: form-data; name="${safe(f.field)}"; filename="${safe(f.filename)}"\r\n` +
+          `Content-Type: ${f.type}\r\n\r\n`,
+      ),
+      f.data,
+      enc.encode('\r\n'),
+    );
+  }
+  chunks.push(enc.encode(`--${boundary}--\r\n`));
   const body = new Uint8Array(chunks.reduce((n, c) => n + c.length, 0));
   let at = 0;
   for (const c of chunks) {
@@ -239,6 +253,32 @@ export function createLabelingApi(
       }
       if (!res.ok) throw await apiErrorFromResponse(res);
       return (await res.json()) as CsvResult;
+    },
+    async importDicomSeg(files, mapping, onlyMapped) {
+      const fields: [string, string][] = [];
+      if (mapping) fields.push(['mapping', mapping]);
+      if (onlyMapped) fields.push(['only_mapped', 'true']);
+      const parts = await Promise.all(
+        files.map(async (f) => ({ field: 'files', filename: f.name, data: new Uint8Array(await f.arrayBuffer()), type: 'application/dicom' })),
+      );
+      const { body, contentType } = multipartFiles(fields, parts);
+      const token = await getToken();
+      let res: Response;
+      try {
+        res = await fetch(new URL(`${root}/import/dicom-seg`, base || window.location.origin), {
+          method: 'POST',
+          headers: {
+            Accept: 'application/json',
+            'Content-Type': contentType,
+            ...(token ? { Authorization: `Bearer ${token}` } : {}),
+          },
+          body,
+        });
+      } catch {
+        throw networkError('POST');
+      }
+      if (!res.ok) throw await apiErrorFromResponse(res);
+      return (await res.json()) as SegImportResult;
     },
   };
 }

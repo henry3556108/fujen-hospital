@@ -943,6 +943,24 @@ def mark_cancelled(session: Session, backend: JobBackend, job: Job, *, actor: st
            source_ip=source_ip, detail={"project_id": job.project_id, "k8s_name": job.k8s_name})
 
 
+def fail_test_job_now(session: Session, backend: JobBackend, *, project_id: int, job_id: int, user: User,
+                      source_ip: str | None) -> Job:
+    """測試工作「立即失敗」（smoke G5-14）：讓排隊中或執行中的假工作現在就以失敗結束、釋放區塊，
+    示範失敗後下一號接著執行，不必等它跑完。只限測試工作（不是訓練或批次推論），送出者或 Admin。"""
+    job = get_job(session, project_id, job_id)
+    check_owner(job, user)
+    if _links(session, [job.id]):
+        raise Conflict(f"工作 {job.id} 是訓練或批次推論，不能用「立即失敗」；要停止請取消")
+    sync_job(backend, job)
+    if JobStatus(job.status) not in (JobStatus.QUEUED, JobStatus.RUNNING):
+        session.commit()
+        raise Conflict(f"工作 {job.id} 目前是「{job.status}」，只有排隊中或執行中的工作可以立即失敗")
+    fail_job(session, backend, job, message=f"測試工作：由 {user.username} 要求立即以失敗結束（區塊已釋放）",
+             actor=user.username, action="job.fail_now", source_ip=source_ip)
+    session.commit()
+    return job
+
+
 # ---------- 佇列順序與暫存 ----------
 
 def _new_name(job: Job) -> str:

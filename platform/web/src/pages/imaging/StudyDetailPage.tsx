@@ -5,9 +5,10 @@ import { ApiErrorAlert } from '../../components/Alert';
 import { formatDicomDate } from '../../components/format';
 import { Icon } from '../../components/Icon';
 import { DicomThumb } from '../../components/ui';
+import { ohifUrl } from '../labeling/api';
 import type { Study } from './types';
 
-/** 研究明細（影像清單的「檢視」）：研究資訊與各序列縮圖；不在專案內或不在 Accession Number 清單內時 API 回 404。 */
+/** 研究明細（影像清單的「檢視」）：研究資訊與各序列縮圖；不在專案內或不在檢查編號（Accession）清單內時 API 回 404。 */
 export function StudyDetailPage() {
   const { api, project } = useSession();
   const pid = project!.id;
@@ -28,9 +29,15 @@ export function StudyDetailPage() {
       <div className="rd-section-head">
         <h2>研究明細</h2>
         {studyUid && (
-          <Link to={`/labeling/studies/${encodeURIComponent(studyUid)}`} className="btn btn--primary">
-            開始標註
-          </Link>
+          <span className="rd-section-head__actions">
+            {/* G3-05：OHIF 在同一分頁開啟，看完按瀏覽器「上一頁」回來 */}
+            <a href={ohifUrl(pid, studyUid)} className="btn btn--secondary" title="在同一分頁用 OHIF 檢視器開啟；看完按瀏覽器的「上一頁」回到這裡">
+              用 OHIF 檢視
+            </a>
+            <Link to={`/labeling/studies/${encodeURIComponent(studyUid)}`} className="btn btn--primary">
+              開始標註
+            </Link>
+          </span>
         )}
       </div>
       <ApiErrorAlert error={study.error} />
@@ -46,7 +53,7 @@ export function StudyDetailPage() {
               size={160}
             />
             <dl className="kv">
-              <dt>Accession Number</dt>
+              <dt>檢查編號（Accession）</dt>
               <dd>{s.accession_number ?? '—'}</dd>
               <dt>Study Instance UID</dt>
               <dd className="mono">{s.study_instance_uid}</dd>

@@ -1,11 +1,15 @@
 [
   {
-    "zh": "先把團隊共同的欄位定義寫在 Wiki，每個人抄資料的標準才會一致。",
+    "zh": "團隊的欄位定義寫在 Wiki，大家抄資料的標準才一致。",
     "en": "The team's field definitions live in the Wiki so everyone extracts data the same way."
   },
   {
-    "zh": "把收案步驟串成工作流：讀病歷、照定義抽欄位、檢查缺漏、比對既有資料。",
-    "en": "The intake steps become a workflow: read, extract by definition, check gaps, compare."
+    "zh": "收案步驟串成工作流：讀病歷、抽欄位、查缺漏、比對資料。",
+    "en": "The intake steps become a workflow: read, extract, check gaps, compare."
+  },
+  {
+    "zh": "模型參數寫在流程裡，不受執行者個人設定影響。",
+    "en": "Model settings live in the workflow, not in each user's personal settings."
   },
   {
     "zh": "輸入一位病人的病歷和臨床資料那一列，執行工作流。",
@@ -24,12 +28,12 @@
     "en": "When values contradict each other, the workflow flags them for review."
   },
   {
-    "zh": "工程師用 API 權杖一次處理全部 25 位病人，不用一位一位按。",
-    "en": "IT staff run all 25 patients at once through the API, no clicking one by one."
+    "zh": "工程師用 API 權杖一次跑完 25 位病人。",
+    "en": "IT staff run all 25 patients at once through the API."
   },
   {
-    "zh": "25 位中 3 位需確認、2 位缺值，其餘 20 位自動通過。",
-    "en": "Of 25 patients, 3 need review and 2 have missing values; the other 20 pass automatically."
+    "zh": "只有少數幾位標「需確認」或「缺值」，其餘自動通過。",
+    "en": "Only a few are flagged for review or missing values; the rest pass automatically."
   },
   {
     "zh": "研究助理只要人工看這幾位，修正後接回存活分析。",

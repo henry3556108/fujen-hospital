@@ -219,7 +219,7 @@ def _study_conflict(session: Session, orthanc: OrthancClient, project_id: int, i
             except OrthancError as exc:
                 return f"無法確認 Study Instance UID 是否與平台既有研究衝突：{exc}"
     if known - {mine}:
-        return (f"Study Instance UID {info.study_instance_uid} 已存在於平台，但病歷號或 Accession Number 不同；"
+        return (f"Study Instance UID {info.study_instance_uid} 已存在於平台，但病歷號或檢查編號（Accession）不同；"
                 "為避免取得其他研究的影像，拒收")
     return None
 
@@ -287,7 +287,7 @@ def set_allowlist(session: Session, *, project_id: int, actor: str, accessions: 
     wanted = sorted(set(accessions))
     bad = [a for a in wanted if not ACCESSION.match(a)]
     if bad:
-        raise HTTPException(422, f"Accession 格式錯誤：{', '.join(bad[:5])}")
+        raise HTTPException(422, f"檢查編號（Accession）格式錯誤：{', '.join(bad[:5])}")
     session.execute(delete(AccessionAllowlist).where(AccessionAllowlist.project_id == project_id))
     session.add_all(AccessionAllowlist(project_id=project_id, accession_number=a) for a in wanted)
     session.flush()
@@ -360,7 +360,8 @@ def _studies_query(session: Session, project_id: int, *, modality: str | None = 
                    patient_sex: str | None = None, study_description: str | None = None,
                    study_date: str | None = None, series_description: str | None = None,
                    study_date_from: str | None = None, study_date_to: str | None = None,
-                   accession_number: str | None = None, scope_filters: dict | None = None):
+                   accession_number: str | None = None, patient_id: str | None = None,
+                   scope_filters: dict | None = None):
     q = select(ImagingStudy).where(ImagingStudy.project_id == project_id)
     if scope_filters is not None:       # 資料範圍：與其他條件同時成立（AND）
         inner = _studies_query(session, project_id, **scope_filters).with_only_columns(ImagingStudy.id)
@@ -379,8 +380,10 @@ def _studies_query(session: Session, project_id: int, *, modality: str | None = 
         q = q.where(ImagingStudy.series.any(func.upper(ImagingSeries.modality) == modality.strip().upper()))
     if patient_sex:
         q = q.where(func.upper(ImagingStudy.patient_sex) == patient_sex.strip().upper())
-    if accession_number:                # 影像編號（Accession Number）：輸入部分文字即可，不分大小寫
+    if accession_number:                # 檢查編號（Accession Number）：輸入部分文字即可，不分大小寫
         q = q.where(ImagingStudy.accession_number.ilike(_like(accession_number.strip()), escape="\\"))
+    if patient_id:                      # 病歷號（Patient ID）：輸入部分文字即可，不分大小寫
+        q = q.where(ImagingStudy.patient_id.ilike(_like(patient_id.strip()), escape="\\"))
     if study_description:
         q = q.where(ImagingStudy.study_description.ilike(_like(study_description.strip()), escape="\\"))
     if series_description:

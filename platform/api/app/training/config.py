@@ -132,6 +132,9 @@ SPLIT_BY = [
     {"split_by": "group", "name": "依欄位分組切分（例如同一位病人）",
      "help": "選一個欄位（例如病歷號）；同一個值的列一定分在同一份，避免同一位病人的多次就診同時出現在訓練與測試，"
              "使分數偏高。"},
+    {"split_by": "column", "name": "依欄位切分（資料已標好訓練／測試）",
+     "help": "選一個欄位（例如 split），每一列的值是 train（訓練）、validation（驗證）或 test（測試），"
+             "照資料裡標好的分；上面的比例不適用。資料集已事先留好測試病人時使用，測試病人一定不會進訓練。"},
 ]
 
 # 每個參數的白話說明與建議值；advanced = 不常調整，網頁收在「進階設定」
@@ -258,6 +261,13 @@ def _split_by(raw: dict[str, Any], kind: str | None) -> dict[str, Any]:
     group = raw.get("group_column")
     if split_by != "group" and group is not None:
         raise ConfigError("只有「依欄位分組切分」（split_by = group）需要分組欄位（group_column）")
+    column = raw.get("split_column")
+    if split_by != "column" and column is not None:
+        raise ConfigError("只有「依欄位切分」（split_by = column）需要切分欄位（split_column）")
+    if split_by == "column":
+        if not isinstance(column, str) or not column.strip():
+            raise ConfigError("依欄位切分必須選擇切分欄位（split_column），例如 split")
+        return {"split_by": "column", "split_column": column.strip()}
     if split_by == "random":
         return {}
     if split_by == "stratified":
@@ -274,7 +284,7 @@ def normalise_validation(value: Any, kind: str | None = None) -> dict[str, Any]:
     if value is not None and not isinstance(value, dict):
         raise ConfigError("「驗證方式」格式錯誤，必須是物件")
     raw = value or {"method": "holdout"}
-    unknown = sorted(set(raw) - {"method", "folds", "split_by", "group_column"})
+    unknown = sorted(set(raw) - {"method", "folds", "split_by", "group_column", "split_column"})
     if unknown:
         raise ConfigError(f"不支援的驗證方式設定：{'、'.join(unknown)}")
     method = raw.get("method", "holdout")
@@ -396,7 +406,7 @@ def normalise_source(value: Any, kind: str) -> dict[str, Any]:
 
 def normalise_tabular(value: Any, kind: str) -> tuple[dict[str, Any], dict[str, tuple]]:
     raw = _dict(value, "結構式設定")
-    unknown = sorted(set(raw) - {"target", "features", "steps", "algorithm", "missing", "keep_target"})
+    unknown = sorted(set(raw) - {"target", "features", "steps", "algorithm", "missing", "keep_target", "labels"})
     if unknown:
         raise ConfigError(f"不支援的結構式設定：{'、'.join(unknown)}")
     algorithms = ALGORITHMS[kind]
@@ -420,7 +430,50 @@ def normalise_tabular(value: Any, kind: str) -> tuple[dict[str, Any], dict[str, 
             raise ConfigError("保留 Target 的標記（keep_target）必須是 200 字以內的欄位名稱")
         if keep.strip() and keep.strip() != out["target"]:
             out["keep_target"] = keep.strip()
+    labels = normalise_labels(raw.get("labels"))
+    if labels:
+        out["labels"] = labels
     return out, algorithms[algorithm]
+
+
+LABEL_MAX = 60
+
+
+def _label(value: Any, title: str) -> str:
+    if not isinstance(value, str) or len(value.strip()) > LABEL_MAX:
+        raise ConfigError(f"{title}必須是 {LABEL_MAX} 字以內的文字")
+    return value.strip()
+
+
+def normalise_labels(value: Any) -> dict[str, Any]:
+    """顯示名稱（只影響畫面與說明文字，不影響訓練）：
+    target   Target 的中文名稱，例如「兩年內死亡」
+    classes  類別值 → 中文名稱，例如 {"1": "兩年內死亡", "0": "兩年後仍存活"}；陽性類別有名稱時機率寫成「兩年內死亡機率」
+    columns  欄位 → 中文名稱，例如 {"tumor_nodul": "腫瘤數目"}；影響因素、表單、結果頁用它
+    空白的項目不保存；全部空白時回傳空物件（設定裡不出現 labels，與舊設定相同）。"""
+    if value is None:
+        return {}
+    if not isinstance(value, dict):
+        raise ConfigError("顯示名稱（labels）格式錯誤，必須是物件")
+    unknown = sorted(set(value) - {"target", "classes", "columns"})
+    if unknown:
+        raise ConfigError(f"不支援的顯示名稱設定：{'、'.join(unknown)}")
+    out: dict[str, Any] = {}
+    if value.get("target") is not None:
+        target = _label(value["target"], "Target 的顯示名稱")
+        if target:
+            out["target"] = target
+    for key, title in (("classes", "類別的顯示名稱"), ("columns", "欄位的顯示名稱")):
+        raw = value.get(key)
+        if raw is None:
+            continue
+        if not isinstance(raw, dict) or len(raw) > 500:
+            raise ConfigError(f"{title}格式錯誤，必須是「值 → 名稱」的物件（最多 500 項）")
+        names = {str(k): _label(v, title) for k, v in raw.items()}
+        names = {k: v for k, v in names.items() if v and k.strip()}
+        if names:
+            out[key] = names
+    return out
 
 
 def normalise(data: Any) -> dict[str, Any]:
@@ -464,6 +517,9 @@ def normalise(data: Any) -> dict[str, Any]:
         group = out["validation"].get("group_column")
         if group is not None and group == out["tabular"]["target"]:
             raise ConfigError("分組欄位不能是 Target")
+        column = out["validation"].get("split_column")
+        if column is not None and (column == out["tabular"]["target"] or column in out["tabular"]["features"]):
+            raise ConfigError(f"切分欄位「{column}」不能同時是 Target 或特徵；請在特徵取消勾選")
         out["hyperparameters"] = normalise_hyperparameters(data.get("hyperparameters"), allowed, fill=True)
     # 管理員覆寫的 VRAM 需求（MiB，docs/specs/gpu-ticket-vram.md 9.6）；只有 Admin 能設定（service 檢查）。
     # 沒設時不出現這個鍵，既有設定正規化後不變

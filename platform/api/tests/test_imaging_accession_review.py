@@ -189,7 +189,7 @@ def test_blank_accession_fails_in_restricted_project(client, world):
     buf = io.BytesIO()
     ds.save_as(buf)
     job = upload(client, h["ra01"], p1.id, [("deid/IM1.dcm", buf.getvalue())]).json()
-    assert job["counts"]["failed"] == 1 and "沒有 Accession Number" in job["files"][0]["reason"]
+    assert job["counts"]["failed"] == 1 and "沒有檢查編號" in job["files"][0]["reason"]
     assert _reviews(client, h["pi01"], p1.id)["items"] == []
 
 

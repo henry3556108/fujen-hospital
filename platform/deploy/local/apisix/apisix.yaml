@@ -125,6 +125,13 @@ routes:
     uri: /fhir/projects/*
     methods: ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE"]
     plugins:
+      # G1-17：HAPI 拒絕（狀態碼 ≥400）時把結果回報給 API，補寫「已拒絕／失敗」的稽核（只在叢集內傳）
+      http-logger:
+        uri: http://api:8000/authz/fhir-result
+        batch_max_size: 20
+        inactive_timeout: 2
+        include_resp_body: true
+        include_resp_body_expr: [["status", ">=", 400]]
       forward-auth:
         uri: http://api:8000/authz/check
         request_method: GET

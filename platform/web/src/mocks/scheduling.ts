@@ -250,7 +250,7 @@ function finish(job: SimJob): void {
     job.message = '超過執行時限';
   } else if (job.fail) {
     job.status = 'failed';
-    job.message = '工作以非 0 結束';
+    job.message = '工作執行失敗：容器以錯誤結束（容器結束碼 1；最後的紀錄：測試工作：依設定以失敗結束）';
   } else {
     job.status = 'succeeded';
   }
@@ -719,6 +719,30 @@ export const schedulingHandlers = [
     return json(jobOut(job));
   }),
 
+  // 測試工作「立即失敗」（後端 service.fail_test_job_now）
+  http.post(`${API}/projects/:pid/jobs/:jid/fail-now`, ({ request, params }) => {
+    const ctx = requireProject(request, params.pid, 'training');
+    if (ctx instanceof Response) return ctx;
+    const s = state();
+    if (!s.available) return unavailable();
+    sync(s);
+    const job = s.jobs.find((j) => j.id === Number(params.jid) && j.project_id === ctx.project.id);
+    if (!job) return detail(404, `找不到工作 ${params.jid}`);
+    if (job.user !== ctx.user.username && ctx.user.account_type !== 'admin') {
+      return detail(403, `只有送出工作 ${job.id} 的使用者（${job.user}）或 Admin 可以暫存或恢復排隊`);
+    }
+    if (job.status !== 'queued' && job.status !== 'running') {
+      return detail(409, `工作 ${job.id} 目前是「${job.status}」，只有排隊中或執行中的工作可以立即失敗`);
+    }
+    job.status = 'failed';
+    job.message = `測試工作：由 ${ctx.user.username} 要求立即以失敗結束（區塊已釋放）`;
+    job.finished_at = iso(clock(s));
+    job.slots = [];
+    job.endsAt = null;
+    schedule(s, clock(s));
+    return json(jobOut(job));
+  }),
+
   // ---- 暫存與恢復排隊 ----
   ...ACTIONS.map((action) => http.post(`${API}/projects/:pid/jobs/:jid/${action}`, ({ request, params }) => {
     const ctx = requireProject(request, params.pid, 'training');
@@ -900,6 +924,30 @@ export const schedulingHandlers = [
     const a = requireAdmin(request);
     if (a instanceof Response) return a;
     return json(mockAlertRouting());
+  }),
+  // 服務狀態與目前的告警（後端 app/scheduling/health.py）
+  http.get(`${API}/admin/monitoring/status`, ({ request }) => {
+    const a = requireAdmin(request);
+    if (a instanceof Response) return a;
+    const svc = (name: string, label: string, kind = 'Deployment') =>
+      ({ name, label, kind, desired: 1, ready: 1, state: 'ok', state_label: '正常' });
+    return json({
+      services: {
+        error: null,
+        items: [svc('web', '平台網頁'), svc('api', '平台 API'), svc('apisix', 'API Gateway（APISIX）'),
+          svc('keycloak', '登入服務（Keycloak）'), svc('postgres', '資料庫（PostgreSQL）', 'StatefulSet'),
+          svc('minio', '物件儲存（MinIO）', 'StatefulSet'), svc('orthanc', '影像伺服器（Orthanc）', 'StatefulSet'),
+          svc('hapi', 'FHIR 伺服器（HAPI）'), svc('ollama', '大型語言模型（Ollama）')],
+      },
+      alerts: {
+        error: null,
+        items: testAlertSeq > 0
+          ? [{ name: 'PlatformTestAlert', category: 'job-failure', category_label: '平台工作失敗', severity: 'info',
+              severity_label: '資訊', summary: '【測試告警】平台工作失敗（category=job-failure）',
+              starts_at: '2026-12-03T08:00:00Z', state: 'active', test: true }]
+          : [],
+      },
+    });
   }),
   // 發送測試告警（後端 app/scheduling/alert_test.py）：沒帶 test_id 是新的一則，帶上一次的 test_id 是同一則再送一次
   http.post(`${API}/admin/monitoring/test-alert`, async ({ request }) => {

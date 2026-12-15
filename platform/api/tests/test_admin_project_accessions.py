@@ -47,7 +47,7 @@ def test_without_list_project_is_unrestricted_and_no_allowlist_audit(client, ses
 @pytest.mark.parametrize("bad", [["ACC*"], ["A" * 17], ["ACC\\0001"], ["ok-1", "壞的"]])
 def test_invalid_accession_rejects_whole_request_and_creates_nothing(client, session, admin, bad):
     r = client.post(PROJECTS, headers=admin, json={"name": "P-bad", "accession_numbers": bad})
-    assert r.status_code == 422 and r.json()["detail"].startswith("Accession 格式錯誤：")
+    assert r.status_code == 422 and r.json()["detail"].startswith("檢查編號（Accession）格式錯誤：")
     assert session.scalar(select(Project).where(Project.name == "P-bad")) is None
     assert session.scalars(select(AccessionAllowlist)).all() == []
     assert session.scalars(select(AuditLog).where(AuditLog.category == "project")).all() == []

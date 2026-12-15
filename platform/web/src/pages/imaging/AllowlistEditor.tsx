@@ -52,7 +52,7 @@ export function AllowlistView({ items, hint }: { items: string[]; hint?: ReactNo
   const [query, setQuery] = useState('');
   const q = query.trim().toLowerCase();
   const shown = q ? items.filter((a) => a.toLowerCase().includes(q)) : items;
-  const { rows, pager, setPage } = usePaged(shown, { label: 'Accession Number 清單分頁', pageSize: 100, pageSizeOptions: [100, 200, 500] });
+  const { rows, pager, setPage } = usePaged(shown, { label: '檢查編號清單分頁', pageSize: 100, pageSizeOptions: [100, 200, 500] });
   return (
     <section className="card" aria-labelledby="allowlist-current">
       <h3 id="allowlist-current">目前清單</h3>
@@ -64,7 +64,7 @@ export function AllowlistView({ items, hint }: { items: string[]; hint?: ReactNo
           <p>共 {items.length} 筆，只顯示清單內的影像。</p>
           {items.length > 20 && (
             <div className="field">
-              <label htmlFor="allowlist-search">搜尋 Accession Number</label>
+              <label htmlFor="allowlist-search">搜尋檢查編號</label>
               <input
                 id="allowlist-search"
                 className="input"
@@ -78,7 +78,7 @@ export function AllowlistView({ items, hint }: { items: string[]; hint?: ReactNo
               {q && <span className="field__hint">符合 {shown.length} 筆</span>}
             </div>
           )}
-          <ul aria-label="清單內的 Accession Number" className="col-picker mono">
+          <ul aria-label="清單內的檢查編號" className="col-picker mono">
             {rows.map((a) => (
               <li key={a}>{a}</li>
             ))}
@@ -178,10 +178,10 @@ function AllowlistForm({ projectId, initial, onSaved }: { projectId: number; ini
   }
 
   return (
-    <form aria-label="設定 Accession Number 清單" className="ui-card adm-allow" onSubmit={submit} noValidate>
+    <form aria-label="設定檢查編號（Accession）清單" className="ui-card adm-allow" onSubmit={submit} noValidate>
       <div className="adm-allow__top">
         <div className="adm-allow__input">
-          <h3 className="ui-card__title">上傳識別號或單號（Accession Number）清單</h3>
+          <h3 className="ui-card__title">上傳檢查編號（Accession）清單</h3>
           <div
             className={`adm-drop ${dragging ? 'adm-drop--over' : ''}`}
             onDragOver={(e) => {
@@ -196,12 +196,12 @@ function AllowlistForm({ projectId, initial, onSaved }: { projectId: number; ini
               選擇檔案或拖曳上傳
             </label>
             <FileInput id="allowlist-file" accept=".csv,.txt,text/csv,text/plain" onFiles={(files) => void readFile(files[0])} />
-            <span className="field__hint">支援 .csv、.txt（每行一個 Accession）</span>
+            <span className="field__hint">支援 .csv、.txt（每行一個檢查編號）</span>
           </div>
           {fileNote && <p className="field__hint">{fileNote}</p>}
           {fileError && <Alert tone="error">{fileError}</Alert>}
           <div className="field">
-            <label htmlFor="allowlist-text">Accession Number（一行一筆，也可以直接貼上）</label>
+            <label htmlFor="allowlist-text">檢查編號（一行一筆，也可以直接貼上）</label>
             <textarea
               id="allowlist-text"
               className="textarea"
@@ -260,7 +260,7 @@ function AllowlistForm({ projectId, initial, onSaved }: { projectId: number; ini
               <thead>
                 <tr>
                   <th scope="col">#</th>
-                  <th scope="col">Accession 編號</th>
+                  <th scope="col">檢查編號（Accession）</th>
                   <th scope="col">目前狀態</th>
                   <th scope="col">變更後狀態</th>
                   <th scope="col">變更說明</th>
@@ -306,19 +306,19 @@ function AllowlistForm({ projectId, initial, onSaved }: { projectId: number; ini
           <ul className="adm-allow__impact">
             {impact.hidden.studies > 0 && (
               <li>
-                <strong>{impact.hidden.accessions.length}</strong> 個 Accession（{impact.hidden.studies} 個檢查、{impact.hidden.instances} 張影像）
+                <strong>{impact.hidden.accessions.length}</strong> 個檢查編號（{impact.hidden.studies} 個檢查、{impact.hidden.instances} 張影像）
                 會從影像清單隱藏，並自動送到「待審核」，由計畫主持人或管理者決定通過或駁回：
                 <span className="mono">{impact.hidden.accessions.slice(0, 10).join('、')}{impact.hidden.accessions.length > 10 ? '…' : ''}</span>
               </li>
             )}
             {impact.blank.studies > 0 && (
               <li>
-                <strong>{impact.blank.studies}</strong> 個檢查（{impact.blank.instances} 張影像）沒有 Accession Number，設定清單後會看不到，也無法送審；需要的話請先清空清單或補上單號後重新匯入。
+                <strong>{impact.blank.studies}</strong> 個檢查（{impact.blank.instances} 張影像）沒有檢查編號，設定清單後會看不到，也無法送審；需要的話請先清空清單或補上檢查編號後重新匯入。
               </li>
             )}
             {impact.released.accessions.length > 0 && (
               <li>
-                <strong>{impact.released.accessions.length}</strong> 個審核中的 Accession（{impact.released.instances} 張影像）會直接改為「審核通過」並出現在影像清單：
+                <strong>{impact.released.accessions.length}</strong> 個審核中的檢查編號（{impact.released.instances} 張影像）會直接改為「審核通過」並出現在影像清單：
                 <span className="mono">{impact.released.accessions.slice(0, 10).join('、')}{impact.released.accessions.length > 10 ? '…' : ''}</span>
               </li>
             )}
@@ -362,7 +362,7 @@ export function AllowlistEditor({ projectId, projectName, onSaved }: { projectId
   return (
     <div className="adm-allowlist">
       <p className="text-muted">
-        用 DICOM 影像中的識別號或單號（Accession Number，標籤 0008,0050）限制{projectName ? `專案「${projectName}」` : '這個專案'}能看的資料，與一般篩選分開。設定後網頁、API、DICOMweb 都只看得到清單內的影像。數據管理頁只能看，不能修改。
+        用檢查編號（DICOM 的 Accession Number，標籤 0008,0050；一次檢查一個號碼，不是單張影像的編號）限制{projectName ? `專案「${projectName}」` : '這個專案'}能看的資料，與一般篩選分開。設定後網頁、API、DICOMweb 都只看得到清單內的影像。數據管理頁只能看，不能修改。
       </p>
       <ApiErrorAlert error={list.error} />
       <Toast message={notice} onClose={() => setNotice(null)} />
@@ -375,7 +375,7 @@ export function AllowlistEditor({ projectId, projectName, onSaved }: { projectId
             initial={items}
             onSaved={(saved) => {
               list.setData({ accession_numbers: saved });
-              setNotice(saved.length ? `已儲存 Accession Number 清單，共 ${saved.length} 筆` : '已清空 Accession Number 清單，影像不受限制');
+              setNotice(saved.length ? `已儲存檢查編號（Accession）清單，共 ${saved.length} 筆` : '已清空檢查編號（Accession）清單，影像不受限制');
               onSaved?.(saved);
             }}
           />

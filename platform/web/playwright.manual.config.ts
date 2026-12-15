@@ -10,7 +10,8 @@ export default defineConfig({
   testDir: './e2e-manual',
   outputDir: process.env.MANUAL_OUT || './test-results/manual',
   fullyParallel: false,
-  workers: 1,
+  // DEMO_FAST=1（smoke）：多個 spec 平行跑；正式錄影維持 1 個 worker
+  workers: process.env.DEMO_FAST === '1' ? Number(process.env.SMOKE_WORKERS || 6) : 1,
   retries: 0,
   timeout: 15 * 60_000,
   expect: { timeout: 30_000 },
@@ -26,7 +27,7 @@ export default defineConfig({
     deviceScaleFactor: 1,
     locale: 'zh-TW',
     timezoneId: 'Asia/Taipei',
-    video: { mode: 'on', size: SIZE },
+    video: process.env.DEMO_FAST === '1' ? 'off' : { mode: 'on', size: SIZE },
     actionTimeout: 30_000,
     navigationTimeout: 60_000,
     trace: 'retain-on-failure',

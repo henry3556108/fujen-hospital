@@ -423,7 +423,11 @@ export function PlaygroundPage() {
           {mode === 'free' ? (
             <PromptPicker prompts={prompts.data ?? []} value={promptId} onChange={setPromptId} />
           ) : (
-            llm && <DocsPanel llm={llm} kbs={kbs.data ?? []} kbId={kbId} onKb={(id) => newConversation('kb', id)} reloadKbs={kbs.reload} />
+            // Chat with Knowledge Base 也能直接套用 Prompt Template（G4-04）：左欄上面選知識庫、下面選範本
+            <div className="llm-chat__sidecol">
+              {llm && <DocsPanel llm={llm} kbs={kbs.data ?? []} kbId={kbId} onKb={(id) => newConversation('kb', id)} reloadKbs={kbs.reload} />}
+              <PromptPicker prompts={prompts.data ?? []} value={promptId} onChange={setPromptId} />
+            </div>
           )}
 
           <section className="llm-chat__main" aria-labelledby="chat-title">
@@ -438,7 +442,7 @@ export function PlaygroundPage() {
             )}
             {turns.length === 0 && pending === null && (
               <p className="chat-log__empty">
-                {mode === 'kb' ? '先在左側選擇 RAG 知識庫，再輸入想查證的內容。回答會附上參考來源。' : '輸入問題，或從左側選一個 Prompt Template 套用。'}
+                {mode === 'kb' ? '先在左側選擇 RAG 知識庫（可以再選一個 Prompt Template 套用），再輸入想查證的內容。回答會附上參考來源。' : '輸入問題，或從左側選一個 Prompt Template 套用。'}
               </p>
             )}
             <ol className="chat-log" aria-label="對話內容" aria-live="polite">

@@ -49,7 +49,7 @@ def test_tc_b07_06_six_formats_build_the_vector_store(client, any_store, kb, cod
 
     session.expire_all()
     audit = session.scalars(select(AuditLog).where(AuditLog.action == "llm.kb.documents.add")).one()
-    assert audit.category == "dataset" and audit.detail["counts"]["indexed"] == 6 and audit.actor == "ca01"
+    assert audit.category == "llm" and audit.detail["counts"]["indexed"] == 6 and audit.actor == "ca01"
 
 
 def test_tc_b07_06_mounted_knowledge_base_reaches_the_model(client, llm, kb, coder, base):

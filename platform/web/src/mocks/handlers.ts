@@ -83,6 +83,47 @@ function audit(actor: User, category: string, action: string, target: string, de
   });
 }
 
+/** 稽核紀錄所屬的專案：對象 project:{id}… 或內容的 project_id（同 platform/api routers/audit.py） */
+function auditProjectOf(r: { target: string; detail: Record<string, unknown> }): number | null {
+  const m = /^project:(\d+)(?=\/|$)/.exec(r.target);
+  if (m) return Number(m[1]);
+  const v = r.detail?.project_id;
+  return typeof v === 'number' ? v : null;
+}
+
+/** 稽核查詢（/api/admin/audit 與 /api/projects/{id}/audit 共用）；scopedProject 不為 null 時只列該專案的紀錄 */
+function auditPage(request: Request, scopedProject: number | null) {
+  const q = new URL(request.url).searchParams;
+  const page = Number(q.get('page') ?? 1);
+  const size = Number(q.get('page_size') ?? 50);
+  if (!(page >= 1) || !(size >= 1 && size <= 200)) return validation(['page'], 'Input should be valid', 'greater_than_equal');
+  const category = q.get('category');
+  const project = scopedProject ?? (q.get('project_id') ? Number(q.get('project_id')) : null);
+  const actor = q.get('actor');
+  const action = q.get('action');
+  const result = q.get('result');
+  const since = q.get('since') ? Date.parse(q.get('since')!) : null;
+  const until = q.get('until') ? Date.parse(q.get('until')!) : null;
+  if (since !== null && until !== null && until <= since) return detail(422, '結束時間不可早於或等於開始時間');
+  const rows = db.audit
+    .filter(
+      (r) =>
+        (!category || r.category === category) &&
+        (!actor || r.actor === actor) &&
+        (!action || r.action.startsWith(action)) &&
+        (!result || r.result === result) &&
+        (since === null || Date.parse(r.at) >= since) &&
+        (until === null || Date.parse(r.at) < until) &&
+        (project === null || auditProjectOf(r) === project),
+    )
+    .sort((x, y) => y.id - x.id);
+  const items = rows.slice((page - 1) * size, page * size).map((r) => {
+    const pid = auditProjectOf(r);
+    return { ...r, project_id: pid, project_name: pid === null ? null : (db.projects.find((p) => p.id === pid)?.name ?? null) };
+  });
+  return json({ total: rows.length, page, page_size: size, items } as unknown as JsonBodyType);
+}
+
 function groupOut(g: MockDb['labelGroups'][number]) {
   const members = g.member_ids
     .map((id) => db.users.find((u) => u.id === id))
@@ -167,29 +208,7 @@ export const handlers = [
   http.get(`${API}/admin/audit`, ({ request }) => {
     const a = requireAdmin(request);
     if (a instanceof Response) return a;
-    const q = new URL(request.url).searchParams;
-    const page = Number(q.get('page') ?? 1);
-    const size = Number(q.get('page_size') ?? 50);
-    if (!(page >= 1) || !(size >= 1 && size <= 200)) return validation(['page'], 'Input should be valid', 'greater_than_equal');
-    const category = q.get('category');
-    const actor = q.get('actor');
-    const action = q.get('action');
-    const result = q.get('result');
-    const since = q.get('since') ? Date.parse(q.get('since')!) : null;
-    const until = q.get('until') ? Date.parse(q.get('until')!) : null;
-    if (since !== null && until !== null && until <= since) return detail(422, '結束時間不可早於或等於開始時間');
-    const rows = db.audit
-      .filter(
-        (r) =>
-          (!category || r.category === category) &&
-          (!actor || r.actor === actor) &&
-          (!action || r.action.startsWith(action)) &&
-          (!result || r.result === result) &&
-          (since === null || Date.parse(r.at) >= since) &&
-          (until === null || Date.parse(r.at) < until),
-      )
-      .sort((x, y) => y.id - x.id);
-    return json({ total: rows.length, page, page_size: size, items: rows.slice((page - 1) * size, page * size) });
+    return auditPage(request, null);
   }),
 
   // ---- 專案 ----
@@ -209,7 +228,7 @@ export const handlers = [
       ? [...new Set((b.accession_numbers as unknown[]).map((x) => String(x).trim()).filter(Boolean))].sort()
       : [];
     const bad = accessions.filter((x) => !/^[A-Za-z0-9._-]{1,16}$/.test(x));
-    if (bad.length) return detail(422, `Accession 格式錯誤：${bad.slice(0, 5).join(', ')}`);
+    if (bad.length) return detail(422, `檢查編號（Accession）格式錯誤：${bad.slice(0, 5).join(', ')}`);
     const p = {
       id: db.nextProjectId++,
       name,
@@ -414,6 +433,12 @@ export const handlers = [
     }
     const base = `${API}/projects/:pid/manage`;
     return [
+      http.get(`${API}/projects/:pid/audit`, ({ request, params }) => {
+        const pid = Number(params.pid);
+        const a = manager(request, pid);
+        if (a instanceof Response) return a;
+        return auditPage(request, pid);
+      }),
       http.get(base, ({ request, params }) => {
         const pid = Number(params.pid);
         const a = manager(request, pid);

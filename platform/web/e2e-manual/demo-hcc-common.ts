@@ -52,3 +52,60 @@ export async function ensureDemoProject(browser: Browser, name = PROJECT, member
     await admin.close();
   }
 }
+
+/** smoke（DEMO_SMOKE=1）時縮短耗時步驟；正式錄影不設 */
+export const SMOKE = process.env.DEMO_SMOKE === '1';
+
+/** 專家腫瘤標註（DICOM-SEG 的 Mass 轉出，ACC1004 第 42 張留給 05 鏡頭前手動標） */
+export function expertJsonPath(): string {
+  const candidates = [
+    process.env.EXPERT_JSON,
+    process.env.MANUAL_ROOT ? `${process.env.MANUAL_ROOT}/expert/mass-annotations.json` : '',
+    '/home/manager/fujen-prod/demo/smoke/G3/expert/mass-annotations.json',
+  ].filter((f): f is string => Boolean(f));
+  const hit = candidates.find((f) => fs.existsSync(f));
+  if (!hit) throw new Error(`找不到專家標註 JSON：${candidates.join('、')}`);
+  return hit;
+}
+
+/**
+ * 鏡頭外：以醫師身分經 API 把專家腫瘤標註逐張建成 tumor 分割標註（已確認）。
+ * 已經有的（同一張影像已有含 tumor 的分割標註）略過，所以重跑不會重複。
+ * accs：只匯這些 Accession；limit：只匯前 N 筆（0＝全部）。回傳 [新增, 略過, 錯誤訊息]。
+ */
+export async function importExpertTumors(
+  browser: Browser,
+  opts: { project?: string; doctor?: string; accs?: string[]; limit?: number } = {},
+): Promise<[number, number, string[]]> {
+  const name = opts.project ?? PROJECT;
+  let rows = JSON.parse(fs.readFileSync(expertJsonPath(), 'utf8')) as { acc: string; inst: number; sop_instance_uid: string; [k: string]: unknown }[];
+  if (opts.accs?.length) rows = rows.filter((r) => opts.accs!.includes(r.acc));
+  if (opts.limit) rows = rows.slice(0, opts.limit);
+  const pid = projectIdOf(name);
+  if (!pid) throw new Error(`找不到專案「${name}」`);
+  const have = new Set(
+    psql(`select sop_instance_uid from label_annotations where project_id=${pid} and kind='segmentation' and superseded_by is null and payload::text like '%"tumor"%'`)
+      .split('\n')
+      .map((x) => x.trim())
+      .filter(Boolean),
+  );
+  const md = await apiAs(browser, opts.doctor ?? 'md01');
+  let ok = 0;
+  let skipped = 0;
+  const errors: string[] = [];
+  try {
+    for (const r of rows) {
+      if (have.has(r.sop_instance_uid)) {
+        skipped++;
+        continue;
+      }
+      const { acc: _a, inst: _i, ...body } = r;
+      const res = await md.call('POST', `/api/projects/${pid}/labels/annotations`, body);
+      if (res.status === 201) ok++;
+      else if (errors.length < 5) errors.push(`${r.acc}#${r.inst}: HTTP ${res.status} ${JSON.stringify(res.body).slice(0, 200)}`);
+    }
+  } finally {
+    await md.close();
+  }
+  return [ok, skipped, errors];
+}

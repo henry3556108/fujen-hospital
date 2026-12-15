@@ -79,7 +79,7 @@ async function imagingTab(p: Page, project: string, tab: string) {
     await p.waitForLoadState('networkidle').catch(() => undefined);
     return;
   }
-  const NEW: Record<string, string> = { 研究列表: '影像清單', 匯入工作: '匯入紀錄', 'Accession Number 清單': 'Accession Number 清單' };
+  const NEW: Record<string, string> = { 研究列表: '影像清單', 匯入工作: '匯入紀錄', 'Accession Number 清單': '檢查編號（Accession）清單' };
   await p.getByRole('navigation', { name: '影像分頁' }).getByRole('link', { name: NEW[tab] ?? tab, exact: true }).click();
   await p.waitForLoadState('networkidle').catch(() => undefined);
 }
@@ -285,7 +285,7 @@ test('TC-B01-08 Accession Number 清單限制', async () => {
   await shot(admin, tc, '01-專案頁 Accession Number 清單-貼上10筆');
   await admin.getByRole('checkbox', { name: /已確認變更範圍/ }).check();
   await admin.getByRole('button', { name: '儲存清單' }).click();
-  await expect(admin.getByText('已儲存 Accession Number 清單，共 10 筆')).toBeVisible();
+  await expect(admin.getByText('已儲存檢查編號（Accession）清單，共 10 筆')).toBeVisible();
   await shot(admin, tc, '02-專案頁 Accession Number 清單-儲存共10筆');
   const r = upload(tc, '03-匯入20個研究', M1.accession, `--exclude manifest.json "${KIT}/data/dicom"`);
   expect(r.out).toContain('匯入 100、重複 0、失敗 0');
@@ -293,14 +293,14 @@ test('TC-B01-08 Accession Number 清單限制', async () => {
   await expect(ra.getByText(studyCount(10))).toBeVisible();
   await shot(ra, tc, '04-ra01影像清單-只剩10個');
   // 數據管理 › Accession Number 清單：ra01 只能看（沒有編輯表單）
-  await ra.getByRole('navigation', { name: '影像分頁' }).getByRole('link', { name: 'Accession Number 清單', exact: true }).click();
+  await ra.getByRole('navigation', { name: '影像分頁' }).getByRole('link', { name: '檢查編號（Accession）清單', exact: true }).click();
   await expect(ra.getByText('共 10 筆，只顯示清單內的影像。')).toBeVisible();
-  await expect(ra.getByRole('form', { name: '設定 Accession Number 清單' })).toHaveCount(0);
+  await expect(ra.getByRole('form', { name: '設定檢查編號（Accession）清單' })).toHaveCount(0);
   await shot(ra, tc, '04b-ra01Accession Number 清單-唯讀');
   let ok = 0;
   for (const n of OUTSIDE) {
     await ra.goto(`/data/imaging/studies/${uid(n)}`);
-    await expect(ra.getByText('找不到研究，或不在本專案的 Accession Number 清單內').first()).toBeVisible();
+    await expect(ra.getByText('找不到研究，或不在本專案的檢查編號（Accession）清單內').first()).toBeVisible();
     await expect(ra.getByRole('region', { name: '研究資訊' })).toHaveCount(0);
     await shot(ra, tc, `05-網頁直接網址-清單外ACC${n.padStart(4, '0')}`);
     ok++;

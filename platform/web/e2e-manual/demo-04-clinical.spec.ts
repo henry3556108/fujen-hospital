@@ -15,7 +15,9 @@ const KM_GROUP = process.env.KM_GROUP || 'tumor_nodul';
 //   tumor_nodul（腫瘤數目）。25 位病人（訓練 20 位）樣本太少，特徵一多（例如 18 個 one-hot 欄）邏輯迴歸會過擬合，
 //   交叉驗證 AUC 反而掉到比亂猜還差；用少數強預後因子較穩定，實測 AUC 約 0.5（接近亂猜，誠實呈現樣本不足）。
 //   絕不放 os、death_1_*、censored_*、ttp、interval_fu、任何 *_easl/_recist/_mrecist（結果或追蹤後才知道，會資料洩漏）；
-//   也避開 bclc、tnm、agegp、pathology、hepatitis（稀有類別 one-hot 在切分時消失會讓訓練失敗，見 G2-03／tabularkit.py）。
+//   split 只標訓練組／測試組（07 用「依欄位切分」），也不是特徵。
+//   bclc、tnm、agegp、pathology、hepatitis 的稀有類別 one-hot 在切分時消失的問題（G2-03）平台已修好，
+//   要不要放回這些分期欄位由協調者定案；預設仍是 4 欄。
 const DEFAULT_FEATURES = ['age', 'afp', 'cps', 'tumor_nodul'];
 const FEATURES = (process.env.DEMO_FEATURES ? process.env.DEMO_FEATURES.split(',') : DEFAULT_FEATURES)
   .map((x) => x.trim()).filter(Boolean);
@@ -174,8 +176,11 @@ test('demo-04 臨床資料清理與存活分析', async ({ browser }) => {
   const dur = sf.locator('#stats-duration');
   if ((await dur.inputValue()) !== 'os') await s.step(C[9], dur, { select: 'os' });
   const ev = sf.locator('#stats-event');
-  if ((await ev.inputValue()) !== 'death_1_stillaliveorlosttofu_0') await s.step(C[9], ev, { select: 'death_1_stillaliveorlosttofu_0' });
   facts.push(`KM 自動帶入：時間 ${await dur.inputValue()}、事件 ${await ev.inputValue()}`);
+  if ((await ev.inputValue()) !== 'death_1_stillaliveorlosttofu_0') await s.step(C[9], ev, { select: 'death_1_stillaliveorlosttofu_0' });
+  // os 的單位是週（os×7 全為整數，G4B-08）：結果的中位存活與橫軸標「週」
+  const unit = sf.locator('#stats-time-unit');
+  if (await unit.count()) await s.step(C[9], unit, { select: '週' });
   const grp = sf.locator('#stats-group');
   await s.step(C[9], grp, { select: KM_GROUP }); // option value＝欄名（標籤含型態，用 optionValue 會選到 ps_bclc_…）
   await s.step(C[9], sf.getByRole('button', { name: '執行分析' }), 'click');

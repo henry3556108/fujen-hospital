@@ -166,6 +166,21 @@ export const fhirHandlers = [
     const rows = tenant(params.pid).resources.filter((r) => r.resourceType === params.type);
     return json({ total: rows.length, count, offset, items: rows.slice(offset, offset + count) });
   }),
+  // G1-14：FHIR → 結構式資料集（模擬：只回結果摘要，不寫進結構式資料的模擬資料）
+  http.post(`${API}/projects/:pid/fhir/export-dataset`, async ({ request, params }) => {
+    const denied = admin(request);
+    if (denied) return denied;
+    const body = (await request.json().catch(() => ({}))) as { name?: string };
+    const rows = tenant(params.pid).resources;
+    const count = (k: ResourceType) => rows.filter((r) => r.resourceType === k).length;
+    if (!count('Patient')) return detail(409, '本專案的 FHIR 資料還沒有任何病人（Patient），請先執行資料接入或 HL7 接收');
+    const columns = ['病歷號', '性別', '生日', ...(count('Encounter') ? ['就診次數', '最近就診開始時間'] : [])];
+    return json(
+      { dataset: { id: 900 + Number(params.pid), name: body.name ?? 'FHIR 匯出' }, report: {}, patients: count('Patient'),
+        observations: count('Observation'), encounters: count('Encounter'), columns },
+      201,
+    );
+  }),
   http.get(`${API}/projects/:pid/fhir/graph`, ({ request, params }) => {
     const denied = admin(request);
     if (denied) return denied;

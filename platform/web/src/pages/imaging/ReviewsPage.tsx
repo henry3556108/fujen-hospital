@@ -56,7 +56,7 @@ export function ReviewsPage() {
     run(async () => {
       await api.post(`${base}/${r.id}/approve`, {});
       setApproving(null);
-      return `已通過 ${r.accession_number}：單號已加入本專案的 Accession Number 清單，影像已出現在影像清單。`;
+      return `已通過 ${r.accession_number}：檢查編號已加入本專案的檢查編號（Accession）清單，影像已出現在影像清單。`;
     });
 
   const reject = (r: AccessionReview, note: string) =>
@@ -68,15 +68,15 @@ export function ReviewsPage() {
 
   const data = list.data;
   const canReview = data?.can_review ?? false;
-  const { rows, pager, setPage } = usePaged(data?.items, { label: 'Accession 審核紀錄分頁' });
+  const { rows, pager, setPage } = usePaged(data?.items, { label: '檢查編號審核紀錄分頁' });
   return (
     <>
       <ImagingNav />
       <h2>待審核</h2>
       <p className="text-muted">
-        本專案設有 Accession Number 清單時，單號不在清單內的影像會先存進平台並列在這裡，審核通過前不會出現在影像清單。
+        本專案設有檢查編號（Accession）清單時，檢查編號不在清單內的影像會先存進平台並列在這裡，審核通過前不會出現在影像清單。
         {canReview
-          ? '你是本專案的計畫主持人或系統管理者，可以通過或駁回；通過會把單號加入清單，駁回會刪除這批影像。每次審核都有稽核紀錄。'
+          ? '你是本專案的計畫主持人或系統管理者，可以通過或駁回；通過會把檢查編號加入清單，駁回會刪除這批影像。每次審核都有稽核紀錄。'
           : '由本專案的計畫主持人或系統管理者審核；這裡只列出你送審的紀錄。'}
       </p>
       <ApiErrorAlert error={list.error} />
@@ -102,10 +102,10 @@ export function ReviewsPage() {
       {list.loading && !data && <p role="status">載入中…</p>}
       {data && (
         <div className="table-wrap">
-          <table aria-label="Accession 審核紀錄">
+          <table aria-label="檢查編號審核紀錄">
             <thead>
               <tr>
-                <th scope="col">Accession Number</th>
+                <th scope="col">檢查編號（Accession）</th>
                 <th scope="col">狀態</th>
                 <th scope="col">影像</th>
                 <th scope="col">送審</th>
@@ -157,7 +157,7 @@ export function ReviewsPage() {
         >
           <ApiErrorAlert error={error} />
           <p>
-            通過後，{approving.accession_number} 會加入本專案的 Accession Number 清單，這 {approving.instances}{' '}
+            通過後，{approving.accession_number} 會加入本專案的檢查編號（Accession）清單，這 {approving.instances}{' '}
             張影像會出現在影像清單，專案成員都看得到。請確認這個檢查在研究的核准範圍內。
           </p>
         </ConfirmDialog>

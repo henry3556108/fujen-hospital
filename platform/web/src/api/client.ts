@@ -45,7 +45,7 @@ const FIELD_LABELS: Record<string, string> = {
   blocks: '區塊',
   pool: 'GPU 池',
   mode: '模式',
-  accession_numbers: 'Accession Number 清單',
+  accession_numbers: '檢查編號（Accession）清單',
   study_instance_uid: 'Study Instance UID',
 };
 

@@ -332,11 +332,14 @@ export const llmHandlers = [
     return new HttpResponse(null, { status: 204 });
   }),
   http.post(`${P}/workflows/:id/runs`, async ({ request, params }) => {
-    const run = { id: ++db.next, workflow_id: Number(params.id), status: 'succeeded', error: '', input: (await body(request)).input ?? {},
+    const b = await body(request);
+    const run = { id: ++db.next, workflow_id: Number(params.id), status: 'succeeded', error: '', input: b.input ?? {},
       final_state: { answer: '答覆：…' }, started_at: '2026-10-23T03:12:00Z', finished_at: '2026-10-23T03:12:02Z',
       nodes: ['retrieve', 'draft', 'final'].map((node, i) => ({ seq: i + 1, node, type: node === 'draft' ? 'llm' : 'template', status: 'succeeded',
         state_out: {}, error: '', context_source: node === 'draft' ? 'vector' : null, llm_request: null, llm_response: null })) };
     db.runs.push(run);
+    // wait:false（網頁）：立即回「執行中」，結果由 GET runs/{id} 輪詢（mock 已經跑完）
+    if (b.wait === false) return json({ ...run, status: 'running', final_state: null, finished_at: null, nodes: [] }, 202);
     return json(run, 201);
   }),
   http.get(`${P}/workflows/:id/runs`, ({ params }) =>

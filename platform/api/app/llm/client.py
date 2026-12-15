@@ -115,7 +115,7 @@ class OpenAICompatClient:
 # 平台的生成參數 → Ollama 的 options。length_penalty 只在 beam search 有作用，Ollama（llama.cpp）沒有對應，
 # 設定仍保存在平台、呼叫紀錄的 request 看得到實際送出的內容。
 OLLAMA_OPTIONS = {"temperature": "temperature", "max_tokens": "num_predict", "repetition_penalty": "repeat_penalty",
-                  "top_k": "top_k", "top_p": "top_p"}
+                  "top_k": "top_k", "top_p": "top_p", "seed": "seed"}   # seed：工作流 llm 節點固定亂數種子
 
 
 class OllamaClient(OpenAICompatClient):

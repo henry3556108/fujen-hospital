@@ -154,7 +154,7 @@ def test_image_import_stage_selects_studies_of_this_project(client, pi, project,
     uids = [s["study_instance_uid"] for s in study_uids(images, range(1, 4)).values()]
     body["source"]["studies"] = uids + ["1.2.3.999"]
     response = upload(client, pi, setting, "import", {**files, "import.json": json.dumps(body).encode()})
-    assert "研究不在本專案或不在 Accession 清單內：1.2.3.999" in "\n".join(response.json()["detail"]["errors"])
+    assert "研究不在本專案或不在檢查編號（Accession）清單內：1.2.3.999" in "\n".join(response.json()["detail"]["errors"])
     body["source"]["studies"] = uids
     out = ok(upload(client, pi, setting, "import", {**files, "import.json": json.dumps(body).encode()}))
     assert out["setting"]["config"]["source"]["studies"] == sorted(uids)

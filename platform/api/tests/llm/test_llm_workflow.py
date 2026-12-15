@@ -67,7 +67,7 @@ def test_tc_b08_01_three_runs_every_node_recorded(client, llm, flow, coder, base
     session.expire_all()
     assert len(session.scalars(select(WorkflowNodeRecord)).all()) == 12
     audits = session.scalars(select(AuditLog).where(AuditLog.action == "llm.workflow.run")).all()
-    assert [(a.category, a.result, a.detail["nodes_executed"]) for a in audits] == [("inference", "success", 4)] * 3
+    assert [(a.category, a.result, a.detail["nodes_executed"]) for a in audits] == [("llm", "success", 4)] * 3
 
 
 def test_tc_b08_03_llm_node_record_carries_request_and_response(client, llm, flow, coder, base, session):
@@ -214,3 +214,118 @@ def test_workflow_crud_scope_and_permissions(client, llm, flow, coder, viewer, s
     # 定義刪除後，執行紀錄仍在資料庫（稽核用）
     session.expire_all()
     assert len(session.scalars(select(WorkflowNodeRecord).where(WorkflowNodeRecord.run_id == run["id"])).all()) == 4
+
+
+# ---------------------------------------------------------------- G4-13：llm 節點自己的取樣參數
+
+def test_llm_node_uses_its_own_temperature_not_the_runners_playground_params(client, llm, flow, coder, base):
+    """執行者在 Playground 設 temperature 0.9、System Prompt；工作流 llm 節點仍用自己的預設（temperature 0、seed 42）。"""
+    put = client.put(f"{base}/generation-params", headers=coder, json={
+        "temperature": 0.9, "max_new_tokens": 300, "repetition_penalty": 1.0, "length_penalty": 1.0,
+        "top_k": 50, "top_p": 0.9, "system_prompt": "你是 Playground 助理"})
+    assert put.status_code == 200, put.text
+    body = client.post(f"{base}/workflows/{flow['id']}/runs", headers=coder,
+                       json={"input": {"question": "夜間門診是星期幾"}}).json()
+    request = next(n for n in body["nodes"] if n["type"] == "llm")["llm_request"]
+    assert (request["temperature"], request["seed"], request["max_tokens"]) == (0.0, 42, 2048)
+    assert "top_p" not in request
+    assert "Playground 助理" not in request["messages"][0]["content"]
+
+
+def test_llm_node_temperature_can_be_set_per_node(client, llm, kb, coder, base):
+    d = definition(kb["id"])
+    d["nodes"][1].update(temperature=0.3, seed=7, max_tokens=512)
+    flow = client.post(f"{base}/workflows", headers=coder, json={"name": "自訂參數", "definition": d}).json()
+    body = client.post(f"{base}/workflows/{flow['id']}/runs", headers=coder,
+                       json={"input": {"question": "資訊室分機幾號"}}).json()
+    request = next(n for n in body["nodes"] if n["type"] == "llm")["llm_request"]
+    assert (request["temperature"], request["seed"], request["max_tokens"]) == (0.3, 7, 512)
+
+
+@pytest.mark.parametrize("field, value, reason", [
+    ("temperature", 2.5, "temperature 需在 0 到 2 之間"),
+    ("temperature", "0", "temperature 需在 0 到 2 之間"),
+    ("seed", -1, "seed 必須是 0 以上的整數"),
+    ("max_tokens", 0, "max_tokens 需在 1 到 8192 之間"),
+])
+def test_llm_node_params_are_validated(client, llm, kb, coder, base, field, value, reason):
+    d = definition(kb["id"])
+    d["nodes"][1][field] = value
+    response = client.post(f"{base}/workflows", headers=coder, json={"name": "錯誤參數", "definition": d})
+    assert response.status_code == 422 and reason in response.text, response.text
+
+
+# ---------------------------------------------------------------- G4-12：背景執行（wait=false）
+
+class _Inline:
+    """測試用：背景執行改成當場執行，結果可預期。"""
+    def submit(self, fn, *args):
+        fn(*args)
+
+
+def test_run_in_background_returns_at_once_and_is_polled(client, app, llm, flow, coder, base, session):
+    app.state.llm_workflow_pool = _Inline()
+    started = client.post(f"{base}/workflows/{flow['id']}/runs", headers=coder,
+                          json={"input": {"question": "夜間門診是星期幾"}, "wait": False})
+    assert started.status_code == 202, started.text
+    body = started.json()
+    assert body["status"] == "running" and body["nodes"] == [] and body["id"]
+    polled = client.get(f"{base}/workflows/{flow['id']}/runs/{body['id']}", headers=coder).json()
+    assert polled["status"] == "succeeded", polled
+    assert [n["node"] for n in polled["nodes"]] == ["retrieve", "draft", "check", "finalise"]
+    session.expire_all()
+    audit = session.scalars(select(AuditLog).where(AuditLog.action == "llm.workflow.run")).one()
+    assert audit.actor == "ca01" and audit.detail["run_id"] == body["id"]
+
+
+def test_background_run_keeps_a_queued_run_visible_as_running(client, app, llm, flow, coder, base):
+    class _Later:
+        def __init__(self):
+            self.jobs = []
+
+        def submit(self, fn, *args):
+            self.jobs.append((fn, args))
+
+    pool = app.state.llm_workflow_pool = _Later()
+    body = client.post(f"{base}/workflows/{flow['id']}/runs", headers=coder,
+                       json={"input": {"question": "q"}, "wait": False}).json()
+    runs = client.get(f"{base}/workflows/{flow['id']}/runs", headers=coder).json()
+    assert [(r["id"], r["status"]) for r in runs] == [(body["id"], "running")]
+    fn, args = pool.jobs.pop()
+    fn(*args)
+    assert client.get(f"{base}/workflows/{flow['id']}/runs/{body['id']}", headers=coder).json()["status"] == "succeeded"
+
+
+def test_background_validation_errors_come_back_on_the_post(client, app, llm, flow, coder, base):
+    app.state.llm_workflow_pool = _Inline()
+    response = client.post(f"{base}/workflows/{flow['id']}/runs", headers=coder,
+                           json={"input": {"nope": "x"}, "wait": False})
+    assert response.status_code == 422 and "nope" in response.text
+
+
+def test_stale_running_run_is_marked_failed(client, llm, flow, coder, base, session):
+    from datetime import timedelta
+    from app.llm.models import WorkflowRun
+    from app.models import utcnow
+    run = WorkflowRun(workflow_id=flow["id"], project_id=flow["project_id"], username="ca01", status="running",
+                      definition=flow["definition"], input={}, started_at=utcnow() - timedelta(hours=3))
+    session.add(run)
+    session.commit()
+    body = client.get(f"{base}/workflows/{flow['id']}/runs/{run.id}", headers=coder).json()
+    assert body["status"] == "failed" and "執行中斷" in body["error"]
+
+
+def test_running_run_left_over_from_before_a_restart_is_marked_failed_at_once(client, llm, flow, coder, base, session,
+                                                                              monkeypatch):
+    from datetime import timedelta
+    from app.llm import workflow as wf
+    from app.llm.models import WorkflowRun
+    from app.models import utcnow
+    run = WorkflowRun(workflow_id=flow["id"], project_id=flow["project_id"], username="ca01", status="running",
+                      definition=flow["definition"], input={}, started_at=utcnow())
+    session.add(run)
+    session.commit()
+    assert client.get(f"{base}/workflows/{flow['id']}/runs/{run.id}", headers=coder).json()["status"] == "running"
+    monkeypatch.setattr(wf, "_BOOT", utcnow() + timedelta(seconds=1))   # API 重新啟動：這筆不在新程序的執行中清單
+    body = client.get(f"{base}/workflows/{flow['id']}/runs/{run.id}", headers=coder).json()
+    assert body["status"] == "failed" and "執行中斷" in body["error"]

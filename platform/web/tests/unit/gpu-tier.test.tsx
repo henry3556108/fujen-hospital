@@ -31,9 +31,9 @@ describe('GPU 等級', () => {
     const third = await renderApp('/admin/projects', 'admin01');
     // 新增專案改為從右側滑出的面板：打開後才有 GPU 群組下拉
     await third.user.click(await screen.findByRole('button', { name: '新增專案 ＋' }));
-    await waitFor(() => expect(screen.getAllByRole('option', { name: 'rtx-high（高階・NVIDIA RTX PRO 6000，獨占，1 張）' }).length).toBeGreaterThan(0));
-    // 沒設等級的群組維持原本的寫法
-    expect(screen.getAllByRole('option', { name: 'gpu-exclusive（獨占，2 張）' }).length).toBeGreaterThan(0);
+    // 區塊模式：選項用區塊的說法，設了等級的群組前面加等級（型號在 GPU Dashboard；smoke G1-11）
+    await waitFor(() => expect(screen.getAllByRole('option', { name: /^rtx-high（高階，(獨佔區塊|共享區塊)/ }).length).toBeGreaterThan(0));
+    expect(screen.getAllByRole('option', { name: /^gpu-exclusive（獨佔區塊 ×\d+，/ }).length).toBeGreaterThan(0);
   });
 
   it('GPU Dashboard 每張卡列出所屬池的群組與等級・型號', () => {

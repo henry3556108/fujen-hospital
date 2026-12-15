@@ -94,6 +94,7 @@ def apisix_routes() -> str:
     text = (LOCAL / "apisix/apisix.yaml").read_text(encoding="utf-8")
     text = replace(text, '"api:8000": 1', f'"api{SVC}:8000": 1', count=3)   # /api/*、DICOMweb 研究查詢／存入、FHIR metadata
     text = replace(text, "uri: http://api:8000/authz/check", f"uri: http://api{SVC}:8000/authz/check", count=2)
+    text = replace(text, "uri: http://api:8000/authz/fhir-result", f"uri: http://api{SVC}:8000/authz/fhir-result", count=1)
     text = replace(text, '"orthanc:8042": 1', f'"orthanc{SVC}:8042": 1', count=1)
     text = replace(text, '"ohif:80": 1', f'"ohif{SVC}:80": 1', count=1)
     text = replace(text, '"web:8080": 1', f'"web{SVC}:8080": 1', count=1)

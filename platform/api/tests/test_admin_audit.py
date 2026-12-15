@@ -37,7 +37,8 @@ def test_lists_newest_first_with_every_required_field(client, add_user, session)
     page = _get(client, admin)
     assert page["total"] == 6 and page["page"] == 1 and page["page_size"] == 50
     first = page["items"][0]
-    assert set(first) == {"id", "at", "actor", "category", "action", "target", "result", "source_ip", "detail"}
+    assert set(first) == {"id", "at", "actor", "category", "action", "target", "result", "source_ip", "detail",
+                          "project_id", "project_name"}
     assert (first["actor"], first["category"], first["action"], first["result"], first["source_ip"]) == (
         "fhir-scheduler", "data_exchange", "etl.run", "failed", None)
     assert [i["detail"]["n"] for i in page["items"]] == [5, 4, 3, 2, 1, 0]
@@ -104,3 +105,84 @@ def test_tc_ss_07_admin_cannot_modify_or_delete_audit(client, add_user, session)
         for path in (f"/api/admin/audit/{audit_id}", "/api/admin/audit"):
             assert client.request(method, path, headers=admin, json={}).status_code in (404, 405), (method, path)
     assert session.query(AuditLog).count() == 6
+
+
+# ---------- G1-22 專案篩選與專案名稱、G4-05 LLM 類別與 PI 檢視本專案稽核 ----------
+
+def _projects(session):
+    from app.models import Project
+    p1, p2 = Project(name="肝癌 TACE 預後研究"), Project(name="另一個專案")
+    session.add_all([p1, p2])
+    session.commit()
+    rows = [
+        ("admin01", AuditCategory.PROJECT, "create", f"project:{p1.id}", {}),
+        ("admin01", AuditCategory.ROLE, "assign", f"project:{p1.id}/user:2", {}),
+        ("pi01", AuditCategory.TRAINING, "training.start", "training_run:7", {"project_id": p1.id}),
+        ("pi01", AuditCategory.INFERENCE, "llm.chat", "chat:3", {"project_id": p1.id, "patients": ["SYN-42-1001"]}),
+        ("admin01", AuditCategory.PROJECT, "create", f"project:{p2.id}", {}),
+        ("admin01", AuditCategory.PROJECT, "create", f"project:{p1.id}0", {}),   # 專案編號前綴相同但不是同一個
+        ("admin01", AuditCategory.ACCOUNT, "create", "user:2", {}),
+        ("admin01", AuditCategory.PROJECT, "monitoring.test_alert", "alert-category:gpu", {}),
+    ]
+    for actor, category, action, target, detail in rows:
+        record(session, actor=actor, category=category, action=action, target=target, detail=detail)
+    session.commit()
+    return p1, p2
+
+
+def test_filters_by_project_and_shows_project_name(client, add_user, session):
+    _, admin = add_user("admin01", AccountType.ADMIN)
+    p1, p2 = _projects(session)
+    page = _get(client, admin, project_id=p1.id)
+    assert sorted(i["action"] for i in page["items"]) == ["assign", "create", "llm.chat", "training.start"]
+    assert {i["project_name"] for i in page["items"]} == {"肝癌 TACE 預後研究"}
+    assert {i["project_id"] for i in page["items"]} == {p1.id}
+    other = _get(client, admin, project_id=p2.id)
+    assert [(i["target"], i["project_name"]) for i in other["items"]] == [(f"project:{p2.id}", "另一個專案")]
+    account = next(i for i in _get(client, admin)["items"] if i["target"] == "user:2")
+    assert account["project_id"] is None and account["project_name"] is None
+
+
+def test_llm_and_monitoring_have_their_own_category_including_old_rows(client, add_user, session):
+    from app.models import AuditLog as Row
+    _, admin = add_user("admin01", AccountType.ADMIN)
+    _projects(session)
+    # 改版前寫入的舊紀錄：llm.* 記在推論、monitoring.* 記在專案
+    session.add(Row(actor="pi01", category="inference", action="llm.service.invoke", target="llm-service:x",
+                    result="success", detail={}))
+    session.add(Row(actor="admin01", category="project", action="monitoring.test_alert", target="alert-category:x",
+                    result="success", detail={}))
+    session.commit()
+    stored = {(r.action, r.category) for r in session.query(Row).filter(Row.action.like("llm.%"))}
+    assert ("llm.chat", "llm") in stored                      # 新寫入：record() 依動作歸到 LLM
+    llm = _get(client, admin, category="llm")
+    assert sorted(i["action"] for i in llm["items"]) == ["llm.chat", "llm.service.invoke"]
+    assert {i["category"] for i in llm["items"]} == {"llm"}
+    assert all(i["action"].startswith("monitoring.") for i in _get(client, admin, category="monitoring")["items"])
+    assert _get(client, admin, category="monitoring")["total"] == 2
+    assert not any(i["action"].startswith(("llm.", "monitoring.")) for i in
+                   _get(client, admin, category="inference")["items"] + _get(client, admin, category="project")["items"])
+
+
+def test_pi_sees_only_own_project_audit(client, add_user, session):
+    from app.models import Membership
+    p1, p2 = _projects(session)
+    pi, pi_h = add_user("pi01")
+    md, md_h = add_user("md01")
+    session.add_all([
+        Membership(user_id=pi.id, project_id=p1.id, role="principal_investigator",
+                   permissions=["project", "training", "labeling", "coding", "prediction"]),
+        Membership(user_id=md.id, project_id=p1.id, role="medical_doctor", permissions=["project", "labeling"]),
+    ])
+    session.commit()
+    r = client.get(f"/api/projects/{p1.id}/audit", headers=pi_h)
+    assert r.status_code == 200, r.text
+    assert {i["project_id"] for i in r.json()["items"]} == {p1.id} and r.json()["total"] == 4
+    llm = client.get(f"/api/projects/{p1.id}/audit", headers=pi_h, params={"category": "llm"}).json()
+    assert [i["detail"]["patients"] for i in llm["items"]] == [["SYN-42-1001"]]
+    assert client.get(f"/api/projects/{p2.id}/audit", headers=pi_h).status_code == 403     # 不是這個專案的 PI
+    assert client.get(f"/api/projects/{p1.id}/audit", headers=md_h).status_code == 403     # 成員但不是 PI
+    assert client.get("/api/admin/audit", headers=pi_h).status_code == 403
+    assert client.get(f"/api/projects/{p1.id}/audit").status_code == 401
+    _, admin = add_user("admin01", AccountType.ADMIN)
+    assert client.get(f"/api/projects/{p2.id}/audit", headers=admin).json()["total"] == 1

@@ -606,4 +606,23 @@ def test_oom_killed_job_reports_memory_message():
 
     batch.jobs["j6"] = job(conditions=[("Failed", "BackoffLimitExceeded", "x")])
     got = make_backend(core=FakeCore(pods=[pod("j6", "w3", None)]), batch=batch).get("j6")
-    assert got.message == "工作失敗：BackoffLimitExceeded", "不是記憶體不足時維持原本的原因"
+    assert got.message == "工作執行失敗：容器以錯誤結束", "不是記憶體不足時用中文說明原因代碼"
+
+
+def test_failed_job_message_has_exit_code_and_log_tail():
+    """失敗訊息用中文，附容器結束碼與最後幾行紀錄（terminationMessagePolicy＝FallbackToLogsOnError）；smoke G5-10。"""
+    from kubernetes.client import V1ContainerState, V1ContainerStateTerminated, V1ContainerStatus
+
+    from app.scheduling.kube import failure_text
+    batch = FakeBatch()
+    batch.jobs["j7"] = job(conditions=[("Failed", "BackoffLimitExceeded", "x")])
+    p = pod("j7", "w3", None)
+    p.status.container_statuses = [V1ContainerStatus(
+        name="job", image="i", image_id="", ready=False, restart_count=0,
+        state=V1ContainerState(terminated=V1ContainerStateTerminated(
+            exit_code=1, reason="Error", message="a\nb\nc\n測試工作：依設定以失敗結束\n")))]
+    got = make_backend(core=FakeCore(pods=[p]), batch=batch).get("j7")
+    assert got.message == "工作執行失敗：容器以錯誤結束（容器結束碼 1；最後的紀錄：b／c／測試工作：依設定以失敗結束）"
+    assert "BackoffLimitExceeded" not in got.message
+    assert failure_text("DeadlineExceeded") == "超過執行時限"
+    assert failure_text("Weird") == "工作執行失敗（原因代碼 Weird）"

@@ -230,3 +230,19 @@ def test_tc_c01_05_times_come_from_the_backend_not_from_polling(client, backend,
     assert (at(first, "finished_at") - at(first, "started_at")).total_seconds() == 10
     assert (at(third, "started_at") - at(first, "started_at")).total_seconds() == 10   # 第 1 件結束才輪到
     assert (at(third, "finished_at") - at(third, "started_at")).total_seconds() == 10
+
+
+def test_fail_now_releases_resources_for_next_job(client, backend, p1, ra, member, session):
+    """測試工作「立即失敗」（smoke G5-14）：不必等執行秒數，失敗後下一件接著執行；只限送出者或 Admin。"""
+    a, b, c = (submit(client, p1, ra, duration_seconds=600) for _ in range(3))
+    assert [status(client, p1, ra, j) for j in (a, b, c)] == ["running", "running", "queued"]
+    other = member(p1, "ra09")
+    assert client.post(f"{jobs_url(p1, a['id'])}/fail-now", headers=other).status_code == 403
+    r = client.post(f"{jobs_url(p1, a['id'])}/fail-now", headers=ra)
+    assert r.status_code == 200, r.text
+    assert r.json()["status"] == "failed" and "立即以失敗結束" in r.json()["message"]
+    assert status(client, p1, ra, c) == "running"
+    again = client.post(f"{jobs_url(p1, a['id'])}/fail-now", headers=ra)
+    assert again.status_code == 409
+    rows = session.scalars(select(AuditLog).where(AuditLog.target == f"job:{a['id']}")).all()
+    assert [r.action for r in rows][-1] == "job.fail_now"

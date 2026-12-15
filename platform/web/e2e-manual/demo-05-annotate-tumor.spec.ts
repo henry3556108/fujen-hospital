@@ -9,7 +9,7 @@ import { startScenario } from './kit';
 // 筆畫位置取自專家標註 DICOM-SEG 的 Mass（第 42 張，512×512 像素座標，向內縮 12 像素後每 22 列一筆）。
 export const SUBS: Sub[] = [
   { zh: '放射科醫師開始在 CT 上標註腫瘤。', en: 'The radiologist starts annotating tumors on the CT.' },
-  { zh: '用筆刷沿著腫瘤塗出範圍，可以調整筆刷大小和透明度。', en: 'Paint the tumor region with a brush; size and opacity are adjustable.' },
+  { zh: '用筆刷沿著腫瘤塗出範圍，可以調整筆刷大小和標註透明度。', en: 'Paint the tumor region with a brush; brush size and overlay transparency are adjustable.' },
   { zh: '每次儲存都會留下版本，之後可以比較或還原。', en: 'Every save creates a version that can be compared or restored.' },
   { zh: '同一個工作台也能做分類和框選，對應不同的模型種類。', en: 'The same workspace supports classification and bounding boxes for other model types.' },
 ];
@@ -36,7 +36,7 @@ async function drag(p: Page, a: readonly [number, number], b: readonly [number, 
 
 test('demo-05 醫師標註腫瘤', async ({ browser }) => {
   test.setTimeout(15 * 60_000);
-  const s = await startScenario(browser, { id: 'demo-05', title: '醫師標註腫瘤', role: process.env.DEMO_DOCTOR || 'md01', manual: '演示影片', project: PROJECT });
+  const s = await startScenario(browser, { id: 'demo-05', title: '醫師標註腫瘤', role: 'md01', manual: '演示影片', project: PROJECT });
   const p = s.page;
 
   await s.step(SUBS[0].zh, sideNav(p).getByRole('link', { name: SIDE.labeling, exact: true }), 'click');
@@ -63,6 +63,12 @@ test('demo-05 醫師標註腫瘤', async ({ browser }) => {
   const info = p.getByTestId('mask-info');
   console.log(`[demo-05] ${flat(await info.innerText())}`);
   await s.step('下方顯示塗了多少像素', info, undefined);
+  // G3-07：標註透明度滑桿（只影響畫面），調高看清楚底下的腫瘤邊緣，再調回來
+  const opacity = p.getByRole('slider', { name: '標註透明度' });
+  await s.step('「標註透明度」調到最透明（90%）對照原圖', opacity, { press: 'End' });
+  await opacity.fill('40'); // 調回 40%（kit 的 fill 會先清空，range 不接受空值，直接設值）
+  await expect(opacity).toHaveValue('40');
+  await s.note('標註透明度 40%');
   await s.step('按「只儲存」', p.getByRole('button', { name: '只儲存', exact: true }), 'click');
   const status = p.getByTestId('workbench-status');
   await expect(status).toContainText('已儲存分割標註', { timeout: 30_000 });

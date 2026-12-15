@@ -115,7 +115,7 @@ function SaveScope({ filters, onSaved, onCancel }: { filters: ScopeFilters; onSa
     <form aria-label="儲存資料範圍" className="card section" onSubmit={submit} noValidate>
       <ApiErrorAlert error={error} />
       <p className="text-muted">
-        資料範圍存的是目前的篩選條件，之後新加入、符合條件的影像也會算在裡面。儲存資料範圍只是研究選取，不會改變專案的 Accession Number 清單。
+        資料範圍存的是目前的篩選條件，之後新加入、符合條件的影像也會算在裡面。儲存資料範圍只是研究選取，不會改變專案的檢查編號（Accession）清單。
       </p>
       <div className="field">
         <label htmlFor="scope-name">資料範圍名稱</label>
@@ -275,10 +275,16 @@ export function StudiesPage({ adding = false }: { adding?: boolean }) {
           <div className="rd-filter__grid">
             {scopes.data && scopes.data.length > 0 && <ScopeSelect id="f-scope" scopes={scopes.data} value={scopeId} onChange={chooseScope} />}
             <div className="field">
-              <label htmlFor="f-accession" title="DICOM 欄位 Accession Number（影像編號），輸入部分文字即可">
-                Accession Number<span className="visually-hidden">（包含）</span>
+              <label htmlFor="f-accession" title="檢查編號是 DICOM 欄位 Accession Number：一次檢查一個號碼，不是單張影像的編號。輸入部分文字即可">
+                檢查編號（Accession）<span className="visually-hidden">（包含）</span>
               </label>
-              <input id="f-accession" className="input" placeholder="Accession Number" value={draft.accession_number} onChange={set('accession_number')} />
+              <input id="f-accession" className="input" placeholder="檢查編號" value={draft.accession_number} onChange={set('accession_number')} />
+            </div>
+            <div className="field">
+              <label htmlFor="f-patient-id" title="DICOM 欄位 Patient ID（病歷號），輸入部分文字即可">
+                病歷號<span className="visually-hidden">（包含）</span>
+              </label>
+              <input id="f-patient-id" className="input" placeholder="病歷號" value={draft.patient_id} onChange={set('patient_id')} />
             </div>
             <div className="field">
               <label htmlFor="f-modality" title="DICOM 欄位 Modality">
@@ -372,7 +378,7 @@ export function StudiesPage({ adding = false }: { adding?: boolean }) {
           <table aria-label="影像清單" className="rd-study-table">
             <thead>
               <tr>
-                <th scope="col" className="rd-nowrap">影像編號</th>
+                <th scope="col" className="rd-nowrap">檢查編號（Accession）</th>
                 <th scope="col" className="rd-nowrap">Study Date</th>
                 <th scope="col" className="rd-nowrap">Modality</th>
                 <th scope="col" className="rd-desc">Study Description</th>

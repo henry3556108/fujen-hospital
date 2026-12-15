@@ -5,6 +5,7 @@ import {
   isImageKind,
   labelDatasetIdOf,
   type Catalogue,
+  type DisplayLabels,
   type LabelSource,
   type ParamSpec,
   type SplitBy,
@@ -47,6 +48,12 @@ export interface FormState {
   /** 結構式的切分方式（舊設定沒有＝隨機）與分組欄位 */
   splitBy: SplitBy;
   groupColumn: string;
+  /** 依欄位切分時的切分欄位（值是 train／validation／test） */
+  splitColumn: string;
+  /** 顯示名稱（選填）：Target 的中文名稱；類別、欄位的中文名稱每行一個「值＝名稱」 */
+  targetLabel: string;
+  classLabels: string;
+  columnLabels: string;
   // 共用
   train: string;
   validation: string;
@@ -113,6 +120,10 @@ export function emptyForm(catalogue: Catalogue, kind: TrainingKind = 'image_clas
     folds: '5',
     splitBy: 'random',
     groupColumn: '',
+    splitColumn: '',
+    targetLabel: '',
+    classLabels: '',
+    columnLabels: '',
     train: pct(catalogue.default_split.train),
     validation: pct(catalogue.default_split.validation),
     test: pct(catalogue.default_split.test),
@@ -136,7 +147,8 @@ export function changeKind(catalogue: Catalogue, form: FormState, kind: Training
     datasetId: form.datasetId, target: form.target, features: form.features, steps: form.steps, missing: form.missing,
     keepTarget: form.keepTarget, validationMethod: form.validationMethod, folds: form.folds,
     // 依 Target 分層只限分類：換成迴歸時改回隨機
-    splitBy: form.splitBy === 'stratified' && kind !== 'tabular_classification' ? 'random' : form.splitBy, groupColumn: form.groupColumn };
+    splitBy: form.splitBy === 'stratified' && kind !== 'tabular_classification' ? 'random' : form.splitBy, groupColumn: form.groupColumn,
+    splitColumn: form.splitColumn, targetLabel: form.targetLabel, classLabels: form.classLabels, columnLabels: form.columnLabels };
 }
 
 export function changeAlgorithm(catalogue: Catalogue, form: FormState, algorithm: string): FormState {
@@ -188,6 +200,10 @@ export function formFromSetting(catalogue: Catalogue, setting: TrainingSetting):
     }
     form.splitBy = c.validation?.split_by ?? 'random';
     form.groupColumn = c.validation?.group_column ?? '';
+    form.splitColumn = c.validation?.split_column ?? '';
+    form.targetLabel = c.tabular.labels?.target ?? '';
+    form.classLabels = pairsText(c.tabular.labels?.classes);
+    form.columnLabels = pairsText(c.tabular.labels?.columns);
   }
   const specs = hyperSpecs(catalogue, c.kind, form.algorithm);
   form.hyper = Object.fromEntries(specs.map((p) => [p.name, paramValue(p, c.hyperparameters[p.name])]));
@@ -198,6 +214,33 @@ export function formFromSetting(catalogue: Catalogue, setting: TrainingSetting):
 export function suggestKind(kind: string | undefined, distinct: number | null): TrainingKind {
   if (kind === 'numeric' && (distinct === null || distinct > 10)) return 'tabular_regression';
   return 'tabular_classification';
+}
+
+/** 「值＝名稱」每行一個（＝或 = 都可以）↔ 物件；空白行與沒有名稱的行略過 */
+export function parsePairs(text: string): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const line of text.split(/\n+/)) {
+    const at = line.search(/[＝=]/);
+    if (at <= 0) continue;
+    const key = line.slice(0, at).trim();
+    const value = line.slice(at + 1).trim();
+    if (key && value) out[key] = value;
+  }
+  return out;
+}
+
+export const pairsText = (pairs: Record<string, string> | undefined) => Object.entries(pairs ?? {}).map(([k, v]) => `${k}＝${v}`).join('\n');
+
+/** 表單的顯示名稱 → 設定的 labels；全部空白時是 undefined（設定裡不出現，與舊設定相同） */
+export function labelsFromForm(form: Pick<FormState, 'targetLabel' | 'classLabels' | 'columnLabels'>): DisplayLabels | undefined {
+  const classes = parsePairs(form.classLabels);
+  const columns = parsePairs(form.columnLabels);
+  const out: DisplayLabels = {
+    ...(form.targetLabel.trim() ? { target: form.targetLabel.trim() } : {}),
+    ...(Object.keys(classes).length ? { classes } : {}),
+    ...(Object.keys(columns).length ? { columns } : {}),
+  };
+  return Object.keys(out).length ? out : undefined;
 }
 
 const list = (text: string) => text.split(/[,，、\n]+/).map((s) => s.trim()).filter(Boolean);
@@ -222,9 +265,11 @@ export function configFromForm(catalogue: Catalogue, form: FormState): TrainingC
         ...(kfold ? { method: 'kfold' as const, folds: Number(form.folds) } : { method: 'holdout' as const }),
         ...(form.splitBy === 'stratified' ? { split_by: 'stratified' as const } : {}),
         ...(form.splitBy === 'group' ? { split_by: 'group' as const, group_column: form.groupColumn } : {}),
+        ...(form.splitBy === 'column' ? { split_by: 'column' as const, split_column: form.splitColumn } : {}),
       },
       tabular: { target: form.target, features: form.features, steps: form.steps, algorithm: form.algorithm, missing: form.missing,
-        ...(form.keepTarget && form.keepTarget !== form.target ? { keep_target: form.keepTarget } : {}) },
+        ...(form.keepTarget && form.keepTarget !== form.target ? { keep_target: form.keepTarget } : {}),
+        ...(labelsFromForm(form) ? { labels: labelsFromForm(form) } : {}) },
     };
   }
   const labels = list(form.labels);
@@ -455,5 +500,6 @@ export function augmentationText(config: TrainingConfig): string | null {
 export function splitByText(validation: TrainingConfig['validation']): string {
   if (validation?.split_by === 'stratified') return '依 Target 分層切分（各份的類別比例與全體相同）';
   if (validation?.split_by === 'group') return `依欄位「${validation.group_column}」分組切分（同一個值只會在同一份）`;
+  if (validation?.split_by === 'column') return `依欄位「${validation.split_column}」切分（資料已標好 train／validation／test）`;
   return '隨機切分';
 }

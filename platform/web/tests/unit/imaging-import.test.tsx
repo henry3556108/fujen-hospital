@@ -226,8 +226,8 @@ describe('PACS 查詢取像', () => {
 
   it('TC-B01-08 with an allowlist, PACS only lists studies on it', async () => {
     const admin = await renderApp('/admin/allowlist', 'admin01');
-    const form = await screen.findByRole('form', { name: '設定 Accession Number 清單' });
-    await admin.user.type(within(form).getByLabelText(/^Accession Number/), 'ACC0003');
+    const form = await screen.findByRole('form', { name: '設定檢查編號（Accession）清單' });
+    await admin.user.type(within(form).getByLabelText(/^檢查編號（一行一筆/), 'ACC0003');
     {
       // Accession Number 清單儲存前要勾「已確認變更範圍」（F7）
       const ok = within(form).queryByRole('checkbox', { name: /已確認變更範圍/ });
@@ -235,7 +235,7 @@ describe('PACS 查詢取像', () => {
     }
     await admin.user.click(within(form).getByRole('button', { name: '儲存清單' }));
     await admin.user.click(await screen.findByRole('button', { name: '確定儲存' }));
-    await screen.findByText('已儲存 Accession Number 清單，共 1 筆');
+    await screen.findByText('已儲存檢查編號（Accession）清單，共 1 筆');
     admin.unmount();
 
     const { user } = await renderApp('/data/imaging/pacs', 'ra01');

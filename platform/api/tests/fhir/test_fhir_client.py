@@ -270,3 +270,9 @@ def test_fhir_from_env_reads_retry_settings():
     assert client._transient_retries == 5 and client._retry_delay == 1.0
     default = fhir_from_env({"FHIR_URL": "http://hapi:8080/fhir"})
     assert default._transient_retries == 3 and default._retry_delay == 2.0
+
+
+def test_explain_error_gives_chinese_reason_for_common_format_errors():
+    from app.fhir.client import explain_error
+    text = "HAPI-0450: Not a valid date format: '1980-13-45'"
+    assert explain_error(text) == f"FHIR 伺服器拒絕這批資料：日期「1980-13-45」不是存在的日期或格式錯誤（應為 YYYY-MM-DD）（{text}）"

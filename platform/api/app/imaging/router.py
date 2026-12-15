@@ -154,7 +154,7 @@ def get_job(job_id: int, ctx: ProjectContext = Depends(can_read)) -> dict:
 def list_studies(modality: str | None = None, patient_sex: str | None = None, study_description: str | None = None,
                  study_date: str | None = None, series_description: str | None = None,
                  study_date_from: str | None = None, study_date_to: str | None = None,
-                 accession_number: str | None = None, scope_id: int | None = None,
+                 accession_number: str | None = None, patient_id: str | None = None, scope_id: int | None = None,
                  limit: int | None = Query(None, ge=1, le=500), offset: int = Query(0, ge=0),
                  ctx: ProjectContext = Depends(can_read)) -> list[dict] | dict:
     """不帶 limit：回完整陣列（既有行為）。帶 limit：分頁，回 {items, total, offset, limit}。
@@ -162,7 +162,7 @@ def list_studies(modality: str | None = None, patient_sex: str | None = None, st
     filters = dict(modality=modality, patient_sex=patient_sex, study_description=study_description,
                    study_date=study_date, series_description=series_description,
                    study_date_from=study_date_from, study_date_to=study_date_to,
-                   accession_number=accession_number)
+                   accession_number=accession_number, patient_id=patient_id)
     if scope_id is not None:
         filters["scope_filters"] = scopes.get_scope(ctx.session, ctx.project.id, scope_id).filters or {}
     if limit is None:
@@ -230,7 +230,7 @@ def get_allowlist(ctx: ProjectContext = Depends(can_read)) -> dict:
 @router.put("/accession-allowlist")
 def put_allowlist(body: AllowlistBody, request: Request, ctx: ProjectContext = Depends(can_read)) -> dict:
     if ctx.user.account_type != AccountType.ADMIN:
-        raise HTTPException(403, "需要 Admin 權限才能設定 Accession 清單")
+        raise HTTPException(403, "需要 Admin 權限才能設定檢查編號（Accession）清單")
     accessions = service.set_allowlist(ctx.session, project_id=ctx.project.id, actor=ctx.user.username,
                                        accessions=body.accession_numbers, source_ip=client_ip(request))
     return {"accession_numbers": accessions}
@@ -240,7 +240,7 @@ def put_allowlist(body: AllowlistBody, request: Request, ctx: ProjectContext = D
 def allowlist_impact(body: AllowlistBody, ctx: ProjectContext = Depends(can_read)) -> dict:
     """儲存清單前的影響預覽（不改任何資料）：哪些既有影像會被隱藏並送審、哪些審核中會直接放行。"""
     if ctx.user.account_type != AccountType.ADMIN:
-        raise HTTPException(403, "需要 Admin 權限才能設定 Accession 清單")
+        raise HTTPException(403, "需要 Admin 權限才能設定檢查編號（Accession）清單")
     return reviews.allowlist_impact(ctx.session, project_id=ctx.project.id,
                                     current=set(service.allowlist(ctx.session, ctx.project.id)),
                                     wanted=set(body.accession_numbers))
@@ -289,7 +289,7 @@ def pacs_retrieve(body: RetrieveBody, request: Request, ctx: ProjectContext = De
 def get_study(study_uid: str, ctx: ProjectContext = Depends(can_read)) -> dict:
     study = service.find_accessible_study(ctx.session, ctx.project.id, study_uid)
     if study is None:
-        raise HTTPException(404, "找不到研究，或不在本專案的 Accession 清單內")
+        raise HTTPException(404, "找不到研究，或不在本專案的檢查編號（Accession）清單內")
     return service.studies_to_dicts(ctx.session, [study])[0]
 
 

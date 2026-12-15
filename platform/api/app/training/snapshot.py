@@ -104,7 +104,7 @@ def _dicom(session: Session, store: ObjectStore, orthanc: OrthancClient | None, 
     if source["studies"] != "all":
         missing = [u for u in source["studies"] if u not in studies]
         if missing:
-            raise ConfigError(f"研究不在本專案或不在 Accession 清單內：{'、'.join(missing)}")
+            raise ConfigError(f"研究不在本專案或不在檢查編號（Accession）清單內：{'、'.join(missing)}")
         studies = {u: studies[u] for u in source["studies"]}
     rows = session.execute(
         select(ImagingInstance.sop_instance_uid, ImagingInstance.source_path, ImagingStudy.study_instance_uid,

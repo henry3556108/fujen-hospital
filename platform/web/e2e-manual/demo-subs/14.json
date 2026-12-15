@@ -1,7 +1,7 @@
 [
   {
-    "zh": "設定院內系統的 FHIR 資料來源（本片使用模擬資料）。",
-    "en": "Configure a hospital FHIR data source (simulated data in this video)."
+    "zh": "設定院內系統的資料來源（本片使用模擬資料）。",
+    "en": "Configure a hospital data source (simulated data in this video)."
   },
   {
     "zh": "選擇資料要寫入的研究專案。",
@@ -12,16 +12,16 @@
     "en": "Open the \"Data ingestion & mapping\" tab."
   },
   {
-    "zh": "按「＋ 新增來源」，選模擬的 HL7 入院訊息檔。",
-    "en": "Click \"+ Add source\" and choose the simulated HL7 admission file."
+    "zh": "按「＋ 新增來源」，選 20 位病人的入院訊息檔。",
+    "en": "Click \"+ Add source\" and choose the admission messages of 20 patients."
   },
   {
     "zh": "按「新增來源」。",
     "en": "Click \"Add source\"."
   },
   {
-    "zh": "設定 FHIR 欄位如何對應到研究用的欄位。",
-    "en": "Map FHIR fields to research data fields."
+    "zh": "設定院內資料的欄位如何對應成 FHIR 格式。",
+    "en": "Map hospital data fields to the FHIR format."
   },
   {
     "zh": "按「排程任務」分頁，設定每天自動同步。",
@@ -36,31 +36,51 @@
     "en": "Back in \"Data ingestion & mapping\", click \"Run conversion\"."
   },
   {
-    "zh": "轉換完成，顯示讀取與寫入的筆數。",
-    "en": "Conversion finished, showing records read and written."
+    "zh": "轉換完成：20 位病人和入院紀錄寫進 FHIR。",
+    "en": "Done: 20 patients and their admissions are now in FHIR."
   },
   {
-    "zh": "平台也能接收 HL7 訊息，自動轉成 FHIR 格式。",
-    "en": "The platform also receives HL7 messages and converts them to FHIR."
+    "zh": "平台也能即時接收 HL7 訊息，自動轉成 FHIR。",
+    "en": "The platform also receives HL7 messages in real time and converts them to FHIR."
   },
   {
     "zh": "設定哪個院內系統送來的訊息歸到哪個專案。",
     "en": "Set which hospital system's messages go to which project."
   },
   {
-    "zh": "院方介面引擎送出一則入院訊息，平台回覆 AA 已寫入。",
-    "en": "The interface engine sends an admission message; the platform replies AA (stored)."
+    "zh": "院方送出 4 位病人的入院與 AFP 檢驗，平台回 AA。",
+    "en": "The hospital sends admissions and AFP results of 4 patients; the platform replies AA."
   },
   {
-    "zh": "在 FHIR Resource 查得到這位病人。",
-    "en": "The patient now appears in FHIR Resources."
+    "zh": "生日寫錯的訊息被擋下，回覆 AE 並說明原因。",
+    "en": "A message with an invalid birth date is rejected with AE and the reason."
   },
   {
     "zh": "經平台的 FHIR API 送一筆正確的病人資料。",
     "en": "A valid patient record is sent through the platform FHIR API."
   },
   {
-    "zh": "格式錯誤的資料會被擋下並記錄原因。",
-    "en": "Invalid data is rejected and the reason is recorded."
+    "zh": "性別、生日格式錯誤的資料被擋下。",
+    "en": "A record with an invalid gender and birth date is rejected."
+  },
+  {
+    "zh": "稽核紀錄寫下被拒的原因。",
+    "en": "The audit log records why it was rejected."
+  },
+  {
+    "zh": "用病歷號查得到病人、入院和檢驗資料。",
+    "en": "Search by medical record number to see the patient, admission and lab results."
+  },
+  {
+    "zh": "把 FHIR 資料匯出成研究用的結構式資料集。",
+    "en": "Export the FHIR data as a structured research dataset."
+  },
+  {
+    "zh": "一位病人一列，接著就能在研究中使用。",
+    "en": "One row per patient, ready for research."
+  },
+  {
+    "zh": "研究助理經 FHIR API 只能讀取，不能寫入。",
+    "en": "A research assistant can read through the FHIR API, but not write."
   }
 ]

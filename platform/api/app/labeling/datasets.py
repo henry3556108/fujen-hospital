@@ -21,7 +21,7 @@ from app.labeling.payloads import MAX_LABEL, InvalidPayload, labels_of
 from app.models import Project
 
 TASKS = ("classification", "detection", "segmentation")
-SOURCES = ("manual", "csv", "fhir", "autolabel")
+SOURCES = ("manual", "csv", "fhir", "autolabel", "dicom_seg")
 DEFAULT_SUFFIX = {"classification": "分類標註", "detection": "偵測標註", "segmentation": "分割標註"}
 
 

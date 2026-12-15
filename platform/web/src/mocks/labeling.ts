@@ -233,7 +233,7 @@ function summary(projectId: number): LabelSummary {
     total: rows.length,
     rated: rows.filter((a) => a.rating !== null).length,
     by_kind: count(kinds, (a) => a.kind),
-    by_source: count(['manual', 'csv', 'fhir', 'autolabel'] as const, (a) => a.source),
+    by_source: count(['manual', 'csv', 'fhir', 'autolabel', 'dicom_seg'] as const, (a) => a.source),
     labels,
     pending:
       studiesOf(projectId).filter((s) => !rows.some((a) => a.study_instance_uid === s.study_instance_uid && a.status !== 'draft')).length +
@@ -385,7 +385,7 @@ function parseCsv(text: string): string[][] {
 
 const KEY_ALIASES: Record<string, string[]> = {
   patient_id: ['patient_id', 'patientid', '病歷號', '病歷號碼', 'chart_no', 'mrn'],
-  accession_number: ['accession_number', 'accessionnumber', 'accession', '影像編號', '檢查單號'],
+  accession_number: ['accession_number', 'accessionnumber', 'accession', '影像編號', '檢查單號', '檢查編號'],
 };
 const LABEL_ALIASES = ['diagnosis', 'label', '診斷', '診斷結果'];
 
@@ -464,6 +464,7 @@ function datasetJson(d: MockLabelDataset): LabelDataset {
         manual: confirmed.filter((a) => a.source === 'manual').length,
         csv: confirmed.filter((a) => a.source === 'csv').length,
         fhir: confirmed.filter((a) => a.source === 'fhir').length,
+        dicom_seg: confirmed.filter((a) => a.source === 'dicom_seg').length,
         autolabel: confirmed.filter((a) => a.source === 'autolabel').length,
       },
       drafts_excluded: rows.length - confirmed.length,
@@ -576,7 +577,7 @@ function classifyRows(
     if ((perKey.get(r.key)?.size ?? 0) > 1) {
       return { ...item, status: 'conflict', reason: `同一個鍵有不同的診斷結果：${[...perKey.get(r.key)!].sort().join('、')}` };
     }
-    if (matches.length === 0) return { ...item, status: 'unmatched', reason: '專案內找不到對應的研究（或不在 Accession Number 清單內）' };
+    if (matches.length === 0) return { ...item, status: 'unmatched', reason: '專案內找不到對應的研究（或不在檢查編號（Accession）清單內）' };
     if (!written.has(r.key)) {
       written.set(
         r.key,
@@ -707,7 +708,7 @@ const labelingHandlers = [
     const sop = typeof b.sop_instance_uid === 'string' ? b.sop_instance_uid : null;
     if (kind !== 'classification' && !sop) return detail(422, '分割與偵測標註必須指定影像（sop_instance_uid）');
     const study = findStudy(ctx.projectId, String(b.study_instance_uid));
-    if (!study) return detail(404, '找不到研究，或不在本專案的 Accession Number 清單內');
+    if (!study) return detail(404, '找不到研究，或不在本專案的檢查編號（Accession）清單內');
     if (sop && !study.sop_instance_uids.includes(sop)) return detail(404, '找不到影像，或影像不屬於這個研究與序列');
     const s = load();
     const a: Annotation = {
@@ -795,7 +796,7 @@ const labelingHandlers = [
     if (ctx instanceof Response) return ctx;
     const form = await request.formData();
     const key = String(form.get('key') ?? '');
-    if (!(key in KEY_ALIASES)) return detail(422, 'key 必須是 patient_id（病歷號）或 accession_number（影像編號）');
+    if (!(key in KEY_ALIASES)) return detail(422, 'key 必須是 patient_id（病歷號）或 accession_number（檢查編號）');
     const file = form.get('file');
     // 不用 instanceof：測試環境裡 fetch 產生的 File 與全域的 Blob 來自不同實作
     const text = file && typeof file === 'object' && 'text' in file ? await (file as Blob).text() : '';
@@ -809,6 +810,64 @@ const labelingHandlers = [
     if (lines.length === 1) return detail(422, 'CSV 沒有資料列');
     const rows = lines.slice(1).map((l, i) => ({ row: i + 2, key: l[keyAt] ?? '', label: l[labelAt] ?? '' }));
     return classifyRows(ctx, rows, key, 'csv', String(form.get('dataset_id') ?? '').trim(), String(form.get('dataset_name') ?? '').trim());
+  }),
+
+  // 匯入 DICOM-SEG：模擬環境不解析 DICOM。每個檔對到下一個研究的中間那張，畫一塊「Mass」（mapping 可改名）；
+  // 檔名含 bad 視為不是 DICOM-SEG。同一張影像已有 dicom_seg 標註時算「略過」。
+  http.post(`${LABELS}/import/dicom-seg`, async ({ request, params }) => {
+    const ctx = authorize(request, params.pid, 'labeling');
+    if (ctx instanceof Response) return ctx;
+    const form = await request.formData();
+    const files = form.getAll('files').filter((f): f is File => typeof f === 'object' && f !== null && 'name' in f);
+    if (files.length === 0) return detail(422, '請選擇 DICOM-SEG 檔');
+    const mapping: Record<string, string> = {};
+    for (const part of String(form.get('mapping') ?? '').split(/[,，\n]/).filter((x) => x.trim())) {
+      const [src, dst] = part.split('=');
+      if (!dst?.trim()) return detail(422, `類別對照「${part.trim()}」格式不對，請寫成「原類別=新類別」，例如 Mass=tumor`);
+      mapping[src.trim().toLowerCase()] = dst.trim();
+    }
+    const label = mapping.mass ?? 'Mass';
+    const s = load();
+    const studies = studiesOf(ctx.projectId);
+    const result = { files: files.length, files_ok: 0, failed: 0, frames: 0, frames_used: 0, images: 0, created: 0, updated: 0,
+      skipped: 0, unmatched: 0, labels: [] as string[], annotation_ids: [] as number[], errors: [] as { file: string; reason: string }[] };
+    files.forEach((f, i) => {
+      if (/bad/i.test(f.name)) {
+        result.failed++;
+        result.errors.push({ file: f.name, reason: `${f.name}：不是 DICOM-SEG（Modality 是 CT）` });
+        return;
+      }
+      result.files_ok++;
+      result.frames++;
+      result.frames_used++;
+      result.images++;
+      const study = studies[i % studies.length];
+      const sop = study.sop_instance_uids[Math.floor(study.sop_instance_uids.length / 2)];
+      const fg = 8 * MOCK_SIZE;
+      const payload = normalize('segmentation', { shape: [MOCK_SIZE, MOCK_SIZE], encoding: 'rle', label_names: { background: 0, [label]: 1 },
+        rle: [[0, MOCK_SIZE * MOCK_SIZE - fg], [1, fg]] });
+      const old = s.annotations.find((a) => a.project_id === ctx.projectId && a.source === 'dicom_seg' && a.sop_instance_uid === sop);
+      if (old && JSON.stringify(old.payload) === JSON.stringify(payload)) {
+        result.skipped++;
+        result.annotation_ids.push(old.id);
+      } else if (old) {
+        Object.assign(old, { payload, version: old.version + 1, updated_by: ctx.username, updated_at: now() });
+        result.updated++;
+        result.annotation_ids.push(old.id);
+      } else {
+        const a: Annotation = { id: s.nextAnnotationId++, project_id: ctx.projectId, study_instance_uid: study.study_instance_uid,
+          series_instance_uid: study.series_instance_uid, sop_instance_uid: sop, kind: 'segmentation', payload, source: 'dicom_seg',
+          status: 'confirmed', confirmed_by: ctx.username, confirmed_at: now(), rating: null, version: 1, autolabel_run_id: null,
+          created_by: ctx.username, updated_by: ctx.username, created_at: now(), updated_at: now() };
+        s.annotations.push(a);
+        result.created++;
+        result.annotation_ids.push(a.id);
+      }
+      if (!result.labels.includes(label)) result.labels.push(label);
+    });
+    ensureDefaultDatasets(ctx.projectId, ctx.username);
+    save();
+    return json(result, 201);
   }),
 
   http.post(`${LABELS}/classification-fhir`, async ({ request, params }) => {
@@ -869,7 +928,7 @@ const labelingHandlers = [
     if (ctx instanceof Response) return ctx;
     const b = await bodyOf(request);
     const study = findStudy(ctx.projectId, String(b.study_instance_uid));
-    if (!study) return detail(404, '找不到研究，或不在本專案的 Accession Number 清單內');
+    if (!study) return detail(404, '找不到研究，或不在本專案的檢查編號（Accession）清單內');
     const sop = String(b.sop_instance_uid ?? '');
     if (!study.sop_instance_uids.includes(sop)) return detail(404, '找不到影像，或影像不屬於這個研究與序列');
     const s = load();
@@ -1152,7 +1211,7 @@ const labelingHandlers = [
     const ctx = authorize(request, params.pid, 'project');
     if (ctx instanceof Response) return ctx;
     const s = findStudy(ctx.projectId, String(params.study));
-    if (!s) return detail(403, '研究不在本專案，或不在 Accession Number 清單內');
+    if (!s) return detail(403, '研究不在本專案，或不在檢查編號（Accession）清單內');
     return json([
       {
         '0020000D': value('UI', s.study_instance_uid),
@@ -1166,14 +1225,14 @@ const labelingHandlers = [
     const ctx = authorize(request, params.pid, 'project');
     if (ctx instanceof Response) return ctx;
     const s = findStudy(ctx.projectId, String(params.study));
-    if (!s || s.series_instance_uid !== params.series) return detail(403, '研究不在本專案，或不在 Accession Number 清單內');
+    if (!s || s.series_instance_uid !== params.series) return detail(403, '研究不在本專案，或不在檢查編號（Accession）清單內');
     return json(s.sop_instance_uids.map((_, i) => instanceJson(s, i)));
   }),
   http.get(`${WADO}/series/:series/instances/:sop/frames/1`, ({ request, params }) => {
     const ctx = authorize(request, params.pid, 'project');
     if (ctx instanceof Response) return ctx;
     const s = findStudy(ctx.projectId, String(params.study));
-    if (!s || !s.sop_instance_uids.includes(String(params.sop))) return detail(403, '研究不在本專案，或不在 Accession Number 清單內');
+    if (!s || !s.sop_instance_uids.includes(String(params.sop))) return detail(403, '研究不在本專案，或不在檢查編號（Accession）清單內');
     return framesResponse(String(params.sop));
   }),
   // 工作台切片條的單張縮圖：合成一張灰階示意圖
@@ -1182,7 +1241,7 @@ const labelingHandlers = [
     if (ctx instanceof Response) return ctx;
     const s = findStudy(ctx.projectId, String(params.study));
     const at = s ? s.sop_instance_uids.indexOf(String(params.sop)) : -1;
-    if (!s || at < 0) return detail(403, '研究不在本專案，或不在 Accession Number 清單內');
+    if (!s || at < 0) return detail(403, '研究不在本專案，或不在檢查編號（Accession）清單內');
     const r = 18 + ((at * 7) % 12);
     const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64"><rect width="64" height="64" fill="black"/><circle cx="32" cy="32" r="${r}" fill="gray"/><circle cx="26" cy="30" r="6" fill="dimgray"/><circle cx="38" cy="30" r="6" fill="dimgray"/></svg>`;
     return new HttpResponse(svg, { headers: { 'Content-Type': 'image/svg+xml' } });

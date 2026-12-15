@@ -286,6 +286,13 @@ textarea.input {
 .llm-chat--kb {
   grid-template-columns: minmax(18rem, 26rem) minmax(0, 1fr);
 }
+/* Chat with Knowledge Base 的左欄：RAG 知識庫在上、Prompt Template 在下 */
+.llm-chat__sidecol {
+  display: grid;
+  gap: var(--space-4);
+  align-content: start;
+  min-width: 0;
+}
 .llm-chat__side .ui-card__body > * + * {
   margin-top: var(--space-3);
 }

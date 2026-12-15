@@ -39,8 +39,8 @@ test('B2 圈定這個研究要用的影像', async ({ browser }) => {
   await expect(ok).toBeVisible();
   await s.step('顯示「已儲存資料範圍」與筆數', ok, undefined);
 
-  await s.step('點「Accession Number 清單」分頁', p.getByRole('navigation', { name: '影像分頁' }).getByRole('link', { name: 'Accession Number 清單' }), 'click');
-  await expect(p.getByRole('heading', { name: 'Accession Number 清單' })).toBeVisible();
+  await s.step('點「檢查編號（Accession）清單」分頁', p.getByRole('navigation', { name: '影像分頁' }).getByRole('link', { name: '檢查編號（Accession）清單' }), 'click');
+  await expect(p.getByRole('heading', { name: '檢查編號（Accession）清單' })).toBeVisible();
   await s.note('這份清單決定專案看得到哪些影像', { detail: '清單由系統管理者在管理後台設定，研究區只能查看。' });
 
   await s.step('按左側選單的「影像標註」', sideNav(p).getByRole('link', { name: SIDE.labeling, exact: true }), 'click');
@@ -52,8 +52,8 @@ test('B2 圈定這個研究要用的影像', async ({ browser }) => {
 
   s.section('完成後的樣子', `影像清單上方顯示「已儲存資料範圍「${SCOPE}」，共 5 筆影像」，篩選條件多一個「資料範圍」可選；在「影像標註」的待處理清單選「${SCOPE}」，只會列出範圍內的影像。`);
   s.section('常見問題', [
-    '- 存了資料範圍，專案裡其他影像還在嗎？在。畫面說明「儲存資料範圍只是研究選取，不會改變專案的 Accession Number 清單。」',
-    '- 要限制專案只能看清單內的影像：研究區的「Accession Number 清單」分頁只能查看，畫面顯示「清單由系統管理者設定，需要調整請聯絡系統管理者。」',
+    '- 存了資料範圍，專案裡其他影像還在嗎？在。畫面說明「儲存資料範圍只是研究選取，不會改變專案的檢查編號（Accession）清單。」',
+    '- 要限制專案只能看清單內的影像：研究區的「檢查編號（Accession）清單」分頁只能查看，畫面顯示「清單由系統管理者設定，需要調整請聯絡系統管理者。」',
     '- 建立訓練時不能直接選資料範圍，「影像範圍」只能選「全部影像」或「部分影像」逐筆勾選；要用資料範圍，可先建立選了該範圍的標註資料集，訓練時選這份資料集。',
   ].join('\n'));
   await s.finish();

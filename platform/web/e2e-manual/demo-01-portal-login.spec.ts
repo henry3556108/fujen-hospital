@@ -23,6 +23,9 @@ export const SUBS = [
   { zh: '介面支援 Chrome 和 Edge，畫面大小改變時版面會自動調整。', en: 'The interface supports Chrome and Edge and adapts to different screen sizes.' },
 ];
 const C = SUBS.map((x) => x.zh);
+// 研究專案名稱：正式錄影「肝癌 TACE 預後研究」；smoke 由 DEMO_PROJECT 指定（各鏈各用一個）
+const PROJECT = process.env.DEMO_PROJECT || '肝癌 TACE 預後研究';
+const SMOKE = process.env.DEMO_SMOKE === '1';
 
 const PORTAL = fs.existsSync('/home/manager/Desktop/AI平台入口.html')
   ? '/home/manager/Desktop/AI平台入口.html'
@@ -77,6 +80,8 @@ test('demo-01 平台入口與登入', async ({ browser }) => {
   }
   const status = p.getByRole('region', { name: '系統狀態' });
   await expect(status).toBeVisible({ timeout: 30_000 });
+  // 系統狀態列出運算伺服器、GPU 實體卡與區塊、API Gateway、平台服務，以及各服務的狀態（smoke G1-04）
+  await expect(status.getByRole('list', { name: '服務狀態' })).toBeVisible({ timeout: 30_000 });
   await s.step(C[8], status, undefined, { settle: 1500 });
 
   await s.step(C[9], p.getByRole('button', { name: '登出' }), 'click');
@@ -88,15 +93,25 @@ test('demo-01 平台入口與登入', async ({ browser }) => {
   await expect(p.locator('.topbar__username')).toHaveText('pi01', { timeout: 20_000 });
   await p.waitForLoadState('networkidle').catch(() => undefined);
   s.opts.role = 'pi01';
+  // 鏡頭外：王醫師停在自己的肝癌研究專案（他還有別的測試專案；smoke G1-05）
+  const switcher = p.locator('#project-switcher');
+  if ((await switcher.count()) && (await switcher.locator('option', { hasText: PROJECT }).count())) {
+    if ((await switcher.locator('option:checked').innerText()).trim() !== PROJECT) {
+      await switcher.selectOption({ label: PROJECT });
+      await p.waitForLoadState('networkidle').catch(() => undefined);
+    }
+  } else {
+    console.log(`[demo-01] pi01 的專案清單沒有「${PROJECT}」，停在預設專案`);
+  }
   await s.step(C[10], sideNav(p), undefined, { zoom: false, settle: 1500 });
 
   // 響應式：縮小寬度再還原
   await s.wait(C[11], async () => {
-    for (const w of [1280, 1100, 960, 820]) {
+    for (const w of SMOKE ? [820] : [1280, 1100, 960, 820]) {
       await p.setViewportSize({ width: w, height: 900 });
-      await p.waitForTimeout(700);
+      await p.waitForTimeout(SMOKE ? 200 : 700);
     }
-    await p.waitForTimeout(1500);
+    await p.waitForTimeout(SMOKE ? 200 : 1500);
   });
   await p.setViewportSize({ width: 1440, height: 900 });
   await p.waitForTimeout(800);

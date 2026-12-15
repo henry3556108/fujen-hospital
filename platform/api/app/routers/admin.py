@@ -46,7 +46,7 @@ def create_project(body: ProjectIn, request: Request, admin: User = Depends(requ
     accessions = admin_service.clean_accessions(body.accession_numbers)
     bad = admin_service.invalid_accessions(accessions)
     if bad:   # 先驗證，不合格就不建立專案（與 PUT accession-allowlist 相同的格式與訊息）
-        raise HTTPException(422, f"Accession 格式錯誤：{', '.join(bad[:5])}")
+        raise HTTPException(422, f"檢查編號（Accession）格式錯誤：{', '.join(bad[:5])}")
     p = admin_service.create_project(session, actor=admin.username, source_ip=client_ip(request),
                                      **body.model_dump(exclude={"accession_numbers"}), accession_numbers=accessions)
     return {**project_out(p), "accession_count": len(accessions)}

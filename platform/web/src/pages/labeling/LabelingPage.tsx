@@ -111,7 +111,7 @@ function Labeling({ labeling }: { labeling: LabelingApi }) {
               id="pending-q"
               className="input"
               value={text}
-              placeholder="影像編號、病歷號或 Study Description"
+              placeholder="檢查編號（Accession）、病歷號或 Study Description"
               onChange={(e) => update({ q: e.target.value })}
             />
           </div>
@@ -182,7 +182,7 @@ function StudyTable({ studies, scopeId }: { studies: StudySummary[]; scopeId: nu
       <table aria-label="研究清單">
         <thead>
           <tr>
-            <th scope="col">影像編號</th>
+            <th scope="col">檢查編號（Accession）</th>
             <th scope="col">病歷號</th>
             <th scope="col">Study Date</th>
             <th scope="col">Study Description</th>

@@ -8,6 +8,7 @@ import logging
 import os
 import re
 from dataclasses import dataclass
+from datetime import timedelta
 from pathlib import Path
 from urllib.parse import unquote_plus
 
@@ -19,11 +20,11 @@ from sqlalchemy.orm import Session
 from app.audit import AuditCategory, record
 from app.authz import _canonical, effective_permissions
 from app.deps import client_ip
-from app.fhir import traffic
+from app.fhir import outcome, traffic
 from app.fhir.client import FhirError, fhir_from_env
 from app.fhir.models import GatewayRoutePolicy
 from app.fhir.resources import SUPPORTED_TYPES
-from app.models import Project, User, utcnow
+from app.models import AuditLog, Project, User, utcnow
 from app.permissions import AccountType, Permission
 
 log = logging.getLogger(__name__)
@@ -333,3 +334,55 @@ def _mailer(request: Request):
     if not hasattr(state, "mailer"):
         state.mailer = traffic.notifier_from_env()
     return state.mailer
+
+
+# ---------- 上游回應結果（G1-17） ----------
+# forward-auth 在請求送到 HAPI「之前」判斷權限並寫稽核（fhir.gateway.access），看不到 HAPI 的回應：
+# 格式錯誤被 HAPI 擋下（422）時，稽核只有一筆「成功」。Gateway 的 fhir-rest 路由另以 http-logger 把每個請求的
+# 結果（狀態碼；4xx／5xx 時附回應本文）送到 POST /authz/fhir-result，這裡對「已授權、但上游回 4xx／5xx」的請求
+# 補一筆 fhir.gateway.response：結果 rejected（4xx，資料被拒）或 failed（5xx），內容記狀態碼、中文原因與
+# OperationOutcome 的 error 原文。2xx 不另記（授權那一筆就是成功）；forward-auth 拒絕的（沒到上游）也不另記。
+RESPONSE_ACTION = "fhir.gateway.response"
+RESPONSE_MATCH_WINDOW = timedelta(minutes=10)   # 回應要對得到這段時間內、同一人同一路徑「已授權」的存取紀錄
+
+
+def _header(headers: dict, name: str) -> str:
+    for key, value in (headers or {}).items():
+        if str(key).lower() == name:
+            return str(value[0] if isinstance(value, list) and value else value)
+    return ""
+
+
+def record_response(session: Session, entry: dict) -> AuditLog | None:
+    """一筆 http-logger 紀錄 → 需要時寫 fhir.gateway.response。回傳寫入的稽核（沒寫回 None）。呼叫端負責 commit。"""
+    if not isinstance(entry, dict) or entry.get("route_id") not in (None, FHIR_ROUTE):
+        return None
+    request, response = entry.get("request") or {}, entry.get("response") or {}
+    try:
+        status = int(response.get("status") or 0)
+    except (TypeError, ValueError):
+        return None
+    if status < 400:
+        return None
+    actor = _header(request.get("headers") or {}, "x-user")
+    upstream = entry.get("upstream")
+    if not actor or not upstream:        # forward-auth 已拒絕（沒有送到 HAPI）：拒絕那一筆已在授權時記過
+        return None
+    method, uri = str(request.get("method") or "GET").upper(), str(request.get("uri") or "")
+    target = match_fhir(uri, method)
+    if target is None:
+        return None
+    full = (f"project:{target.project_id}/" + target.path)[:128]
+    authorized = session.scalar(select(AuditLog.id).where(
+        AuditLog.action == traffic.ACCESS_ACTION, AuditLog.actor == actor, AuditLog.target == full,
+        AuditLog.result == "success", AuditLog.at >= utcnow() - RESPONSE_MATCH_WINDOW).limit(1))
+    if authorized is None:               # 對不到授權紀錄：不是 Gateway 剛放行的請求，不採信
+        log.warning("FHIR 回應結果對不到授權紀錄，略過：%s %s %s", actor, method, full)
+        return None
+    explained = outcome.summarize(status, response.get("body"))
+    return record(session, actor=actor, category=AuditCategory.DATA_EXCHANGE, action=RESPONSE_ACTION,
+                  target=full, result="rejected" if status < 500 else "failed",
+                  source_ip=str(entry.get("client_ip") or "") or None,
+                  detail={"project_id": target.project_id, "method": method, "path": target.path[:512],
+                          "status": status, "reason": explained["summary"], "issues": explained["issues"],
+                          "access_id": authorized})

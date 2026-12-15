@@ -6,7 +6,10 @@ import { ApiErrorAlert } from '../../components/Alert';
 import { formatTime } from '../../components/format';
 import { Card, Icon, PageHeader, StatTile, StatusDot, type IconName } from '../../components/ui';
 import type { GatewayRoute } from '../fhir/types';
-import { gpuBlockText, useGpuBlocks } from '../scheduling/gpuBlocks';
+import { useGpuBlocks } from '../scheduling/gpuBlocks';
+import { ServiceStatusList, useMonitoringStatus } from '../scheduling/serviceStatus';
+import { mibToGb } from '../scheduling/types';
+import '../scheduling/scheduling.css';
 import { gpuShareSummary, gpuShareText, type ClusterNode, type GpuAllocation } from '../scheduling/types';
 import './admin.css';
 
@@ -83,7 +86,7 @@ function PendingCard({ items }: { items: PendingItem[] }) {
   );
 }
 
-/** 系統狀態：只顯示 API 讀得到的項目（運算節點、GPU 實體卡與區塊（舊版 API：GPU 份數）、API Gateway）；其他服務請到系統監控 */
+/** 系統狀態：運算節點、GPU 實體卡與區塊（舊版 API：GPU 份數）、API Gateway，以及各服務是否正常（同系統監控「服務狀態」；smoke G1-04） */
 function SystemCard() {
   const { api } = useSession();
   const nodes = useResource(() => api.get<ClusterNode[]>('/api/admin/cluster/nodes'));
@@ -91,6 +94,10 @@ function SystemCard() {
   const routes = useResource(() => api.get<GatewayRoute[]>('/api/admin/gateway/routes'));
   // 有 GPU 容量設定時用「實體卡＋區塊」的說法；沒有時用份數
   const blocks = useGpuBlocks();
+  const services = useMonitoringStatus();
+  const svc = services.data?.services;
+  const svcBad = svc ? svc.items.filter((x) => x.state === 'down' || x.state === 'degraded').length : 0;
+  const b = blocks.data?.summary;
   const list = nodes.data;
   const notReady = list ? list.filter((n) => !n.ready).length : 0;
   const enabledRoutes = routes.data ? routes.data.filter((r) => r.enabled).length : 0;
@@ -130,8 +137,18 @@ function SystemCard() {
           {blocks.loading ? (
             <span className="text-muted">載入中…</span>
           ) : blocks.data ? (
-            <Link to="/admin/compute/gpu" className="adm-status__value">
-              {gpuBlockText(blocks.data.summary)}
+            <Link to="/admin/compute/gpu" className="adm-status__value adm-status__value--lines">
+              <span>
+                實體卡 {b!.cards} 張・區塊 {b!.blocks} 個
+              </span>
+              <span className="text-muted">
+                {[
+                  b!.exclusive.blocks ? `獨佔 ${b!.exclusive.used}／${b!.exclusive.blocks} 塊使用中` : '',
+                  b!.shared.blocks ? `共享 ${mibToGb(b!.shared.used_mib)}／${mibToGb(b!.shared.total_mib)}` : '',
+                ]
+                  .filter(Boolean)
+                  .join('・')}
+              </span>
             </Link>
           ) : gpu.error || nodes.error ? (
             <StatusDot tone="neutral">無法讀取</StatusDot>
@@ -156,7 +173,21 @@ function SystemCard() {
             </Link>
           )}
         </li>
+        <li>
+          <Icon name="pulse" />
+          <span className="adm-status__name">平台服務</span>
+          {services.error || svc?.error ? (
+            <StatusDot tone="neutral">無法讀取</StatusDot>
+          ) : !svc ? (
+            <span className="text-muted">載入中…</span>
+          ) : svcBad === 0 ? (
+            <StatusDot tone="success">全部正常（{svc.items.filter((x) => x.state === 'ok').length} 項）</StatusDot>
+          ) : (
+            <StatusDot tone="error">{svcBad} 項異常</StatusDot>
+          )}
+        </li>
       </ul>
+      {svc && !svc.error && svc.items.length > 0 && <ServiceStatusList status={svc} compact />}
     </Card>
   );
 }

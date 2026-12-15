@@ -36,7 +36,7 @@ describe('Accession 待審核區', () => {
     await uploadOutside();
     cleanup();
     await renderData('/data/imaging/reviews', 'ra01');
-    const table = await screen.findByRole('table', { name: 'Accession 審核紀錄' });
+    const table = await screen.findByRole('table', { name: '檢查編號審核紀錄' });
     expect(bodyRows(table)[0][0]).toBe('ACC0001');
     expect(bodyRows(table)[0][1]).toContain('審核中');
     expect(within(table).queryByRole('button', { name: '通過' })).toBeNull();
@@ -47,14 +47,14 @@ describe('Accession 待審核區', () => {
     await uploadOutside();
     cleanup();
     const { user } = await renderData('/data/imaging/reviews', 'pi01');
-    const table = await screen.findByRole('table', { name: 'Accession 審核紀錄' });
+    const table = await screen.findByRole('table', { name: '檢查編號審核紀錄' });
     await user.click(within(table).getByRole('button', { name: '通過' }));
     const dialog = await screen.findByRole('dialog');
-    expect(dialog).toHaveTextContent('ACC0001 會加入本專案的 Accession Number 清單');
+    expect(dialog).toHaveTextContent('ACC0001 會加入本專案的檢查編號（Accession）清單');
     await user.click(within(dialog).getByRole('button', { name: '通過' }));
     expect(await screen.findByText(/已通過 ACC0001/)).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: '審核通過' }));
-    const done = await screen.findByRole('table', { name: 'Accession 審核紀錄' });
+    const done = await screen.findByRole('table', { name: '檢查編號審核紀錄' });
     expect(await within(done).findByText('pi01')).toBeInTheDocument();
     cleanup();
     await renderData('/data/imaging/allowlist', 'ra01');
@@ -65,7 +65,7 @@ describe('Accession 待審核區', () => {
     await uploadOutside();
     cleanup();
     const { user } = await renderData('/data/imaging/reviews', 'admin01');
-    const table = await screen.findByRole('table', { name: 'Accession 審核紀錄' });
+    const table = await screen.findByRole('table', { name: '檢查編號審核紀錄' });
     await user.click(within(table).getByRole('button', { name: '駁回' }));
     const form = screen.getByRole('form', { name: '駁回 ACC0001' });
     await user.click(within(form).getByRole('button', { name: '確認駁回' }));

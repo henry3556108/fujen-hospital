@@ -6,6 +6,7 @@ import {
   PERMISSION_LABELS,
   ROLES,
   ROLE_LABELS,
+  ROLE_NAMES_ZH,
   type Membership,
   type MemberRow,
   type Permission,
@@ -263,7 +264,7 @@ export function MembersPage({ fixedProjectId }: { fixedProjectId?: number } = {}
           <div className="adm-note">
             <Icon name="info" />
             <span>
-              {roleText(role)} 角色預設：{permText(DEFAULT_ROLE_PERMISSIONS[role])}
+              {roleText(role)}（{ROLE_NAMES_ZH[role]}）角色預設：{permText(DEFAULT_ROLE_PERMISSIONS[role])}
               {lacking.length > 0 && `；目前不含 ${permText(lacking)}`}。角色只是預設組合，可逐項調整。
             </span>
           </div>
@@ -397,6 +398,8 @@ export function MembersPage({ fixedProjectId }: { fixedProjectId?: number } = {}
                   <th scope="row">{r.username}</th>
                   <td>
                     <Badge tone={ROLE_TONES[r.role] ?? 'neutral'}>{roleText(r.role)}</Badge>
+                    {/* 中文對照只做顯示（::before），不改契約的英文角色名稱：驗收比對儲存格文字（smoke G1-06） */}
+                    <span className="adm-role-zh" data-zh={ROLE_NAMES_ZH[r.role]} aria-hidden="true" />
                   </td>
                   <td>
                     {permText(r.permissions)}

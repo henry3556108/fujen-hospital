@@ -144,6 +144,6 @@ def _makesense(session: Session, store: ObjectStore, project_id: int, f: Imaging
                     item.update(study_instance_uid=study_uid, series_instance_uid=row[1], sop_instance_uid=sops[0],
                                 accession_number=row[2])
                 else:
-                    item["note"] = "影像不在本專案的 Accession Number 清單內"
+                    item["note"] = "影像不在本專案的檢查編號（Accession）清單內"
         images.append(item)
     return {"categories": sorted(set(categories.values())), "images": images}

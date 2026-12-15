@@ -116,7 +116,7 @@ describe('B07 Accession Number 清單（F7）', () => {
 
   it('上傳 .txt 後顯示新增／移除與逐筆預覽；勾選「已確認變更範圍」才能儲存', async () => {
     const { user } = await renderApp('/admin/projects/1/allowlist');
-    const form = await screen.findByRole('form', { name: '設定 Accession Number 清單' });
+    const form = await screen.findByRole('form', { name: '設定檢查編號（Accession）清單' });
     const save = within(form).getByRole('button', { name: '儲存清單' });
     expect(save).toBeDisabled();
     const file = new File(['ACC0011\nACC0013\nACC0011\n'], 'list.txt', { type: 'text/plain' });
@@ -133,14 +133,14 @@ describe('B07 Accession Number 清單（F7）', () => {
     await user.click(within(form).getByRole('checkbox', { name: /已確認變更範圍/ }));
     expect(save).toBeEnabled();
     // 再改內容要重新確認
-    await user.type(within(form).getByLabelText(/^Accession Number/), '\nACC*');
+    await user.type(within(form).getByLabelText(/^檢查編號（一行一筆/), '\nACC*');
     expect(within(form).getByRole('checkbox', { name: /已確認變更範圍/ })).not.toBeChecked();
     expect(within(form).getByText(/格式不符 1 筆：ACC\*/)).toBeInTheDocument();
   });
 
   it('不是 .csv／.txt 的檔案會提示', async () => {
     const { user } = await renderApp('/admin/projects/1/allowlist');
-    const form = await screen.findByRole('form', { name: '設定 Accession Number 清單' });
+    const form = await screen.findByRole('form', { name: '設定檢查編號（Accession）清單' });
     const input = within(form).getByLabelText('選擇檔案或拖曳上傳') as HTMLInputElement;
     input.removeAttribute('accept');
     await user.upload(input, new File(['x'], 'a.pdf', { type: 'application/pdf' }));

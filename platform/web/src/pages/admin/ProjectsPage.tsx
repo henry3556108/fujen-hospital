@@ -8,10 +8,10 @@ import { useSession } from '../../auth/SessionContext';
 import { Alert, ApiErrorAlert } from '../../components/Alert';
 import { ConfirmDialog } from '../../components/ConfirmDialog';
 import { FileInput } from '../../components/FileInput';
-import { PageHeader, SlideOver, Toast, usePaged, useSlideOverClose } from '../../components/ui';
+import { Icon, PageHeader, SlideOver, Toast, usePaged, useSlideOverClose } from '../../components/ui';
 import { invalidAccessions, parseAccessionFile, parseAccessions } from '../imaging/AllowlistEditor';
 import './admin.css';
-import { tierModelText, type GpuGroup } from '../scheduling/types';
+import { mibToGb, tierModelText, type CapacityLayout, type GpuCapacity, type GpuGroup } from '../scheduling/types';
 
 /** 面板內的「取消」：走 SlideOver 的關閉流程（有沒存的修改會先問）；不在面板裡時用 fallback */
 function PanelCancelButton({ fallback, className = 'btn btn--secondary', disabled }: { fallback?: () => void; className?: string; disabled?: boolean }) {
@@ -56,7 +56,7 @@ function AccessionField({ value, onChange }: { value: string; onChange: (v: stri
 
   return (
     <fieldset className="field adm-new-accessions">
-      <legend>Accession Number 清單（選填）</legend>
+      <legend>檢查編號（Accession）清單（選填）</legend>
       <label htmlFor="new-accessions">限制專案能存取的影像（一行一筆，也可以直接貼上）</label>
       <textarea
         id="new-accessions"
@@ -76,7 +76,7 @@ function AccessionField({ value, onChange }: { value: string; onChange: (v: stri
       {fileError && <Alert tone="error">{fileError}</Alert>}
       <span id="new-accessions-hint" className="field__hint">
         {list.length === 0
-          ? '留空代表不限制：專案內的影像都看得到。建立後可在專案的「Accession Number 清單」分頁修改。'
+          ? '留空代表不限制：專案內的影像都看得到。建立後可在專案的「檢查編號（Accession）清單」分頁修改。'
           : `目前輸入 ${list.length} 筆；建立後專案成員只看得到清單內的影像。`}
       </span>
       {bad.length > 0 && (
@@ -88,12 +88,23 @@ function AccessionField({ value, onChange }: { value: string; onChange: (v: stri
     </fieldset>
   );
 }
-const MODE_SHORT: Record<string, string> = { exclusive: '獨占', shared: '共享' };
+const MODE_SHORT: Record<string, string> = { exclusive: '獨佔', shared: '共享' };
 
-/** GPU 群組選單的選項：不綁定＋已定義的群組（設了等級的群組顯示「等級・型號」）；目前綁定的群組若已不存在也列出（標示），避免編輯時被默默改掉。 */
-function groupOptions(groups: GpuGroup[] | null, current: string): { value: string; label: string }[] {
+/**
+ * GPU 群組選單的選項：不綁定＋已定義的群組；目前綁定的群組若已不存在也列出（標示），避免編輯時被默默改掉。
+ * 有 GPU 區塊設定時用區塊的說法（與 GPU Dashboard 一致，smoke G1-11）：「gpu-shared（共享區塊，任務上限 18.3 GB）」
+ * 「gpu-exclusive（獨佔區塊 ×2，每塊 24.0 GB）」；設了等級的群組前面加等級，型號在 GPU Dashboard 看。沒有區塊設定（舊版 API）時沿用張數。
+ */
+export function groupOptions(groups: GpuGroup[] | null, current: string, layout: CapacityLayout | null = null): { value: string; label: string }[] {
   const options = [{ value: '', label: '不綁定' }];
-  for (const g of groups ?? []) options.push({ value: g.name, label: `${g.name}（${[g.gpu_tier ? tierModelText(g) : '', MODE_SHORT[g.mode] ?? g.mode].filter(Boolean).join('，')}，${g.gpu_count} 張）` });
+  for (const g of groups ?? []) {
+    let detail: string;
+    const tier = g.gpu_tier ? `${g.gpu_tier}，` : '';   // 區塊說法只帶等級，型號在 GPU Dashboard（選項太長會被截斷）
+    if (layout && g.pool === 'gpu-shared') detail = `${tier}共享區塊，任務上限 ${mibToGb(layout.shared.max_vram_mib)}`;
+    else if (layout && g.pool === 'gpu-exclusive') detail = `${tier}獨佔區塊 ×${layout.exclusive.blocks}，每塊 ${mibToGb(layout.exclusive.max_vram_mib)}`;
+    else detail = `${[g.gpu_tier ? tierModelText(g) : '', MODE_SHORT[g.mode] ?? g.mode].filter(Boolean).join('，')}，${g.gpu_count} 張`;
+    options.push({ value: g.name, label: `${g.name}（${detail}）` });
+  }
   if (current && !(groups ?? []).some((g) => g.name === current)) {
     options.push({ value: current, label: groups ? `${current}（已不存在）` : current });
   }
@@ -134,6 +145,9 @@ export function ProjectForm({
   const [error, setError] = useState<unknown>(null);
   const [busy, setBusy] = useState(false);
   const idp = title === '新增專案' ? 'new' : 'edit';
+  // GPU 區塊設定（有的話選項用區塊的說法）；讀不到就沿用張數
+  const { api } = useSession();
+  const capacity = useResource(() => api.get<GpuCapacity>('/api/admin/cluster/gpu-capacity').catch(() => null));
   const dirty = (Object.keys(values) as (keyof FormValues)[]).some((k) => (values[k] ?? '') !== (initial[k] ?? ''));
   useEffect(() => onDirtyChange?.(dirty), [dirty, onDirtyChange]);
 
@@ -183,7 +197,7 @@ export function ProjectForm({
             onChange={set('gpu_group')}
             aria-describedby={`${idp}-gpu-hint`}
           >
-            {groupOptions(groups, values.gpu_group).map((o) => (
+            {groupOptions(groups, values.gpu_group, capacity.data?.layout ?? null).map((o) => (
               <option key={o.value} value={o.value}>
                 {o.label}
               </option>
@@ -236,7 +250,7 @@ export function ProjectsPage() {
     });
     setNotice(
       p.accession_count
-        ? `已新增專案「${p.name}」，Accession Number 清單共 ${p.accession_count} 筆`
+        ? `已新增專案「${p.name}」，檢查編號（Accession）清單共 ${p.accession_count} 筆`
         : `已新增專案「${p.name}」`,
     );
     closeForm();
@@ -298,7 +312,13 @@ export function ProjectsPage() {
     }
   }
 
-  const { rows, pager } = usePaged(projects.data, { label: '專案列表分頁' });
+  // 搜尋專案名稱或說明（正式機有很多測試專案，smoke G1-05）
+  const [q, setQ] = useState('');
+  const needle = q.trim().toLowerCase();
+  const shown = (projects.data ?? []).filter(
+    (p) => !needle || p.name.toLowerCase().includes(needle) || (p.description ?? '').toLowerCase().includes(needle),
+  );
+  const { rows, pager } = usePaged(projects.data ? shown : null, { label: '專案列表分頁' });
   const formTitle = editing ? '編輯專案' : '新增專案';
   const form = editing ? (
     <ProjectForm
@@ -331,7 +351,7 @@ export function ProjectsPage() {
     <div className="adm-page">
       <PageHeader
         title="專案管理"
-        subtitle="點專案名稱設定 GPU 群組、成員與權限、標註群組、Accession Number 清單。"
+        subtitle="點專案名稱設定 GPU 群組、成員與權限、標註群組、檢查編號（Accession）清單。"
         actions={
           <button
             type="button"
@@ -355,8 +375,21 @@ export function ProjectsPage() {
       <section className="ui-card adm-card" aria-labelledby="projects-title">
         <div className="ui-card__head">
           <h2 id="projects-title" className="ui-card__title">
-            專案列表{projects.data ? `（${projects.data.length} 個）` : ''}
+            專案列表{projects.data ? (needle ? `（符合 ${shown.length}／${projects.data.length} 個）` : `（${projects.data.length} 個）`) : ''}
           </h2>
+        </div>
+        <div className="adm-toolbar">
+          <div className="adm-search">
+            <Icon name="search" />
+            <input
+              className="input"
+              type="search"
+              aria-label="搜尋專案名稱或說明"
+              placeholder="搜尋專案名稱或說明"
+              value={q}
+              onChange={(e) => setQ(e.target.value)}
+            />
+          </div>
         </div>
       <div className="table-wrap">
         <table aria-label="專案列表">
@@ -418,6 +451,11 @@ export function ProjectsPage() {
             {projects.data?.length === 0 && (
               <tr>
                 <td colSpan={4}>目前沒有專案</td>
+              </tr>
+            )}
+            {!!projects.data?.length && shown.length === 0 && (
+              <tr>
+                <td colSpan={4}>沒有符合「{q}」的專案。</td>
               </tr>
             )}
           </tbody>

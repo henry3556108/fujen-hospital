@@ -241,7 +241,7 @@ function MakesenseViewer({ view }: { view: MakesenseView }) {
       <dl className="file-viewer__facts">
         <dt>影像</dt>
         <dd className="mono">{item.file_name}</dd>
-        <dt>Accession Number</dt>
+        <dt>檢查編號（Accession）</dt>
         <dd>{item.accession_number || '—'}</dd>
         <dt>這張的方框</dt>
         <dd>{item.boxes.length ? item.boxes.map((b) => b.label).join('、') : '沒有方框'}</dd>

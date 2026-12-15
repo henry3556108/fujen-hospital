@@ -94,7 +94,7 @@ describe('admin DICOM receive page', () => {
     await within(target).findByRole('option', { name: 'P1-lung-ct' });
     await user.selectOptions(target, 'P1-lung-ct');
     await user.click(within(panel).getByRole('button', { name: '指派' }));
-    expect(await screen.findByText(/0 張可在該專案的「數據管理 → 影像清單」看到；3 張的 Accession Number 不在該專案清單內/)).toBeInTheDocument();
+    expect(await screen.findByText(/0 張可在該專案的「數據管理 → 影像清單」看到；3 張的檢查編號（Accession）不在該專案清單內/)).toBeInTheDocument();
   });
 
   it('discards pending studies after confirmation', async () => {

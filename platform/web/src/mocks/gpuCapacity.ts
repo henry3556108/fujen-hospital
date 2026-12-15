@@ -15,7 +15,7 @@ export function defaultCapacitySettings(): GpuCapacitySettings {
     blocks: [],
     max_concurrent_shared: 4,
     job_timeout_minutes: 60,
-    updated_by: '',
+    updated_by: '系統（部署時自動建立）',
     updated_at: null,
   };
 }

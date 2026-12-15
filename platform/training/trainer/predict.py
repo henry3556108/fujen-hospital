@@ -155,7 +155,8 @@ class TabularPredictor:
             if ok.any():
                 rows = tabularml.explain_rows(self.model, state, x[ok].reset_index(drop=True),
                                               frame[ok].reset_index(drop=True), seconds=seconds,
-                                              explainer=self._explainer)
+                                              explainer=self._explainer,
+                                              onehot=tabularkit.onehot_sources(self.preprocess.get("pipeline")))
                 for position, factors in zip(np.flatnonzero(ok), rows):
                     out[position] = factors
             return out

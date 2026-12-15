@@ -162,3 +162,14 @@
 .trn-log-full { margin: 0; padding: var(--space-3); border-radius: var(--radius-md); background: var(--color-bg-subtle); white-space: pre-wrap; overflow-wrap: anywhere; font-size: var(--font-size-small); }
 /* 滑出面板底部的錯誤訊息：獨佔一行，放在按鈕上面 */
 .trn-footer-error { flex: 1 0 100%; }
+
+/* G3-22 影像分割：預測與標註並排 */
+.trn-seg-legend { display: flex; flex-wrap: wrap; gap: var(--space-3); margin: 0; padding: 0; list-style: none; font-size: var(--font-size-small); }
+.trn-seg-legend li { display: inline-flex; align-items: center; gap: var(--space-1); }
+.trn-seg-swatch { display: inline-block; width: 0.9em; height: 0.9em; border-radius: 2px; }
+.trn-seg-rows { display: flex; flex-direction: column; gap: var(--space-4); margin: 0; padding: 0; list-style: none; }
+.trn-seg-head { margin: 0 0 var(--space-2); }
+.trn-seg-panes { display: grid; grid-template-columns: repeat(3, minmax(0, 220px)); gap: var(--space-3); }
+.trn-seg-panes figure { margin: 0; }
+.trn-seg-panes img { display: block; width: 100%; height: auto; image-rendering: pixelated; border: 1px solid var(--card-border); border-radius: var(--radius-sm, 4px); background: var(--viewer-bg); }
+.trn-seg-panes figcaption { margin-top: var(--space-1); font-size: var(--font-size-small); color: var(--color-text-secondary); text-align: center; }

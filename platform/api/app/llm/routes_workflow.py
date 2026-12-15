@@ -20,6 +20,9 @@ class RunIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
     input: dict = Field(default_factory=dict)
     continue_from: int | None = None
+    # true（預設）：跑完才回傳完整結果（API、批次腳本）；false：建立「執行中」紀錄立即回傳（202），
+    # 之後輪詢 GET runs/{id} 直到 status 不是 running（網頁用，長流程不會被閘道或瀏覽器中斷）
+    wait: bool = True
 
 
 class PageIn(BaseModel):
@@ -87,11 +90,18 @@ def delete_workflow(workflow_id: int, request: Request, ctx: ProjectContext = De
 
 
 @router.post("/workflows/{workflow_id}/runs", status_code=201)
-def run_workflow(workflow_id: int, body: RunIn, request: Request, ctx: ProjectContext = Depends(coding),
-                 services: LlmServices = Depends(get_services)) -> dict:
+def run_workflow(workflow_id: int, body: RunIn, request: Request, response: Response,
+                 ctx: ProjectContext = Depends(coding), services: LlmServices = Depends(get_services)) -> dict:
+    args = body.model_dump(exclude={"wait"})
     with errors():
+        if not body.wait:
+            run = workflow.start_workflow(ctx.session, services, request.app.state, project_id=ctx.project.id,
+                                          actor=ctx.user.username, source_ip=client_ip(request),
+                                          workflow_id=workflow_id, **args)
+            response.status_code = 202
+            return workflow.run_out(ctx.session, run, detail=False) | {"nodes": []}
         run = workflow.run_workflow(ctx.session, services, project_id=ctx.project.id, actor=ctx.user.username,
-                                    source_ip=client_ip(request), workflow_id=workflow_id, **body.model_dump())
+                                    source_ip=client_ip(request), workflow_id=workflow_id, **args)
     return workflow.run_out(ctx.session, run)
 
 
@@ -99,14 +109,16 @@ def run_workflow(workflow_id: int, body: RunIn, request: Request, ctx: ProjectCo
 def list_runs(workflow_id: int, ctx: ProjectContext = Depends(coding)) -> list[dict]:
     with errors():
         workflow.get_workflow(ctx.session, project_id=ctx.project.id, workflow_id=workflow_id)
-    return [workflow.run_out(ctx.session, r, detail=False)
-            for r in workflow.list_runs(ctx.session, project_id=ctx.project.id, workflow_id=workflow_id)]
+    runs = workflow.list_runs(ctx.session, project_id=ctx.project.id, workflow_id=workflow_id)
+    workflow.expire_stale(ctx.session, runs)
+    return [workflow.run_out(ctx.session, r, detail=False) for r in runs]
 
 
 @router.get("/workflows/{workflow_id}/runs/{run_id}")
 def get_run(workflow_id: int, run_id: int, ctx: ProjectContext = Depends(coding)) -> dict:
     with errors():
         run = workflow.get_run(ctx.session, project_id=ctx.project.id, workflow_id=workflow_id, run_id=run_id)
+    workflow.expire_stale(ctx.session, [run])
     return workflow.run_out(ctx.session, run)
 
 

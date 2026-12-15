@@ -343,12 +343,12 @@ function indexDicom(s: State, pid: number, info: DicomInfo, sourcePath: string, 
   const accession = info.accession.trim();
   const outside = list.size > 0 && !list.has(accession);
   if (outside && !accession) {
-    return { filename: sourcePath, status: 'failed', reason: '本專案設有 Accession Number 清單，這張影像沒有 Accession Number，無法送審；請洽系統管理者' };
+    return { filename: sourcePath, status: 'failed', reason: '本專案設有檢查編號（Accession）清單，這張影像沒有檢查編號，無法送審；請洽系統管理者' };
   }
   s.instances.push({ ...info, projectId: pid, sourcePath });
   if (outside) {
     ensurePending(s, pid, accession, actor);
-    return { filename: sourcePath, status: 'pending', reason: `Accession Number ${accession} 不在本專案清單內，已送計畫主持人／管理者審核；通過後才會出現在影像清單` };
+    return { filename: sourcePath, status: 'pending', reason: `檢查編號（Accession）${accession} 不在本專案清單內，已送計畫主持人／管理者審核；通過後才會出現在影像清單` };
   }
   return { filename: sourcePath, status: 'imported', reason: '' };
 }
@@ -499,7 +499,7 @@ const MOCK_IMPORTER_ZIP = new Uint8Array([0x50, 0x4b, 0x05, 0x06, ...new Array<n
 const DATE = /^(\d{8})$|^(\d{8})?-(\d{8})?$/;
 const like = (value: string | null, needle: string) => (value ?? '').toUpperCase().includes(needle.trim().toUpperCase());
 
-const FILTER_KEYS = ['modality', 'patient_sex', 'study_description', 'study_date', 'series_description', 'accession_number'] as const;
+const FILTER_KEYS = ['modality', 'patient_sex', 'study_description', 'study_date', 'series_description', 'accession_number', 'patient_id'] as const;
 
 /** 研究列表的五個篩選條件（資料範圍存的也是同樣的 key） */
 function filterStudies(input: Study[], f: ScopeFilters): Study[] | Response {
@@ -511,6 +511,7 @@ function filterStudies(input: Study[], f: ScopeFilters): Study[] | Response {
   const date = f.study_date;
   const accession = f.accession_number;
   if (accession) list = list.filter((st) => like(st.accession_number, accession));
+  if (f.patient_id) list = list.filter((st) => like(st.patient_id, f.patient_id!));
   if (modality) list = list.filter((st) => st.series.some((x) => (x.modality ?? '').toUpperCase() === modality.trim().toUpperCase()));
   if (sex) list = list.filter((st) => (st.patient_sex ?? '').toUpperCase() === sex.trim().toUpperCase());
   if (studyDescription) list = list.filter((st) => like(st.study_description, studyDescription));
@@ -617,9 +618,9 @@ export const imagingHandlers = [
           if (s.instances.some((x) => x.projectId === ctx.project.id && x.sop === d.sop)) {
             Object.assign(base, { status: 'duplicate', reason: '這張影像（SOP Instance UID）已在專案裡，預設不再上傳' });
           } else if (list.size && !d.accession.trim()) {
-            Object.assign(base, { status: 'invalid_accession', reason: '本專案設有 Accession Number 清單，這張影像沒有 Accession Number，上傳會列為失敗' });
+            Object.assign(base, { status: 'invalid_accession', reason: '本專案設有檢查編號（Accession）清單，這張影像沒有檢查編號，上傳會列為失敗' });
           } else if (list.size && !list.has(d.accession.trim())) {
-            Object.assign(base, { status: 'pending_review', reason: `Accession Number ${d.accession} 不在本專案清單內，上傳後要等計畫主持人或系統管理者審核` });
+            Object.assign(base, { status: 'pending_review', reason: `檢查編號（Accession）${d.accession} 不在本專案清單內，上傳後要等計畫主持人或系統管理者審核` });
           }
           files.push(base);
         } catch {
@@ -897,7 +898,7 @@ export const imagingHandlers = [
     const ctx = requireProject(request, params.pid, 'project');
     if (ctx instanceof Response) return ctx;
     const study = studiesOf(state(), ctx.project.id).find((st) => st.study_instance_uid === params.uid);
-    return study ? json(study) : detail(404, '找不到研究，或不在本專案的 Accession Number 清單內');
+    return study ? json(study) : detail(404, '找不到研究，或不在本專案的檢查編號（Accession）清單內');
   }),
 
   // DICOMweb 代理的序列縮圖（Gateway 的 .../series/{series}/thumbnail）：回一張合成的灰階圖
@@ -905,7 +906,7 @@ export const imagingHandlers = [
     const ctx = requireProject(request, params.pid, 'project');
     if (ctx instanceof Response) return ctx;
     const known = studiesOf(state(), ctx.project.id).some((st) => st.study_instance_uid === params.study);
-    if (!known) return detail(403, '研究不在本專案，或不在 Accession Number 清單內');
+    if (!known) return detail(403, '研究不在本專案，或不在檢查編號（Accession）清單內');
     return new HttpResponse(THUMBNAIL_SVG, { headers: { 'Content-Type': 'image/svg+xml' } });
   }),
 
@@ -918,14 +919,14 @@ export const imagingHandlers = [
   http.put(`${BASE}/accession-allowlist`, async ({ request, params }) => {
     const ctx = requireProject(request, params.pid, 'project');
     if (ctx instanceof Response) return ctx;
-    if (ctx.user.account_type !== 'admin') return detail(403, '需要 Admin 權限才能設定 Accession Number 清單');
+    if (ctx.user.account_type !== 'admin') return detail(403, '需要 Admin 權限才能設定檢查編號（Accession）清單');
     const b = await jsonBody(request);
     if (!Array.isArray(b.accession_numbers) || b.accession_numbers.some((x) => typeof x !== 'string')) {
       return json({ detail: [{ type: 'list_type', loc: ['body', 'accession_numbers'], msg: 'Input should be a valid list', input: null }] }, 422);
     }
     const wanted = [...new Set(b.accession_numbers as string[])].sort();
     const bad = wanted.filter((a) => !/^[A-Za-z0-9._-]{1,16}$/.test(a));
-    if (bad.length) return detail(422, `Accession 格式錯誤：${bad.slice(0, 5).join(', ')}`);
+    if (bad.length) return detail(422, `檢查編號（Accession）格式錯誤：${bad.slice(0, 5).join(', ')}`);
     const s = state();
     state().allowlists[ctx.project.id] = wanted;
     if (wanted.length) {
@@ -944,7 +945,7 @@ export const imagingHandlers = [
   http.post(`${BASE}/accession-allowlist/impact`, async ({ request, params }) => {
     const ctx = requireProject(request, params.pid, 'project');
     if (ctx instanceof Response) return ctx;
-    if (ctx.user.account_type !== 'admin') return detail(403, '需要 Admin 權限才能設定 Accession Number 清單');
+    if (ctx.user.account_type !== 'admin') return detail(403, '需要 Admin 權限才能設定檢查編號（Accession）清單');
     const b = await jsonBody(request);
     const wanted = [...new Set((b.accession_numbers as string[]) ?? [])];
     return json(allowlistImpact(state(), ctx.project.id, [...allowed(state(), ctx.project.id)], wanted));

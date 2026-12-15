@@ -30,15 +30,42 @@ export function positiveChance(row: string[], columns: string[], predictionColum
 
 export const percent = (v: number) => `${Math.round(v * 100)}%`;
 
-/** 說明欄的機率前綴（新格式「diagnosis＝1 的機率 6%」或舊格式「預測為「0」的機率 94%」）之後的補值說明；沒有前綴時是整段。 */
+/** 訓練設定的顯示名稱（模型卡 labels）；沒設時是空物件 */
+export type Labels = NonNullable<Model['card']['labels']>;
+
+/**
+ * 二元分類的機率怎麼稱呼（與 API service.chance_phrase 相同）：陽性類別有顯示名稱時「兩年內死亡機率」，
+ * 只有 Target 的顯示名稱時「兩年內死亡＝1 的機率」，都沒有時「death_within_24m＝1 的機率」。
+ */
+export function chancePhrase(target: string, positive: string, labels?: Labels | null): string {
+  const shown = plainLabel(positive);
+  const named = labels?.classes?.[shown] ?? labels?.classes?.[positive];
+  if (named) return `${named}機率`;
+  return `${labels?.target || target}＝${shown} 的機率`;
+}
+
+/** 整數類別在舊模型存成「1.0」：顯示時寫成「1」 */
+export const plainLabel = (value: string) => (/^-?\d+\.0+$/.test(value) ? value.replace(/\.0+$/, '') : value);
+
+/** 類別值給人看：有顯示名稱時「1（兩年內死亡）」，否則原值；舊模型的「1.0」寫成「1」 */
+export function classText(value: string, labels?: Labels | null): string {
+  const plain = plainLabel(value);
+  const named = labels?.classes?.[plain] ?? labels?.classes?.[value];
+  return named ? `${plain}（${named}）` : plain;
+}
+
+/** 欄位給人看：有中文名稱時用中文名稱 */
+export const columnText = (name: string, labels?: Labels | null) => labels?.columns?.[name] ?? name;
+
+/** 說明欄的機率前綴（「diagnosis＝1 的機率 6%」「兩年內死亡機率 6%」或舊格式「預測為「0」的機率 94%」）之後的補值說明；沒有前綴時是整段。 */
 export function noteRest(note: string): string {
-  const match = /^(?:預測為「.*?」|\S+＝\S+ )的機率 \d+%(?:（(.*)）)?$/.exec(note);
+  const match = /^(?:預測為「.*?」的|\S+＝\S+ 的|[^\s＝（]+)機率 \d+%(?:（(.*)）)?$/.exec(note);
   return match ? (match[1] ?? '') : note;
 }
 
 /** 二元分類的說明欄：一律寫陽性類別的機率，後面附上補值說明（舊紀錄的「預測為「0」的機率 94%」也換掉）。 */
-export function positiveNote(note: string, target: string, positive: string, chance: number | null): string {
+export function positiveNote(note: string, target: string, positive: string, chance: number | null, labels?: Labels | null): string {
   if (chance === null) return note;
   const rest = noteRest(note);
-  return `${target}＝${positive} 的機率 ${percent(chance)}` + (rest ? `（${rest}）` : '');
+  return `${chancePhrase(target, positive, labels)} ${percent(chance)}` + (rest ? `（${rest}）` : '');
 }

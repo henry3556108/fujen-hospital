@@ -160,7 +160,23 @@
 }
 
 .adm-status__name {
-  flex: 1;
+  flex: 1 0 auto;
+  white-space: nowrap; /* 值很長時標籤不被擠成直排（smoke G1-04） */
+}
+
+.adm-status li > :last-child {
+  min-width: 0;
+  text-align: right;
+}
+
+.adm-status__value--lines {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+}
+
+.adm-status + .sch-mon-services {
+  margin-top: var(--space-3);
 }
 
 .adm-status__links {
@@ -523,6 +539,13 @@
   vertical-align: top;
 }
 
+/* 被拒、失敗的原因（中文摘要）：表格與詳情面板都直接顯示 */
+.adm-audit-reason {
+  color: var(--color-status-error-text);
+  font-size: var(--font-size-small);
+  font-weight: 600;
+}
+
 /* 完整內容在「操作詳情」滑出面板，表格只提示可點選 */
 .adm-link-hint {
   color: var(--color-text-link);
@@ -783,4 +806,12 @@
   font-weight: 600;
   padding: 0;
   margin-bottom: var(--space-2);
+}
+
+/* 成員表角色的中文對照（契約英文名稱旁，只做顯示；smoke G1-06） */
+.adm-role-zh::before {
+  content: attr(data-zh);
+  margin-left: var(--space-2);
+  color: var(--color-text-muted);
+  font-size: var(--font-size-small);
 }

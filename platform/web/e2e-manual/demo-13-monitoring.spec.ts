@@ -4,15 +4,21 @@ import { expect, test } from '@playwright/test';
 import { sideNav } from '../e2e-acceptance/helpers';
 import { GRAFANA, GRAFANA_PW } from './acc-common-A';
 import { MAILPIT, mailpitSearch, monitorAuth } from './acc-common-D';
-import { ROOT, startScenario } from './kit';
+import { FAST, ROOT, startScenario } from './kit';
+
+const SMOKE = process.env.DEMO_SMOKE === '1';
 
 // 演示影片 13　系統監控與告警（C-02），admin01。
-// 系統監控頁（節點、GPU）→ 監控工具開 Grafana（平台叢集總覽：GPU、記憶體、功耗）→ 發送測試告警 → Mailpit 收到通知信。
+// 系統監控頁（節點、GPU、服務狀態）→ 監控工具開 Grafana（平台叢集總覽：第一屏 GPU 使用率／顯示記憶體／功耗，下面 GPU 區塊）
+// → 發送測試告警 → 「目前的告警」列出 → Mailpit 收到通知信。
 // 密碼：GRAFANA_PASSWORD（monitoring/grafana-admin）、MONITOR_UI_PASSWORD（monitoring/monitoring-ui-password），由執行者帶入，不落地。
 
 export const SUBS: { zh: string; en: string }[] = [
   { zh: '資訊室從這裡掌握整個平台的運作狀況。', en: 'IT staff monitor the whole platform from here.' },
-  { zh: 'Grafana 提供更詳細的歷史曲線。', en: 'Grafana provides detailed historical charts.' },
+  { zh: '每項服務是否正常，一眼就看得到。', en: 'The health of every service is visible at a glance.' },
+  { zh: 'Grafana 一打開就是 GPU 使用率、記憶體和功耗曲線。', en: 'Grafana opens with GPU utilization, memory and power charts.' },
+  { zh: 'GPU 區塊的使用情形與平台頁面一致。', en: 'GPU block usage matches what the platform shows.' },
+  { zh: '觸發中的告警也會列在系統監控頁。', en: 'Active alerts are also listed on the monitoring page.' },
   { zh: '異常時平台會發出告警並通知負責人。', en: 'The platform raises alerts and notifies the people in charge.' },
 ];
 
@@ -40,6 +46,10 @@ test('13 系統監控與告警', async ({ browser }) => {
   await expect(tiles).toBeVisible();
   obs(`監控頁狀態列：${(await tiles.innerText()).replace(/\s+/g, ' ')}`);
   await s.step(SUBS[0].zh, tiles, undefined, { zoom: false });
+  const services = p.getByRole('list', { name: '服務狀態' });
+  await expect(services).toBeVisible({ timeout: 20_000 });
+  obs(`服務狀態：${(await services.innerText()).replace(/\s+/g, ' ')}`);
+  await s.step(SUBS[1].zh, services, undefined, { zoom: false });
 
   // 2. Grafana
   const tools = p.getByRole('list', { name: '監控工具' });
@@ -66,13 +76,22 @@ test('13 系統監控與告警', async ({ browser }) => {
   const dashLinks = await p.getByRole('link').allInnerTexts();
   obs(`Grafana 儀表板清單：${dashLinks.filter((t) => t.trim()).slice(0, 40).join(' | ')}`);
   await s.step('按「平台叢集總覽」', p.getByRole('link', { name: '平台叢集總覽' }).first(), 'click');
-  await p.waitForTimeout(6000);
+  await p.waitForTimeout(FAST ? 2000 : 6000);
   const panels = await p.locator('[data-testid*="Panel header"], [class*="panel-title"], h2').allInnerTexts();
   obs(`平台叢集總覽面板：${panels.map((x) => x.trim()).filter(Boolean).join(' | ')}`);
-  await p.screenshot({ path: path.join(ROOT, 'grafana-overview-full.png'), fullPage: true });
-  await s.note(SUBS[1].zh, { hold: 2000 });
-  const gpuPanels = panels.filter((t) => /GPU|功耗|Power|記憶體|Memory|VRAM/i.test(t));
-  obs(`GPU／記憶體／功耗相關面板：${gpuPanels.join(' | ') || '（沒有）'}`);
+  if (!FAST) await p.screenshot({ path: path.join(ROOT, 'grafana-overview-full.png'), fullPage: true });
+  // 第一屏：GPU 使用率、顯示記憶體、功耗三張曲線（smoke G5-06）；下面一列是 GPU 區塊（G5-05，取代舊的「GPU 份數」）
+  const panel = (title: string) => p.getByTestId(`data-testid Panel header ${title}`).or(p.getByText(title, { exact: true })).first();
+  await expect(panel('GPU 使用率（%）')).toBeVisible({ timeout: 20_000 });
+  await s.step(SUBS[2].zh, panel('GPU 功耗（W）'), undefined, { zoom: false });
+  if (await panel('獨佔區塊：使用中／總共').isVisible().catch(() => false)) {
+    await s.step(SUBS[3].zh, panel('獨佔區塊：使用中／總共'), undefined, { zoom: false });
+  } else {
+    // 監控堆疊還沒套用新版儀表板（platform/deploy/production-monitoring/base/grafana.yaml）
+    obs('注意：Grafana 還是舊版儀表板（沒有「獨佔區塊：使用中／總共」），請先套用新版 grafana-dashboards ConfigMap 並重啟 Grafana');
+  }
+  const gpuPanels = panels.filter((t) => /GPU|功耗|Power|記憶體|Memory|VRAM|區塊|共享池/i.test(t));
+  obs(`GPU／記憶體／功耗／區塊相關面板：${gpuPanels.join(' | ') || '（沒有）'}`);
 
   // 3. 告警：發送測試告警 → Mailpit
   await p.goto('/admin');
@@ -89,13 +108,20 @@ test('13 系統監控與告警', async ({ browser }) => {
   const ok = tform.getByText(/已送出測試告警/);
   await expect(ok).toBeVisible({ timeout: 20_000 });
   obs(`送出測試告警：${(await ok.innerText()).replace(/\s+/g, ' ')}`);
+  // 「目前的告警」每 15 秒更新（讀 Alertmanager）
+  const active = p.getByRole('table', { name: '目前的告警' });
+  await s.wait('等「目前的告警」列出這則測試告警', () =>
+    expect(active.getByText(/【測試告警】平台工作失敗/).first()).toBeVisible({ timeout: 40_000 }), { manual: false });
+  await active.scrollIntoViewIfNeeded();
+  obs(`目前的告警：${(await active.innerText()).replace(/\s+/g, ' ')}`);
+  await s.step(SUBS[4].zh, active, undefined, { zoom: false });
   let subject = '';
   await s.wait('等 Alertmanager 寄出通知', async () => {
     for (let i = 0; i < 40 && !subject; i++) {
       const r = await mailpitSearch('PlatformTestAlert');
       const m = r.messages.find((x) => Date.parse(x.Created) >= sentAt - 5000);
       if (m) subject = m.Subject;
-      else await p.waitForTimeout(10_000);
+      else await p.waitForTimeout(SMOKE ? 3000 : 10_000);
     }
     expect(subject, '400 秒內沒有收到測試告警信').not.toBe('');
   }, { manual: false });
@@ -108,10 +134,10 @@ test('13 系統監控與告警', async ({ browser }) => {
   await expect(p).toHaveURL(new RegExp(MAILPIT.replace(/[.:/]/g, '\\$&')));
   const mail = p.getByText(subject, { exact: false }).first();
   await expect(mail).toBeVisible({ timeout: 30_000 });
-  await s.step(SUBS[2].zh, mail, 'click');
-  await p.waitForTimeout(2500);
+  await s.step(SUBS[5].zh, mail, 'click');
+  await p.waitForTimeout(FAST ? 300 : 2500);
   await s.note('信件列出告警名稱、分類與說明');
 
-  s.section('完成後的樣子', '系統監控頁看得到節點與 GPU 區塊；Grafana 有歷史曲線；測試告警寄到 Mailpit 收件匣。');
+  s.section('完成後的樣子', '系統監控頁看得到節點、GPU 區塊、各服務狀態與目前的告警；Grafana 第一屏是 GPU 曲線；測試告警寄到 Mailpit 收件匣。');
   await s.finish();
 });

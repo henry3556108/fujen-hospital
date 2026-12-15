@@ -496,3 +496,39 @@ export interface JobResourceProfile {
   updated_by: string;
   updated_at: string | null;
 }
+
+/** 系統監控「服務狀態」：平台命名空間各 Deployment／StatefulSet 的就緒數（GET /api/admin/monitoring/status） */
+export interface ServiceHealth {
+  name: string;
+  label: string;
+  kind: string;
+  desired: number;
+  ready: number;
+  state: 'ok' | 'degraded' | 'down' | 'stopped';
+  state_label: string;
+}
+
+/** 系統監控「目前的告警」：Alertmanager 目前觸發中的告警 */
+export interface ActiveAlert {
+  name: string;
+  category: string;
+  category_label: string;
+  severity: string;
+  severity_label: string;
+  summary: string;
+  starts_at: string | null;
+  state: string;
+  test: boolean;
+}
+
+export interface MonitoringStatus {
+  services: { items: ServiceHealth[]; error: string | null };
+  alerts: { items: ActiveAlert[]; error: string | null };
+}
+
+export const SERVICE_STATE_TONE: Record<ServiceHealth['state'], 'success' | 'warning' | 'error' | 'neutral'> = {
+  ok: 'success',
+  degraded: 'warning',
+  down: 'error',
+  stopped: 'neutral',
+};

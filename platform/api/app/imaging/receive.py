@@ -334,7 +334,7 @@ def _handle_resend(session: Session, node, orthanc_id: str, routes: dict[str, Di
     if sent != (info.patient_id.strip(), info.accession_number.strip(), info.study_instance_uid.strip()):
         # 相同 SOP Instance UID、不同病人或研究：平台保留第一份，不把它登記到任何專案
         rec.status, rec.handled_by, rec.handled_at = "failed", f"dicom:{aet or '-'}", utcnow()
-        rec.reason = ("已存在：平台已有相同 SOP Instance UID 的影像，但送來的病歷號／Accession Number／Study Instance UID"
+        rec.reason = ("已存在：平台已有相同 SOP Instance UID 的影像，但送來的病歷號／檢查編號（Accession）／Study Instance UID"
                       "與平台已存的不同，未登記（請確認設備是否重複使用 UID）")
         session.flush()
         return "failed"

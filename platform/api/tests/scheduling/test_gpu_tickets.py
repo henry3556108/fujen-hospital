@@ -214,6 +214,7 @@ def test_capacity_get_preview_and_confirm(client, accept, admin, session, make_p
     assert got["error"] is None and got["layout"]["exclusive"]["max_vram_mib"] == 24576
     assert got["settings"]["blocks_default"] is True and len(got["settings"]["blocks"]) == 3
     assert got["cards"] == [{"index": 0, "uuid": "GPU-accept-0", "total_mib": 97887, "node": "maies"}]
+    assert got["settings"]["updated_by"] == "系統（部署時自動建立）"     # 沒有人改過時不是空白（G5-12）
 
     p = make_project("P-ex", "gpu-exclusive")
     headers = member(p, "ra01")
@@ -233,6 +234,7 @@ def test_capacity_get_preview_and_confirm(client, accept, admin, session, make_p
     assert r.status_code == 409 and r.json()["detail"]["affected"][0]["job_id"] == queued["id"]
     r = client.put(CAPACITY, headers=admin, json=smaller | {"confirm": True})
     assert r.status_code == 200 and r.json()["layout"]["exclusive"]["max_vram_mib"] == 20 * GB
+    assert client.get(CAPACITY, headers=admin).json()["settings"]["updated_by"] == "admin01"
     session.expire_all()
     job = session.get(Job, queued["id"])
     assert job.status == JobStatus.FAILED.value and "GPU 容量設定已由 admin01 修改" in job.message

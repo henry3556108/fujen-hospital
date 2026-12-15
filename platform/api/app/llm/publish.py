@@ -5,7 +5,7 @@
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.audit import AuditCategory, record
+from app.audit import AuditCategory, patient_detail, record
 from app.llm import knowledge, prompts
 from app.llm.calls import call_llm
 from app.llm.chat import TRUNCATED_HINT, apply_prompt, build_messages, choose_model, source_refs, truncated
@@ -151,11 +151,14 @@ def invoke(session: Session, services: LlmServices, *, caller: User, source_ip: 
     except LlmError as exc:
         session.rollback()
         record(session, actor=caller.username, category=AuditCategory.INFERENCE, action="llm.service.invoke",
-               target=target, result="failed", source_ip=source_ip, detail={"reason": exc.code})
+               target=target, result="failed", source_ip=source_ip,
+               detail={"project_id": service.project_id, "reason": exc.code, **patient_detail(question)})
         session.commit()
         raise
     record(session, actor=caller.username, category=AuditCategory.INFERENCE, action="llm.service.invoke",
-           target=target, source_ip=source_ip, detail={"call_id": call.id, "model": service.model})
+           target=target, source_ip=source_ip,
+           detail={"project_id": service.project_id, "call_id": call.id, "model": service.model,
+                   "kb_id": service.kb_id, **patient_detail(question, sources)})
     session.commit()
     out = {"service": slug, "model": service.model, "answer": result.content,
            "sources": source_refs(sources or []), "usage": result.usage, "call_id": call.id,

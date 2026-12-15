@@ -8,7 +8,7 @@ import { Beeswarm } from '../../components/charts/Beeswarm';
 import { LineChart } from '../../components/charts/LineChart';
 import { ScatterChart } from '../../components/charts/ScatterChart';
 import { formatNumber } from '../../components/format';
-import { isImageKind, type Charts, type RunCharts as RunChartsData, type SplitGroups, type TrainingApi, type TrainingRun } from './api';
+import { isImageKind, type Charts, type PredictionRows, type RunCharts as RunChartsData, type SegmentationExample, type SplitGroups, type TrainingApi, type TrainingRun } from './api';
 import { Icon } from '../../components/Icon';
 import { MetricTiles } from './MetricTiles';
 import {
@@ -34,8 +34,11 @@ import {
   countUnit,
   curveSentence,
   shapSentence,
+  featureText,
   type Source,
 } from './metrics';
+import { chancePhrase, classText, percent } from '../inference/positive';
+import { usePaged } from '../../components/ui';
 import { downloadAndSave } from './ModelExport';
 
 const KEY_METRICS = ['accuracy', 'auc', 'sensitivity', 'specificity', 'r2', 'rmse', 'mae', 'dice', 'pixel_accuracy', 'mean_iou'];
@@ -261,10 +264,18 @@ function RunCharts({ run, charts }: { run: TrainingRun; charts: ReturnType<typeo
   if (charts.loading && !charts.data) return <p role="status">圖表載入中…</p>;
   const c = charts.data?.charts;
   if (!c) {
-    // 影像分割、偵測與快速測試沒有圖表；影像的不特別說明
+    // 影像分割：舊版訓練沒有並排圖，說明要重新訓練才有；偵測與快速測試沒有圖表，影像的不特別說明
+    if (run.kind === 'image_segmentation' && run.executor !== 'fake') return <SegmentationExamples examples={null} />;
     return isImageKind(run.kind) ? null : <p className="text-muted">這次訓練沒有圖表資料（快速測試或舊版訓練只提供指標）。</p>;
   }
   const target = run.config.tabular?.target ?? '目標';
+  if (c.segmentation_examples) {
+    return (
+      <div className="stack" aria-label={`訓練 #${run.id} 的圖表`} role="group">
+        <SegmentationExamples examples={c.segmentation_examples} labels={c.labels} colors={c.colors} note={`${SUBSET_NOTE[c.subset]}（${c.rows} 張切片）。`} />
+      </div>
+    );
+  }
   return (
     <div className="stack" aria-label={`訓練 #${run.id} 的圖表`} role="group">
       <h4>圖表</h4>
@@ -309,7 +320,7 @@ function RunCharts({ run, charts }: { run: TrainingRun; charts: ReturnType<typeo
           <BarChart
             title="特徵重要性（打亂後分數下降多少）"
             horizontal
-            bars={c.feature_importance.items.slice(0, 15).map((i) => ({ label: i.feature, value: Number((Math.max(i.mean, 0) * 100).toFixed(1)), detail: `${i.feature}（±${formatNumber(i.std * 100, 2)}）` }))}
+            bars={c.feature_importance.items.slice(0, 15).map((i) => ({ label: featureText(run, i.feature, c.onehot), value: Number((Math.max(i.mean, 0) * 100).toFixed(1)), detail: `${featureText(run, i.feature, c.onehot)}（±${formatNumber(i.std * 100, 2)}）` }))}
             xLabel={`${metricLabel(c.feature_importance.metric)}下降（百分點）`}
             yLabel="特徵"
           />
@@ -323,13 +334,13 @@ function RunCharts({ run, charts }: { run: TrainingRun; charts: ReturnType<typeo
           <BarChart
             title="SHAP：各特徵的平均影響"
             horizontal
-            bars={c.shap.items.slice(0, 15).map((i) => ({ label: i.feature, value: Number(i.mean_abs.toPrecision(3)), detail: i.feature }))}
+            bars={c.shap.items.slice(0, 15).map((i) => ({ label: featureText(run, i.feature, c.onehot), value: Number(i.mean_abs.toPrecision(3)), detail: featureText(run, i.feature, c.onehot) }))}
             xLabel="平均影響（|SHAP| 的平均）"
             yLabel="特徵"
           />
           <Beeswarm
             title="SHAP：每位病人的影響"
-            rows={c.shap.items.filter((i) => i.points).slice(0, 15).map((i) => ({ label: i.feature, points: i.points ?? [] }))}
+            rows={c.shap.items.filter((i) => i.points).slice(0, 15).map((i) => ({ label: featureText(run, i.feature, c.onehot), points: i.points ?? [] }))}
             xLabel="← 拉低預測　SHAP 值　推高預測 →"
           />
           <p className="field__hint">{shapSentence(c.shap, target)}</p>
@@ -350,7 +361,116 @@ function RunCharts({ run, charts }: { run: TrainingRun; charts: ReturnType<typeo
         </div>
       ) : null}
       </div>
+      {c.predictions?.rows.length ? <PredictionTable run={run} data={c.predictions} /> : null}
     </div>
+  );
+}
+
+/**
+ * G4B-12：逐筆預測（訓練當下就看得到每位病人的機率）：病歷號、實際、預測、機率、對／錯。
+ * 二元分類的機率是陽性類別的機率（與推論頁同一個說法，例如「兩年內死亡機率」）。
+ */
+export function PredictionTable({ run, data }: { run: TrainingRun; data: PredictionRows }) {
+  const labels = run.config.tabular?.labels;
+  const target = run.config.tabular?.target ?? '目標';
+  const classify = run.kind === 'tabular_classification';
+  const shown = (v: string | number | null) => (v === null ? '—' : classify ? classText(String(v), labels) : formatNumber(Number(v), 3));
+  const chanceHead = data.probability === 'positive' && data.positive !== undefined ? chancePhrase(target, data.positive, labels) : '預測類別的機率';
+  const { rows, pager } = usePaged(data.rows, { label: '逐筆預測分頁' });
+  const right = classify ? data.rows.filter((r) => String(r.actual) === String(r.predicted)).length : null;
+  return (
+    <div className="stack" data-testid="prediction-rows">
+      <h4>逐筆預測（{SPLIT_NAMES[data.subset]}）</h4>
+      <p className="field__hint">
+        {SPLIT_NAMES[data.subset]}每一位病人的實際結果、模型預測{data.probability ? '與機率' : ''}
+        {right !== null ? `：${data.total} 人中預測對 ${right} 人` : ''}
+        {data.sampled ? `（共 ${data.total} 人，列出 ${data.rows.length} 人）` : ''}。
+        {data.rows.length <= 10 ? '人數很少，對錯只供參考。' : ''}
+      </p>
+      <div className="table-wrap">
+        <table className="table" aria-label={`訓練 #${run.id} 的逐筆預測`}>
+          <thead>
+            <tr>
+              <th scope="col">{data.id_column ?? '第幾筆'}</th>
+              <th scope="col">實際（{labels?.target || target}）</th>
+              <th scope="col">預測</th>
+              {data.probability ? <th scope="col">{chanceHead}</th> : null}
+              {classify ? <th scope="col">預測對／錯</th> : null}
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map((r, i) => (
+              <tr key={`${r.row ?? 'x'}-${i}`}>
+                <td>{r.id ?? (r.row !== null ? `第 ${r.row} 筆` : '—')}</td>
+                <td>{shown(r.actual)}</td>
+                <td>{shown(r.predicted)}</td>
+                {data.probability ? <td className="num">{typeof r.probability === 'number' ? percent(r.probability) : '—'}</td> : null}
+                {classify ? <td>{String(r.actual) === String(r.predicted) ? '對' : '錯'}</td> : null}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      {pager}
+    </div>
+  );
+}
+
+const PANES = [
+  { key: 'image', title: '原圖' },
+  { key: 'truth', title: '醫師標註' },
+  { key: 'predicted', title: '模型預測' },
+] as const;
+
+/**
+ * G3-22：影像分割的「預測與標註比較」：測試資料中幾張有標註的切片，每列 原圖／醫師標註／模型預測 並排與該切片 Dice。
+ * examples 為 null＝舊版訓練沒有產生比較圖。
+ */
+export function SegmentationExamples({ examples, labels, colors, note }: {
+  examples: SegmentationExample[] | null; labels?: string[]; colors?: string[]; note?: string;
+}) {
+  return (
+    <section className="stack trn-seg-compare" aria-label="預測與標註比較">
+      <h4>預測與標註比較</h4>
+      {examples === null ? (
+        <p className="text-muted">這次訓練沒有比較圖（舊版訓練不會產生）；重新訓練後，這裡會並排顯示測試資料的醫師標註與模型預測。</p>
+      ) : examples.length === 0 ? (
+        <p className="text-muted">測試資料中沒有含標註範圍的切片，無法並排比較。</p>
+      ) : (
+        <>
+          <p className="text-muted">
+            {note ? `${note}` : ''}從測試資料挑幾張有醫師標註的切片：左邊原圖、中間醫師標註、右邊模型預測，兩邊塗色的範圍越一致越好。
+          </p>
+          {labels?.length ? (
+            <ul className="trn-seg-legend" aria-label="類別顏色">
+              {labels.map((label, i) => (
+                <li key={label}>
+                  <span className="trn-seg-swatch" style={{ background: colors?.[i] ?? 'currentColor' }} aria-hidden="true" />
+                  {label}
+                </li>
+              ))}
+            </ul>
+          ) : null}
+          <ul className="trn-seg-rows">
+            {examples.map((e) => (
+              <li key={e.id} aria-label={`${e.group} 的切片比較`}>
+                <p className="trn-seg-head">
+                  <strong>{e.group}</strong>　Dice {e.dice === null ? '—' : formatNumber(e.dice, 2)}
+                </p>
+                <div className="trn-seg-panes">
+                  {PANES.map((pane) => (
+                    <figure key={pane.key}>
+                      <img src={`data:image/png;base64,${e[pane.key]}`} alt={`${e.group} ${pane.title}`} />
+                      <figcaption>{pane.title}</figcaption>
+                    </figure>
+                  ))}
+                </div>
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+    </section>
   );
 }
 

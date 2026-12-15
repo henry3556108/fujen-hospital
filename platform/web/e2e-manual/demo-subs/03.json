@@ -16,12 +16,12 @@
     "en": "The result shows how many files were added, duplicated or rejected."
   },
   {
-    "zh": "影像依病人整理好，可以用病歷號、日期、檢查描述篩選。",
-    "en": "Studies are organized by patient and can be filtered by ID, date or description."
+    "zh": "影像依病人整理好，可以用病歷號、檢查編號、性別、日期篩選。",
+    "en": "Studies are organized by patient and can be filtered by patient ID, accession number, sex or date."
   },
   {
-    "zh": "點一下就能在瀏覽器裡看 CT，不需要另外安裝軟體。",
-    "en": "Open the CT in the browser with one click—no extra software needed."
+    "zh": "點一下就能在瀏覽器裡用 OHIF 看 CT、捲動切面，不需要另外安裝軟體。",
+    "en": "Open the CT in the browser with OHIF and scroll through slices—no extra software needed."
   },
   {
     "zh": "清單外的影像不會直接進專案，會先進待審核區，由主持人決定。",

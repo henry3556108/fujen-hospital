@@ -128,6 +128,22 @@ export function JobsPage() {
     }
   }
 
+  /** 測試用「立即失敗」（smoke G5-14）：不必等執行秒數跑完，示範失敗後區塊釋放、下一件接著執行 */
+  async function failNow(job: Job) {
+    setBusy(true);
+    setNotice(null);
+    setCancelError(null);
+    try {
+      const out = await api.post<Job>(`/api/projects/${pid}/jobs/${job.id}/fail-now`);
+      setNotice(`工作 ${out.id} 已立即以失敗結束，區塊已釋放`);
+      reload();
+    } catch (err) {
+      setCancelError(err);
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function confirmCancel() {
     if (!cancelling) return;
     setBusy(true);
@@ -227,8 +243,8 @@ export function JobsPage() {
           {hasActive ? '有工作在排隊或執行中，每 2 秒自動更新。' : '沒有進行中的工作。'}
         </p>
         <p className="field__hint">開始與結束時間是叢集實際啟動與結束工作的時間（不是畫面更新的時間），可與叢集紀錄比對。</p>
-        <p className="field__hint">等待中的工作可以「暫存」移出佇列、保留工作內容，之後按「恢復排隊」會重新排到佇列最後。</p>
-        <div className="table-wrap">
+        <p className="field__hint">等待中的工作可以「暫存」移出佇列、保留工作內容，之後按「恢復排隊」會重新排到佇列最後。執行中的工作可以按「立即失敗」，示範失敗後區塊釋放、下一件接著執行。</p>
+        <div className="table-wrap sch-jobs">
           <table aria-label="工作列表">
             <thead>
               <tr>
@@ -247,8 +263,8 @@ export function JobsPage() {
                 <th scope="col">建立時間</th>
                 <th scope="col">開始時間</th>
                 <th scope="col">結束時間</th>
-                <th scope="col">訊息</th>
-                <th scope="col">操作</th>
+                <th scope="col" className="sch-jobs__msg">訊息</th>
+                <th scope="col" className="sch-jobs__ops">操作</th>
               </tr>
             </thead>
             <tbody>
@@ -277,12 +293,12 @@ export function JobsPage() {
                   <td>{formatTime(j.created_at)}</td>
                   <td>{formatTime(j.started_at)}</td>
                   <td>{formatTime(j.finished_at)}</td>
-                  <td>
+                  <td className="sch-jobs__msg">
                     {j.message || (j.status === 'queued' && j.wait_reason ? '' : '—')}
                     {j.status === 'queued' && j.wait_reason ? <span className="gpu-wait">等待原因：{j.wait_reason}</span> : null}
                     <VramSuggestion job={j} busy={busy} onResubmit={(mib) => void resubmit(j, mib)} />
                   </td>
-                  <td>
+                  <td className="sch-jobs__ops">
                     <div className="row-actions">
                       <button
                         type="button"
@@ -318,6 +334,18 @@ export function JobsPage() {
                             onClick={() => void queueAction(j, 'resume')}
                           >
                             恢復排隊
+                          </button>
+                        )}
+                        {j.status === 'running' && (
+                          <button
+                            type="button"
+                            className="btn btn--secondary btn--small"
+                            aria-label={`讓工作 ${j.id} 立即失敗`}
+                            title="測試用：讓這件工作現在就以失敗結束並釋放區塊，示範下一件接著執行"
+                            disabled={busy}
+                            onClick={() => void failNow(j)}
+                          >
+                            立即失敗
                           </button>
                         )}
                         <button

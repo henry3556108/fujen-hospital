@@ -199,7 +199,7 @@ def _allowed_path(path: str, method: str, use: TokenUse) -> str | None:
     if use.scope == "read" and method not in READ_METHODS:
         return "這張權杖是唯讀，只能用 GET 讀取"
     if _MANAGE_PATH.match(path) and (method not in READ_METHODS or "/manage" in path):
-        return "專案成員管理、Accession 清單設定與審核不能用 API 權杖，請登入平台操作"
+        return "專案成員管理、檢查編號（Accession）清單設定與審核不能用 API 權杖，請登入平台操作"
     return None
 
 

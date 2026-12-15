@@ -16,6 +16,14 @@ export const DS = 'hcc-clinical';
 // 比原始 death_1_stillaliveorlosttofu_0（23／2 太不平衡）適合演示。
 export const TARGET = process.env.DEMO_TARGET || 'death_within_24m';
 export const SETTING = '肝癌死亡風險預測';
+// 顯示名稱（07 訓練時設定；09 推論頁的機率寫成「兩年內死亡機率」、影響因素寫中文欄名）
+export const TARGET_LABEL = '兩年內死亡';
+export const CLASS_LABELS = '1＝兩年內死亡\n0＝兩年後仍存活';
+export const COLUMN_LABELS = 'age＝年齡\nafp＝甲型胎兒蛋白\ncps＝肝功能分級\ntumor_nodul＝腫瘤數目';
+export const CHANCE = `${TARGET_LABEL}機率`;
+// 依欄位切分：臨床資料.csv 的 split 欄已標好 train／test（SYN-42-1021～1025 是 test），這 5 位真正留到最後測試。
+//   DEMO_SPLIT=random 時改回隨機切分（舊做法）
+export const SPLIT_COLUMN = process.env.DEMO_SPLIT === 'random' ? '' : process.env.DEMO_SPLIT || 'split';
 export const SHARE_TITLE = '肝癌死亡風險預測';
 
 export type Sub = { zh: string; en: string };
