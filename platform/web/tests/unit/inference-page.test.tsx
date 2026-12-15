@@ -96,6 +96,25 @@ describe('inference page', () => {
     expect(screen.getByTestId('result-label')).toHaveTextContent(/^偵測：nodule \d+\.\d%$/);
   });
 
+  it('segmentation results draw the mask overlay on the preview; slices with no finding have none', async () => {
+    const { render } = await import('@testing-library/react');
+    const { ImageResults } = await import('../../src/pages/inference/InferencePage');
+    const png = 'data:image/png;base64,AAAA';
+    render(
+      <ImageResults
+        size={[32, 32]}
+        results={[
+          { name: 'IM0001.dcm', slice: 0, index: 0, preview: png, mask: { background: 0.9, tumor: 0.1 }, overlay: png },
+          { name: 'IM0002.dcm', slice: 0, index: 1, preview: png, mask: { background: 1, tumor: 0 } },
+        ]}
+      />,
+    );
+    const cards = screen.getAllByTestId('image-result');
+    expect(within(cards[0]).getByTestId('result-overlay')).toHaveAttribute('src', png);
+    expect(within(cards[0]).getByTestId('result-label')).toHaveTextContent('分割：background 90.0%、tumor 10.0%');
+    expect(within(cards[1]).queryByTestId('result-overlay')).toBeNull();
+  });
+
   it('TC-B06-03 history lists every run and reopens a result', async () => {
     const { user } = await openModel('diagnosis-rf-run1');
     for (let i = 0; i < 3; i += 1) {
@@ -176,5 +195,16 @@ describe('inference page', () => {
     // 沒有專案（也就沒有 Prediction）：外框先擋下，不會進到模型清單
     expect(await screen.findByText('你尚未加入任何專案')).toBeInTheDocument();
     expect(screen.queryByRole('table', { name: '模型清單' })).toBeNull();
+  });
+});
+
+describe('推論結果依切面順序排列', () => {
+  it('DICOM 都有 Instance Number 時依影像編號、切面排序；缺任何一張就維持上傳順序', async () => {
+    const { orderResults } = await import('../../src/pages/inference/InferencePage');
+    const r = (name: string, acc: string, no?: string) => ({ name, slice: 0, preview: '', dicom: { accession_number: acc, instance_number: no } });
+    const sorted = orderResults([r('c.dcm', 'ACC2', '1'), r('a.dcm', 'ACC1', '10'), r('b.dcm', 'ACC1', '2')]);
+    expect(sorted.map((x) => x.name)).toEqual(['b.dcm', 'a.dcm', 'c.dcm']);
+    const mixed = [r('x.png', 'ACC1'), r('y.dcm', 'ACC1', '1')];
+    expect(orderResults(mixed)).toBe(mixed);
   });
 });

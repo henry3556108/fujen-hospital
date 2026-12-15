@@ -18,6 +18,22 @@
 說明（不改變 1.0 介面）：模型本身是 3D 的工具（例如 MONAI Label，`platform/autolabel`）由轉接服務對影像所屬的整個序列推論，
 只回傳指定影像（切面）的 2D 遮罩，所以 `/info/` 的 `dimension` 報 2。
 
+拒絕的回應本文（不改變 1.0 介面，欄位可省略）：4xx 時本文為 `{"detail": 中文說明}`；轉接服務因影像無法組成 3D CT 體積而回 422 時，
+另帶 `"code"`（原因代碼）。平台依代碼向使用者說明「不允許什麼、為什麼、怎麼辦」（`platform/api/app/labeling/rejections.py`），
+沒有代碼時依 `detail` 的文字判斷。
+
+| code | 情況 |
+|---|---|
+| `too_few_slices` | 序列切面數少於下限（預設 8 張，轉接服務 `MIN_SLICES`），例如單張 X 光 |
+| `too_many_slices` | 序列影像數超過上限（預設 2000 張，`MAX_SLICES`） |
+| `not_ct` | 序列的 Modality 不是 CT（`AUTOLABEL_MODALITIES`，預設 `CT`） |
+| `no_usable_images` | 沒有可用的單張切面（多影格檔、非影像物件） |
+| `missing_geometry` | 缺 ImagePositionPatient／ImageOrientationPatient／PixelSpacing |
+| `duplicate_slices` | 有位置重複的切面 |
+| `uneven_spacing` | 切面間距不均（缺片） |
+| `not_grayscale` | 不是單色（灰階）影像，例如 RGB |
+| `not_in_volume` | 指定的影像不在組成體積的切面中（例如定位片） |
+
 ## 2. 查詢模型的回應（`GET /info/`）
 
 <!-- spec:info -->

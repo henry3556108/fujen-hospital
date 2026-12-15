@@ -82,6 +82,8 @@ export interface ImageResult {
   scores?: Record<string, number>;
   boxes?: { label: string; score: number; bbox: [number, number, number, number] }[];
   mask?: Record<string, number>;
+  /** 分割結果疊圖（PNG data URL，背景透明，大小與 preview 相同）；沒有前景時不附 */
+  overlay?: string;
   note?: string;
 }
 

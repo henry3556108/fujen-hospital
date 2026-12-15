@@ -9,3 +9,5 @@ libs/tabular/.venv
 libs/tabular/tests
 **/__pycache__
 **/.pytest_cache
+# 發行版：編譯腳本
+!release/compile_py.py

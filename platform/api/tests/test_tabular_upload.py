@@ -110,7 +110,7 @@ def test_schema_not_json_is_422(client, member):
 def test_missing_required_columns_is_422_nothing_stored_and_audited_rejected(
         client, member, schema_text, store, session):
     pid, headers = member("pi01")
-    response = upload(client, pid, headers, b"patient_id,age\nP10001,30\n", schema_text, name="x")
+    response = upload(client, pid, headers, b"patient_id,age\nSYN-42-0101,30\n", schema_text, name="x")
     assert response.status_code == 422
     detail = response.json()["detail"]
     assert detail["code"] == "missing_required_columns" and "缺少必要欄位" in detail["message"]
@@ -123,7 +123,7 @@ def test_missing_required_columns_is_422_nothing_stored_and_audited_rejected(
 def test_all_rows_rejected_is_422(client, member, schema_text, store):
     pid, headers = member("pi01")
     csv_text = ("patient_id,age,sex,bmi,sbp,dbp,glucose,smoker,diagnosis,time_to_event,event,study_accession\n"
-                "P10001,999,M,20,120,80,100,never,0,100,0,\n")
+                "SYN-42-0101,999,M,20,120,80,100,never,0,100,0,\n")
     response = upload(client, pid, headers, csv_text.encode(), schema_text)
     assert response.status_code == 422
     assert response.json()["detail"]["code"] == "no_valid_rows"

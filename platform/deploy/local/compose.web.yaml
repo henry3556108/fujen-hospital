@@ -9,9 +9,9 @@ services:
       context: ../../web
     environment:
       WEB_API_BASE: ""
-      WEB_OIDC_AUTHORITY: http://localhost:8080/realms/ai-platform
+      WEB_OIDC_AUTHORITY: ${KC_PUBLIC_URL:-http://localhost:8080}/realms/ai-platform
       WEB_OIDC_CLIENT_ID: ai-platform-web
-      WEB_OHIF_BASE: http://localhost:${OHIF_HOST_PORT:-9081}
+      WEB_OHIF_BASE: ${OHIF_PUBLIC_URL:-http://localhost:${OHIF_HOST_PORT:-9081}}
 
   apisix:
     ports: ["${WEB_HOST_PORT:-9082}:9082"]   # 9082 的監聽設定在 apisix/config.yaml

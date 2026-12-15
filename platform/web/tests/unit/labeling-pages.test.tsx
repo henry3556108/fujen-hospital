@@ -42,7 +42,7 @@ describe('pending list', () => {
     await renderArea('/labeling', 'md01');
     const table = await screen.findByRole('table', { name: '研究清單' });
     expect(within(table).getAllByRole('row')).toHaveLength(MOCK_STUDY_COUNT + 1);
-    expect(within(table).getByRole('row', { name: /ACC0001.*PAT0001.*2024-02-15/ })).toBeInTheDocument();
+    expect(within(table).getByRole('row', { name: /ACC0001.*SYN-42-0001.*2024-02-15/ })).toBeInTheDocument();
     expect(screen.getByTestId('label-totals')).toHaveTextContent('共 10 個研究、0 筆標註');
   });
 
@@ -80,7 +80,7 @@ describe('pending list', () => {
     await user.selectOptions(screen.getByLabelText('標註狀態'), 'confirmed');
     await waitFor(() => expect(within(screen.getByRole('table', { name: '研究清單' })).getAllByRole('row')).toHaveLength(2));
     await user.selectOptions(screen.getByLabelText('標註狀態'), '');
-    await user.type(screen.getByLabelText('搜尋'), 'PAT0003');
+    await user.type(screen.getByLabelText('搜尋'), 'ACC0003');
     await waitFor(() => expect(within(screen.getByRole('table', { name: '研究清單' })).getAllByRole('row')).toHaveLength(2));
     expect(screen.queryByRole('button', { name: '下一頁' })).toBeNull();
   });
@@ -520,6 +520,12 @@ describe('auto labeling', () => {
     await screen.findByRole('heading', { level: 1, name: '影像標註' });
     await user.click(screen.getByRole('radio', { name: /批次/ }));
     const form = await screen.findByRole('form', { name: '批次自動影像標注' });
+    // 預設全選：10 個研究 × 3 張
+    await waitFor(() => expect(within(form).getByTestId('batch-estimate')).toHaveTextContent('將處理 30 張'));
+    expect(within(form).getByTestId('batch-chosen')).toHaveTextContent('已選 10／10 位病人、10／10 個研究');
+    // 全部取消後只勾一個研究
+    await user.click(within(form).getByRole('button', { name: '全部取消' }));
+    await user.click(within(form).getByRole('checkbox', { name: /ACC0001/ }));
     await waitFor(() => expect(within(form).getByTestId('batch-estimate')).toHaveTextContent('將處理 3 張，預估不到 1 分鐘'));
     // 指定範圍：第 2～3 張
     await user.click(within(form).getByRole('radio', { name: /指定範圍/ }));
@@ -554,9 +560,34 @@ describe('auto labeling', () => {
     expect(labelingMock().annotations.every((a) => a.status === 'confirmed')).toBe(true);
   });
 
+  it('batch mode: studies grouped by patient, all selected by default, uncheck a patient', async () => {
+    const { user } = await renderArea('/labeling/auto', 'md01');
+    await screen.findByRole('heading', { level: 1, name: '影像標註' });
+    await user.click(screen.getByRole('radio', { name: /批次/ }));
+    const form = await screen.findByRole('form', { name: '批次自動影像標注' });
+    const list = within(form).getByRole('list', { name: '病人與研究' });
+    expect(within(list).getAllByRole('listitem')).toHaveLength(10);
+    const patient = within(list).getByRole('checkbox', { name: /病歷號 SYN-42-0001/ });
+    expect(patient).toBeChecked();
+    await user.click(patient);
+    expect(within(form).getByTestId('batch-chosen')).toHaveTextContent('已選 9／10 位病人、9／10 個研究');
+    expect(within(list).getByRole('checkbox', { name: /ACC0001/ })).not.toBeChecked();
+    await waitFor(() => expect(within(form).getByTestId('batch-estimate')).toHaveTextContent('將處理 27 張'));
+    await user.click(within(form).getByRole('button', { name: '全選' }));
+    expect(within(form).getByTestId('batch-chosen')).toHaveTextContent('已選 10／10 位病人、10／10 個研究');
+  });
+
+  it('groupByPatient sorts patients and puts studies without a patient ID last', async () => {
+    const { groupByPatient } = await import('../../src/pages/labeling/AutoLabelBatch');
+    const st = (uid: string, patient_id: string, study_date: string) => ({ study_instance_uid: uid, patient_id, study_date }) as never;
+    const g = groupByPatient([st('a', 'SYN-42-0002', '20240301'), st('b', '', '20240101'), st('c', 'SYN-42-0001', '20240201'), st('d', 'SYN-42-0002', '20240101')]);
+    expect(g.map((x) => x.patientId)).toEqual(['SYN-42-0001', 'SYN-42-0002', '']);
+    expect(g[1].studies.map((x) => x.study_instance_uid)).toEqual(['d', 'a']);
+  });
+
   it('batch mode: too many images cannot be submitted', async () => {
     const mod = await import('../../src/pages/labeling/AutoLabelBatch');
-    expect(mod.MAX_BATCH).toBe(500);
+    expect(mod.MAX_BATCH).toBe(5000);
     expect(mod.estimateText(600, [])).toBe('約 30 分鐘');
     expect(mod.estimateText(10, [])).toBe('不到 1 分鐘');
     // 有完成的批次時用批次的實際每張平均（60 張 12 秒 → 每張 0.2 秒），不用偏慢的單張紀錄
@@ -628,6 +659,71 @@ describe('auto labeling', () => {
     expect(await screen.findByText(/這張影像沒有產生自動影像標注/)).toBeInTheDocument();
     expect(screen.getByText(/沒有偵測到任何類別/)).toBeInTheDocument();
     expect(screen.queryByText(/資料驗證失敗/)).not.toBeInTheDocument();
+  });
+
+  it('a 3D CT format rejection explains what is not allowed, why, and what to do; the code is shown last', async () => {
+    const detail = [
+      '這份資料格式不允許：序列的切面太少，組不成 3D 立體影像（單張影像、X 光、只有幾張的定位片都屬於這種）',
+      '原因：目前的自動影像標注模型是 3D CT 模型，會把同一序列的連續切面依位置疊成立體影像再推論',
+      '建議做法：請改選切面數 ≥ 8 張的 CT 序列；X 光、超音波、彩色影像、單張影像不支援',
+      '技術代碼：too_few_slices（HTTP 422）；服務訊息：序列只有 3 張切面，至少要 8 張才能做 3D 推論',
+    ].join('\n');
+    server.use(http.post('*/api/projects/:pid/labels/autolabel', () => HttpResponse.json({ detail }, { status: 422 })));
+    const { user } = await renderArea('/labeling/auto', 'md01');
+    await waitFor(() => expect(screen.getByLabelText('影像')).not.toBeDisabled());
+    await user.click(screen.getByRole('button', { name: '送出自動影像標注' }));
+    const alert = (await screen.findByText(/這張影像沒有產生自動影像標注/)).closest('.alert') as HTMLElement;
+    expect(within(alert).getByText(/^這份資料格式不允許：序列的切面太少/)).toHaveClass('lb-reject__what');
+    expect(alert).toHaveTextContent('為什麼：目前的自動影像標注模型是 3D CT 模型');
+    expect(alert).toHaveTextContent('怎麼辦：請改選切面數 ≥ 8 張的 CT 序列');
+    expect(within(alert).getByText(/^技術代碼：too_few_slices/)).toHaveClass('lb-reject__tech');
+    expect(screen.queryByText(/資料驗證失敗/)).not.toBeInTheDocument();
+  });
+
+  it('batch results explain a format rejection once, rows keep the short version; the form warns about short / non-CT series', async () => {
+    const reason = (code: string, what: string) =>
+      [`這份資料格式不允許：${what}`, '原因：3D CT 模型', '建議做法：請改選 CT 序列', `技術代碼：${code}（HTTP 422）`].join('\n');
+    const created = '2026-12-15T01:00:00Z';
+    const item = (n: number, r: string) => ({
+      id: n, position: n, study_instance_uid: STUDY.study_instance_uid, sop_instance_uid: `1.2.${n}`, label: `第 ${n} 張`,
+      status: 'skipped' as const, reason: r, run_id: null, annotation_id: null, annotation_status: null, duration_ms: 0,
+    });
+    labelingMock().batches = [{
+      id: 1, project_id: 1, model: 'fake_segmentation', replace: true, scope: 'MR 全部', status: 'done', total: 3, processed: 3,
+      succeeded: 0, skipped: 3, failed: 0, created_by: 'md01', created_at: created, updated_at: created, finished_at: created,
+      cancelled_by: null,
+      items: [item(1, reason('not_ct', '影像不是 CT')), item(2, reason('not_ct', '影像不是 CT')), item(3, '自動影像標注在這張影像沒有偵測到任何類別')],
+    }];
+    const { user } = await renderArea('/labeling/auto', 'md01');
+    await screen.findByRole('heading', { level: 1, name: '影像標註' });
+    await user.click(screen.getByRole('radio', { name: /批次/ }));
+    // 送出前提醒：mock 的序列只有 3 張（不擋送出）
+    const form = await screen.findByRole('form', { name: '批次自動影像標注' });
+    const warnings = await within(form).findByRole('list', { name: '可能無法自動影像標注的序列' });
+    expect(warnings).toHaveTextContent('只有 3 張切面（至少要 8 張）');
+    expect(within(form).getByRole('button', { name: /送出批次/ })).not.toBeDisabled();
+
+    const records = await screen.findByRole('table', { name: '批次自動影像標注紀錄' });
+    await user.click(within(records).getByRole('button', { name: '查看批次 #1 的結果' }));
+    const panel = await screen.findByRole('dialog', { name: '批次自動影像標注 #1' });
+    expect(within(panel).getAllByText(/張因資料格式不允許而略過/)).toHaveLength(1);
+    expect(within(panel).getByText('2 張因資料格式不允許而略過：')).toBeInTheDocument();
+    const items = await within(panel).findByRole('table', { name: '批次 #1 每張結果' });
+    expect(within(items).getAllByText('為什麼？怎麼辦？')).toHaveLength(2);
+    expect(within(items).getByRole('row', { name: /第 3 張.*沒有偵測到任何類別/ })).toBeInTheDocument();
+  });
+
+  it('rejection helpers: parse, group by code, and pre-check series', async () => {
+    const mod = await import('../../src/pages/labeling/rejection');
+    expect(mod.parseRejection('自動影像標注服務目前無法連線')).toBeNull();
+    const text = '這份資料格式不允許：A\n原因：B\n建議做法：C\n技術代碼：not_grayscale（HTTP 422）；服務訊息：RGB';
+    expect(mod.parseRejection(text)).toEqual({ what: 'A', why: 'B', todo: 'C', tech: 'not_grayscale（HTTP 422）；服務訊息：RGB' });
+    expect(mod.groupRejections([text, text, 'x'])).toEqual([{ text, count: 2 }]);
+    expect(mod.seriesWarnings([
+      { name: 'ACC1', modality: 'CT', images: 120 },
+      { name: 'ACC2', modality: 'CR', images: 1 },
+      { name: 'ACC3', modality: '', images: 5 },
+    ])).toEqual(['ACC2：不是 CT（CR）、只有 1 張切面（至少要 8 張）', 'ACC3：只有 5 張切面（至少要 8 張）']);
   });
 
   it('re-running warns first, supersedes the old draft (kept, not deleted), and it can be viewed and restored', async () => {

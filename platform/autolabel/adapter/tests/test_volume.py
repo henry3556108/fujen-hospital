@@ -88,11 +88,28 @@ def test_scout_images_with_other_orientation_are_left_out():
 
 def test_missing_slice_or_duplicate_position_is_rejected():
     datasets = sorted(make_series(), key=lambda ds: ds.ImagePositionPatient[2])
-    with pytest.raises(VolumeError, match="間距不均"):
+    with pytest.raises(VolumeError, match="間距不均") as info:
         build_volume(datasets[:4] + datasets[5:])
+    assert info.value.code == "uneven_spacing"
     datasets[1].ImagePositionPatient = datasets[0].ImagePositionPatient
-    with pytest.raises(VolumeError, match="重複"):
+    with pytest.raises(VolumeError, match="重複") as info:
         build_volume(datasets)
+    assert info.value.code == "duplicate_slices"
     del datasets[2].ImagePositionPatient
-    with pytest.raises(VolumeError, match="ImagePositionPatient"):
+    with pytest.raises(VolumeError, match="ImagePositionPatient") as info:
         build_volume(datasets)
+    assert info.value.code == "missing_geometry"
+
+
+def test_color_or_multiframe_series_is_rejected_with_a_code():
+    datasets = make_series()
+    datasets[3].PhotometricInterpretation = "RGB"
+    with pytest.raises(VolumeError, match="RGB") as info:
+        build_volume(datasets)
+    assert info.value.code == "not_grayscale"
+    datasets = make_series(n=3)
+    for ds in datasets:
+        ds.NumberOfFrames = 40
+    with pytest.raises(VolumeError) as info:
+        build_volume(datasets)
+    assert info.value.code == "no_usable_images"

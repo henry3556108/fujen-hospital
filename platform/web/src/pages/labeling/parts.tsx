@@ -1,4 +1,4 @@
-// 標註頁共用的小元件：標籤選擇、評分、圖例。
+// 標註頁共用的小元件：標籤選擇、評分、圖例、器官顯示篩選。
 import { useId } from 'react';
 import { ANNOTATION_COLOR_COUNT } from './colors';
 
@@ -93,6 +93,69 @@ export function Legend({ colorOf }: { colorOf: Record<string, number> }) {
         </li>
       ))}
     </ul>
+  );
+}
+
+export interface OrganCount {
+  label: string;
+  /** 這張影像上的像素數（以標註的像素格計） */
+  pixels: number;
+}
+
+/** 器官顯示篩選：列出這張影像的分割標籤，按一下只顯示那個器官的顏色，可再按其他器官一起顯示。
+ *  只影響畫面，不會改到標註內容。 */
+export function OrganFilter({
+  items,
+  colorOf,
+  only,
+  onToggle,
+  onShowAll,
+}: {
+  items: OrganCount[];
+  colorOf: Record<string, number>;
+  only: ReadonlySet<string> | null;
+  onToggle: (label: string) => void;
+  onShowAll: () => void;
+}) {
+  const id = useId();
+  if (items.length === 0) return null;
+  return (
+    <div className="lb-field lb-organ-filter" role="group" aria-labelledby={`${id}-title`} aria-describedby={`${id}-hint`}>
+      <span className="lb-field__label" id={`${id}-title`}>
+        器官顯示
+      </span>
+      <p className="field__hint" id={`${id}-hint`}>
+        點器官只顯示它的顏色，再點其他器官可一起顯示。只影響畫面，不會改到標註。
+      </p>
+      <div className="row-actions">
+        <button type="button" className="btn btn--small btn--secondary" aria-pressed={only === null} onClick={onShowAll}>
+          顯示全部
+        </button>
+        <span className="text-muted" data-testid="organ-filter-state" aria-live="polite">
+          {only ? `只顯示：${[...only].sort().join('、')}` : `顯示全部 ${items.length} 個器官`}
+        </span>
+      </div>
+      <ul className="lb-organ-filter__list" aria-label="這張影像的分割標籤">
+        {items.map((it) => {
+          const on = only?.has(it.label) ?? false;
+          const dimmed = only !== null && !on;
+          return (
+            <li key={it.label}>
+              <button
+                type="button"
+                className={`lb-organ-filter__item${dimmed ? ' lb-organ-filter__item--hidden' : ''}`}
+                aria-pressed={on}
+                onClick={() => onToggle(it.label)}
+              >
+                <span className={`legend__swatch legend__swatch--${(((colorOf[it.label] ?? 1) - 1) % ANNOTATION_COLOR_COUNT) + 1}`} aria-hidden="true" />
+                <span className="lb-organ-filter__name">{it.label}</span>
+                <span className="lb-organ-filter__count">{it.pixels > 0 ? `${it.pixels.toLocaleString('zh-TW')} 像素` : '這張沒有'}</span>
+              </button>
+            </li>
+          );
+        })}
+      </ul>
+    </div>
   );
 }
 

@@ -5,7 +5,10 @@ from pathlib import Path
 
 import numpy as np
 
-from .common import rng, write_json, write_manifest
+import datetime as dt
+
+from .common import patient_id, rng, write_json, write_manifest
+from .dicom import studies_of
 
 ROWS = 100
 FILES = 3
@@ -15,7 +18,7 @@ BAD_PER_REASON = 2
 SCHEMA = {
     "description": "Column rules for the platform CSV validator (TC-B01-10).",
     "columns": [
-        {"name": "patient_id", "type": "str", "required": True, "unique": True, "pattern": r"^P\d{5}$"},
+        {"name": "patient_id", "type": "str", "required": True, "unique": True, "pattern": r"^SYN-\d+-\d{4}$"},
         {"name": "age", "type": "int", "required": True, "min": 18, "max": 100},
         {"name": "sex", "type": "category", "required": True, "allowed": ["M", "F"]},
         {"name": "bmi", "type": "float", "required": False, "min": 12, "max": 60},
@@ -39,7 +42,8 @@ MUTATIONS = {
 }
 
 
-def _rows(r: np.random.Generator, n: int, id_prefix: int) -> list[dict]:
+def _rows(r: np.random.Generator, n: int, id_prefix: int, seed: int) -> list[dict]:
+    """病歷號 SYN-{seed}-{id_prefix}{2 位流水號}，例：第 1 個檔案 SYN-42-0101～SYN-42-0200。"""
     age = r.integers(25, 90, size=n)
     sex = np.where(r.random(n) < 0.5, "M", "F")
     sex[:2] = ["M", "F"]  # both sexes always present
@@ -60,12 +64,11 @@ def _rows(r: np.random.Generator, n: int, id_prefix: int) -> list[dict]:
     event = (t_event <= t_censor).astype(int)
     event[:2] = [0, 1]
     missing_glucose = set(int(i) for i in r.choice(n, size=max(1, n // 20), replace=False))
-    has_acc = r.random(n) < 0.2
-    acc = r.integers(1, 21, size=n)
+    r.random(n), r.integers(1, 21, size=n)  # 舊版隨機配影像的抽樣，保留以免後面的數值改變；配對改由 _link_studies 決定
     rows = []
     for i in range(n):
         rows.append({
-            "patient_id": f"P{id_prefix}{i + 1:04d}",
+            "patient_id": patient_id(seed, id_prefix * 100 + i + 1),
             "age": str(int(age[i])),
             "sex": str(sex[i]),
             "bmi": f"{bmi[i]:.1f}",
@@ -76,9 +79,36 @@ def _rows(r: np.random.Generator, n: int, id_prefix: int) -> list[dict]:
             "diagnosis": str(int(diagnosis[i])),
             "time_to_event": str(int(time[i])),
             "event": str(int(event[i])),
-            "study_accession": f"ACC{int(acc[i]):04d}" if has_acc[i] else "",
+            "study_accession": "",
         })
     return rows
+
+
+def _age(birth: str, on: str) -> int:
+    b, d = dt.datetime.strptime(birth, "%Y%m%d").date(), dt.datetime.strptime(on, "%Y%m%d").date()
+    return d.year - b.year - ((d.month, d.day) < (b.month, b.day))
+
+
+def _link_studies(cohorts: list[list[dict]], seed: int) -> list[dict]:
+    """每個 DICOM 研究（ACC0001～0020）配一列結構式資料。
+    挑同性別、年齡最接近檢查當天實足年齡的列（同樣接近時，挑目前配對最少的檔案）；
+    那一列改用該影像病人的病歷號，年齡也對齊成檢查當天的年齡。
+    一位病人只配一列，所以結構式資料、DICOM、FHIR／HL7 的同一個病歷號就是同一個人。"""
+    links = []
+    linked = [0] * len(cohorts)
+    for study in studies_of(seed):
+        age = _age(study["birth_date"], study["study_date"])
+        free = [(abs(int(row["age"]) - age), linked[f], f, n)
+                for f, rows in enumerate(cohorts) for n, row in enumerate(rows)
+                if row["sex"] == study["sex"] and not row["study_accession"]]
+        _, _, f, n = min(free)
+        linked[f] += 1
+        row = cohorts[f][n]
+        links.append({"file": f"cohort_{f + 1:02d}.csv", "row": n,
+                      "replaced_id": row["patient_id"], "patient_id": study["patient_id"],
+                      "accession_number": study["accession_number"], "age_before": int(row["age"]), "age": age})
+        row.update(patient_id=study["patient_id"], study_accession=study["accession_number"], age=str(age))
+    return links
 
 
 def _write_csv(path: Path, rows: list[dict]) -> None:
@@ -88,8 +118,8 @@ def _write_csv(path: Path, rows: list[dict]) -> None:
         w.writerows(rows)
 
 
-def _bad_rows(r: np.random.Generator) -> tuple[list[dict], list[dict]]:
-    rows = _rows(r, BAD_TOTAL_ROWS, 9)
+def _bad_rows(r: np.random.Generator, seed: int) -> tuple[list[dict], list[dict]]:
+    rows = _rows(r, BAD_TOTAL_ROWS, 9, seed)
     reasons = [reason for reason in (*MUTATIONS, "duplicate_id") for _ in range(BAD_PER_REASON)]
     reasons = [reasons[int(i)] for i in r.permutation(len(reasons))]
     # row 0 stays clean: it is the original that duplicate rows copy
@@ -110,12 +140,14 @@ def generate(out: Path, seed: int = 42) -> dict:
     out = Path(out)
     out.mkdir(parents=True, exist_ok=True)
     r = rng(seed, "tabular")
+    cohorts = [_rows(r, ROWS, f, seed) for f in range(1, FILES + 1)]
+    links = _link_studies(cohorts, seed)
     clean_files = []
-    for f in range(1, FILES + 1):
+    for f, rows in enumerate(cohorts, 1):
         name = f"cohort_{f:02d}.csv"
-        _write_csv(out / name, _rows(r, ROWS, f))
+        _write_csv(out / name, rows)
         clean_files.append(name)
-    bad, broken = _bad_rows(r)
+    bad, broken = _bad_rows(r, seed)
     _write_csv(out / "bad.csv", bad)
     write_json(out / "bad_rows.json", {
         "file": "bad.csv",
@@ -132,5 +164,6 @@ def generate(out: Path, seed: int = 42) -> dict:
         "clean_files": clean_files,
         "bad_file": "bad.csv",
         "bad_rows_file": "bad_rows.json",
+        "study_links": links,
         "schema_file": "schema.json",
     })

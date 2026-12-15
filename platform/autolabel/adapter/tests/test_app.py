@@ -130,6 +130,36 @@ def test_series_too_short_for_3d_is_422():
     client = TestClient(create_app(Settings(min_slices=8), monai=FakeMonai(), dicomweb=FakeDicomweb(datasets)))
     r = client.post("/infer/segmentation_spleen", params={"image": datasets[0].SOPInstanceUID})
     assert r.status_code == 422 and "至少" in r.json()["detail"]
+    assert r.json()["code"] == "too_few_slices"
+
+
+def test_rejections_carry_a_reason_code():
+    def reject(datasets, image=None, **settings):
+        app = create_app(Settings(min_slices=4, **settings), monai=FakeMonai(), dicomweb=FakeDicomweb(datasets))
+        r = TestClient(app).post("/infer/segmentation_spleen", params={"image": image or datasets[0].SOPInstanceUID})
+        assert r.status_code == 422, r.text
+        assert isinstance(r.json()["detail"], str) and r.json()["detail"]
+        return r.json()["code"]
+
+    mr = make_series()
+    for ds in mr:
+        ds.Modality = "MR"
+    assert reject(mr) == "not_ct"
+    assert reject(make_series(), max_slices=5) == "too_many_slices"
+    rgb = make_series()
+    for ds in rgb:
+        ds.PhotometricInterpretation, ds.SamplesPerPixel = "RGB", 3
+    assert reject(rgb) == "not_grayscale"
+    scout = make_series(n=1, tilt=True, series="1.2.3.99")[0]
+    assert reject(make_series() + [scout], image=scout.SOPInstanceUID) == "not_in_volume"
+    # 關掉 Modality 檢查：MR 序列照常推論
+    app = create_app(Settings(min_slices=4, modalities=frozenset()), monai=FakeMonai(), dicomweb=FakeDicomweb(mr))
+    assert TestClient(app).post("/infer/segmentation_spleen", params={"image": mr[0].SOPInstanceUID}).status_code == 200
+
+
+def test_modalities_from_env():
+    assert Settings.from_env({}).modalities == frozenset({"CT"})
+    assert Settings.from_env({"AUTOLABEL_MODALITIES": "ct, mr"}).modalities == frozenset({"CT", "MR"})
 
 
 # ---------- DICOMweb ----------

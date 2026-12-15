@@ -15,5 +15,187 @@
   },
   "kind": "tabular",
   "schema_file": "schema.json",
-  "seed": 42
+  "seed": 42,
+  "study_links": [
+    {
+      "accession_number": "ACC0001",
+      "age": 59,
+      "age_before": 59,
+      "file": "cohort_02.csv",
+      "patient_id": "SYN-42-0001",
+      "replaced_id": "SYN-42-0228",
+      "row": 27
+    },
+    {
+      "accession_number": "ACC0002",
+      "age": 34,
+      "age_before": 34,
+      "file": "cohort_03.csv",
+      "patient_id": "SYN-42-0002",
+      "replaced_id": "SYN-42-0376",
+      "row": 75
+    },
+    {
+      "accession_number": "ACC0003",
+      "age": 70,
+      "age_before": 70,
+      "file": "cohort_03.csv",
+      "patient_id": "SYN-42-0003",
+      "replaced_id": "SYN-42-0306",
+      "row": 5
+    },
+    {
+      "accession_number": "ACC0004",
+      "age": 70,
+      "age_before": 70,
+      "file": "cohort_01.csv",
+      "patient_id": "SYN-42-0004",
+      "replaced_id": "SYN-42-0174",
+      "row": 73
+    },
+    {
+      "accession_number": "ACC0005",
+      "age": 79,
+      "age_before": 79,
+      "file": "cohort_01.csv",
+      "patient_id": "SYN-42-0005",
+      "replaced_id": "SYN-42-0142",
+      "row": 41
+    },
+    {
+      "accession_number": "ACC0006",
+      "age": 61,
+      "age_before": 61,
+      "file": "cohort_01.csv",
+      "patient_id": "SYN-42-0006",
+      "replaced_id": "SYN-42-0138",
+      "row": 37
+    },
+    {
+      "accession_number": "ACC0007",
+      "age": 58,
+      "age_before": 58,
+      "file": "cohort_02.csv",
+      "patient_id": "SYN-42-0007",
+      "replaced_id": "SYN-42-0230",
+      "row": 29
+    },
+    {
+      "accession_number": "ACC0008",
+      "age": 72,
+      "age_before": 72,
+      "file": "cohort_02.csv",
+      "patient_id": "SYN-42-0008",
+      "replaced_id": "SYN-42-0279",
+      "row": 78
+    },
+    {
+      "accession_number": "ACC0009",
+      "age": 36,
+      "age_before": 36,
+      "file": "cohort_01.csv",
+      "patient_id": "SYN-42-0009",
+      "replaced_id": "SYN-42-0129",
+      "row": 28
+    },
+    {
+      "accession_number": "ACC0010",
+      "age": 32,
+      "age_before": 32,
+      "file": "cohort_01.csv",
+      "patient_id": "SYN-42-0010",
+      "replaced_id": "SYN-42-0104",
+      "row": 3
+    },
+    {
+      "accession_number": "ACC0011",
+      "age": 63,
+      "age_before": 63,
+      "file": "cohort_02.csv",
+      "patient_id": "SYN-42-0011",
+      "replaced_id": "SYN-42-0271",
+      "row": 70
+    },
+    {
+      "accession_number": "ACC0012",
+      "age": 27,
+      "age_before": 28,
+      "file": "cohort_03.csv",
+      "patient_id": "SYN-42-0012",
+      "replaced_id": "SYN-42-0396",
+      "row": 95
+    },
+    {
+      "accession_number": "ACC0013",
+      "age": 29,
+      "age_before": 29,
+      "file": "cohort_02.csv",
+      "patient_id": "SYN-42-0013",
+      "replaced_id": "SYN-42-0246",
+      "row": 45
+    },
+    {
+      "accession_number": "ACC0014",
+      "age": 39,
+      "age_before": 39,
+      "file": "cohort_03.csv",
+      "patient_id": "SYN-42-0014",
+      "replaced_id": "SYN-42-0366",
+      "row": 65
+    },
+    {
+      "accession_number": "ACC0015",
+      "age": 82,
+      "age_before": 82,
+      "file": "cohort_03.csv",
+      "patient_id": "SYN-42-0015",
+      "replaced_id": "SYN-42-0311",
+      "row": 10
+    },
+    {
+      "accession_number": "ACC0016",
+      "age": 57,
+      "age_before": 57,
+      "file": "cohort_02.csv",
+      "patient_id": "SYN-42-0016",
+      "replaced_id": "SYN-42-0286",
+      "row": 85
+    },
+    {
+      "accession_number": "ACC0017",
+      "age": 54,
+      "age_before": 54,
+      "file": "cohort_01.csv",
+      "patient_id": "SYN-42-0017",
+      "replaced_id": "SYN-42-0158",
+      "row": 57
+    },
+    {
+      "accession_number": "ACC0018",
+      "age": 39,
+      "age_before": 39,
+      "file": "cohort_03.csv",
+      "patient_id": "SYN-42-0018",
+      "replaced_id": "SYN-42-0380",
+      "row": 79
+    },
+    {
+      "accession_number": "ACC0019",
+      "age": 55,
+      "age_before": 55,
+      "file": "cohort_02.csv",
+      "patient_id": "SYN-42-0019",
+      "replaced_id": "SYN-42-0229",
+      "row": 28
+    },
+    {
+      "accession_number": "ACC0020",
+      "age": 39,
+      "age_before": 39,
+      "file": "cohort_03.csv",
+      "patient_id": "SYN-42-0020",
+      "replaced_id": "SYN-42-0378",
+      "row": 77
+    }
+  ]
 }

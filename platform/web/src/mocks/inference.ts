@@ -19,6 +19,10 @@ const detail = (status: number, message: string) => json({ detail: message }, st
 // 4×4 灰階漸層 PNG
 const PREVIEW =
   'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAQAAAAECAAAAACMmsGiAAAAFklEQVR4nGNgYGD4z8DAwMDEwMDAAAAe+QMBxZ3a8AAAAABJRU5ErkJggg==';
+// 4×4 RGBA，左上 2×2 半透明紅（分割疊圖）
+const OVERLAY =
+  'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAQAAAAECAYAAACp8Z5+AAAAF0lEQVR4nGP47+DQ89/BoYcBCpgYSAYABYcEGToIaaUAAAAASUVORK5CYII=';
+const r4 = (x: number) => Math.round(x * 10000) / 10000;
 const FEATURES = ['age', 'bmi', 'glucose', 'sbp'];
 
 /** 預載的 3 個模型，加上在建模管理訓練完成的模型（mocks/training.ts）。 */
@@ -77,6 +81,10 @@ function imageResult(model: Model, name: string, index: number, dicom?: ImageRes
   const base = { name, slice: 0, index, preview: PREVIEW, ...(dicom ? { dicom } : {}) };
   if (model.kind === 'image_detection') {
     return { ...base, boxes: [{ label: names[0], score: 0.5 + (h % 50) / 100, bbox: [4 + (h % 8), 6, 10, 12] }] };
+  }
+  if (model.kind === 'image_segmentation') {
+    const share = r4((h % 20) / 100);
+    return { ...base, mask: { background: r4(1 - share), [names[0]]: share }, ...(share > 0 ? { overlay: OVERLAY } : {}) };
   }
   const label = names[h % names.length];
   const top = 0.55 + (h % 40) / 100;

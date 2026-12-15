@@ -2,7 +2,8 @@
 
 錯誤對應（平台 app/labeling/autolabel.py：4xx＝拒絕、5xx／逾時＝服務離線，兩者都不寫入標註）：
   404  模型不存在、影像不存在
-  422  影像所屬序列無法組成 3D 體積（例如單張 X 光、缺片）
+  422  影像所屬序列無法組成 3D 體積（例如單張 X 光、缺片）。本文 {"detail": 中文說明, "code": 原因代碼}，
+       代碼見 volume.VolumeError 與規格 §1；平台依代碼顯示白話說明（不允許什麼、為什麼、怎麼辦）
   502  MONAI Label 的輸出不合規格（大小、座標、標籤值不符）
   503  MONAI Label 或 DICOM 節點連不到；或這個序列的推論還沒在等候時間內完成（再送一次會用到快取）
 """
@@ -19,7 +20,8 @@ from concurrent.futures import TimeoutError as FutureTimeout
 from dataclasses import dataclass
 
 import numpy as np
-from fastapi import FastAPI, HTTPException, Query
+from fastapi import FastAPI, HTTPException, Query, Request
+from fastapi.responses import JSONResponse
 
 from autolabel_adapter import __version__, spec
 from autolabel_adapter.dicomweb import DicomwebClient, DicomwebUnavailable, NotFound
@@ -42,6 +44,7 @@ class Settings:
     cache_ttl_seconds: float = 3600.0
     min_slices: int = 8
     max_slices: int = 2000
+    modalities: frozenset[str] = frozenset({"CT"})   # 空的＝不檢查 Modality
 
     @classmethod
     def from_env(cls, env: Mapping[str, str]) -> Settings:
@@ -58,6 +61,8 @@ class Settings:
             cache_ttl_seconds=float(env.get("CACHE_TTL_SECONDS") or d.cache_ttl_seconds),
             min_slices=int(env.get("MIN_SLICES") or d.min_slices),
             max_slices=int(env.get("MAX_SLICES") or d.max_slices),
+            modalities=frozenset(m.strip().upper() for m in env.get("AUTOLABEL_MODALITIES", "CT").split(",")
+                                 if m.strip()),
         )
 
 
@@ -137,11 +142,16 @@ def create_app(settings: Settings | None = None, *, monai: MonaiLabel | None = N
     def compute(model: str, study: str, series: str) -> SeriesLabels:
         started = time.monotonic()
         datasets = dicomweb.series(study, series)
+        found = sorted({str(ds.get("Modality") or "").upper() for ds in datasets} - {""})
+        if settings.modalities and datasets and not settings.modalities.intersection(found):
+            raise VolumeError(f"序列的 Modality 是 {'、'.join(found) or '（未填）'}，"
+                              f"只支援 {'、'.join(sorted(settings.modalities))}", "not_ct")
         if len(datasets) > settings.max_slices:
-            raise VolumeError(f"序列有 {len(datasets)} 張影像，超過上限 {settings.max_slices}")
+            raise VolumeError(f"序列有 {len(datasets)} 張影像，超過上限 {settings.max_slices}", "too_many_slices")
         volume = build_volume(datasets)
         if volume.shape[0] < settings.min_slices:
-            raise VolumeError(f"序列只有 {volume.shape[0]} 張切面，至少要 {settings.min_slices} 張才能做 3D 推論")
+            raise VolumeError(f"序列只有 {volume.shape[0]} 張切面，至少要 {settings.min_slices} 張才能做 3D 推論",
+                              "too_few_slices")
         fetched = time.monotonic()
         labels = labels_from_nifti(monai.infer_volume(model, volume.to_nifti()), volume)
         done = time.monotonic()
@@ -152,6 +162,11 @@ def create_app(settings: Settings | None = None, *, monai: MonaiLabel | None = N
 
     cache = SeriesCache(compute, size=settings.cache_series, ttl=settings.cache_ttl_seconds)
     app.state.cache = cache
+
+    @app.exception_handler(VolumeError)
+    def volume_rejected(_: Request, exc: VolumeError) -> JSONResponse:
+        """422：{"detail": 中文說明, "code": 原因代碼}（規格 §1）。"""
+        return JSONResponse({"detail": str(exc), "code": exc.code}, status_code=422)
 
     @app.get("/healthz")
     def healthz() -> dict:
@@ -178,12 +193,10 @@ def create_app(settings: Settings | None = None, *, monai: MonaiLabel | None = N
             raise HTTPException(503, str(exc)) from exc
         except FutureTimeout:
             raise HTTPException(503, "這個序列的推論還在進行中，請稍後再送一次") from None
-        except VolumeError as exc:
-            raise HTTPException(422, str(exc)) from exc
         except LabelError as exc:
             raise HTTPException(502, str(exc)) from exc
         if image not in result.index:
-            raise HTTPException(422, f"影像 {image} 不在組成體積的切面中（例如定位片）")
+            raise VolumeError(f"影像 {image} 不在組成體積的切面中（例如定位片）", "not_in_volume")
         mask = result.labels[result.index[image]]
         try:
             body = spec.segmentation_response(model, image, mask, models[model]["labels"])

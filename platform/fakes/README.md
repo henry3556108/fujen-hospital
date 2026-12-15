@@ -17,6 +17,7 @@
 - 對話回應固定為 `[fake-llm] params{收到的取樣參數} [context: 檢索內容前 60 字 |] echo: 最後一則使用者訊息`，可驗證參數與 RAG 檢索內容確實送到模型；`max_tokens` 以字數截斷。Token 數＝空白分隔字數。
 - Embedding 為 384 維、L2 正規化，同一文字結果相同，共用字詞的文字相似度較高。
 - 自動影像標注結果只由「模型＋影像 ID」決定，可重現；分割回傳 RLE 遮罩與 `label_names`，偵測回傳框與分數。
+- 3D CT 拒絕（與轉接服務 platform/autolabel/adapter 相同的 422 本文 `{"detail", "code"}`）：標頭 `X-Fake-Reject: <代碼>` 或環境變數 `FAKE_AUTOLABEL_REJECT=<代碼>`（每次 `/infer` 都拒絕，可在本機畫面看單張與批次的白話說明）。代碼：`too_few_slices`、`too_many_slices`、`not_ct`、`no_usable_images`、`missing_geometry`、`duplicate_slices`、`uneven_spacing`、`not_grayscale`、`not_in_volume`。
 - 故障注入：標頭 `X-Fake-Delay-Ms`（延遲毫秒）、`X-Fake-Status`（回傳指定狀態碼）；環境變數 `FAKE_LLM_DELAY_MS`、`FAKE_LLM_FAIL_RATE`、`FAKE_AUTOLABEL_DELAY_MS`、`FAKE_AUTOLABEL_FAIL_RATE`（0–1，依請求序號決定，可重現）。
 
 ## 執行

@@ -4,7 +4,7 @@
   "displayName": "AI 模型開發管理平台",
   "displayNameHtml": "AI 模型開發管理平台",
   "internationalizationEnabled": true,
-  "supportedLocales": ["zh-Hant", "en"],
+  "supportedLocales": ["zh-Hant"],
   "defaultLocale": "zh-Hant",
   "accessTokenLifespan": 300,
   "eventsEnabled": true,

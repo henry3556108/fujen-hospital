@@ -180,7 +180,8 @@ export function rleDecode(rle: readonly (readonly [number, number])[], size: num
   return mask;
 }
 
-/** 以圓形筆刷在遮罩上塗一筆；回傳有沒有改到任何像素。 */
+/** 以圓形筆刷在遮罩上塗一筆；回傳有沒有改到任何像素。
+ *  editable：哪些原本的標籤值可以被改（器官篩選時隱藏的器官不能被筆刷或橡皮擦改到）；不給＝全部可改。 */
 export function paintDisc(
   mask: Uint8Array,
   columns: number,
@@ -189,13 +190,15 @@ export function paintDisc(
   cy: number,
   radius: number,
   value: number,
+  editable?: (current: number) => boolean,
 ): boolean {
   let changed = false;
   const r = Math.max(0.5, radius);
   for (let y = Math.max(0, Math.floor(cy - r)); y <= Math.min(rows - 1, Math.ceil(cy + r)); y++) {
     for (let x = Math.max(0, Math.floor(cx - r)); x <= Math.min(columns - 1, Math.ceil(cx + r)); x++) {
-      if ((x + 0.5 - cx) ** 2 + (y + 0.5 - cy) ** 2 <= r * r && mask[y * columns + x] !== value) {
-        mask[y * columns + x] = value;
+      const at = y * columns + x;
+      if ((x + 0.5 - cx) ** 2 + (y + 0.5 - cy) ** 2 <= r * r && mask[at] !== value && (!editable || editable(mask[at]))) {
+        mask[at] = value;
         changed = true;
       }
     }
@@ -218,4 +221,27 @@ export function usedLabels(mask: ArrayLike<number>, names: Record<string, number
     .filter(([, v]) => v !== 0 && seen.has(v))
     .map(([k]) => k)
     .sort();
+}
+
+/** RLE 中每個標籤值的像素數（不必解碼整張遮罩）。 */
+export function rleCounts(rle: readonly (readonly [number, number])[]): Map<number, number> {
+  const out = new Map<number, number>();
+  for (const [value, run] of rle) out.set(value, (out.get(value) ?? 0) + run);
+  return out;
+}
+
+/** 遮罩中每個標籤值的像素數。 */
+export function maskCounts(mask: ArrayLike<number>): Map<number, number> {
+  const out = new Map<number, number>();
+  for (let i = 0; i < mask.length; i++) out.set(mask[i], (out.get(mask[i]) ?? 0) + 1);
+  return out;
+}
+
+/** 器官顯示篩選：按一下某個標籤。沒在篩選時＝只顯示它；已在篩選中＝加入或移除；移除到沒有就回到顯示全部（null）。 */
+export function toggleOnly(only: ReadonlySet<string> | null, label: string): ReadonlySet<string> | null {
+  if (!only) return new Set([label]);
+  const next = new Set(only);
+  if (next.has(label)) next.delete(label);
+  else next.add(label);
+  return next.size ? next : null;
 }

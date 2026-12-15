@@ -160,5 +160,28 @@ def test_keras_image_models_serve(kind, fixture, labels, backbone, client, synth
     elif kind == "image_segmentation":
         assert all(set(r["mask"]) == {"background", *labels} for r in results)
         assert all(abs(sum(r["mask"].values()) - 1) < 1e-3 for r in results)
+        # 有前景像素的切片附上疊圖（PNG），全背景的切片不附
+        for r in results:
+            assert ("overlay" in r) == (r["mask"]["background"] < 1)
+            if "overlay" in r:
+                assert r["overlay"].startswith("data:image/png;base64,")
     else:
         assert all(r["label"] in labels for r in results)
+
+
+def test_overlay_colours_foreground_and_skips_empty_masks():
+    import base64
+    import io
+
+    import numpy as np
+    from PIL import Image
+    from trainer.predict import OVERLAY_COLORS, _overlay
+
+    assert _overlay(np.zeros((4, 4), dtype=int)) is None
+    mask = np.zeros((4, 4), dtype=int)
+    mask[0, 0], mask[1, 1] = 1, 2
+    png = Image.open(io.BytesIO(base64.b64decode(_overlay(mask).split(",", 1)[1])))
+    pixels = np.asarray(png)
+    assert png.mode == "RGBA" and pixels.shape == (4, 4, 4)
+    assert tuple(pixels[0, 0]) == OVERLAY_COLORS[0] and tuple(pixels[1, 1]) == OVERLAY_COLORS[1]
+    assert pixels[3, 3, 3] == 0

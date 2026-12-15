@@ -24,7 +24,8 @@ services:
       KC_DB_URL: jdbc:postgresql://postgres:5432/keycloak
       KC_DB_USERNAME: platform
       KC_DB_PASSWORD: platform-dev
-      KC_HOSTNAME: http://localhost:8080
+      # 對外網址（token 的 issuer）。區網使用時由 platform-host.sh 寫進 .env（https://<IP>:8443）
+      KC_HOSTNAME: ${KC_PUBLIC_URL:-http://localhost:8080}
       KC_HOSTNAME_BACKCHANNEL_DYNAMIC: "true"
       KC_HEALTH_ENABLED: "true"
       # 26.6 起 start-dev 預設只聽 localhost，容器內要明確聽所有介面，api 與 Gateway 才連得到
@@ -43,7 +44,7 @@ services:
     environment:
       # 平台帳號 platform_app（db-init 建立）：稽核表只有 INSERT 與 SELECT（TC-SS-07）。platform 只給 db-init 與備份還原
       DATABASE_URL: postgresql+psycopg://platform_app:platform-app-dev@postgres:5432/platform
-      OIDC_ISSUER: http://localhost:8080/realms/ai-platform
+      OIDC_ISSUER: ${KC_PUBLIC_URL:-http://localhost:8080}/realms/ai-platform
       OIDC_AUDIENCE: ai-platform
       OIDC_JWKS_URL: http://keycloak:8080/realms/ai-platform/protocol/openid-connect/certs
       KEYCLOAK_BASE_URL: http://keycloak:8080

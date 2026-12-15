@@ -60,10 +60,22 @@ def realm(production: bool) -> str:
 
 # ---------- APISIX ----------
 
+LAN_SSL_BLOCK = """  # 區網 HTTPS（compose.lan.yaml 才對主機開放）：9443 網頁、9444 OHIF。憑證由 platform-host.sh 產生；
+  # 瀏覽器以 IP 連線時不送 SNI，用 fallback_sni 選到該憑證
+  ssl:
+    enable: true
+    listen:
+      - port: 9443
+      - port: 9444
+    fallback_sni: platform.local
+"""
+
 def apisix_config() -> str:
     text = (LOCAL / "apisix/config.yaml").read_text(encoding="utf-8")
     # Docker 內建 DNS 換成 Pod 的 nameserver（啟動時由 /etc/resolv.conf 取得，放進 DNS_SERVER）
     text = replace(text, '"127.0.0.11:53"', '"${{DNS_SERVER}}:53"')
+    # 區網 HTTPS（compose.lan.yaml、platform-host.sh）只用在單機；Kubernetes 由 Ingress 終止 TLS
+    text = replace(text, LAN_SSL_BLOCK, "")
     text = replace(text, "# WP6：上游以 Docker 內建 DNS 做服務發現", "# WP6：上游以叢集 DNS 做服務發現（headless Service）")
     # 前面有 Ingress（k3s 的 Traefik）終止 TLS：信任它帶來的 X-Forwarded-Proto／Port／For，否則 APISIX 會改成
     # 自己的 http 與 9082，HAPI 產生的分頁連結就變成外部連不到的 http://主機:9082/…。只信任 k3s 的 Pod 網段。
@@ -88,7 +100,11 @@ def apisix_routes() -> str:
     text = replace(text, "（compose.web.yaml 才會開）", "（Kubernetes：apisix Service 的 9082 埠）")
     text = replace(text, 'service_name: "hapi:8080"', f'service_name: "hapi{SVC}:8080"', count=1)
     text = replace(text, 'allow_origins: "http://localhost:5173"', 'allow_origins: "${{CORS_ALLOW_ORIGINS}}"', count=1)
-    text = replace(text, 'allow_origins_by_regex: ["^http://(localhost|127\\\\.0\\\\.0\\\\.1)(:[0-9]+)?$"]',
+    text = replace(text, 'vars: [["server_port", "in", ["9081", "9444"]]]   # 9444：區網 HTTPS（compose.lan.yaml）',
+                   'vars: [["server_port", "==", "9081"]]', count=1)
+    text = replace(text, 'vars: [["server_port", "in", ["9082", "9443"]]]   # 9443：區網 HTTPS（compose.lan.yaml）',
+                   'vars: [["server_port", "==", "9082"]]', count=1)
+    text = replace(text, 'allow_origins_by_regex: ["^http://(localhost|127\\\\.0\\\\.0\\\\.1)(:[0-9]+)?$", "^https://[^/]+:(9443|9444)$"]',
                    # 單引號：APISIX 3.19 先在原文替換環境變數再解析 YAML，正規表示式的反斜線在雙引號內是無效的跳脫
                    "allow_origins_by_regex: ['${{DICOMWEB_CORS_REGEX}}']", count=2)
     text = replace(text, "ngx.req.set_header('Authorization', 'Basic Z2F0ZXdheTpvcnRoYW5jLWd3LWRldg==')",

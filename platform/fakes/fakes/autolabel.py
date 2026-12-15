@@ -7,10 +7,12 @@ Test double only. Never deploy to a customer production environment.
 from __future__ import annotations
 
 import hashlib
+import os
 from collections.abc import Iterator
 from typing import Any
 
-from fastapi import FastAPI, HTTPException, Query
+from fastapi import FastAPI, Header, HTTPException, Query
+from fastapi.responses import JSONResponse
 
 from fakes import faults
 from fakes.cli import serve
@@ -31,6 +33,23 @@ MODELS: dict[str, dict[str, Any]] = {
         "description": "Deterministic fake detection (hash of image id)",
     },
 }
+
+# 422 rejections of the real adapter (platform/autolabel/adapter, spec §1): code -> detail message, same wording.
+# Trigger: header `X-Fake-Reject: <code>` per request, or env FAKE_AUTOLABEL_REJECT=<code> for every /infer call
+# (read on every request, so the platform UI can be tried locally without a real 3D series).
+REJECTIONS: dict[str, str] = {
+    "too_few_slices": "序列只有 3 張切面，至少要 8 張才能做 3D 推論",
+    "too_many_slices": "序列有 2400 張影像，超過上限 2000",
+    "not_ct": "序列的 Modality 是 CR，只支援 CT",
+    "no_usable_images": "序列沒有可用的單張影像（多影格或非影像物件）",
+    "missing_geometry": "影像缺少 ImagePositionPatient，無法組成 3D 體積",
+    "duplicate_slices": "序列有位置重複的切面，無法組成 3D 體積",
+    "uneven_spacing": "序列的切面間距不均（可能缺片），無法組成 3D 體積",
+    "not_grayscale": "只支援單色（灰階）影像，這個序列是 RGB",
+    "not_in_volume": "影像不在組成體積的切面中（例如定位片）",
+}
+REJECT_HEADER = "X-Fake-Reject"
+REJECT_ENV = "FAKE_AUTOLABEL_REJECT"
 
 app = FastAPI(title="fake-autolabel", description="Fake MONAI Label subset. Test use only.")
 faults.install(app, "FAKE_AUTOLABEL", lambda status, message: {"detail": message})
@@ -107,10 +126,19 @@ def info() -> dict[str, Any]:
     }
 
 
-@app.post("/infer/{model}")
-def infer(model: str, image: str = Query(..., min_length=1)) -> dict[str, Any]:
+@app.post("/infer/{model}", response_model=None)
+def infer(
+    model: str,
+    image: str = Query(..., min_length=1),
+    x_fake_reject: str | None = Header(default=None, alias=REJECT_HEADER),
+) -> dict[str, Any] | JSONResponse:
     if model not in MODELS:
         raise HTTPException(status_code=404, detail=f"Model '{model}' not found")
+    reject = (x_fake_reject or os.environ.get(REJECT_ENV) or "").strip()
+    if reject:
+        if reject not in REJECTIONS:
+            raise HTTPException(status_code=400, detail=f"{REJECT_HEADER} / {REJECT_ENV} must be one of {sorted(REJECTIONS)}")
+        return JSONResponse({"detail": REJECTIONS[reject], "code": reject}, status_code=422)
     result = _segmentation(image) if MODELS[model]["type"] == "segmentation" else _detection(image)
     return {"model": model, "image": image, **result}
 

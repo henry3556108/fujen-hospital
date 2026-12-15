@@ -39,7 +39,7 @@ log = logging.getLogger(__name__)
 ARTIFACTS = ("model.h5", "model.pkl", "preprocess.pkl", "metrics.json", "splits.json", "model_card.json",
              "train.log", "charts.json")
 MAX_ARTIFACT_BYTES = int(os.environ.get("TRAINING_MAX_ARTIFACT_MB", "512")) * 1024 * 1024
-MAX_INFERENCE_BYTES = int(os.environ.get("INFERENCE_MAX_UPLOAD_MB", "50")) * 1024 * 1024
+MAX_INFERENCE_BYTES = int(os.environ.get("INFERENCE_MAX_UPLOAD_MB", "200")) * 1024 * 1024
 MAX_ONLINE_ROWS = 1000
 SUBSETS = ("train", "validation", "test", "all")
 

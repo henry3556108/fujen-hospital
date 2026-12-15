@@ -1,0 +1,33 @@
+# 疊加檔：區網其他電腦用 IP 連線（HTTPS，自簽憑證）。
+#   不要直接改這個檔；用 ./platform-host.sh 設定 IP，它會產生 generated/ 下的憑證與設定、寫 .env，並重啟相關服務。
+#
+# 為什麼要 HTTPS：網頁與 OHIF 的登入（OIDC + PKCE）要用瀏覽器的 crypto.subtle，
+# 這只在 HTTPS 或 localhost 才有；用 http://<IP> 開網頁會無法登入。
+#
+# | 埠   | 內容 |
+# |------|------|
+# | 9443 | 網頁（Gateway，與 /api 同源）＋ /services.html 網址總覽 |
+# | 9444 | OHIF 檢視器（Gateway，與 /dicomweb 同源） |
+# | 8443 | Keycloak（Keycloak 自己的 HTTPS） |
+#
+# 原本的 http 埠（8080、9080、9081、9082）照舊，本機開發與驗收測試不受影響。
+services:
+  keycloak:
+    environment:
+      KC_HTTPS_CERTIFICATE_FILE: /opt/keycloak/conf/lan/platform.crt
+      KC_HTTPS_CERTIFICATE_KEY_FILE: /opt/keycloak/conf/lan/platform.key
+      KC_HTTPS_PORT: "8443"
+    volumes:
+      - ./generated/tls:/opt/keycloak/conf/lan:ro
+    ports: ["8443:8443"]
+
+  apisix:
+    volumes:
+      # platform-host.sh 產生：apisix/apisix.yaml 加上自簽憑證（ssls）
+      - ./generated/apisix.yaml:/usr/local/apisix/conf/apisix.yaml:ro
+    ports: ["9443:9443", "9444:9444"]
+
+  web:
+    volumes:
+      - ./generated/services.html:/usr/share/nginx/html/services.html:ro
+      - ./generated/tls/platform.crt:/usr/share/nginx/html/platform.crt:ro

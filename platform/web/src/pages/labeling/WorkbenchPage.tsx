@@ -15,17 +15,20 @@ import {
   WINDOW_PRESETS,
   labelValue,
   layoutCells,
+  maskCounts,
   nextLayout,
   paintDisc,
+  rleCounts,
   rleDecode,
   rleEncode,
   rotate,
+  toggleOnly,
   usedLabels,
   type Layout,
   type Rotation,
   type WindowSetting,
 } from './imaging';
-import { DEFAULT_LABELS, LabelPicker, Legend, Rating, formatDate } from './parts';
+import { DEFAULT_LABELS, LabelPicker, Legend, OrganFilter, Rating, formatDate, type OrganCount } from './parts';
 import { nextPendingStudy, progressOf, useScopeStudyUids, workbenchPath } from './pending';
 import { SliceStrip } from './SliceStrip';
 import { ToolIcon, type ToolIconName } from './ToolIcon';
@@ -157,6 +160,8 @@ function Workbench({
   const [shownWindow, setShownWindow] = useState<WindowSetting | null>(null);
   const [invert, setInvert] = useState(false);
   const [showAnnotations, setShowAnnotations] = useState(true);
+  // 器官顯示篩選（只顯示這些分割標籤的顏色）；null＝全部顯示。純顯示，不改標註、不存檔，換張時保留
+  const [onlyLabels, setOnlyLabels] = useState<ReadonlySet<string> | null>(null);
   const [zoom, setZoom] = useState(1);
   const [pan, setPan] = useState<[number, number]>([0, 0]);
   const [popover, setPopover] = useState<Popover>(null);
@@ -334,16 +339,37 @@ function Workbench({
         dirty: false,
       };
       const [names, value] = erase ? [base.labelNames, 0] : labelValue(base.labelNames, text);
+      // 器官篩選中：被隱藏的器官看不到，筆刷與橡皮擦都不改它們的像素，存檔時照原樣保留
+      const hidden = onlyLabels
+        ? new Set(Object.entries(names).filter(([n, v]) => v !== 0 && (erase || n !== text) && !onlyLabels.has(n)).map(([, v]) => v))
+        : null;
       // 這個函式在開發模式會被 React 呼叫兩次，所以不能改到原本的遮罩，要複製一份再塗
       const mask = base.mask.slice();
-      if (!paintDisc(mask, base.shape[1], base.shape[0], x, y, brush, value)) return draft;
+      if (!paintDisc(mask, base.shape[1], base.shape[0], x, y, brush, value, hidden?.size ? (v) => !hidden.has(v) : undefined)) return draft;
       return { ...base, mask, labelNames: names, revision: base.revision + 1, dirty: true };
     });
   }
 
   /** 新的一筆塗抹開始前記下草稿；沒有標籤時這筆不會塗，就不記 */
   function strokeStart() {
-    if (tool === 'erase' || label.trim()) remember();
+    const text = label.trim();
+    if (tool === 'erase' || text) remember();
+    // 篩選中用被隱藏的器官塗抹：把它加回顯示，免得塗了看不到
+    if (tool !== 'erase' && text && onlyLabels && !onlyLabels.has(text)) {
+      setOnlyLabels(new Set([...onlyLabels, text]));
+      setMessage(`「${text}」原本被隱藏，已加入顯示`);
+    }
+  }
+
+  function toggleOrgan(name: string) {
+    const next = toggleOnly(onlyLabels, name);
+    setOnlyLabels(next);
+    setMessage(next ? `只顯示：${[...next].sort().join('、')}` : '顯示全部器官');
+  }
+
+  function showAllOrgans() {
+    setOnlyLabels(null);
+    setMessage('顯示全部器官');
   }
 
   function removeBox(i: number) {
@@ -593,6 +619,27 @@ function Workbench({
     return [...new Set([...DEFAULT_LABELS, ...fromProject, ...fromStudy, ...fromDraft])].filter((l) => l !== 'background').sort();
   }, [summary.data, all, boxDraft, maskDraft]);
   const colorOf = useMemo(() => colorIndexes(labelOptions), [labelOptions]);
+
+  // 器官顯示篩選的清單：目前影像上各分割標籤的像素數（已存的標註＋編輯中的草稿），
+  // 以及正在篩選、但這張沒有的標籤（才能在這裡取消）
+  const organs = useMemo((): OrganCount[] => {
+    const counts = new Map<string, number>();
+    const add = (names: Record<string, number>, perValue: Map<number, number>) => {
+      for (const [name, v] of Object.entries(names)) {
+        const n = v === 0 ? 0 : (perValue.get(v) ?? 0);
+        if (n > 0) counts.set(name, (counts.get(name) ?? 0) + n);
+      }
+    };
+    if (current) {
+      for (const a of all) {
+        if (!isSegmentation(a) || a.sop_instance_uid !== current.sopInstanceUid || a.id === maskDraft?.editingId) continue;
+        add(a.payload.label_names, rleCounts(a.payload.rle));
+      }
+    }
+    if (maskDraft) add(maskDraft.labelNames, maskCounts(maskDraft.mask));
+    for (const name of onlyLabels ?? []) if (!counts.has(name)) counts.set(name, 0);
+    return [...counts].map(([label, pixels]) => ({ label, pixels })).sort((a, b) => a.label.localeCompare(b.label));
+  }, [all, current, maskDraft, onlyLabels]);
 
   const overlaysFor = useCallback(
     (instance: InstanceInfo, cell: number): Overlay[] => {
@@ -909,6 +956,7 @@ function Workbench({
                         overlays={overlaysFor(instance, cell)}
                         badges={badgesFor(instance)}
                         colorOf={colorOf}
+                        onlyLabels={onlyLabels}
                         active={cell === 0}
                         tool={cell === 0 || tool === 'pan' || tool === 'zoom' || tool === 'window' ? tool : 'none'}
                         draftShape={(mode === 'segmentation' ? maskDraft?.shape : boxDraft?.shape) ?? undefined}
@@ -1072,6 +1120,11 @@ function Workbench({
                       : '選好類別後，在影像上按住拖曳塗抹。'}
                   </p>
                   {maskDraft?.editingId ? <p className="field__hint">正在編輯標註 #{maskDraft.editingId}</p> : null}
+                  {onlyLabels ? (
+                    <p className="field__hint" data-testid="organ-filter-edit-hint">
+                      器官篩選中：隱藏的器官不會被筆刷或橡皮擦改到，存檔時照原樣保留。
+                    </p>
+                  ) : null}
                   <div className="row-actions">
                     <button type="button" className="btn btn--secondary btn--small" disabled={!maskDraft} onClick={discard}>
                       捨棄草稿
@@ -1079,6 +1132,8 @@ function Workbench({
                   </div>
                 </div>
               ) : null}
+
+              <OrganFilter items={organs} colorOf={colorOf} only={onlyLabels} onToggle={toggleOrgan} onShowAll={showAllOrgans} />
 
               <div className="lb-field">
                 <span className="lb-field__label">標註狀態</span>

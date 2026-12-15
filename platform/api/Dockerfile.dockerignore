@@ -18,3 +18,5 @@ training/trainer/templates/__pycache__
 !tools/importer/package.py
 !tools/importer/importer
 !tools/importer/dist-files
+# 發行版：編譯腳本
+!release/compile_py.py

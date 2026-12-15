@@ -111,13 +111,30 @@ def _volume(r: np.random.Generator, modality: str) -> np.ndarray:
     return np.clip(vol, 0, 4095).astype(np.uint16)
 
 
-def generate(out: Path, seed: int = 42, studies: int = 20) -> dict:
+def study_days(r: np.random.Generator, studies: int) -> np.ndarray:
+    """Study dates as day offsets from 2024-01-01 (the first draw of the "dicom" stream)."""
+    return r.choice(366, size=studies, replace=False)
+
+
+def studies_of(seed: int, studies: int = 20) -> list[dict]:
+    """Patient and study date of each study, without writing files (used to link other data)."""
+    days = study_days(rng(seed, "dicom"), studies)
+    return [{"accession_number": f"ACC{i + 1:04d}", **pat,
+             "study_date": (dt.date(2024, 1, 1) + dt.timedelta(days=int(days[i]))).strftime("%Y%m%d")}
+            for i, pat in enumerate(patients(seed, studies))]
+
+
+def generate(out: Path, seed: int = 42, studies: int = 20, patient_seed: int | None = None,
+             first_patient: int = 1) -> dict:
+    """patient_seed／first_patient：病人取自哪份名冊、從第幾號起（預設與影像同 seed、從 1 號起）。
+    例：PACS 的 2 個研究用 seed 7 產生（UID 與主資料不重複），病人則是主名冊 seed 42 的第 21、22 號，
+    影像編號跟著病人流水號：ACC0021、ACC0022（不與主資料的 ACC0001～0020 重複）。"""
     out = Path(out)
     out.mkdir(parents=True, exist_ok=True)
     r = rng(seed, "dicom")
     modalities = ["CT" if i % 2 == 0 else "MR" for i in range(studies)]
-    roster = patients(seed, studies)
-    days = r.choice(366, size=studies, replace=False)
+    roster = patients(seed if patient_seed is None else patient_seed, first_patient - 1 + studies)[first_patient - 1:]
+    days = study_days(r, studies)
     desc = {}
     for mod in ("CT", "MR"):
         n = modalities.count(mod)
@@ -133,7 +150,7 @@ def generate(out: Path, seed: int = 42, studies: int = 20) -> dict:
         pat = roster[i]
         study_date = (dt.date(2024, 1, 1) + dt.timedelta(days=int(days[i]))).strftime("%Y%m%d")
         meta = {
-            "accession_number": f"ACC{no:04d}",
+            "accession_number": f"ACC{first_patient - 1 + no:04d}",  # 影像編號＝病人流水號（ACC0021 是 SYN-42-0021 的研究）
             "patient_id": pat["patient_id"],
             "patient_name": f"{pat['family']}^{pat['given']}",
             "patient_sex": pat["sex"],
@@ -166,6 +183,8 @@ def generate(out: Path, seed: int = 42, studies: int = 20) -> dict:
     manifest = {
         "kind": "dicom",
         "seed": seed,
+        **({} if patient_seed is None and first_patient == 1 else
+           {"patients": {"seed": seed if patient_seed is None else patient_seed, "first": first_patient}}),
         "uid_root": UID_ROOT,
         "counts": {"studies": studies, "series": studies, "instances": studies * SLICES},
         "filter_fields": {
