@@ -81,8 +81,12 @@ export async function ensureProject(browser: Browser) {
     await form.getByLabel('專案名稱（必填）', { exact: true }).fill(PROJECT);
     await form.getByLabel('說明', { exact: true }).fill('演示影片：肝癌病人接受 TACE 治療後的預後（TCIA HCC-TACE-Seg）');
     const group = form.getByLabel('GPU 群組', { exact: true });
-    const option = (await group.locator('option').allInnerTexts()).map((t) => t.trim()).find((t) => t.startsWith('gpu-shared'));
-    if (option) await group.selectOption({ label: option });
+    // 選項文字含說明（例如「gpu-shared（共享區塊，任務上限 18.3 GB）」），用 value 選比較穩
+    const value = await group.evaluate((el) => {
+      const o = Array.from((el as HTMLSelectElement).options).find((x) => x.text.trim().startsWith('gpu-shared'));
+      return o ? o.value : null;
+    });
+    if (value !== null) await group.selectOption(value);
     await form.getByRole('button', { name: '新增專案', exact: true }).click();
     await expect(page.getByRole('status').filter({ hasText: `已新增專案「${PROJECT}」` })).toBeVisible();
   }

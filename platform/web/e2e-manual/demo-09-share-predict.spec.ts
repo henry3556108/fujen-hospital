@@ -144,7 +144,8 @@ test('demo-09 分享模型給臨床同事與推論（結構式）', async ({ bro
   log(`md01 看到的模型列：${flat(await p.locator('main').getByRole('row').filter({ has: mdLink }).first().innerText().catch(() => mdLink.innerText()))}`);
   await s.step(C[2], mdLink, 'click');
   const mdTab = p.locator('main').getByRole('link', { name: '推論', exact: true }).or(p.locator('main').getByRole('tab', { name: '推論', exact: true })).first();
-  if (await mdTab.count()) await s.step(C[2], mdTab, 'click');
+  await expect(mdTab).toBeVisible({ timeout: 30_000 });
+  await s.step(C[2], mdTab, 'click');
   const up = p.getByRole('form', { name: '上傳 CSV 推論' });
   await expect(up).toBeVisible({ timeout: 30_000 });
   await s.step(C[2], up.getByRole('button', { name: '選擇檔案' }), { upload: testCsv });

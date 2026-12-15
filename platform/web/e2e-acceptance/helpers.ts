@@ -78,8 +78,14 @@ const ENTRY_ALIASES: Record<string, string[]> = {
 const entryPattern = (name: string) => new RegExp(`^\\s*(${(ENTRY_ALIASES[name] ?? [name]).map(esc).join('|')})`);
 
 export async function login(page: Page, username: string) {
-  await page.goto('/');
-  await page.getByRole('button', { name: '登入' }).click();
+  // 平台忙（例如同時大量上傳）時登入頁偶爾轉不過去：最多重試 3 次
+  for (let i = 1; ; i++) {
+    await page.goto('/');
+    await page.getByRole('button', { name: '登入' }).click();
+    const ok = await page.locator('#username').waitFor({ timeout: 30_000 }).then(() => true, () => false);
+    if (ok) break;
+    if (i >= 3) throw new Error(`${username} 登入頁 3 次都沒有出現`);
+  }
   await page.locator('#username').fill(username);
   await page.locator('#password').fill(PASSWORDS[username] ?? DEV_PASSWORD);
   await page.locator('#kc-login').click();

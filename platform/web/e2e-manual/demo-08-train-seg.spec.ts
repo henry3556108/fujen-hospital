@@ -33,13 +33,14 @@ const power = () => {
 
 test('demo-08 訓練腫瘤分割模型', async ({ browser }) => {
   test.setTimeout(150 * 60_000);
-  const s = await startScenario(browser, { id: 'demo-08', title: '訓練腫瘤分割模型（GPU 號碼牌與 VRAM）', role: 'pi01', manual: '演示影片', project: PROJECT });
-  const p = s.page;
-  if (SMOKE) {
+  {  // 鏡頭外匯入專家腫瘤標註（smoke 與正式錄影都要；已有的略過）
     const t = Date.now();
     const [ok, skipped, errors] = await importExpertTumors(browser);
     console.log(`[demo-08] smoke：匯入專家腫瘤標註 新增 ${ok}、已有略過 ${skipped}，${Math.round((Date.now() - t) / 1000)} 秒；錯誤：${errors.join(' | ') || '無'}`);
   }
+  const s = await startScenario(browser, { id: 'demo-08', title: '訓練腫瘤分割模型（GPU 號碼牌與 VRAM）', role: 'pi01', manual: '演示影片', project: PROJECT });
+  const p = s.page;
+
   console.log(`[demo-08] 已確認 tumor 分割標註：${psql(`SELECT count(*) FROM label_annotations WHERE project_id=(SELECT id FROM projects WHERE name='${PROJECT}') AND kind='segmentation' AND status='confirmed' AND superseded_by IS NULL AND payload::text LIKE '%"tumor"%'`)} 筆`);
 
   await s.step(SUBS[0].zh, sideNav(p).getByRole('link', { name: SIDE.training, exact: true }), 'click');

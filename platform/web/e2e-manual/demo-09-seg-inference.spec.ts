@@ -38,9 +38,9 @@ test('demo-09 影像：分享分割模型並推論', async ({ browser }) => {
   await s.step(`顯示名稱「${TITLE}」`, form.locator('#dep-title'), { fill: TITLE });
   const users = form.locator('#dep-users');
   await s.step('授權帳號 md01', users, { fill: 'md01' });
-  await p.keyboard.press('Enter').catch(() => undefined);
+  await p.keyboard.press('Escape').catch(() => undefined); // 關掉帳號建議清單（Enter 會被建議清單吃掉，部署沒有送出）
   await s.step(SUBS[0].zh, form.getByRole('button', { name: '部署並設定權限' }), 'click');
-  await p.waitForTimeout(3000);
+  await expect(p.getByRole('table', { name: '已部署的模型' }).getByRole('row').filter({ hasText: TITLE }).first()).toBeVisible({ timeout: 60_000 });
   console.log(`[demo-09s] 部署後：${flat(await p.locator('main').innerText()).slice(0, 600)}`);
 
   await s.switchUser('md01', PROJECT);
@@ -53,7 +53,8 @@ test('demo-09 影像：分享分割模型並推論', async ({ browser }) => {
   console.log(`[demo-09s] 醫師看到：${flat(await mine.innerText())}`);
   await s.step(`點「${TITLE}」`, mine.getByRole('link').first(), 'click');
   const tab = p.getByRole('link', { name: '推論', exact: true }).first();
-  if (await tab.count()) await s.step('點「推論」分頁', tab, 'click');
+  await expect(tab).toBeVisible({ timeout: 30_000 });
+  await s.step('點「推論」分頁', tab, 'click');
   const up = p.getByRole('form', { name: '上傳影像推論' });
   await expect(up).toBeVisible({ timeout: 30_000 });
   await s.step(`選 SYN-42-1021 的 CT（${FILES.length} 張）`, up.getByRole('button', { name: /選擇檔案/ }), { upload: FILES });

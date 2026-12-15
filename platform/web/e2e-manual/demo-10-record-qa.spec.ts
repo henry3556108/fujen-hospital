@@ -13,7 +13,8 @@ import { sideNav } from '../e2e-acceptance/helpers';
 const KB_DOCS = 'TACE 研究文件';
 const KB_REC = '病人紀錄';
 const PROMPT = '治療歷程時間軸';
-const SLUG = 'g4-timeline';
+// 服務代號全平台唯一：smoke 專案用自己的代號，免得和正式專案或上一輪 smoke 撞名
+const SLUG = process.env.DEMO_SMOKE === '1' ? `smoke-timeline-${Date.now().toString(36)}` : 'g4-timeline';
 const SERVICE = '治療歷程時間軸';
 const PATIENT = 'SYN-42-1003';
 const RESEARCH_DIR = path.join(LLM_DATA, '研究文件');
@@ -82,7 +83,7 @@ test('demo-10 病歷整理與研究文件問答', async ({ browser }) => {
   await s.step('按上方分頁「LLM Playground」', llmTabLink(p, 'LLM Playground'), 'click');
   await s.step('按右上角「設定」', p.getByRole('button', { name: '設定', exact: true }), 'click');
   const params = p.getByRole('form', { name: '文字產生設定參數' });
-  await expect(params).toBeVisible();
+  await expect(params).toBeVisible({ timeout: 30_000 });
   const temp = params.getByLabel('Temperature', { exact: true });
   await temp.fill('0');
   await s.step(C[2], temp, undefined, { detail: 'Temperature 0 讓回答最穩定；Max New Tokens 設 2048，長回答才不會被截斷。' });

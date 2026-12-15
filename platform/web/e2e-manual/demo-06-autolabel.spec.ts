@@ -122,14 +122,19 @@ test('demo-06 自動影像標注與人工確認', async ({ browser }) => {
   await s.step('按「下一張」', p.getByRole('button', { name: '下一張', exact: true }), 'click');
   await expect(vp).toHaveAttribute('data-ready', '1', { timeout: 60_000 });
   console.log(`[demo-06] 下一張：${flat(await p.getByTestId('workbench-status').innerText())}`);
+  // 換張後標籤欄可能被清空；沿用剛才的類別（鏡頭外補上，不加字幕）
+  const labelBox = p.getByRole('combobox', { name: '標籤' });
+  if (!(await labelBox.inputValue()).trim()) await labelBox.fill(label);
   if ((await brushBtn.getAttribute('aria-pressed')) !== 'true') await brushBtn.click();
   const box2 = (await vp.locator('canvas').first().boundingBox())!;
   await s.wait('直接修這張的自動結果', async () => {
-    await p.mouse.move(box2.x + box2.width * 0.3, box2.y + box2.height * 0.45);
+    // 這張同一位置可能本來就是 liver（塗了沒變化、不能存）：畫長一點，跨過肝臟邊緣
+    await p.mouse.move(box2.x + box2.width * 0.15, box2.y + box2.height * 0.4);
     await p.mouse.down();
-    await p.mouse.move(box2.x + box2.width * 0.33, box2.y + box2.height * 0.5, { steps: 12 });
+    await p.mouse.move(box2.x + box2.width * 0.5, box2.y + box2.height * 0.55, { steps: 30 });
     await p.mouse.up();
   });
+  console.log(`[demo-06] 下一張塗抹後：${flat(await p.getByTestId('workbench-status').innerText())}`);
   await s.step('按「只儲存」', p.getByTestId('workbench-actions').getByRole('button', { name: '只儲存', exact: true }), 'click');
   await p.waitForTimeout(2000);
   console.log(`[demo-06] 下一張儲存後：${flat(await p.getByTestId('workbench-status').innerText())}；狀態 ${flat(await p.getByTestId('annotation-state').innerText())}`);
@@ -147,7 +152,8 @@ test('demo-06 自動影像標注與人工確認', async ({ browser }) => {
   const sopt = (await study.locator('option').allInnerTexts()).find((t) => t.startsWith(REJECT_ACC))!;
   await s.step(`研究選 ${REJECT_ACC}`, study, { select: { label: sopt } });
   const series = one.getByLabel('序列', { exact: true });
-  await expect(series).toBeEnabled({ timeout: 60_000 });
+  // 換研究後序列清單要重新從 DICOMweb 讀；等 SEG 選項出現（最多 60 秒），沒有就略過不合格示範
+  await expect(series.locator('option', { hasText: /^\s*SEG/ })).toBeAttached({ timeout: 60_000 }).catch(() => undefined);
   const seg = (await series.locator('option').allInnerTexts()).find((t) => /^SEG/.test(t));
   if (seg) {
     await s.step('序列選 SEG（不是 CT）', series, { select: { label: seg } });

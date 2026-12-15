@@ -444,7 +444,8 @@ export class Scenario {
 
   private async settle(extra = 0) {
     if (FAST) {
-      await this.page.waitForLoadState('networkidle', { timeout: 1500 }).catch(() => undefined);
+      // 和錄影一樣等網路靜止（後面常有「有這個元素才點」的判斷，太早判斷會漏步驟），只省掉停頓
+      await this.page.waitForLoadState('networkidle', { timeout: 3000 }).catch(() => undefined);
       return;
     }
     await this.page.waitForLoadState('networkidle', { timeout: 3000 }).catch(() => undefined);
