@@ -4,8 +4,10 @@ import { useSession } from '../../auth/SessionContext';
 import { platformEnv } from '../../runtimeConfig';
 import { Alert, ApiErrorAlert, Badge, Card, Icon, StatTile } from '../../components/ui';
 import { SchedulingPage } from './SchedulingRoutes';
+import { blockCountText, useGpuBlocks } from './gpuBlocks';
 import {
   gpuShareSummary,
+  mibToGb,
   type AlertChannel,
   type AlertRoute,
   type AlertRouting,
@@ -235,6 +237,8 @@ function AlertRoutingCard() {
 /** 平台自己知道的叢集狀態（節點與 GPU 份數）；CPU、記憶體曲線與告警規則在外部監控工具內 */
 function ClusterSnapshot() {
   const { api } = useSession();
+  // 有 GPU 容量設定時改用「實體卡＋區塊」的說法（區塊不算成卡）
+  const gpuBlocks = useGpuBlocks();
   const snap = useResource<Snapshot>(async () => {
     const [nodes, rows] = await Promise.all([
       api.get<ClusterNode[]>('/api/admin/cluster/nodes'),
@@ -243,10 +247,23 @@ function ClusterSnapshot() {
     return { nodes, rows };
   });
   if (snap.error) return <ApiErrorAlert error={snap.error} />;
-  if (!snap.data) return <p role="status">載入中…</p>;
+  if (!snap.data || gpuBlocks.loading) return <p role="status">載入中…</p>;
   const { nodes, rows } = snap.data;
   const ready = nodes.filter((n) => n.ready).length;
   const s = gpuShareSummary(nodes, rows);
+  const b = gpuBlocks.data?.summary;
+  if (b) {
+    return (
+      <div className="sch-mon-tiles" aria-label="叢集狀態">
+        <StatTile label="就緒節點" value={`${ready} / ${nodes.length}`} icon="server" tone={ready === nodes.length ? 'secondary' : 'error'} to="/admin/compute/nodes" />
+        <StatTile label="實體 GPU" value={`${b.cards} 張`} icon="grid" tone="neutral" to="/admin/compute/gpu" hint={`區塊 ${blockCountText(b)}`} />
+        <StatTile label="獨佔區塊使用中" value={`${b.exclusive.used} / ${b.exclusive.blocks}`} icon="pulse" to="/admin/compute/gpu" />
+        <StatTile label="共享池 VRAM 使用中" value={`${mibToGb(b.shared.used_mib)} / ${mibToGb(b.shared.total_mib)}`} icon="pulse" tone="neutral"
+          hint={`同時執行 ${b.shared.running}／${b.shared.max_concurrent} 件`} />
+        <StatTile label="常駐服務保留" value={mibToGb(b.shared.resident_mib)} icon="lock" tone="neutral" hint="LLM、自動影像標注，不經排程佇列" />
+      </div>
+    );
+  }
   return (
     <div className="sch-mon-tiles" aria-label="叢集狀態">
       <StatTile label="就緒節點" value={`${ready} / ${nodes.length}`} icon="server" tone={ready === nodes.length ? 'secondary' : 'error'} to="/admin/compute/nodes" />

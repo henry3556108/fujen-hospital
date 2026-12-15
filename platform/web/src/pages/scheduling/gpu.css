@@ -1,0 +1,116 @@
+/* GPU 號碼牌與 VRAM（docs/specs/gpu-ticket-vram.md）。只用 tokens.css 變數，類名前綴 gpu-；
+   拒絕說明沿用自動影像標注的 lb-reject（同樣的規則，給沒有載入 labeling.css 的頁面用）。 */
+
+.lb-reject__line {
+  display: block;
+}
+.lb-reject__what {
+  font-weight: 600;
+}
+.lb-reject__tech {
+  margin-top: var(--space-1);
+  font-size: 0.8125rem;
+  color: var(--color-text-muted);
+  word-break: break-all;
+}
+
+/* 進階設定：GPU 張數與 VRAM */
+.gpu-req {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+.gpu-req__vram summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+.gpu-req__vram[open] summary {
+  margin-bottom: var(--space-2);
+}
+
+/* 記憶體不足的建議值 */
+.gpu-suggest {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  margin-top: var(--space-1);
+  font-size: var(--font-size-small);
+}
+
+/* 號碼牌 */
+.gpu-ticket {
+  display: inline-block;
+  padding: 0 var(--space-2);
+  border: 1px solid var(--color-border-strong, var(--color-border-default));
+  border-radius: var(--radius-sm);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  background: var(--card-bg);
+}
+
+.gpu-wait {
+  font-size: var(--font-size-small);
+  color: var(--color-text-secondary);
+}
+
+/* 池標題的容量列 */
+.gpu-pool-cap {
+  margin: 0;
+  padding: var(--space-2) var(--space-4) 0;
+  font-size: var(--font-size-small);
+  font-variant-numeric: tabular-nums;
+}
+
+/* 設定頁 */
+.gpu-cap-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(18rem, 1fr));
+  gap: var(--space-4);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.gpu-cap-card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-4) var(--space-5);
+}
+.gpu-cap-card__blocks {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: var(--font-size-small);
+}
+.gpu-block {
+  padding: var(--space-1) var(--space-2);
+  border-radius: var(--radius-sm);
+}
+.gpu-block--gpu-exclusive {
+  background: var(--color-secondary-bg);
+}
+.gpu-block--gpu-shared {
+  background: var(--color-status-info-bg);
+}
+.gpu-block--resident {
+  background: var(--color-accent-bg);
+}
+.gpu-block__jobs {
+  display: block;
+  color: var(--color-text-secondary);
+}
+.gpu-cap-edit-blocks td,
+.gpu-cap-edit-blocks th {
+  vertical-align: middle;
+}
+.gpu-cap-edit-blocks .input,
+.gpu-cap-edit-blocks .select {
+  min-width: 6rem;
+}
+.gpu-num {
+  font-variant-numeric: tabular-nums;
+}

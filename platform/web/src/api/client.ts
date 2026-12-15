@@ -15,6 +15,8 @@ export class ApiError extends Error {
     readonly fieldErrors: FieldError[] = [],
     readonly code?: string,
     readonly permission?: string,
+    /** 回應本文的 detail 原樣（物件時才有）：GPU 容量拒絕 {code,title,reason,action,technical}、設定衝突 {affected} 等 */
+    readonly detail?: unknown,
   ) {
     super(message);
     this.name = 'ApiError';
@@ -36,6 +38,11 @@ const FIELD_LABELS: Record<string, string> = {
   duration_seconds: '執行秒數',
   memory_mb: '記憶體（MB）',
   gpu_count: 'GPU 數量',
+  vram_mib: 'VRAM 需求（MiB）',
+  driver_reserve_mib: '驅動保留（MiB）',
+  safety_margin_pct: '安全緩衝比例（%）',
+  max_concurrent_shared: '共享池同時執行數',
+  blocks: '區塊',
   pool: 'GPU 池',
   mode: '模式',
   accession_numbers: 'Accession Number 清單',
@@ -98,12 +105,25 @@ export function toApiError(status: number, body: unknown): ApiError {
     const prefix = status === 422 ? '資料驗證失敗：' : '';
     return new ApiError(status, `${prefix}${fieldErrors.map((f) => f.message).join('；')}`, fieldErrors);
   }
+  // GPU 容量拒絕（送出工作時 VRAM 或張數超過上限）：{"code","title","reason","action","technical"}
+  if (detail && typeof detail === 'object' && !Array.isArray(detail) && 'title' in detail && 'code' in detail && !('message' in detail)) {
+    const d = detail as { code: unknown; title: unknown; reason?: unknown };
+    const text = [d.title, d.reason].filter((x) => typeof x === 'string' && x).join('：');
+    return new ApiError(status, text || FALLBACK_MESSAGES[status] || `伺服器錯誤（HTTP ${status}）`, [], String(d.code), undefined, detail);
+  }
+  // 設定衝突（GPU 容量設定會讓排隊中的工作超過上限）：{"affected": [...]}，可能放在 detail 裡或直接在本文
+  const affectedHolder = detail && typeof detail === 'object' && !Array.isArray(detail) && 'affected' in detail ? detail
+    : body && typeof body === 'object' && 'affected' in body ? body : null;
+  if (affectedHolder && !(typeof detail === 'object' && detail && 'message' in detail)) {
+    const msg = typeof detail === 'string' && detail ? detail : FALLBACK_MESSAGES[status] ?? `伺服器錯誤（HTTP ${status}）`;
+    return new ApiError(status, msg, [], 'affected', undefined, affectedHolder);
+  }
   if (detail && typeof detail === 'object' && 'message' in detail) {
     const d = detail as { code?: string; permission?: string; message: unknown; errors?: unknown; problems?: unknown };
     // 一次列出全部錯誤的回應（例如各階段處理程式碼不符合框架）：{"message", "errors": [str | {field, message}, ...]}；
     // FHIR 對應規則格式錯誤：{"message", "problems": [str, ...]}
     const items = Array.isArray(d.errors) ? d.errors : Array.isArray(d.problems) ? d.problems : [];
-    return new ApiError(status, String(d.message), items.map(toFieldError), d.code, d.permission);
+    return new ApiError(status, String(d.message), items.map(toFieldError), d.code, d.permission, detail);
   }
   if (typeof detail === 'string' && detail) return new ApiError(status, detail);
   return new ApiError(status, FALLBACK_MESSAGES[status] ?? `伺服器錯誤（HTTP ${status}）`);

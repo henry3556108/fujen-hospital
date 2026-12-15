@@ -17,6 +17,182 @@ export interface Job {
   created_at: string;
   started_at: string | null;
   finished_at: string | null;
+  // ---- GPU 號碼牌與 VRAM（docs/specs/gpu-ticket-vram.md 9.4；舊版 API 沒有） ----
+  /** 號碼牌（每個池各自遞增；調整順序後不變）；CPU 工作為 null */
+  ticket_no?: number | null;
+  /** 申請的區塊數（獨佔池可 >1；共享池固定 1；CPU 工作 0） */
+  gpu_count?: number;
+  /** 每塊 VRAM 需求（MiB） */
+  vram_mib?: number;
+  vram_source?: VramSource | '';
+  /** 執行時量到的最高用量（MiB） */
+  peak_vram_mib?: number | null;
+  /** 放行後的區塊代號，逗號分隔（例 b1,b2） */
+  gpu_blocks?: string;
+  /** 排隊中才有：目前順位（1 起算） */
+  position?: number | null;
+  /** 排隊中才有：等待原因 */
+  wait_reason?: string | null;
+  /** 記憶體不足失敗才有：建議的每塊 VRAM（MiB） */
+  suggested_vram_mib?: number | null;
+}
+
+/** VRAM 需求來源（9.6 的順序：Admin 覆寫 → 使用者指定 → 歷史 → 對照表 → 範本預設） */
+export type VramSource = 'admin' | 'user' | 'history' | 'benchmark' | 'default';
+export const VRAM_SOURCE_LABELS: Record<VramSource, string> = {
+  admin: '管理員指定',
+  user: '使用者指定',
+  history: '依歷史紀錄',
+  benchmark: '對照表',
+  default: '範本預設',
+};
+export function vramSourceLabel(source: string | null | undefined): string {
+  return source ? (VRAM_SOURCE_LABELS[source as VramSource] ?? source) : '';
+}
+
+/** MiB → 「12.0 GB」（1 GB＝1024 MiB，一位小數） */
+export function mibToGb(mib: number | null | undefined): string {
+  if (mib == null || !Number.isFinite(mib)) return '—';
+  return `${(mib / 1024).toFixed(1)} GB`;
+}
+/** 只有數字，給輸入框用：24576 → 「24.0」 */
+export function mibToGbValue(mib: number | null | undefined): string {
+  return mib == null ? '' : (mib / 1024).toFixed(1);
+}
+/** 輸入框的 GB → MiB（整數）；空白或不是數字回 null */
+export function gbToMib(gb: string): number | null {
+  if (!gb.trim()) return null;
+  const n = Number(gb);
+  return Number.isFinite(n) ? Math.round(n * 1024) : null;
+}
+
+/** 區塊代號 b3 → 「區塊 3」；不是 bN 形式就原樣 */
+export function blockName(id: string): string {
+  const m = /^b(\d+)$/.exec(id.trim());
+  return m ? `區塊 ${m[1]}` : id.trim();
+}
+export function blocksText(ids: string | null | undefined): string {
+  return (ids ?? '').split(',').map((x) => x.trim()).filter(Boolean).map(blockName).join('、');
+}
+
+/** GPU 容量設定（GET/PUT /api/admin/cluster/gpu-capacity，9.7；capacity.py） */
+export interface BlockDef {
+  id: string;
+  card: number;
+  pool: GpuPool;
+  /** null＝這張卡剩下的全部（每張卡最多一個） */
+  size_mib: number | null;
+}
+
+export interface GpuCapacitySettings {
+  driver_reserve_mib: number;
+  safety_margin_pct: number;
+  /** 常駐服務保留（MiB），例 {"ollama": 16384, "monai-label": 8192} */
+  resident_reserve: Record<string, number>;
+  /** 空陣列＝預設配置（default_blocks） */
+  blocks: BlockDef[];
+  max_concurrent_shared: number;
+  job_timeout_minutes: number;
+  updated_by?: string;
+  updated_at?: string | null;
+}
+
+/** 實體卡（部署事實，GPU_CARDS；不在網頁上改） */
+export interface PhysicalCard {
+  index: number;
+  uuid: string;
+  total_mib: number;
+  node: string;
+}
+
+/** Layout.to_dict() 的 cards */
+export interface LayoutCard extends PhysicalCard {
+  allocatable_mib: number;
+  margin_mib: number;
+  task_space_mib: number;
+  assigned_mib: number;
+}
+
+export interface LayoutBlock {
+  id: string;
+  number: number;
+  card: number;
+  pool: GpuPool;
+  size_mib: number;
+  resident_mib: number;
+  task_limit_mib: number;
+}
+
+export interface CapacityLayout {
+  cards: LayoutCard[];
+  blocks: LayoutBlock[];
+  exclusive: { blocks: number; max_vram_mib: number };
+  shared: {
+    blocks: number;
+    max_vram_mib: number;
+    total_mib: number;
+    resident_mib: number;
+    resident_block: string | null;
+    max_concurrent: number;
+  };
+}
+
+export interface GpuCapacity {
+  settings: GpuCapacitySettings;
+  cards: PhysicalCard[];
+  /** 設定不合法時為 null，原因在 error */
+  layout: CapacityLayout | null;
+  error: string[] | null;
+}
+
+/** 改設定會受影響的排隊中工作（preview 與 PUT 409） */
+export interface AffectedJob {
+  job_id: number;
+  ticket_no: number | null;
+  pool: string;
+  vram_mib: number;
+  gpu_count: number;
+  reason: string;
+}
+
+export interface CapacityPreview {
+  layout?: CapacityLayout | null;
+  error?: string[] | null;
+  affected: AffectedJob[];
+}
+
+/** GET /api/projects/{id}/vram-estimate（9.6） */
+export interface VramEstimate {
+  vram_mib: number;
+  source: VramSource;
+  source_label: string;
+  detail: string;
+  limits: { pool: string; max_vram_mib: number; max_gpu_count: number };
+}
+
+/** 送出被 GPU 容量拒絕（HTTP 422 的 detail） */
+export interface CapacityRejection {
+  code: string;
+  title: string;
+  reason: string;
+  action: string;
+  technical: string;
+}
+
+/** 佇列頁每個池的容量（GET /api/admin/queues 的 capacity） */
+export interface ExclusiveQueueCapacity {
+  blocks: number;
+  used_blocks: number;
+  max_vram_mib: number;
+}
+export interface SharedQueueCapacity {
+  total_mib: number;
+  used_mib: number;
+  resident_mib: number;
+  free_mib: number;
+  max_vram_mib: number;
+  running: number;
+  max_concurrent: number;
 }
 
 export type GpuPool = 'gpu-exclusive' | 'gpu-shared';
@@ -24,6 +200,8 @@ export type GpuMode = 'exclusive' | 'shared';
 
 export const POOL_MODES: Record<GpuPool, GpuMode> = { 'gpu-exclusive': 'exclusive', 'gpu-shared': 'shared' };
 export const POOL_LABELS: Record<GpuPool, string> = { 'gpu-exclusive': '獨占池（gpu-exclusive）', 'gpu-shared': '共享池（gpu-shared）' };
+/** 區塊的池（短名稱）：「獨佔」「共享」 */
+export const BLOCK_POOL_SHORT: Record<GpuPool, string> = { 'gpu-exclusive': '獨佔', 'gpu-shared': '共享' };
 export const MODE_LABELS: Record<GpuMode, string> = { exclusive: '獨占', shared: '共享（時間片）' };
 
 export interface GpuGroup {
@@ -168,6 +346,13 @@ export interface QueueJob {
   inference_id: number | null;
   held_by: string | null;
   held_at: string | null;
+  // ---- 號碼牌與 VRAM（9.4；舊版 API 沒有） ----
+  ticket_no?: number | null;
+  gpu_count?: number;
+  vram_mib?: number;
+  vram_source?: VramSource | '';
+  wait_reason?: string | null;
+  gpu_blocks?: string;
 }
 
 export interface QueueOverview {
@@ -177,6 +362,12 @@ export interface QueueOverview {
   held: QueueJob[];
   /** 佇列配額與已放行工作的用量（memory 為位元組、gpu 為份數）；讀不到或舊版 API 為 null／沒有 */
   usage?: Partial<Record<'cpu' | 'memory' | 'gpu', { quota: number; used: number }>> | null;
+  /** GPU 池的容量（獨佔：區塊數；共享：VRAM）；CPU 佇列或舊版 API 沒有 */
+  capacity?: ExclusiveQueueCapacity | SharedQueueCapacity | null;
+}
+
+export function isSharedCapacity(c: ExclusiveQueueCapacity | SharedQueueCapacity): c is SharedQueueCapacity {
+  return 'total_mib' in c;
 }
 
 /** GET /api/admin/monitoring/alert-routing（app/scheduling/alert_routing.py） */

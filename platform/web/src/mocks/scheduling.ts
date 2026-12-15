@@ -1,6 +1,17 @@
-// 模擬 platform/api 的排程 API（app/scheduling）：語意照 FakeJobBackend（StrictFIFO、獨占一卡一件、共享池時間片）。
+// 模擬 platform/api 的排程 API（app/scheduling）：語意照 FakeJobBackend（StrictFIFO、號碼牌、區塊；docs/specs/gpu-ticket-vram.md 9.2～9.7）。
+// GPU 工作以「區塊」放行：獨佔取號碼最小的空區塊 × 張數；共享放在剩餘最多且放得下的區塊，另有同時執行數上限。
+// 模擬的訓練（GPU）工作實際要用 MOCK_NEED_MIB；宣告的 VRAM 比它小就以記憶體不足（VRAM_OOM）失敗並給建議值。
 import { http } from 'msw';
 import type {
+  AffectedJob,
+  CapacityLayout,
+  CapacityRejection,
+  ExclusiveQueueCapacity,
+  GpuCapacitySettings,
+  PhysicalCard,
+  SharedQueueCapacity,
+  VramEstimate,
+  VramSource,
   AlertChannel,
   AlertRouting,
   ClusterNode,
@@ -13,8 +24,10 @@ import type {
   SharedSchedulingSettings,
 } from '../pages/scheduling/types';
 import type { User } from '../api/types';
+import type { TrainingRunGpu } from '../pages/training/api';
 import { NODE_POOLS, NODE_PURPOSES, POOL_MODES, type JobResourceProfile, type NodeSetting, type RoutingItem } from '../pages/scheduling/types';
 import { mockDb } from './handlers';
+import { computeLayout, defaultCapacitySettings, EXCLUSIVE, SHARED } from './gpuCapacity';
 import { API, detail, json, jsonBody, moduleState, noContent, requireAdmin, requireProject, validation } from './support';
 
 interface SimJob extends Job {
@@ -30,7 +43,23 @@ interface SimJob extends Job {
   seq: number;
   heldBy?: string | null;
   heldAt?: string | null;
+  // ---- 號碼牌與 VRAM ----
+  ticket_no?: number | null;
+  gpu_count?: number;
+  vram_mib?: number;
+  vram_source?: VramSource | '';
+  peak_vram_mib?: number | null;
+  /** 放行後的區塊代號 */
+  blocks?: string[];
+  suggested_vram_mib?: number | null;
 }
+
+/** 模擬的訓練（GPU）工作實際需要的 VRAM（MiB）：宣告比這個小就記憶體不足 */
+export const MOCK_NEED_MIB = 3000;
+/** 模擬的實體卡（驗收模式：1 張 RTX PRO 6000，切 3 個區塊） */
+const MOCK_CARDS: PhysicalCard[] = [
+  { index: 0, uuid: 'GPU-1fbbcd09-0000-4000-8000-00000000mock', total_mib: 97887, node: 'ai-platform-worker3' },
+];
 
 interface SimNode {
   name: string;
@@ -46,6 +75,10 @@ interface State {
   nodeSettings: NodeSettingRow[];
   groups: GpuGroup[];
   settings: SharedSchedulingSettings;
+  capacity: GpuCapacitySettings;
+  cards: PhysicalCard[];
+  /** 每個池下一張號碼牌 */
+  tickets: Record<string, number>;
   jobs: SimJob[];
   nodes: SimNode[];
   nextJobId: number;
@@ -63,6 +96,9 @@ function seed(): State {
         detected_models: ['NVIDIA-RTX-PRO-6000-Blackwell-Workstation-Edition'], model_label: 'NVIDIA-RTX-PRO-6000-Blackwell-Workstation-Edition' },
     ],
     settings: { time_slice_replicas: 4, job_timeout_minutes: 60 },
+    capacity: defaultCapacitySettings(),
+    cards: MOCK_CARDS,
+    tickets: {},
     jobs: [],
     nodes: [
       { name: 'ai-platform-control-plane', pool: null, physical: 0, capacity: 0, cpuSlots: 0 },
@@ -77,7 +113,23 @@ function seed(): State {
   };
 }
 
-const state = () => moduleState('scheduling', seed);
+const state = () => {
+  const s = moduleState('scheduling', seed);
+  // 舊的持久化狀態沒有區塊設定
+  s.capacity ??= defaultCapacitySettings();
+  s.cards ??= MOCK_CARDS;
+  s.tickets ??= {};
+  return s;
+};
+
+const layoutOf = (s: State): CapacityLayout | null => computeLayout(s.cards, s.capacity).layout;
+
+/** 測試用：改模擬的實體卡（例如正式三卡） */
+export function setMockGpuCards(cards: PhysicalCard[]): void {
+  const s = state();
+  s.cards = cards;
+  s.capacity = { ...s.capacity, blocks: [] };
+}
 const clock = (s: State) => Date.now() / 1000 + s.offset;
 const iso = (t: number) => new Date(t * 1000).toISOString();
 // 舊的持久化狀態沒有 seq：以工作編號代替
@@ -105,7 +157,54 @@ function usedSlots(s: State, node: SimNode): Set<number> {
   return new Set(s.jobs.filter((j) => j.status === 'running' && j.node === node.name).flatMap((j) => j.slots));
 }
 
+const runningGpu = (s: State) => s.jobs.filter((j) => j.status === 'running' && (j.blocks?.length ?? 0) > 0);
+
+/** 區塊用量：區塊代號 → 執行中的工作 */
+function blockJobs(s: State, id: string): SimJob[] {
+  return runningGpu(s).filter((j) => j.blocks!.includes(id));
+}
+
+/** 放行前選區塊（9.3）；選不到回 null，並回等待原因 */
+function chooseBlocks(s: State, job: SimJob, layout: CapacityLayout): { blocks: string[] | null; reason: string } {
+  if (job.pool === EXCLUSIVE) {
+    const ex = layout.blocks.filter((b) => b.pool === EXCLUSIVE);
+    const free = ex.filter((b) => blockJobs(s, b.id).length === 0);
+    const need = job.gpu_count || 1;
+    if (free.length >= need) return { blocks: free.slice(0, need).map((b) => b.id), reason: '' };
+    const busy = ex
+      .filter((b) => blockJobs(s, b.id).length > 0)
+      .map((b) => `區塊 ${b.number} 執行 ${blockJobs(s, b.id).map((j) => `#${j.ticket_no ?? j.id}`).join('、')}`);
+    return { blocks: null, reason: `需要 ${need} 塊，目前空 ${free.length} 塊${busy.length ? `（${busy.join('；')}）` : ''}` };
+  }
+  const sharedBlocks = layout.blocks.filter((b) => b.pool === SHARED);
+  const running = runningGpu(s).filter((j) => j.pool === SHARED).length;
+  if (running >= layout.shared.max_concurrent) {
+    return { blocks: null, reason: `共享池已有 ${running} 件執行中（上限 ${layout.shared.max_concurrent}）` };
+  }
+  const room = sharedBlocks
+    .map((b) => ({ b, left: b.task_limit_mib - blockJobs(s, b.id).reduce((a, j) => a + (j.vram_mib ?? 0), 0) }))
+    .sort((x, y) => y.left - x.left);
+  const best = room[0];
+  const need = job.vram_mib ?? 0;
+  if (best && best.left >= need) return { blocks: [best.b.id], reason: '' };
+  return {
+    blocks: null,
+    reason: `需要 ${(need / 1024).toFixed(1)} GB，可用最多 ${(Math.max(0, best?.left ?? 0) / 1024).toFixed(1)} GB${best ? `（區塊 ${best.b.number}）` : ''}`,
+  };
+}
+
 function place(s: State, job: SimJob): boolean {
+  if (job.pool === EXCLUSIVE || job.pool === SHARED) {
+    const layout = layoutOf(s);
+    if (!layout) return false;
+    const chosen = chooseBlocks(s, job, layout);
+    if (!chosen.blocks) return false;
+    job.blocks = chosen.blocks;
+    const card = layout.blocks.find((b) => b.id === chosen.blocks![0])!.card;
+    job.node = layout.cards.find((c) => c.index === card)?.node ?? null;
+    job.slots = [];
+    return true;
+  }
   for (const node of s.nodes.filter((n) => n.pool === job.pool)) {
     if (job.gpus > 0) {
       const used = usedSlots(s, node);
@@ -138,7 +237,15 @@ function schedule(s: State, now: number): void {
 }
 
 function finish(job: SimJob): void {
-  if (job.timeout && job.duration > job.timeout) {
+  const gpuJob = (job.blocks?.length ?? 0) > 0;
+  if (gpuJob) job.peak_vram_mib = Math.min(MOCK_NEED_MIB, job.vram_mib ?? MOCK_NEED_MIB);
+  if (gpuJob && (job.vram_mib ?? 0) < MOCK_NEED_MIB) {
+    // 記憶體不足（9.5）：建議值＝max(最高用量, 宣告) × 1.15，進位到 GB
+    const peak = job.peak_vram_mib ?? 0;
+    job.status = 'failed';
+    job.suggested_vram_mib = suggestedVram(peak, job.vram_mib ?? 0);
+    job.message = `VRAM_OOM：GPU 記憶體不足，實際用到 ${(peak / 1024).toFixed(1)} GB（宣告 ${((job.vram_mib ?? 0) / 1024).toFixed(1)} GB）`;
+  } else if (job.timeout && job.duration > job.timeout) {
     job.status = 'failed';
     job.message = '超過執行時限';
   } else if (job.fail) {
@@ -163,9 +270,34 @@ function sync(s: State): void {
   schedule(s, now);
 }
 
+/** 排隊中的順位與等待原因（9.4：前面還有號碼 → 隊首等資源） */
+function waitInfo(s: State, j: SimJob): { position: number | null; wait_reason: string | null } {
+  if (j.status !== 'queued') return { position: null, wait_reason: null };
+  const waiting = s.jobs.filter((x) => x.queue === j.queue && x.status === 'queued').sort(bySeq);
+  const i = waiting.findIndex((x) => x.id === j.id);
+  if (i > 0) {
+    const ahead = waiting.slice(0, i).map((x) => `#${x.ticket_no ?? x.id}`);
+    return { position: i + 1, wait_reason: `前面還有 ${i} 個號碼（${ahead.slice(0, 5).join('、')}${ahead.length > 5 ? '…' : ''}）` };
+  }
+  const layout = layoutOf(s);
+  if ((j.pool === EXCLUSIVE || j.pool === SHARED) && layout) return { position: 1, wait_reason: chooseBlocks(s, j, layout).reason || null };
+  return { position: 1, wait_reason: null };
+}
+
 function jobOut(j: SimJob): Job {
   const { id, project_id, user, kind, gpu_group, queue, status, k8s_name, message, created_at, started_at, finished_at } = j;
-  return { id, project_id, user, kind, gpu_group, queue, status, k8s_name, message, created_at, started_at, finished_at };
+  const gpu = j.pool === EXCLUSIVE || j.pool === SHARED;
+  return {
+    id, project_id, user, kind, gpu_group, queue, status, k8s_name, message, created_at, started_at, finished_at,
+    ticket_no: j.ticket_no ?? null,
+    gpu_count: gpu ? (j.gpu_count ?? 1) : 0,
+    vram_mib: gpu ? (j.vram_mib ?? 0) : 0,
+    vram_source: j.vram_source ?? '',
+    peak_vram_mib: j.peak_vram_mib ?? null,
+    gpu_blocks: (j.blocks ?? []).join(','),
+    ...waitInfo(state(), j),
+    suggested_vram_mib: j.suggested_vram_mib ?? null,
+  };
 }
 
 function nodeOut(n: SimNode): ClusterNode {
@@ -189,8 +321,19 @@ function nodeOut(n: SimNode): ClusterNode {
 
 function dashboard(s: State): GpuAllocation[] {
   const rows: GpuAllocation[] = [];
+  const layout = layoutOf(s);
   for (const job of s.jobs) {
     if (job.status !== 'running' || job.gpus === 0 || !job.node) continue;
+    if (job.blocks?.length && layout) {
+      // 區塊工作：GPU 編號＝區塊所在卡、時間片欄位放區塊號碼 − 1
+      for (const id of job.blocks) {
+        const b = layout.blocks.find((x) => x.id === id);
+        if (!b) continue;
+        rows.push({ node: job.node, gpu_index: b.card, slot: b.number - 1, k8s_name: job.k8s_name, project_id: job.project_id, job_id: job.id,
+          training_id: job.kind === 'training' ? job.id : null, user: job.user, gpu_group: job.gpu_group, queue: job.queue });
+      }
+      continue;
+    }
     const node = s.nodes.find((n) => n.name === job.node)!;
     const replicas = Math.max(1, Math.floor(node.capacity / Math.max(1, node.physical)));
     for (const slot of job.slots) {
@@ -245,7 +388,10 @@ function overview(s: State): QueueOverview[] {
     id: j.id, project_id: j.project_id, project_name: projects.find((p) => p.id === j.project_id)?.name ?? '', user: j.user,
     kind: j.kind, status: j.status, queue: j.queue, k8s_name: j.k8s_name, created_at: j.created_at, started_at: j.started_at,
     position, admitted: false, training_run: null, inference_id: null, held_by: j.heldBy ?? null, held_at: j.heldAt ?? null,
+    ticket_no: j.ticket_no ?? null, gpu_count: j.gpu_count ?? 0, vram_mib: j.vram_mib ?? 0, vram_source: j.vram_source ?? '',
+    wait_reason: waitInfo(s, j).wait_reason, gpu_blocks: (j.blocks ?? []).join(','),
   });
+  const layout = layoutOf(s);
   return queueNames(s).map((queue) => {
     const jobs = s.jobs.filter((j) => j.queue === queue);
     return {
@@ -256,8 +402,187 @@ function overview(s: State): QueueOverview[] {
       usage: queue === 'cpu-data'
         ? { cpu: { quota: 16, used: jobs.filter((x) => x.status === 'running').length }, memory: { quota: 24 * 1024 ** 3, used: 0 } }
         : null,
+      capacity: layout ? queueCapacity(s, queue, layout) : null,
     };
   });
+}
+
+function queueCapacity(s: State, queue: string, layout: CapacityLayout): ExclusiveQueueCapacity | SharedQueueCapacity | null {
+  const running = runningGpu(s).filter((j) => j.pool === queue);
+  if (queue === EXCLUSIVE) {
+    const ids = new Set(layout.blocks.filter((b) => b.pool === EXCLUSIVE).map((b) => b.id));
+    const used = new Set(running.flatMap((j) => j.blocks ?? []).filter((id) => ids.has(id))).size;
+    return { blocks: layout.exclusive.blocks, used_blocks: used, max_vram_mib: layout.exclusive.max_vram_mib };
+  }
+  if (queue === SHARED) {
+    const used = running.reduce((a, j) => a + (j.vram_mib ?? 0), 0);
+    return {
+      total_mib: layout.shared.total_mib, used_mib: used, resident_mib: layout.shared.resident_mib,
+      free_mib: Math.max(0, layout.shared.total_mib - used), max_vram_mib: layout.shared.max_vram_mib,
+      running: running.length, max_concurrent: layout.shared.max_concurrent,
+    };
+  }
+  return null;
+}
+
+// ---- VRAM 需求與送出檢查（9.4、9.6） ----
+
+const TEMPLATE_DEFAULT_MIB: Record<string, number> = {
+  image_classification: 8192, image_detection: 8192, image_segmentation: 8192,
+  tabular_classification: 2048, tabular_regression: 2048,
+};
+/** 對照表（T0-6 的格式；模擬兩筆） */
+const MOCK_BENCHMARKS = [
+  { template: 'image_classification', backbone: 'DenseNet121', image_size: 224, batch_size: 16, peak_mib: 5800 },
+  { template: 'image_segmentation', backbone: 'ResNet50', image_size: 256, batch_size: 8, peak_mib: 9200 },
+];
+
+export interface EstimateQuery {
+  template?: string | null;
+  backbone?: string | null;
+  image_size?: number | null;
+  batch_size?: number | null;
+}
+
+/** 依 9.6 的順序估 VRAM（模擬：管理員覆寫略過） */
+export function estimateVram(projectId: number, q: EstimateQuery): { vram_mib: number; source: VramSource; detail: string } {
+  const s = state();
+  const sameKey = s.jobs.filter((j) => j.project_id === projectId && j.status === 'succeeded' && j.peak_vram_mib && !q.template).slice(-10);
+  if (sameKey.length >= 3) {
+    const peaks = sameKey.map((j) => j.peak_vram_mib!).sort((a, b) => a - b);
+    const p95 = peaks[Math.min(peaks.length - 1, Math.ceil(peaks.length * 0.95) - 1)];
+    return { vram_mib: Math.ceil(p95 * 1.15), source: 'history',
+      detail: `最近 ${sameKey.length} 件成功的同類工作，最高用量 P95 ${(p95 / 1024).toFixed(1)} GB × 1.15` };
+  }
+  const bench = MOCK_BENCHMARKS.find((b) => b.template === q.template && b.backbone === q.backbone && b.image_size === q.image_size && b.batch_size === q.batch_size);
+  if (bench) {
+    return { vram_mib: Math.ceil((bench.peak_mib + 600) * 1.15), source: 'benchmark',
+      detail: `對照表實測 ${(bench.peak_mib / 1024).toFixed(1)} GB（${bench.backbone}、${bench.image_size}×${bench.image_size}、batch ${bench.batch_size}）＋ CUDA context 0.6 GB，× 1.15` };
+  }
+  const mib = q.template ? (TEMPLATE_DEFAULT_MIB[q.template] ?? 8192) : 4096;
+  return { vram_mib: mib, source: 'default', detail: q.template ? '這個範本的預設值（還沒有歷史紀錄或對照表）' : '測試工作「訓練（GPU）」的預設值' };
+}
+
+export const VRAM_SOURCE_TEXT: Record<VramSource, string> = {
+  admin: '管理員指定', user: '使用者指定', history: '依歷史紀錄', benchmark: '對照表', default: '範本預設',
+};
+
+function poolOfGroup(s: State, group: string | null | undefined): string | null {
+  return s.groups.find((g) => g.name === group)?.pool ?? null;
+}
+
+/** 這個專案的 GPU 上限（vram-estimate 的 limits） */
+export function gpuLimits(group: string | null | undefined): VramEstimate['limits'] | null {
+  const s = state();
+  const pool = poolOfGroup(s, group);
+  const layout = layoutOf(s);
+  if (!pool || !layout) return null;
+  return pool === EXCLUSIVE
+    ? { pool, max_vram_mib: layout.exclusive.max_vram_mib, max_gpu_count: layout.exclusive.blocks }
+    : { pool, max_vram_mib: layout.shared.max_vram_mib, max_gpu_count: 1 };
+}
+
+const gb = (mib: number) => `${(mib / 1024).toFixed(1)} GB`;
+
+/** 送出檢查：超過上限回 422（四段說明），通過回 null */
+export function capacityCheck(pool: string, gpuCount: number, vramMib: number): Response | null {
+  const layout = layoutOf(state());
+  if (!layout) return null;
+  const reject = (r: CapacityRejection) => json({ detail: r }, 422);
+  if (pool === EXCLUSIVE) {
+    if (gpuCount > layout.exclusive.blocks) {
+      return reject({ code: 'gpu_count_exceeds_pool', title: '不允許送出：申請的區塊數超過獨佔池',
+        reason: `獨佔池只有 ${layout.exclusive.blocks} 個區塊，一件工作最多申請 ${layout.exclusive.blocks} 張。`,
+        action: `把 GPU 張數改成 ${layout.exclusive.blocks} 張以下；需要更多請洽管理員調整「GPU 容量與區塊」。`,
+        technical: `gpu_count_exceeds_pool（申請 ${gpuCount} 塊，上限 ${layout.exclusive.blocks} 塊）` });
+    }
+    if (vramMib > layout.exclusive.max_vram_mib) {
+      return reject({ code: 'vram_exceeds_block', title: '不允許送出：VRAM 需求超過獨佔區塊上限',
+        reason: `獨佔池每個區塊最多 ${gb(layout.exclusive.max_vram_mib)}，這件工作每張需要 ${gb(vramMib)}。`,
+        action: `把 VRAM 需求改成 ${gb(layout.exclusive.max_vram_mib)} 以下（可調小影像大小或 batch），或改用多張 GPU；仍不夠請洽管理員。`,
+        technical: `vram_exceeds_block（需要 ${vramMib} MiB，上限 ${layout.exclusive.max_vram_mib} MiB）` });
+    }
+    return null;
+  }
+  if (pool === SHARED && vramMib > layout.shared.max_vram_mib) {
+    return reject({ code: 'vram_exceeds_pool', title: '不允許送出：VRAM 需求超過共享池上限',
+      reason: `共享池一件工作最多 ${gb(layout.shared.max_vram_mib)}（已扣除常駐服務保留），這件工作需要 ${gb(vramMib)}。`,
+      action: `把 VRAM 需求改成 ${gb(layout.shared.max_vram_mib)} 以下（可調小影像大小或 batch），或請管理員把專案改到獨佔池的 GPU 群組。`,
+      technical: `vram_exceeds_pool（需要 ${vramMib} MiB，上限 ${layout.shared.max_vram_mib} MiB）` });
+  }
+  return null;
+}
+
+/** 訓練送出（mocks/training.ts）共用：依專案的 GPU 群組檢查張數與 VRAM。沒有群組或沒有區塊設定時不檢查。 */
+export function gpuRequestRejection(group: string | null | undefined, body: Record<string, unknown>, template: string | null): Response | null {
+  const s = state();
+  const pool = poolOfGroup(s, group);
+  if (!pool) return null;
+  const count = pool === SHARED ? 1 : Number(body.gpu_count ?? 1) || 1;
+  const vram = typeof body.vram_mib === 'number' && body.vram_mib > 0 ? body.vram_mib : TEMPLATE_DEFAULT_MIB[template ?? ''] ?? 8192;
+  return capacityCheck(pool, count, vram);
+}
+
+/** 訓練送出與重跑（mocks/training.ts）：專案綁 GPU 群組時，決定張數與 VRAM（使用者指定 → 範本預設），回 run 的 gpu 欄位；沒有群組回 null。
+ *  號碼牌由訓練模擬自己數（ticket），不動測試工作的號碼。 */
+export function trainingGpu(group: string | null | undefined, body: Record<string, unknown>, template: string | null, ticket: number): TrainingRunGpu | null {
+  const pool = poolOfGroup(state(), group);
+  if (!pool) return null;
+  const count = pool === SHARED ? 1 : Number(body.gpu_count ?? 1) || 1;
+  const user = typeof body.vram_mib === 'number' && body.vram_mib > 0;
+  const vram = user ? Math.round(body.vram_mib as number) : TEMPLATE_DEFAULT_MIB[template ?? ''] ?? 8192;
+  const source: VramSource = user ? 'user' : 'default';
+  return { ticket_no: ticket, queue: pool, gpu_count: count, vram_mib: vram, vram_source: source, vram_source_label: VRAM_SOURCE_TEXT[source],
+    peak_vram_mib: null, gpu_blocks: '', suggested_vram_mib: null };
+}
+
+/** 記憶體不足的建議值（9.5）：max(最高用量, 宣告) × 1.15，進位到 GB */
+export function suggestedVram(peak: number, declared: number): number {
+  return Math.ceil((Math.max(peak, declared) * 1.15) / 1024) * 1024;
+}
+
+/** 改設定後，排隊中的工作會超過新上限的清單 */
+function affectedBy(s: State, layout: CapacityLayout | null): AffectedJob[] {
+  if (!layout) return [];
+  const out: AffectedJob[] = [];
+  for (const j of s.jobs.filter((x) => x.status === 'queued' && (x.pool === EXCLUSIVE || x.pool === SHARED))) {
+    const count = j.gpu_count ?? 1;
+    const vram = j.vram_mib ?? 0;
+    let reason = '';
+    if (j.pool === EXCLUSIVE && count > layout.exclusive.blocks) reason = `申請 ${count} 張，新設定獨佔池只有 ${layout.exclusive.blocks} 塊`;
+    else if (j.pool === EXCLUSIVE && vram > layout.exclusive.max_vram_mib) reason = `每張 ${gb(vram)}，新設定每塊最多 ${gb(layout.exclusive.max_vram_mib)}`;
+    else if (j.pool === SHARED && vram > layout.shared.max_vram_mib) reason = `需要 ${gb(vram)}，新設定共享池一件最多 ${gb(layout.shared.max_vram_mib)}`;
+    if (reason) out.push({ job_id: j.id, ticket_no: j.ticket_no ?? null, pool: j.pool, vram_mib: vram, gpu_count: count, reason });
+  }
+  return out;
+}
+
+/** 設定本文 → GpuCapacitySettings（缺的欄位沿用目前值） */
+function capacityFromBody(cur: GpuCapacitySettings, b: Record<string, unknown>): GpuCapacitySettings {
+  const num = (v: unknown, fallback: number) => (v === undefined ? fallback : Number(v));
+  const blocks = Array.isArray(b.blocks)
+    ? (b.blocks as Record<string, unknown>[]).map((x) => ({
+        id: String(x.id), card: Number(x.card), pool: String(x.pool) as GpuCapacitySettings['blocks'][number]['pool'],
+        size_mib: x.size_mib === null || x.size_mib === undefined || x.size_mib === '' ? null : Number(x.size_mib),
+      }))
+    : cur.blocks;
+  const resident = b.resident_reserve && typeof b.resident_reserve === 'object'
+    ? Object.fromEntries(Object.entries(b.resident_reserve as Record<string, unknown>).map(([k, v]) => [k, Number(v)]))
+    : cur.resident_reserve;
+  return {
+    ...cur,
+    driver_reserve_mib: num(b.driver_reserve_mib, cur.driver_reserve_mib),
+    safety_margin_pct: num(b.safety_margin_pct, cur.safety_margin_pct),
+    resident_reserve: resident,
+    blocks,
+    max_concurrent_shared: num(b.max_concurrent_shared, cur.max_concurrent_shared),
+    job_timeout_minutes: num(b.job_timeout_minutes, cur.job_timeout_minutes),
+  };
+}
+
+function capacityOut(s: State) {
+  const r = computeLayout(s.cards, s.capacity);
+  return { settings: s.capacity, cards: s.cards, layout: r.layout, error: r.error };
 }
 
 function intField(b: Record<string, unknown>, field: string, min: number, max: number, fallback?: number): number | Response {
@@ -309,10 +634,30 @@ export const schedulingHandlers = [
       group = s.groups.find((g) => g.name === ctx.project.gpu_group);
       if (!group) return detail(409, `專案綁定的 GPU 群組「${ctx.project.gpu_group}」不存在`);
     }
+    const pool = group ? group.pool : 'cpu-data';
+    // GPU 需求（9.4、9.6）：先決定 VRAM，再依區塊上限檢查；拒絕時不建立工作、不取號
+    let gpuCount = 0;
+    let vramMib = 0;
+    let vramSource: VramSource | '' = '';
+    if (group) {
+      gpuCount = pool === SHARED ? 1 : (b.gpu_count === undefined ? 1 : Number(b.gpu_count));
+      if (!Number.isInteger(gpuCount) || gpuCount < 1) return validation('gpu_count', 'Input should be greater than or equal to 1', 'greater_than_equal', b.gpu_count);
+      if (typeof b.vram_mib === 'number' && b.vram_mib > 0) {
+        vramMib = Math.round(b.vram_mib);
+        vramSource = 'user';
+      } else {
+        const e = estimateVram(ctx.project.id, {});
+        vramMib = e.vram_mib;
+        vramSource = e.source;
+      }
+      const rejected = capacityCheck(pool, gpuCount, vramMib);
+      if (rejected) return rejected;
+    }
     sync(s);
     const now = clock(s);
     const id = s.nextJobId++;
-    const pool = group ? group.pool : 'cpu-data';
+    const ticket = group ? (s.tickets[pool] ?? 1) : null;
+    if (group) s.tickets[pool] = (ticket ?? 0) + 1;
     const job: SimJob = {
       id,
       project_id: ctx.project.id,
@@ -333,8 +678,15 @@ export const schedulingHandlers = [
       node: null,
       slots: [],
       endsAt: null,
-      timeout: group?.mode === 'shared' ? s.settings.job_timeout_minutes * 60 : null,
+      timeout: group?.mode === 'shared' ? s.capacity.job_timeout_minutes * 60 : null,
       seq: nextSeq(s),
+      ticket_no: ticket,
+      gpu_count: gpuCount,
+      vram_mib: vramMib,
+      vram_source: vramSource,
+      peak_vram_mib: null,
+      blocks: [],
+      suggested_vram_mib: null,
     };
     s.jobs.push(job);
     return json(jobOut(job), 201);
@@ -592,6 +944,66 @@ export const schedulingHandlers = [
     Object.assign(row, { ...row.default, customized: false, updated_by: '', updated_at: null });
     return json(profileOut(row));
   }),
+  // 瀏覽器測試用：換模擬的實體卡（例如正式三卡），POST /api/__mock/gpu-cards {cards: [{index, uuid, total_mib, node}]}；區塊回到預設配置
+  http.post('*/api/__mock/gpu-cards', async ({ request }) => {
+    const b = await jsonBody(request);
+    if (!Array.isArray(b.cards)) return detail(422, 'cards 必須是清單');
+    setMockGpuCards(b.cards as PhysicalCard[]);
+    return json(capacityOut(state()));
+  }),
+  // ---- GPU 容量與區塊（9.7） ----
+  http.get(`${API}/admin/cluster/gpu-capacity`, ({ request }) => {
+    const a = requireAdmin(request);
+    if (a instanceof Response) return a;
+    return json(capacityOut(state()));
+  }),
+  http.post(`${API}/admin/cluster/gpu-capacity/preview`, async ({ request }) => {
+    const a = requireAdmin(request);
+    if (a instanceof Response) return a;
+    const s = state();
+    sync(s);
+    const next = capacityFromBody(s.capacity, await jsonBody(request));
+    const r = computeLayout(s.cards, next);
+    return json({ layout: r.layout, error: r.error, affected: affectedBy(s, r.layout) });
+  }),
+  http.put(`${API}/admin/cluster/gpu-capacity`, async ({ request }) => {
+    const a = requireAdmin(request);
+    if (a instanceof Response) return a;
+    const s = state();
+    if (!s.available) return unavailable();
+    sync(s);
+    const b = await jsonBody(request);
+    const next = capacityFromBody(s.capacity, b);
+    if (!(next.job_timeout_minutes >= 1 && next.job_timeout_minutes <= 1440)) {
+      return validation('job_timeout_minutes', 'Input should be less than or equal to 1440', 'less_than_equal', next.job_timeout_minutes);
+    }
+    const r = computeLayout(s.cards, next);
+    if (!r.layout) return json({ detail: { message: 'GPU 容量設定不合法', errors: r.error } }, 422);
+    const affected = affectedBy(s, r.layout);
+    if (affected.length && b.confirm !== true) return json({ detail: { affected } }, 409);
+    const now = clock(s);
+    for (const x of affected) {
+      const job = s.jobs.find((j) => j.id === x.job_id)!;
+      Object.assign(job, { status: 'failed', finished_at: iso(now), message: `GPU 容量設定已變更（${a.username}）：${x.reason}，這件工作排不到，請調整後重新送出` });
+    }
+    s.capacity = { ...next, updated_by: a.username, updated_at: new Date().toISOString() };
+    s.settings = { ...s.settings, job_timeout_minutes: next.job_timeout_minutes };
+    schedule(s, now);
+    return json(capacityOut(s));
+  }),
+  // ---- VRAM 預估（9.6） ----
+  http.get(`${API}/projects/:pid/vram-estimate`, ({ request, params }) => {
+    const ctx = requireProject(request, params.pid, 'training');
+    if (ctx instanceof Response) return ctx;
+    const limits = gpuLimits(ctx.project.gpu_group);
+    if (!limits) return detail(409, `專案「${ctx.project.name}」尚未綁定 GPU 群組，或沒有 GPU 區塊設定`);
+    const u = new URL(request.url);
+    const n = (k: string) => (u.searchParams.get(k) ? Number(u.searchParams.get(k)) : null);
+    const e = estimateVram(ctx.project.id, { template: u.searchParams.get('template'), backbone: u.searchParams.get('backbone'),
+      image_size: n('image_size'), batch_size: n('batch_size') });
+    const out: VramEstimate = { ...e, source_label: VRAM_SOURCE_TEXT[e.source], limits };
+    return json(out);
+  }),
   http.get(`${API}/admin/cluster/shared-scheduling`, ({ request }) => {
     const a = requireAdmin(request);
     if (a instanceof Response) return a;
@@ -608,6 +1020,8 @@ export const schedulingHandlers = [
     const timeout = intField(b, 'job_timeout_minutes', 1, 1440);
     if (timeout instanceof Response) return timeout;
     s.settings = { time_slice_replicas: replicas, job_timeout_minutes: timeout };
+    // 相容：舊設定寫入時轉成新設定的同時執行數與時限（9.7）
+    s.capacity = { ...s.capacity, max_concurrent_shared: replicas, job_timeout_minutes: timeout };
     for (const n of s.nodes) if (n.pool === 'gpu-shared') n.capacity = n.physical * replicas;
     sync(s);
     return json(s.settings);

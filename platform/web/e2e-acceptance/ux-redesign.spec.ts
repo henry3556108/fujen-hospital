@@ -133,7 +133,7 @@ test('Admin：總覽 → 專案頁四分頁 → 運算資源 → 功能目錄 8 
   }
 
   await adminSide(page, ADMIN_SIDE.compute);
-  const tabs = ['GPU Dashboard', '佇列排程', '共享排程設定', 'GPU 群組', '節點'];
+  const tabs = ['GPU Dashboard', '佇列排程', 'GPU 容量與區塊', 'GPU 群組', '節點'];
   for (const [i, t] of tabs.entries()) {
     await clickTab(page, t, page.locator('main'));
     await expect(page.getByText(DENIED)).toHaveCount(0);

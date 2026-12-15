@@ -1,20 +1,24 @@
 import { useState, type ReactNode } from 'react';
+import { Link } from 'react-router-dom';
 import { useResource } from '../../api/useResource';
 import { useSession } from '../../auth/SessionContext';
-import { Alert, ApiErrorAlert, Badge, SlideOver, Toast } from '../../components/ui';
+import { ApiErrorAlert, Badge, Toast } from '../../components/ui';
 import { formatTime } from '../../components/format';
 import { SchedulingPage } from './SchedulingRoutes';
-import { SHARED_PATH, SharedSettingsForm } from './SharedSchedulingPage';
 import {
   JOB_STATUS_LABELS,
+  blocksText,
   formatCores,
   formatGb,
+  isSharedCapacity,
   JOB_STATUS_TONE,
+  mibToGb,
   QUEUE_KIND_LABELS,
+  vramSourceLabel,
   type QueueJob,
   type QueueOverview,
-  type SharedSchedulingSettings,
 } from './types';
+import './gpu.css';
 
 // 佇列標題沿用（驗收腳本以標題找佇列卡）
 const QUEUE_NAMES: Record<string, string> = {
@@ -41,34 +45,6 @@ const same = (a: number[], b: number[]) => a.length === b.length && a.every((x, 
 /** 每個佇列先顯示的等待中／暫存工作件數；超過時按「顯示全部」展開 */
 const FIRST_N = 10;
 
-/**
- * 共享排程設定（時間片份數、工作時限）：頁首按鈕打開的滑出面板，與「共享排程設定」分頁同一份表單。
- * 儲存成功後關閉面板，由頁面以 Toast 顯示結果。
- */
-function SharedPanel({ onClose, onSaved }: { onClose: () => void; onSaved: (message: string) => void }) {
-  const { api } = useSession();
-  const settings = useResource(() => api.get<SharedSchedulingSettings>(SHARED_PATH));
-  const [dirty, setDirty] = useState(false);
-  return (
-    <SlideOver open title="共享排程設定" onClose={onClose} dirty={dirty} dirtyMessage="共享排程設定還沒儲存。">
-      <ApiErrorAlert error={settings.error} />
-      {settings.loading && !settings.data && <p role="status">載入中…</p>}
-      {settings.data && (
-        <SharedSettingsForm
-          initial={settings.data}
-          submitLabel="儲存共享排程設定"
-          idPrefix="panel-"
-          onDirtyChange={setDirty}
-          onSaved={(saved) =>
-            onSaved(`已儲存共享排程設定：時間片 ${saved.time_slice_replicas} 份、工作時限 ${saved.job_timeout_minutes} 分鐘`)
-          }
-        />
-      )}
-      <Alert tone="info">共享排程設定只影響共享池；「套用順序」只會調整等待中的工作，不會影響正在執行的工作。</Alert>
-    </SlideOver>
-  );
-}
-
 /** 後台佇列順序（設計稿 B22）：每個佇列一欄；執行中的工作固定在前；等待中的可調整先後（套用後依新順序開始）、暫存或恢復排隊。 */
 export function QueueOrderPage() {
   const { api } = useSession();
@@ -78,7 +54,6 @@ export function QueueOrderPage() {
   const [error, setError] = useState<unknown>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const [sharedOpen, setSharedOpen] = useState(false);
   // 等待中／暫存超過 FIRST_N 件時，已展開全部的佇列
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
 
@@ -111,30 +86,22 @@ export function QueueOrderPage() {
 
   return (
     <SchedulingPage
-      title="佇列排程與共享排程設定"
-      subtitle="管理不同資源類型的佇列排程與共享規則"
+      title="佇列排程"
+      subtitle="依號碼牌放行工作；可調整排隊順序（號碼牌不變）"
       actions={
         <>
-          <button type="button" className="btn btn--secondary" onClick={() => setSharedOpen(true)}>
-            共享排程設定
-          </button>
+          <Link className="btn btn--secondary" to="/admin/compute/capacity">
+            GPU 容量與區塊
+          </Link>
           <button type="button" className="btn btn--secondary" onClick={refresh} disabled={queues.loading || busy}>
             重新整理
           </button>
         </>
       }
     >
-      {sharedOpen && (
-        <SharedPanel
-          onClose={() => setSharedOpen(false)}
-          onSaved={(message) => {
-            setSharedOpen(false);
-            setNotice(message);
-          }}
-        />
-      )}
       <p className="text-muted">
-        每個佇列依先後放行工作。執行中的工作不能移動；等待中的工作可用 ↑／↓ 調整後按「套用順序」，
+        每個 GPU 池各自發號碼牌（#N），嚴格照順序放行：排第一的工作資源不夠時，後面的也要等，不會插隊。
+        執行中的工作不能移動；等待中的工作可用 ↑／↓ 調整後按「套用順序」（號碼牌不變，只改目前順位），
         或「暫存」移出佇列，之後「恢復排隊」會排到最後。研究者取消自己的工作仍在訓練紀錄操作。
       </p>
       <Toast message={notice} onClose={() => setNotice(null)} />
@@ -163,11 +130,12 @@ export function QueueOrderPage() {
                   {q.held.length > 0 && `・已暫存 ${q.held.length}`}
                 </span>
               </div>
-              {q.usage && (q.usage.cpu || q.usage.memory || q.usage.gpu) && (
+              <PoolCapacity q={q} />
+              {q.usage && (q.usage.cpu || q.usage.memory || (q.usage.gpu && !q.capacity)) && (
                 <p className="sch-queue__quota text-muted" aria-label={`佇列 ${q.queue} 的配額用量`}>
                   配額用量：
                   {[
-                    q.usage.gpu && `GPU ${q.usage.gpu.used}／${q.usage.gpu.quota} 份`,
+                    q.usage.gpu && !q.capacity && `GPU ${q.usage.gpu.used}／${q.usage.gpu.quota} 份`,
                     q.usage.cpu && `CPU ${formatCores(q.usage.cpu.used)}／${formatCores(q.usage.cpu.quota)} 核`,
                     q.usage.memory && `記憶體 ${formatGb(q.usage.memory.used)}／${formatGb(q.usage.memory.quota)} GB`,
                   ]
@@ -302,10 +270,47 @@ export function QueueOrderPage() {
   );
 }
 
+/** 池標題的容量：獨佔＝區塊數；共享＝VRAM（上限、使用中、常駐保留、剩餘、同時執行數） */
+function PoolCapacity({ q }: { q: QueueOverview }) {
+  const c = q.capacity;
+  if (!c) return null;
+  if (isSharedCapacity(c)) {
+    return (
+      <p className="gpu-pool-cap" aria-label={`佇列 ${q.queue} 的容量`} data-testid={`capacity-${q.queue}`}>
+        上限 {mibToGb(c.total_mib)}・使用中 {mibToGb(c.used_mib)}・常駐保留 {mibToGb(c.resident_mib)}・剩餘 {mibToGb(c.free_mib)}
+        <br />
+        一件最多 {mibToGb(c.max_vram_mib)}・同時執行 {c.running}／{c.max_concurrent} 件
+      </p>
+    );
+  }
+  return (
+    <p className="gpu-pool-cap" aria-label={`佇列 ${q.queue} 的容量`} data-testid={`capacity-${q.queue}`}>
+      上限 {c.blocks} 塊・使用中 {c.used_blocks} 塊・剩餘 {Math.max(0, c.blocks - c.used_blocks)} 塊
+      <br />
+      每塊最多 {mibToGb(c.max_vram_mib)}
+    </p>
+  );
+}
+
+/** 「2 張 × 12.0 GB（依歷史紀錄）」；不是 GPU 工作回空字串 */
+function gpuText(job: QueueJob): string {
+  if (!job.gpu_count || !job.vram_mib) return '';
+  const src = vramSourceLabel(job.vram_source);
+  return `${job.gpu_count} 張 × ${mibToGb(job.vram_mib)}${src ? `（${src}）` : ''}`;
+}
+
 function Row({ job, order, tone, children }: { job: QueueJob; order: string; tone: 'running' | 'waiting' | 'held'; children: ReactNode }) {
+  const gpu = gpuText(job);
   return (
     <tr data-status={job.status} className={`sch-job sch-job--${tone}`}>
-      <td className="sch-job__order">{order}</td>
+      <td className="sch-job__order">
+        {job.ticket_no != null ? (
+          <>
+            <span className="gpu-ticket" aria-label={`號碼牌 ${job.ticket_no}`}>#{job.ticket_no}</span>{' '}
+          </>
+        ) : null}
+        {order}
+      </td>
       <th scope="row" className="sch-job__id">
         {job.id}
       </th>
@@ -316,6 +321,13 @@ function Row({ job, order, tone, children }: { job: QueueJob; order: string; ton
         <span className="text-muted">
           {QUEUE_KIND_LABELS[job.kind] ?? job.kind}・{linkText(job)}
         </span>
+        {gpu ? <span data-testid={`gpu-request-${job.id}`}>GPU：{gpu}</span> : null}
+        {tone === 'running' && job.gpu_blocks ? <span className="text-muted">使用 {blocksText(job.gpu_blocks)}</span> : null}
+        {tone === 'waiting' && job.wait_reason ? (
+          <span className="gpu-wait" data-testid={`wait-reason-${job.id}`}>
+            等待原因：{job.wait_reason}
+          </span>
+        ) : null}
         <span className="sch-job__meta">
           <Badge tone={JOB_STATUS_TONE[job.status] ?? 'neutral'}>
             {job.admitted ? '即將開始' : (JOB_STATUS_LABELS[job.status] ?? job.status)}

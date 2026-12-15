@@ -163,6 +163,24 @@ export interface TrainingRun {
   label_dataset?: { id: number; name: string; version: number } | null;
   /** 測試集筆數（第二期；不知道時為 null） */
   test_count?: number | null;
+  /** GPU 號碼牌與 VRAM（docs/specs/gpu-ticket-vram.md 9.4）；還沒送進佇列或舊版 API 沒有 */
+  gpu?: TrainingRunGpu | null;
+}
+
+/** 訓練工作的 GPU 需求與結果（API run_out 的 gpu） */
+export interface TrainingRunGpu {
+  ticket_no: number | null;
+  queue: string;
+  gpu_count: number;
+  /** 每張（每塊）宣告的 VRAM（MiB） */
+  vram_mib: number;
+  vram_source: string;
+  vram_source_label?: string;
+  /** 執行時量到的最高用量（MiB） */
+  peak_vram_mib: number | null;
+  gpu_blocks: string;
+  /** 記憶體不足失敗才有：建議的每張 VRAM（MiB） */
+  suggested_vram_mib: number | null;
 }
 
 /** 標註資料集（labels/datasets，第二期 API 合約） */
@@ -400,7 +418,8 @@ export interface TrainingApi {
   deleteSetting(id: number): Promise<void>;
   /** 複製設定：伺服器自動取不重複的名稱（「X（複本）」「X（複本 2）」…） */
   copySetting(id: number): Promise<TrainingSetting>;
-  submit(settingId: number, executor: string): Promise<TrainingRun>;
+  /** gpu：GPU 張數與每張 VRAM（MiB，選填；沒帶由平台預估），docs/specs/gpu-ticket-vram.md 9.6 */
+  submit(settingId: number, executor: string, gpu?: { gpu_count?: number; vram_mib?: number }): Promise<TrainingRun>;
   runs(): Promise<TrainingRun[]>;
   /** 訓練紀錄分頁：由新到舊；mine 只列自己送出的 */
   runPage(params: { limit: number; offset: number; mine: boolean }): Promise<RunPage>;
@@ -408,7 +427,8 @@ export interface TrainingApi {
   cancel(id: number): Promise<TrainingRun>;
   /** 刪除訓練紀錄（連同產生的模型與檔案）；等待中／執行中／已暫存或模型部署中時回 409 */
   deleteRun(id: number): Promise<void>;
-  rerun(id: number): Promise<TrainingRun>;
+  /** gpu：用建議值重新送出時帶 GPU 張數與每張 VRAM（MiB）；沒帶＝沿用平台預估 */
+  rerun(id: number, gpu?: { gpu_count?: number; vram_mib?: number }): Promise<TrainingRun>;
   /** 暫存等待中的訓練（移出佇列，稍後恢復排隊） */
   hold(id: number): Promise<TrainingRun>;
   /** 恢復排隊：排到佇列最後 */
@@ -505,14 +525,14 @@ export function createTrainingApi(
     updateSetting: (id, name, config) => api.put(`${root}/training/settings/${id}`, { name, config }),
     deleteSetting: (id) => api.delete(`${root}/training/settings/${id}`),
     copySetting: (id) => api.post(`${root}/training/settings/${id}/copy`, {}),
-    submit: (settingId, executor) => api.post(`${root}/training/settings/${settingId}/runs`, { executor }),
+    submit: (settingId, executor, gpu) => api.post(`${root}/training/settings/${settingId}/runs`, { executor, ...(gpu ?? {}) }),
     runs: () => api.get(`${root}/training/runs`),
     runPage: ({ limit, offset, mine }) =>
       api.get(withQuery(`${root}/training/runs`, { limit, offset, mine: mine ? 'true' : undefined })),
     run: (id) => api.get(`${root}/training/runs/${id}`),
     cancel: (id) => api.post(`${root}/training/runs/${id}/cancel`),
     deleteRun: (id) => api.delete(`${root}/training/runs/${id}`),
-    rerun: (id) => api.post(`${root}/training/runs/${id}/rerun`),
+    rerun: (id, gpu) => api.post(`${root}/training/runs/${id}/rerun`, gpu),
     hold: (id) => api.post(`${root}/training/runs/${id}/hold`),
     resume: (id) => api.post(`${root}/training/runs/${id}/resume`),
     saveAsSetting: (runId, name) => api.post(`${root}/training/runs/${runId}/save-setting`, { name }),

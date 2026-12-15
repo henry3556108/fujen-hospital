@@ -93,6 +93,8 @@ export interface WizardOptions {
   confirm?: (form: FormState) => ReactNode;
   /** 「儲存設定」：只存設定不送出 */
   onSavedOnly?: (setting: TrainingSetting) => void;
+  /** 「進階設定：GPU 張數與 VRAM 需求」的內容（依目前表單查 VRAM 預估） */
+  resources?: (form: FormState) => ReactNode;
 }
 
 export function SettingForm(props: Props) {
@@ -448,6 +450,11 @@ function WizardSettingForm(props: Props & { wizard: WizardOptions }) {
         </fieldset>
         <TrainingParams ctx={ctx} catalogue={catalogue} extra={wizard.extra} />
       </Advanced>
+      {wizard.resources ? (
+        <Advanced on summary="進階設定：GPU 張數與 VRAM 需求">
+          {wizard.resources(form)}
+        </Advanced>
+      ) : null}
       {/* 主要按鈕放在表單最下面（設定都在上面填完才按） */}
       <div className="trn-form-actions">
         <button type="button" className="btn btn--primary" onClick={() => setConfirming(true)}>

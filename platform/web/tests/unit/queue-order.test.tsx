@@ -79,7 +79,7 @@ describe('後台：佇列順序', () => {
     expect(within(row(table, '執行中 1 ')).queryByRole('button')).toBeNull();
     const order = () => within(table).getAllByRole('row').slice(1).map((r) => r.querySelector('th')?.textContent);
     expect(order()).toEqual(['1', '2', '3', '4', '5']);
-    expect(row(table, '^第 1 位 3 ')).toHaveTextContent('P1-lung-ct');
+    expect(row(table, '^號碼牌 3 第 1 位 3 ')).toHaveTextContent('P1-lung-ct');
 
     const apply = screen.getByRole('button', { name: '套用 gpu-exclusive 的順序' });
     expect(apply).toBeDisabled();
@@ -103,10 +103,10 @@ describe('後台：佇列順序', () => {
     await user.click(within(table).getByRole('button', { name: '暫存工作 3' }));
     expect(await screen.findByText('已暫存工作 3')).toBeInTheDocument();
     await waitFor(() => expect(row(table, '暫存（admin01')).toHaveTextContent('已暫存'));
-    expect(row(table, '^第 1 位 4 ')).toBeInTheDocument();
+    expect(row(table, '^號碼牌 4 第 1 位 4 ')).toBeInTheDocument();
     await user.click(within(table).getByRole('button', { name: '恢復排隊工作 3' }));
     expect(await screen.findByText('工作 3 已恢復排隊（排在佇列最後）')).toBeInTheDocument();
-    await waitFor(() => expect(row(table, '^第 3 位 3 ')).toBeInTheDocument());
+    await waitFor(() => expect(row(table, '^號碼牌 3 第 3 位 3 ')).toBeInTheDocument());
   });
 
   it('shows the 409 when the waiting jobs changed since the page was loaded', async () => {
@@ -119,7 +119,7 @@ describe('後台：佇列順序', () => {
     await user.click(screen.getByRole('button', { name: '套用 gpu-exclusive 的順序' }));
     expect(await screen.findByRole('alert')).toHaveTextContent('請重新整理後再調整');
     // 失敗後重新載入：新送出的工作也出現了
-    await waitFor(() => expect(row(table, '^第 3 位 5 ')).toBeInTheDocument());
+    await waitFor(() => expect(row(table, '^號碼牌 5 第 3 位 5 ')).toBeInTheDocument());
   });
 
   it('a long waiting list shows the first 10 jobs and 顯示全部 expands the rest', async () => {

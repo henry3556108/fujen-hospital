@@ -117,18 +117,24 @@ describe('叢集節點', () => {
     const gpu = row(table, '^ai-platform-worker4');
     expect(gpu).toHaveTextContent('gpu-shared');
     expect(gpu).toHaveTextContent('就緒');
-    // 實體 GPU、總份數、常駐服務、排程工作使用中、可用、CPU、記憶體
+    // 有 GPU 容量設定（模擬：驗收模式 1 張卡在 worker3，切 3 塊）：實體 GPU、GPU 區塊、常駐保留、排程工作使用中、可用、CPU、記憶體
     await waitFor(() =>
       expect(within(gpu).getAllByRole('cell').slice(-7).map((c) => c.textContent)).toEqual(
-        ['1', '4', '0', '0', '4', '0.5／16 核', '2／64 GB'],
+        ['1', '0', '—', '—', '—', '0.5／16 核', '2／64 GB'],
       ),
+    );
+    expect(within(row(table, '^ai-platform-worker3')).getAllByRole('cell').slice(-6, -2).map((c) => c.textContent)).toEqual(
+      ['3 個（獨佔 2、共享 1）', '24.0 GB', '0', '獨佔 2 塊・共享 18.3 GB'],
     );
     const summary = screen.getByRole('list', { name: '叢集摘要' });
     expect(summary).toHaveTextContent('節點數5');
-    expect(summary).toHaveTextContent('實體 GPU3');
-    expect(summary).toHaveTextContent('GPU 總份數6');
-    expect(summary).toHaveTextContent('常駐服務占用0');
-    expect(summary).toHaveTextContent('可用份數6');
+    // 實體卡以 GPU 容量設定為準；區塊不算成卡
+    expect(summary).toHaveTextContent('實體 GPU1');
+    expect(summary).toHaveTextContent('GPU 區塊3 個（獨佔 2、共享 1）');
+    expect(summary).toHaveTextContent('獨佔區塊使用中0 / 2');
+    expect(summary).toHaveTextContent('共享池 VRAM 使用中0.0 GB / 18.3 GB');
+    expect(summary).toHaveTextContent('常駐服務保留24.0 GB');
+    expect(summary).not.toHaveTextContent('份數');
     // 招標一-2：同一頁顯示 CPU 與記憶體（5 個節點各 16 核、64 GB）
     expect(summary).toHaveTextContent('CPU 使用中／核心數2.5／80 核');
     expect(summary).toHaveTextContent('記憶體使用中／總量10／320 GB');
@@ -154,7 +160,7 @@ describe('專案工作', () => {
     await user.clear(d);
     await user.type(d, '30');
     await user.click(within(form).getByRole('button', { name: '送出工作' }));
-    expect(await screen.findByText('已送出工作 1，進入佇列 gpu-exclusive')).toBeInTheDocument();
+    expect(await screen.findByText(/^已送出工作 1，進入佇列 gpu-exclusive，號碼牌 #1/)).toBeInTheDocument();
     const table = screen.getByRole('table', { name: '工作列表' });
     await waitFor(() => expect(row(table, '^1 ')).toHaveTextContent('執行中'));
     expect(row(table, '^1 ')).toHaveTextContent('訓練（GPU）');
@@ -171,7 +177,7 @@ describe('專案工作', () => {
     const form = await screen.findByRole('form', { name: '送出工作' });
     for (let i = 1; i <= 4; i++) {
       await user.click(within(form).getByRole('button', { name: '送出工作' }));
-      await screen.findByText(`已送出工作 ${i}，進入佇列 gpu-exclusive`);
+      await screen.findByText(new RegExp(`^已送出工作 ${i}，進入佇列 gpu-exclusive，號碼牌 #${i}`));
     }
     const table = screen.getByRole('table', { name: '工作列表' });
     await user.click(screen.getByRole('button', { name: '重新整理' }));
@@ -216,7 +222,7 @@ describe('專案工作', () => {
     const form = await screen.findByRole('form', { name: '送出工作' });
     await user.selectOptions(within(form).getByLabelText('工作種類'), 'data-cleaning');
     await user.click(within(form).getByRole('button', { name: '送出工作' }));
-    expect(await screen.findByText('已送出工作 1，進入佇列 cpu-data')).toBeInTheDocument();
+    expect(await screen.findByText(/^已送出工作 1，進入佇列 cpu-data/)).toBeInTheDocument();
   });
 
   it('batch inference jobs show 批次推論 labels instead of the raw kind codes', async () => {
@@ -258,6 +264,9 @@ describe('專案工作', () => {
   });
 });
 
+/** 舊版 API（沒有 GPU 容量設定）：各頁退回時間片份數的說法 */
+const noCapacity = http.get('*/api/admin/cluster/gpu-capacity', () => HttpResponse.json({ detail: 'Not Found' }, { status: 404 }));
+
 describe('GPU Dashboard', () => {
   it('TC-C01-04 shows Project ID, Training ID and user of 3 running jobs exactly as the API reports', async () => {
     const jobs = await renderApp('/admin/compute/jobs', 'admin01');
@@ -275,23 +284,71 @@ describe('GPU Dashboard', () => {
       .getAllByRole('row')
       .slice(1)
       .map((r) => within(r).getAllByRole('cell').map((c) => c.textContent));
-    // 節點, GPU 編號, 時間片, 專案, Project ID, Job ID, Training ID, 使用者, K8s
+    // 區塊模式（驗收模式：1 張卡切獨佔 2 塊＋共享 1 塊）：獨佔池 2 塊 → 2 件執行、第 3 件排隊
+    // 節點, GPU 編號, 區塊, 專案, Project ID, Job ID, Training ID, 使用者
     expect(cells.map((c) => c.slice(0, 8))).toEqual([
-      ['ai-platform-worker3', '0', '0', 'P1-lung-ct', '1', '1', '1', 'admin01'],
-      ['ai-platform-worker3', '1', '0', 'P1-lung-ct', '1', '2', '2', 'admin01'],
+      ['ai-platform-worker3', '0', '區塊 1（獨佔）', 'P1-lung-ct', '1', '1', '1', 'admin01'],
+      ['ai-platform-worker3', '0', '區塊 2（獨佔）', 'P1-lung-ct', '1', '2', '2', 'admin01'],
     ]);
     const board = screen.getByRole('list', { name: 'GPU Dashboard' });
+    // 每張實體卡一張卡片，區塊列在卡片裡（區塊不算成卡）
+    expect(within(board).getAllByRole('listitem').filter((li) => li.classList.contains('sch-gpu'))).toHaveLength(1);
     expect(board).toHaveTextContent('GPU 0');
-    expect(board).toHaveTextContent('GPU 池 gpu-exclusive');
-    expect(board).toHaveTextContent('工作 1（admin01）');
+    expect(board).toHaveTextContent('GPU 0・區塊 1（獨佔）：24.0 GB#1 排程工作 1（admin01，4.0 GB）');
+    expect(board).toHaveTextContent('GPU 0・區塊 2（獨佔）：24.0 GB#2 排程工作 2（admin01，4.0 GB）');
+    expect(board).toHaveTextContent('GPU 0・區塊 3（共享）：任務上限 18.3 GB・使用中 0.0 GB・常駐保留 24.0 GB（LLM、自動影像標注）可用');
     // B3：表格有「群組／佇列」欄
     expect(within(table).getByRole('columnheader', { name: '群組／佇列' })).toBeInTheDocument();
+    expect(within(table).queryByRole('columnheader', { name: '時間片' })).toBeNull();
     expect(cells[0][8]).toBe('gpu-exclusive／gpu-exclusive');
-    expect(board).toHaveTextContent('總份數 4：常駐服務 0・排程工作使用中 0・可用 4');
-    expect(screen.getByLabelText('GPU 份數')).toHaveTextContent('總份數 6：常駐服務 0（LLM、自動影像標注）・排程工作使用中 2・可用 4');
+    expect(cells[0][9]).toBe('4.0 GB');
+    expect(screen.getByLabelText('GPU 實體卡與區塊')).toHaveTextContent(
+      '實體卡 1 張・區塊 3 個：獨佔 2 塊（使用中 2・可用 0）；共享 1 塊（任務上限 18.3 GB・使用中 0.0 GB・可用 18.3 GB，常駐服務另保留 24.0 GB）',
+    );
+    expect(screen.queryByLabelText('GPU 份數')).toBeNull();
   });
 
-  it('single node with the shared pool pinned to GPU 0: each card shows its own pool and slots, resident services first', async () => {
+  it('區塊模式：節點頁、系統監控、管理後台 Dashboard 用實體卡＋區塊的說法，數字與 GPU Dashboard 一致', async () => {
+    const jobs = await renderApp('/admin/compute/jobs', 'admin01');
+    const form = await screen.findByRole('form', { name: '送出工作' });
+    await jobs.user.click(within(form).getByRole('button', { name: '送出工作' }));
+    await screen.findByText(/^已送出工作 1/);
+    jobs.unmount();
+    const line = '實體卡 1 張・區塊 3 個：獨佔 2 塊（使用中 1・可用 1）；共享 1 塊（任務上限 18.3 GB・使用中 0.0 GB・可用 18.3 GB，常駐服務另保留 24.0 GB）';
+
+    const dash = await renderApp('/admin/compute/gpu', 'admin01');
+    await waitFor(() => expect(screen.getByLabelText('GPU 實體卡與區塊')).toHaveTextContent(line));
+    dash.unmount();
+
+    const nodes = await renderApp('/admin/compute/nodes', 'admin01');
+    const summary = await screen.findByRole('list', { name: '叢集摘要' });
+    expect(summary).toHaveTextContent('實體 GPU1');
+    expect(summary).toHaveTextContent('獨佔區塊使用中1 / 2');
+    expect(summary).not.toHaveTextContent('份數');
+    const table = screen.getByRole('table', { name: '叢集節點列表' });
+    await within(table).findByRole('rowheader', { name: 'ai-platform-worker3' });
+    expect(within(row(table, '^ai-platform-worker3')).getAllByRole('cell').slice(-4, -2).map((c) => c.textContent)).toEqual(['1', '獨佔 1 塊・共享 18.3 GB']);
+    // 驗收模式同一張卡有獨佔與共享區塊：池依區塊列出，不只看節點回報的 gpus[].pool
+    expect(row(table, '^ai-platform-worker3')).toHaveTextContent('gpu-exclusive、gpu-sharedGPU 0：區塊 1、2 獨佔，區塊 3 共享GPU 獨占、GPU 共享');
+    nodes.unmount();
+
+    const mon = await renderApp('/admin/monitoring', 'admin01');
+    const tiles = await screen.findByLabelText('叢集狀態');
+    expect(tiles).toHaveTextContent('實體 GPU1 張');
+    expect(tiles).toHaveTextContent('區塊 3 個（獨佔 2、共享 1）');
+    expect(tiles).toHaveTextContent('獨佔區塊使用中1 / 2');
+    expect(tiles).toHaveTextContent('共享池 VRAM 使用中0.0 GB / 18.3 GB');
+    expect(tiles).toHaveTextContent('常駐服務保留24.0 GB');
+    expect(tiles).not.toHaveTextContent('份數');
+    mon.unmount();
+
+    await renderApp('/admin', 'admin01');
+    const status = await screen.findByRole('list', { name: '系統狀態' });
+    await waitFor(() => expect(status).toHaveTextContent(`GPU 實體卡與區塊${line}`));
+    expect(status).not.toHaveTextContent('份數');
+  });
+
+  it('舊版 API：single node with the shared pool pinned to GPU 0: each card shows its own pool and slots, resident services first', async () => {
     const node = {
       name: 'maies', pool: 'gpu-shared', ready: true, gpu_capacity: 6, gpu_allocatable: 6, gpu_physical: 3,
       gpu_product: 'NVIDIA-RTX-PRO-6000-Blackwell-Server-Edition',
@@ -305,6 +362,7 @@ describe('GPU Dashboard', () => {
       node: 'maies', gpu_index: gpu, slot, k8s_name: `job-${id}`, project_id: 1, job_id: id, training_id: id, user: 'admin01',
     });
     server.use(
+      noCapacity,
       http.get('*/api/admin/cluster/nodes', () => HttpResponse.json([node])),
       http.get('*/api/admin/cluster/gpu-dashboard', () => HttpResponse.json([job(0, 2, 28), job(1, 0, 26)])),
     );
@@ -335,10 +393,11 @@ describe('GPU Dashboard', () => {
     expect(r).toHaveTextContent('GPU 共享、GPU 獨占');
   });
 
-  it('一-2：正式機（未固定共享卡、常駐服務 2 份）常駐服務的格子不再標成閒置，三處數字一致', async () => {
+  it('舊版 API：一-2：正式機（未固定共享卡、常駐服務 2 份）常駐服務的格子不再標成閒置，三處數字一致', async () => {
     const node = { name: 'maies', pool: 'gpu-shared', ready: true, gpu_capacity: 4, gpu_allocatable: 4, gpu_physical: 1, gpu_reserved: 2 };
     const job = { node: 'maies', gpu_index: 0, slot: 2, k8s_name: 'job-7', project_id: 1, job_id: 7, training_id: 7, user: 'ra01' };
     server.use(
+      noCapacity,
       http.get('*/api/admin/cluster/nodes', () => HttpResponse.json([node])),
       http.get('*/api/admin/cluster/gpu-dashboard', () => HttpResponse.json([job])),
     );
@@ -399,7 +458,8 @@ describe('監控儀表板', () => {
     expect(tools).not.toHaveTextContent('Mailpit');
   });
 
-  it('十-2：GPU 份數用統一說法：總份數／常駐服務／排程工作使用中／可用', async () => {
+  it('十-2：沒有 GPU 容量設定時，GPU 份數用統一說法：總份數／常駐服務／排程工作使用中／可用', async () => {
+    server.use(noCapacity);
     await renderApp('/admin/monitoring', 'admin01');
     const tiles = await screen.findByLabelText('叢集狀態');
     expect(tiles).toHaveTextContent('GPU 總份數6');

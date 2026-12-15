@@ -9,7 +9,8 @@ import { formatDay, formatTime } from '../../components/format';
 import { StatusBadge, type BadgeTone } from '../../components/StatusBadge';
 import { SlideOver, Toast } from '../../components/ui';
 import { KIND_NAMES } from '../inference/api';
-import { JOB_STATUS_LABELS } from '../scheduling/types';
+import { SubmitErrorAlert, VramSuggestion } from '../scheduling/gpu';
+import { JOB_STATUS_LABELS, mibToGb, vramSourceLabel, type Job } from '../scheduling/types';
 import type { RunStatus, TrainingApi, TrainingKind, TrainingRun, TrainingSetting } from './api';
 import { augmentationText, resizeText, splitByText } from './settingForm';
 import { splitFailure, verdict } from './metrics';
@@ -42,6 +43,30 @@ export function flatMetrics(metrics: Record<string, unknown>, prefix = ''): [str
     else if (typeof v === 'number') out.push([`${prefix}${k}`, v]);
   }
   return out;
+}
+
+/** 記憶體不足失敗時給 VramSuggestion 的資料（訓練的 gpu 欄位）；沒有建議值回 null。 */
+function vramJobOf(run: TrainingRun): Pick<Job, 'id' | 'status' | 'peak_vram_mib' | 'vram_mib' | 'suggested_vram_mib'> | null {
+  const g = run.gpu;
+  if (run.status !== 'failed' || !g?.suggested_vram_mib) return null;
+  return { id: run.id, status: 'failed', peak_vram_mib: g.peak_vram_mib, vram_mib: g.vram_mib, suggested_vram_mib: g.suggested_vram_mib };
+}
+
+/** 「1 張 × 8.0 GB（範本預設）・號碼牌 #3・最高用量 7.6 GB」；不是 GPU 訓練回空字串 */
+export function runGpuText(run: TrainingRun): string {
+  const g = run.gpu;
+  if (!g || !g.gpu_count || !g.vram_mib) return '';
+  const src = g.vram_source_label || vramSourceLabel(g.vram_source);
+  return [
+    `${g.gpu_count} 張 × ${mibToGb(g.vram_mib)}${src ? `（${src}）` : ''}`,
+    g.ticket_no != null ? `號碼牌 #${g.ticket_no}` : '',
+    g.peak_vram_mib ? `最高用量 ${mibToGb(g.peak_vram_mib)}` : '',
+  ].filter(Boolean).join('・');
+}
+
+/** 用建議的 VRAM 重新送出（rerun，張數不變）；回傳新的訓練 */
+function resubmitWith(api: TrainingApi, run: TrainingRun, vramMib: number): Promise<TrainingRun> {
+  return api.rerun(run.id, { gpu_count: run.gpu?.gpu_count || 1, vram_mib: vramMib });
 }
 
 /** 清單的主要分數：與結果頁最上方的結論同一句（同一個數字、同一個等級）。 */
@@ -139,6 +164,22 @@ export function Runs({ api, extra }: { api: TrainingApi; extra?: ReactNode }) {
     }
   }
 
+  const [resubmitting, setResubmitting] = useState(false);
+  async function resubmit(run: TrainingRun, vramMib: number) {
+    setError(null);
+    setDeleted('');
+    setResubmitting(true);
+    try {
+      const next = await resubmitWith(api, run, vramMib);
+      setDeleted(`已用建議值 ${mibToGb(vramMib)} 重新送出：訓練 #${next.id}（重跑自 #${run.id}）。`);
+      reload();
+    } catch (err) {
+      setError(err);
+    } finally {
+      setResubmitting(false);
+    }
+  }
+
   async function remove() {
     const target = deleting;
     setDeleting(null);
@@ -218,7 +259,7 @@ export function Runs({ api, extra }: { api: TrainingApi; extra?: ReactNode }) {
         </div>
       ) : null}
       {deleted ? <Alert tone="success">{deleted}</Alert> : null}
-      <ApiErrorAlert error={runs.error ?? error} />
+      <SubmitErrorAlert error={runs.error ?? error} />
       {hasActive ? <p className="text-muted">有訓練在排隊或訓練中，狀態每 {POLL_MS / 1000} 秒自動更新。</p> : null}
       {runs.data && all.length === 0 ? (
         <p className="text-muted" data-testid="runs-empty">
@@ -279,6 +320,10 @@ export function Runs({ api, extra }: { api: TrainingApi; extra?: ReactNode }) {
                         <span className="field__hint" data-testid="run-failure">
                           {failure.reason}
                         </span>
+                      ) : null}
+                      {vramJobOf(r) ? (
+                        <VramSuggestion job={vramJobOf(r)!} subject={`訓練 #${r.id}`} busy={resubmitting}
+                          onResubmit={(mib) => void resubmit(r, mib)} />
                       ) : null}
                     </td>
                     <td>{scoreText(r)}</td>
@@ -349,6 +394,8 @@ export function RunDetail({ api, run, settings, onChanged, onSelect, onSettingSa
   const canPredict = useHasPermission('prediction');
   const failure = run.status === 'failed' ? splitFailure(run.message) : null;
   const dataset = datasetOf(run, settings);
+  const vramJob = vramJobOf(run);
+  const gpuText = runGpuText(run);
 
   // 訓練輸出用寬的滑出面板看（不在頁面裡再開一個捲動框）
   const [logOpen, setLogOpen] = useState(false);
@@ -433,11 +480,18 @@ export function RunDetail({ api, run, settings, onChanged, onSelect, onSettingSa
           </button>
         </form>
       ) : null}
-      <ApiErrorAlert error={error} />
+      <SubmitErrorAlert error={error} />
       {failure ? (
         <Alert tone="error" title="訓練失敗">
           <span className="stack">
             <span>{failure.reason}</span>
+            {vramJob ? (
+              <span data-testid="run-vram-suggestion">
+                GPU 記憶體不足：這次每張宣告 {mibToGb(run.gpu!.vram_mib)}。按「用建議值重新送出」會以建議值重跑同一個資料版本與設定。
+                <VramSuggestion job={vramJob} subject={`訓練 #${run.id}`}
+                  onResubmit={(mib) => void act(async () => { const r = await resubmitWith(api, run, mib); onChanged(); onSelect(r.id); })} />
+              </span>
+            ) : null}
             {dataset !== null ? (
               <span>
                 <Link to={`/data/tabular/${dataset}/prepare`}>前往修正：資料集的資料清洗</Link>
@@ -511,6 +565,12 @@ export function RunDetail({ api, run, settings, onChanged, onSelect, onSettingSa
             <>
               <dt>測試筆數</dt>
               <dd>{run.test_count}</dd>
+            </>
+          ) : null}
+          {gpuText ? (
+            <>
+              <dt>GPU 資源</dt>
+              <dd data-testid="run-gpu">{gpuText}</dd>
             </>
           ) : null}
           <dt>隨機種子</dt>

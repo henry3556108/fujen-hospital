@@ -1,6 +1,6 @@
 // 管理區運算資源、系統監控、FHIR 改版（設計稿 B21～B28）新增的行為。
 import { describe, expect, it } from 'vitest';
-import { screen, within } from '@testing-library/react';
+import { screen, waitFor, within } from '@testing-library/react';
 import { http, HttpResponse } from 'msw';
 import { server } from '../../src/mocks/server';
 import { filterAlerts } from '../../src/pages/fhir/AlertsPage';
@@ -67,18 +67,24 @@ describe('FHIR 改版', () => {
   });
 });
 
-describe('佇列排程與共享排程設定', () => {
-  it('佇列排程頁按「共享排程設定」從右側滑出設定，儲存後關閉並以提示顯示結果', async () => {
+describe('佇列排程與 GPU 容量與區塊', () => {
+  it('佇列排程頁按「GPU 容量與區塊」到設定頁；編輯從右側滑出，儲存後關閉並以提示顯示結果', async () => {
     const { user } = await renderApp('/admin/compute/queues', 'admin01');
-    await user.click(await screen.findByRole('button', { name: '共享排程設定' }));
-    const panel = await screen.findByRole('dialog', { name: '共享排程設定' });
-    const replicas = await within(panel).findByLabelText(/^時間片份數/);
-    expect(replicas).toHaveValue(4);
-    await user.clear(replicas);
-    await user.type(replicas, '2');
-    await user.click(within(panel).getByRole('button', { name: '儲存共享排程設定' }));
-    expect(await screen.findByRole('status')).toHaveTextContent('已儲存共享排程設定：時間片 2 份');
-    expect(screen.queryByRole('dialog', { name: '共享排程設定' })).toBeNull();
+    expect(await screen.findByRole('heading', { level: 1, name: '佇列排程' })).toBeInTheDocument();
+    // 原「共享排程設定」按鈕改為前往「GPU 容量與區塊」（頁首按鈕；分頁也有同名連結）
+    const go = screen.getAllByRole('link', { name: 'GPU 容量與區塊' }).find((a) => a.classList.contains('btn'))!;
+    await user.click(go);
+    expect(await screen.findByRole('heading', { level: 1, name: 'GPU 容量與區塊' })).toBeInTheDocument();
+    await user.click(await screen.findByRole('button', { name: '編輯設定' }));
+    const panel = await screen.findByRole('dialog', { name: '編輯 GPU 容量設定' });
+    const concurrent = within(panel).getByLabelText('共享池同時執行數上限（件）');
+    expect(concurrent).toHaveValue(4);
+    await user.clear(concurrent);
+    await user.type(concurrent, '2');
+    await user.click(within(panel).getByRole('button', { name: '儲存設定' }));
+    expect(await screen.findByText('GPU 容量設定已儲存')).toBeInTheDocument();
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: '編輯 GPU 容量設定' })).toBeNull());
+    await waitFor(() => expect(screen.getByTestId('current-concurrent')).toHaveTextContent('2 件'));
   });
 
   it('系統監控頁顯示叢集就緒節點', async () => {

@@ -3,12 +3,12 @@ import { Navigate, Route } from 'react-router-dom';
 import { PageHeader, SplitLayout, Tabs } from '../../components/ui';
 import { NotFoundPage } from '../SimplePages';
 import { ClusterNodesPage } from './ClusterNodesPage';
+import { GpuCapacityPage } from './GpuCapacityPage';
 import { GpuDashboardPage } from './GpuDashboardPage';
 import { GpuGroupsPage } from './GpuGroupsPage';
 import { JobResourcesPage } from './JobResourcesPage';
 import { JobsPage } from './JobsPage';
 import { QueueOrderPage } from './QueueOrderPage';
-import { SharedSchedulingPage } from './SharedSchedulingPage';
 import '../../styles/pages.css';
 import './scheduling.css';
 
@@ -17,7 +17,7 @@ import './scheduling.css';
 const TABS = [
   { to: '/admin/compute/gpu', label: 'GPU Dashboard' },
   { to: '/admin/compute/queues', label: '佇列排程' },
-  { to: '/admin/compute/shared', label: '共享排程設定' },
+  { to: '/admin/compute/capacity', label: 'GPU 容量與區塊' },
   { to: '/admin/compute/groups', label: 'GPU 群組' },
   { to: '/admin/compute/nodes', label: '節點' },
   { to: '/admin/compute/resources', label: '工作資源設定' },
@@ -25,7 +25,7 @@ const TABS = [
 ];
 
 /**
- * 運算資源各頁共用的版頭：頁面標題、副標、右上動作＋分頁；side 給右側設定欄（B21 建立群組、B22 共享排程設定）。
+ * 運算資源各頁共用的版頭：頁面標題、副標、右上動作＋分頁；side 給右側設定欄（B21 建立群組、B22 GPU 容量與區塊）。
  * tabs=false 給系統監控用（它在管理區自成一項）。
  */
 export function SchedulingPage({
@@ -60,7 +60,9 @@ export function computeRoutes() {
       <Route index element={<Navigate to="gpu" replace />} />
       <Route path="gpu" element={<GpuDashboardPage />} />
       <Route path="queues" element={<QueueOrderPage />} />
-      <Route path="shared" element={<SharedSchedulingPage />} />
+      <Route path="capacity" element={<GpuCapacityPage />} />
+      {/* 原「共享排程設定」（時間片份數）改為「GPU 容量與區塊」（docs/specs/gpu-ticket-vram.md 第 3 節） */}
+      <Route path="shared" element={<Navigate to="/admin/compute/capacity" replace />} />
       <Route path="groups" element={<GpuGroupsPage />} />
       <Route path="nodes" element={<ClusterNodesPage />} />
       <Route path="resources" element={<JobResourcesPage />} />
@@ -75,7 +77,7 @@ export function computeRoutes() {
 export function legacySchedulingRoutes() {
   return (
     <>
-      <Route index element={<Navigate to="/admin/compute/shared" replace />} />
+      <Route index element={<Navigate to="/admin/compute/capacity" replace />} />
       <Route path="groups" element={<Navigate to="/admin/compute/groups" replace />} />
       <Route path="queues" element={<Navigate to="/admin/compute/queues" replace />} />
       <Route path="nodes" element={<Navigate to="/admin/compute/nodes" replace />} />

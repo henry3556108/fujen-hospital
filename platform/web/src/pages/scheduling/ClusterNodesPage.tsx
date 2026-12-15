@@ -4,18 +4,42 @@ import { useSession } from '../../auth/SessionContext';
 import { formatTime } from '../../components/format';
 import { ApiErrorAlert, Card, Icon, SlideOver, StatusDot, Toast, useSlideOverClose, type IconName } from '../../components/ui';
 import { SchedulingPage } from './SchedulingRoutes';
+import { blockCountText, blockFreeText, cardBlocksText, gpuBlockSummary, layoutOnNode, poolsOnNode, useGpuBlocks } from './gpuBlocks';
 import {
   NODE_POOLS,
   NODE_PURPOSES,
   formatCores,
   formatGb,
   gpuShareSummary,
+  mibToGb,
   usageText,
   type ClusterNode,
   type GpuAllocation,
   type NodeSetting,
   type RoutingReport,
 } from './types';
+
+/** 區塊模式的節點列：這個節點上的區塊、常駐保留、使用中的排程工作、可用（獨佔塊數・共享 VRAM） */
+function NodeBlockCells({ s }: { s: ReturnType<typeof gpuBlockSummary> }) {
+  if (!s.blocks) {
+    return (
+      <>
+        <td className="num">0</td>
+        <td className="num">—</td>
+        <td className="num">—</td>
+        <td className="num">—</td>
+      </>
+    );
+  }
+  return (
+    <>
+      <td className="num">{blockCountText(s)}</td>
+      <td className="num">{s.shared.resident_mib ? mibToGb(s.shared.resident_mib) : '—'}</td>
+      <td className="num">{s.jobs}</td>
+      <td className="num">{blockFreeText(s)}</td>
+    </>
+  );
+}
 
 /** 面板內的「取消」：走 SlideOver 的關閉流程（有沒存的修改會先問）；不在面板裡時用 fallback */
 function PanelCancelButton({ fallback, className = 'btn btn--secondary', disabled }: { fallback?: () => void; className?: string; disabled?: boolean }) {
@@ -215,6 +239,18 @@ export function ClusterNodesPage() {
   const allocations = useResource(() => api.get<GpuAllocation[]>('/api/admin/cluster/gpu-dashboard').catch(() => null));
   const rows = allocations.data ?? null;
   const shares = gpuShareSummary(list, rows);
+  // 有 GPU 容量設定時改用「實體卡＋區塊」的說法（區塊不算成卡）；沒有時用份數
+  const gpuBlocks = useGpuBlocks();
+  const blocks = gpuBlocks.data ?? null;
+  const nodeBlocks = (name: string) => (blocks ? gpuBlockSummary(layoutOnNode(blocks.layout, name), blocks.running) : null);
+  // 節點上的池：有容量設定時看這個節點上的區塊（驗收模式一張卡同時有獨佔與共享），否則看節點回報的 gpus[].pool／標籤
+  const nodePools = (n: ClusterNode): string[] => {
+    if (!blocks) return pools(n);
+    const fromBlocks = poolsOnNode(blocks.layout, n.name);
+    return fromBlocks.length ? fromBlocks : pools(n);
+  };
+  const nodeCardsText = (name: string): string =>
+    blocks ? layoutOnNode(blocks.layout, name).cards.map((c) => cardBlocksText(blocks.layout, c.index)).join('；') : '';
   // CPU／記憶體（招標一-2：同一頁顯示 CPU 與 GPU 資源）
   const cpuTotal = list.reduce((a, n) => a + (n.cpu_capacity ?? 0), 0);
   const memTotal = list.reduce((a, n) => a + (n.memory_capacity ?? 0), 0);
@@ -239,7 +275,7 @@ export function ClusterNodesPage() {
       title="GPU／CPU 伺服器管理"
       subtitle="管理 GPU 資源、群組與叢集節點"
       actions={
-        <button type="button" className="btn btn--secondary" onClick={() => { nodes.reload(); settings.reload(); allocations.reload(); }} disabled={nodes.loading}>
+        <button type="button" className="btn btn--secondary" onClick={() => { nodes.reload(); settings.reload(); allocations.reload(); gpuBlocks.reload(); }} disabled={nodes.loading}>
           重新整理
         </button>
       }
@@ -250,7 +286,20 @@ export function ClusterNodesPage() {
       )}
       <Toast message={notice} onClose={() => setNotice(null)} />
       <ApiErrorAlert error={nodes.error} />
-      {nodes.data && (
+      {nodes.data && !gpuBlocks.loading && blocks && (
+        <ul className="sch-tiles" aria-label="叢集摘要">
+          <Tile label="節點數" value={list.length} icon="server" />
+          <Tile label="就緒節點" value={ready} icon="check" />
+          <Tile label="實體 GPU" value={blocks.summary.cards} icon="cube" />
+          <Tile label="GPU 區塊" value={blockCountText(blocks.summary)} icon="grid" />
+          <Tile label="獨佔區塊使用中" value={`${blocks.summary.exclusive.used} / ${blocks.summary.exclusive.blocks}`} icon="pulse" />
+          <Tile label="共享池 VRAM 使用中" value={`${mibToGb(blocks.summary.shared.used_mib)} / ${mibToGb(blocks.summary.shared.total_mib)}`} icon="pulse" />
+          <Tile label="常駐服務保留" value={mibToGb(blocks.summary.shared.resident_mib)} icon="lock" />
+          <Tile label="CPU 使用中／核心數" value={usageText(cpuUsed, cpuTotal, formatCores, '核')} icon="chart" />
+          <Tile label="記憶體使用中／總量" value={usageText(memUsed, memTotal, formatGb, 'GB')} icon="database" />
+        </ul>
+      )}
+      {nodes.data && !gpuBlocks.loading && !blocks && (
         <ul className="sch-tiles" aria-label="叢集摘要">
           <Tile label="節點數" value={list.length} icon="server" />
           <Tile label="就緒節點" value={ready} icon="check" />
@@ -275,12 +324,25 @@ export function ClusterNodesPage() {
                 <th scope="col" className="num">
                   實體 GPU
                 </th>
-                <th scope="col" className="num">
-                  總份數
-                </th>
-                <th scope="col" className="num">
-                  常駐服務
-                </th>
+                {blocks ? (
+                  <>
+                    <th scope="col" className="num">
+                      GPU 區塊
+                    </th>
+                    <th scope="col" className="num">
+                      常駐保留
+                    </th>
+                  </>
+                ) : (
+                  <>
+                    <th scope="col" className="num">
+                      總份數
+                    </th>
+                    <th scope="col" className="num">
+                      常駐服務
+                    </th>
+                  </>
+                )}
                 <th scope="col" className="num">
                   排程工作使用中
                 </th>
@@ -308,18 +370,27 @@ export function ClusterNodesPage() {
                   <th scope="row" className="mono">
                     {n.name}
                   </th>
-                  <td>{pools(n).join('、') || '—'}</td>
-                  <td>{pools(n).length ? pools(n).map((p) => POOL_USE[p] ?? p).join('、') : '控制平面'}</td>
+                  <td>
+                    {nodePools(n).join('、') || '—'}
+                    {nodeCardsText(n.name) ? <span className="field__hint" style={{ display: 'block' }}>{nodeCardsText(n.name)}</span> : null}
+                  </td>
+                  <td>{nodePools(n).length ? nodePools(n).map((p) => POOL_USE[p] ?? p).join('、') : '控制平面'}</td>
                   <td>{n.ready ? <StatusDot tone="success">就緒</StatusDot> : <StatusDot tone="error">未就緒</StatusDot>}</td>
                   <td className="num">{n.gpu_physical}</td>
-                  <td className="num">{n.gpu_allocatable}</td>
-                  <td className="num">{n.gpu_reserved ?? 0}</td>
-                  <td className="num">{jobsOn(n.name) ?? '—'}</td>
-                  <td className="num">
-                    {jobsOn(n.name) === null
-                      ? '—'
-                      : Math.max(0, n.gpu_allocatable - (n.gpu_reserved ?? 0) - (jobsOn(n.name) ?? 0))}
-                  </td>
+                  {nodeBlocks(n.name) ? (
+                    <NodeBlockCells s={nodeBlocks(n.name)!} />
+                  ) : (
+                    <>
+                      <td className="num">{n.gpu_allocatable}</td>
+                      <td className="num">{n.gpu_reserved ?? 0}</td>
+                      <td className="num">{jobsOn(n.name) ?? '—'}</td>
+                      <td className="num">
+                        {jobsOn(n.name) === null
+                          ? '—'
+                          : Math.max(0, n.gpu_allocatable - (n.gpu_reserved ?? 0) - (jobsOn(n.name) ?? 0))}
+                      </td>
+                    </>
+                  )}
                   <td className="num">{n.cpu_capacity ? usageText(n.cpu_usage, n.cpu_capacity, formatCores, '核') : '—'}</td>
                   <td className="num">{n.memory_capacity ? usageText(n.memory_usage, n.memory_capacity, formatGb, 'GB') : '—'}</td>
                 </tr>

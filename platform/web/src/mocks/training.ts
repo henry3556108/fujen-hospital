@@ -4,6 +4,8 @@
 //
 // 訓練狀態：送出後是「等待中」；之後查詢（清單或單筆）第 2 次變執行中、第 3 次完成，每個狀態至少停留 trainingMockOptions.stepMs。
 // 設定名稱含「失敗」的訓練會以失敗結束，用來示範失敗訊息。
+// 設定名稱含「記憶體不足」的 GPU 訓練實際要用「第一次宣告的 VRAM × 1.1」：宣告的比它小就以 VRAM_OOM 失敗並給建議值（× 1.15，進位到 GB），
+// 用建議值重新送出就會成功（docs/specs/gpu-ticket-vram.md 9.5）。
 import { http, HttpResponse } from 'msw';
 import type { Model } from '../pages/inference/api';
 import type {
@@ -21,6 +23,7 @@ import type {
 import { labelDatasetIdOf } from '../pages/training/api';
 import { models as projectModels, storeOnline } from './inference';
 import { API, authUser, detail, isoNow, json, jsonBody, moduleState, noContent, requireProject } from './support';
+import { gpuRequestRejection, suggestedVram, trainingGpu } from './scheduling';
 import { mockDb } from './handlers';
 import { dropDeploymentLocks, dropStages, lockedChange, lockedStages } from './trainingStages';
 
@@ -401,6 +404,8 @@ interface StoredRun extends TrainingRun {
   fail: boolean;
   /** 上一次狀態改變的時間（毫秒） */
   changedMs: number;
+  /** 模擬實際需要的 VRAM（MiB）；宣告比它小就記憶體不足 */
+  vramNeed?: number;
 }
 
 interface StoredModel extends Model {
@@ -546,6 +551,8 @@ export function chartsFor(run: TrainingRun): Charts | null {
 /** 瀏覽器裡每個狀態至少停留 stepMs，畫面上看得到等待中與執行中；單元測試設為 0，只看查詢次數。 */
 export const trainingMockOptions = { stepMs: 1200 };
 
+const vramNeed = (run: StoredRun) => run.vramNeed ?? 0;
+
 /** 查詢時往前推一步：等待中 → 執行中 → 完成（或失敗）。 */
 function advance(run: StoredRun) {
   if (!['queued', 'running'].includes(run.status)) return;
@@ -559,6 +566,16 @@ function advance(run: StoredRun) {
     return;
   }
   run.finished_at = isoNow();
+  if (run.gpu && run.gpu.vram_mib < vramNeed(run)) {
+    const g = run.gpu;
+    g.peak_vram_mib = g.vram_mib;
+    g.suggested_vram_mib = suggestedVram(g.peak_vram_mib, g.vram_mib);
+    const gb = (m: number) => `${(m / 1024).toFixed(1)} GB`;
+    run.status = 'failed';
+    run.message = `GPU 記憶體不足：實際用到 ${gb(g.peak_vram_mib)}，已達每張宣告的 ${gb(g.vram_mib)}（模擬）\n---\nVRAM_OOM\ntensorflow.python.framework.errors_impl.ResourceExhaustedError: OOM when allocating tensor（模擬）`;
+    return;
+  }
+  if (run.gpu) run.gpu.peak_vram_mib = Math.min(run.gpu.vram_mib, Math.max(1024, vramNeed(run) || Math.round(run.gpu.vram_mib * 0.7)));
   if (run.fail) {
     run.status = 'failed';
     run.message = '訓練集不足，驗證集沒有任何資料（模擬）\n---\n訓練程式以 1 結束：\nTraceback (most recent call last):\n  File "/work/template/runtime.py", line 131, in main\nValueError: 訓練集不足，驗證集沒有任何資料（模擬）';
@@ -595,7 +612,7 @@ function advance(run: StoredRun) {
   run.model_id = model.id;
 }
 
-const runOut = ({ ticks: _t, fail: _f, changedMs: _c, ...run }: StoredRun): TrainingRun => run;
+const runOut = ({ ticks: _t, fail: _f, changedMs: _c, vramNeed: _v, ...run }: StoredRun): TrainingRun => run;
 
 function configError(fn: () => Response): Response {
   try {
@@ -626,6 +643,11 @@ function newRun(ctx: { user: { username: string }; project: { id: number } }, fr
   };
   s.runs.push(run);
   return run;
+}
+
+/** 訓練的號碼牌（模擬）：GPU 訓練依送出先後編號 */
+function nextTicket(): number {
+  return state().runs.filter((r) => r.gpu).length + 1;
 }
 
 function findRun(projectId: number, id: unknown): StoredRun | Response {
@@ -816,7 +838,12 @@ export const trainingHandlers = [
     const b = await jsonBody(request);
     const executor = typeof b.executor === 'string' ? b.executor : 'template';
     if (!CATALOGUE.executors.includes(executor)) return detail(422, `執行方式必須是：${CATALOGUE.executors.join('、')}`);
+    // GPU 張數與 VRAM（docs/specs/gpu-ticket-vram.md 9.4、9.6）：超過區塊上限時 422，不建立訓練
+    const rejected = gpuRequestRejection(ctx.project.gpu_group, b, setting.kind);
+    if (rejected) return rejected;
     const run = newRun(ctx, { setting_id: setting.id, name: setting.name, kind: setting.kind, config: setting.config, executor, parent_run_id: null });
+    run.gpu = trainingGpu(ctx.project.gpu_group, b, setting.kind, nextTicket());
+    if (run.gpu && run.name.includes('記憶體不足')) run.vramNeed = Math.round(run.gpu.vram_mib * 1.1);
     const imported = lockedStages(setting.id);
     if (imported.length) run.imported_stages = imported;
     return json(runOut(run), 201);
@@ -922,13 +949,22 @@ export const trainingHandlers = [
       return json(row, 201);
     });
   }),
-  http.post(`${P}/training/runs/:rid/rerun`, ({ request, params }) => {
+  http.post(`${P}/training/runs/:rid/rerun`, async ({ request, params }) => {
     const ctx = requireProject(request, params.pid, 'training');
     if (ctx instanceof Response) return ctx;
     const run = findRun(ctx.project.id, params.rid);
     if (run instanceof Response) return run;
+    // 重跑可帶 gpu_count、vram_mib（「用建議值重新送出」）；沒帶就沿用上一次的需求
+    const b = await jsonBody(request);
+    const want = { gpu_count: b.gpu_count ?? run.gpu?.gpu_count, vram_mib: b.vram_mib };
+    const rejected = gpuRequestRejection(ctx.project.gpu_group, { ...want, vram_mib: want.vram_mib ?? run.gpu?.vram_mib }, run.kind);
+    if (rejected) return rejected;
     const clone = newRun(ctx, { setting_id: run.setting_id, name: run.name, kind: run.kind, config: run.config, executor: run.executor, parent_run_id: run.id });
     clone.dataset_version_id = run.dataset_version_id;
+    const gpu = trainingGpu(ctx.project.gpu_group, want, run.kind, nextTicket());
+    if (gpu && b.vram_mib === undefined && run.gpu) Object.assign(gpu, { vram_mib: run.gpu.vram_mib, vram_source: run.gpu.vram_source, vram_source_label: run.gpu.vram_source_label });
+    clone.gpu = gpu;
+    clone.vramNeed = run.vramNeed;
     return json(runOut(clone), 201);
   }),
   http.get(`${P}/training/runs/:rid/log`, ({ request, params }) => {

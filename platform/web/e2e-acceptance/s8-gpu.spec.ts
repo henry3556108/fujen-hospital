@@ -489,13 +489,14 @@ test('TC-A02-05 GPU 獨占模式（pi01、P1-lung-ct）', async ({ browser }) =>
     }
     if (c.status === '執行中' && !dash) {
       await admin.page.getByRole('button', { name: '重新整理' }).click();
-      const card = admin.page.getByRole('list', { name: 'GPU Dashboard' }).locator(':scope > li').filter({ hasText: `工作 ${j.id}（pi01）` });
+      const card = admin.page.getByRole('list', { name: 'GPU Dashboard' }).locator(':scope > li').filter({ hasText: `排程工作 ${j.id}（pi01，` });
       await expect(card).toHaveCount(1, { timeout: 15_000 });
       dash = (await card.innerText()).replace(/\s+/g, ' ').trim();
       const rows = await tableRows(admin.page, '執行中的 GPU 工作');
       await shot(admin.page, tc, '04-GPU-Dashboard-執行中');
       note(tc, `GPU Dashboard：${dash}；表格 ${rows.map((r) => r.slice(0, 8).join('｜')).join('；')}`);
-      expect(dash).toMatch(/^GPU \d.* 節點 \S+・GPU 池 gpu-exclusive .* 總份數 1：常駐服務 0・排程工作使用中 1・可用 0 排程工作 \d+（pi01）$/);
+      // 區塊模式：卡片是實體卡，工作列在它使用的獨佔區塊下（docs/specs/gpu-ticket-vram.md）
+      expect(dash).toMatch(/^GPU \d.* 節點 \S+・總量 [\d.]+ GB・任務空間 [\d.]+ GB .*GPU \d・區塊 \d+（獨佔）：[\d.]+ GB ?#\d+ 排程工作 \d+（pi01，[\d.]+ GB）/);
       expect(rows.length).toBe(1);
     }
     if (c.status === '已完成' || c.status === '失敗') break;
@@ -526,10 +527,10 @@ test('TC-A02-06 GPU 共享模式（admin01、P2-tabular 3 件）', async ({ brow
   test.setTimeout(8 * 60_000);
   const { ctx, page } = await userPage(browser, 'admin01');
   await waitIdle(page, 300);
-  await schedulingTab(page, '共享排程設定');
-  const pre = `${await page.getByTestId('current-replicas').innerText()}／${await page.getByTestId('current-timeout').innerText()}`;
-  note(tc, `前置：共享排程設定 ${pre}`);
-  expect(pre).toBe('4／60');
+  await schedulingTab(page, 'GPU 容量與區塊');
+  const pre = `${await page.getByTestId('current-concurrent').innerText()}／${await page.getByTestId('current-timeout').innerText()}`;
+  note(tc, `前置：GPU 容量與區塊 共享池同時執行數／執行時限 ${pre}`);
+  expect(pre).toBe('4 件／60 分鐘');
   await gotoJobs(page, 'P2-tabular');
   const ids: number[] = [];
   for (let i = 0; i < 3; i++) {
@@ -540,13 +541,15 @@ test('TC-A02-06 GPU 共享模式（admin01、P2-tabular 3 件）', async ({ brow
   }
   await shot(page, tc, '01-送出3件');
   await schedulingTab(page, 'GPU Dashboard');
-  const card = page.getByRole('list', { name: 'GPU Dashboard' }).locator(':scope > li').filter({ hasText: 'GPU 池 gpu-shared' }).filter({ hasText: /^GPU 0/ });
+  // 區塊模式：3 件都放在共享區塊（一件約 4 GB，共享池任務上限內、同時執行數上限 4 以內）
+  const card = page.getByRole('list', { name: 'GPU Dashboard' }).locator('li[data-block]').filter({ hasText: /區塊 \d+（共享）/ });
   await expect(async () => {
     await page.getByRole('button', { name: '重新整理' }).click();
-    await expect(card).toContainText('排程工作使用中 3・可用 1', { timeout: 4000 });
+    await expect(card).toContainText(/(排程工作 \d+（admin01，[\d.]+ GB）.*){3}/, { timeout: 4000 });
   }).toPass({ timeout: 60_000 });
   const text = (await card.innerText()).replace(/\s+/g, ' ').trim();
-  const freeSlots = await card.locator('.sch-slot--free').count();
+  const summary = (await page.getByLabel('GPU 實體卡與區塊').innerText()).replace(/\s+/g, ' ').trim();
+  note(tc, `GPU 實體卡與區塊：${summary}`);
   await shot(page, tc, '02-GPU-Dashboard-共享卡3件');
   note(tc, `GPU Dashboard：${text}`);
   await gotoJobs(page, 'P2-tabular');
@@ -574,30 +577,31 @@ test('TC-A02-06 GPU 共享模式（admin01、P2-tabular 3 件）', async ({ brow
   }
   const overlap = Math.max(...ids.map((id) => t[id].started)) < Math.min(...ids.map((id) => t[id].finished));
   note(tc, `3 件執行時間重疊（同時在共享卡上執行）：${overlap}`);
-  expect(text).toMatch(/排程工作使用中 3・可用 1/);
-  expect((text.match(/（admin01）/g) ?? []).length).toBe(3);
-  expect(freeSlots).toBe(1);
+  expect(text).toMatch(/任務上限 [\d.]+ GB・使用中 [\d.]+ GB/);
+  expect((text.match(/（admin01，/g) ?? []).length).toBe(3);
+  expect(summary).toMatch(/共享 \d+ 塊（任務上限 [\d.]+ GB・使用中 [\d.]+ GB/);
   for (const id of ids) expect(t[id].status).toBe('succeeded');
   expect(overlap).toBeTruthy();
   await ctx.close();
 });
 
-test('TC-A02-07 共享排程設定頁（3 次儲存、重新載入一致）', async ({ browser }) => {
+test('TC-A02-07 GPU 容量與區塊（原共享排程設定；3 次儲存、重新載入一致）', async ({ browser }) => {
   const tc = 'TC-A02-07';
   test.setTimeout(5 * 60_000);
   const { ctx, page } = await userPage(browser, 'admin01');
   await waitIdle(page, 300);
-  await schedulingTab(page, '共享排程設定');
-  const cur = async () => `${await page.getByTestId('current-replicas').innerText()}／${await page.getByTestId('current-timeout').innerText()}`;
+  await schedulingTab(page, 'GPU 容量與區塊');
+  const cur = async () => `${await page.getByTestId('current-concurrent').innerText()}／${await page.getByTestId('current-timeout').innerText()}`;
   const original = await cur();
   note(tc, `原設定 ${original}`);
   await shot(page, tc, '00-目前設定');
-  const form = page.getByRole('form', { name: '修改共享排程設定' });
   const save = async (r: string, m: string) => {
-    await form.getByLabel('時間片份數（1–16）').fill(r);
-    await form.getByLabel('工作時限（分鐘，1–1440）').fill(m);
-    await form.getByRole('button', { name: '儲存設定' }).click();
-    await ok(page, `已儲存：時間片 ${r} 份、工作時限 ${m} 分鐘`);
+    await page.getByRole('button', { name: '編輯設定' }).click();
+    const panel = page.getByRole('dialog', { name: '編輯 GPU 容量設定' });
+    await panel.getByLabel(/^共享池同時執行數上限/).fill(r);
+    await panel.getByLabel(/^工作執行時限/).fill(m);
+    await page.getByRole('button', { name: '儲存設定' }).click();
+    await ok(page, 'GPU 容量設定已儲存');
   };
   let same = 0;
   try {
@@ -605,29 +609,29 @@ test('TC-A02-07 共享排程設定頁（3 次儲存、重新載入一致）', as
       await save(r, m);
       await shot(page, tc, `0${i + 1}a-第${i + 1}次儲存訊息`);
       await page.reload();
-      await expect(page.getByTestId('current-replicas')).toBeVisible();
+      await expect(page.getByTestId('current-concurrent')).toBeVisible();
       const after = await cur();
-      const fr = await form.getByLabel('時間片份數（1–16）').inputValue();
-      const fm = await form.getByLabel('工作時限（分鐘，1–1440）').inputValue();
       await shot(page, tc, `0${i + 1}b-第${i + 1}次重新載入`);
-      const ok1 = after === `${r}／${m}` && fr === r && fm === m;
+      const ok1 = after === `${r} 件／${m} 分鐘`;
       if (ok1) same++;
-      note(tc, `第 ${i + 1} 次儲存 ${r}／${m}；重新載入後目前設定 ${after}、表單 ${fr}／${fm}：${ok1 ? '一致' : '不一致'}`);
+      note(tc, `第 ${i + 1} 次儲存 ${r}／${m}；重新載入後目前設定 ${after}：${ok1 ? '一致' : '不一致'}`);
     }
   } finally {
-    if ((await cur()) !== '4／60') {
+    if ((await cur()) !== '4 件／60 分鐘') {
       await save('4', '60');
-      note(tc, '已還原為 4／60');
+      note(tc, '已還原為 4 件／60 分鐘');
     }
   }
+  // 共享池同時執行數＝節點自訂資源 platform/gpu-shared（docs/specs/gpu-ticket-vram.md 9.3）
+  const capCmd = String.raw`kubectl get node -l platform/gpu-shared=true -o jsonpath='{.items[0].status.capacity.platform/gpu-shared}'`;
   let cap = '';
   for (let i = 0; i < 12; i++) {
-    cap = q(String.raw`kubectl get node -l platform/pool=gpu-shared -o jsonpath='{.items[0].status.capacity.nvidia\.com/gpu}'`);
+    cap = q(capCmd);
     if (cap === '4') break;
     await page.waitForTimeout(5000);
   }
-  sh(tc, 'TC-A02-07-node', String.raw`kubectl get node -l platform/pool=gpu-shared -o jsonpath='{.items[0].status.capacity.nvidia\.com/gpu}'; echo`);
-  note(tc, `一致 ${same}／3；共享 GPU 節點容量 ${cap}`);
+  sh(tc, 'TC-A02-07-node', `${capCmd}; echo`);
+  note(tc, `一致 ${same}／3；共享池同時執行數（節點 platform/gpu-shared）${cap}`);
   expect(same).toBe(3);
   expect(cap).toBe('4');
   await ctx.close();

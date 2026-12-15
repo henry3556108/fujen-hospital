@@ -8,10 +8,30 @@ import { Alert, ApiErrorAlert } from '../../components/Alert';
 import { ConfirmDialog } from '../../components/ConfirmDialog';
 import { formatTime } from '../../components/format';
 import { StatusBadge } from '../../components/StatusBadge';
-import { Toast, usePaged } from '../../components/ui';
-import { isActive, isOpen, JOB_KIND_LABELS, JOB_STATUS_LABELS, JOB_STATUS_TONE as STATUS_TONE, QUEUE_KIND_LABELS, type Job, type JobKind } from './types';
+import { InfoList, SlideOver, Toast, usePaged } from '../../components/ui';
+import { EMPTY_GPU_REQUEST, GpuRequestFields, gpuRequestBody, SubmitErrorAlert, VramSuggestion, type GpuRequest } from './gpu';
+import {
+  blocksText,
+  isActive,
+  isOpen,
+  JOB_KIND_LABELS,
+  JOB_STATUS_LABELS,
+  JOB_STATUS_TONE as STATUS_TONE,
+  mibToGb,
+  QUEUE_KIND_LABELS,
+  vramSourceLabel,
+  type Job,
+  type JobKind,
+} from './types';
 
 const POLL_MS = 2000;
+
+/** 「2 張 × 12.0 GB（依歷史紀錄）」；CPU 工作或舊版 API 回「—」 */
+export function jobGpuText(j: Pick<Job, 'gpu_count' | 'vram_mib' | 'vram_source'>): string {
+  if (!j.gpu_count || !j.vram_mib) return '—';
+  const src = vramSourceLabel(j.vram_source);
+  return `${j.gpu_count} 張 × ${mibToGb(j.vram_mib)}${src ? `（${src}）` : ''}`;
+}
 
 function invalid(error: unknown, field: string): boolean {
   return error instanceof ApiError && error.fieldErrors.some((f) => f.field === field);
@@ -32,6 +52,9 @@ export function JobsPage() {
   const [busy, setBusy] = useState(false);
   const [cancelling, setCancelling] = useState<Job | null>(null);
   const [cancelError, setCancelError] = useState<unknown>(null);
+  const [gpuReq, setGpuReq] = useState<GpuRequest>(EMPTY_GPU_REQUEST);
+  const [detailId, setDetailId] = useState<number | null>(null);
+  const [resubmitError, setResubmitError] = useState<unknown>(null);
 
   const hasActive = (jobs.data ?? []).some((j) => isActive(j.status));
   const list = [...(jobs.data ?? [])].sort((a, b) => b.id - a.id);
@@ -55,11 +78,36 @@ export function JobsPage() {
         duration_seconds: Number(duration),
         memory_mb: Number(memory),
         fail,
+        ...(kind === 'training' ? gpuRequestBody(gpuReq) : {}),
       });
-      setNotice(`已送出工作 ${job.id}，進入佇列 ${job.queue}`);
+      setNotice(submittedText(job));
       reload();
     } catch (err) {
       setError(err);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  /** 記憶體不足失敗後，用建議的 VRAM 重新送出同一種工作（張數不變；執行秒數與記憶體用表單目前的值） */
+  async function resubmit(job: Job, vramMib: number) {
+    setBusy(true);
+    setResubmitError(null);
+    setNotice(null);
+    try {
+      const out = await api.post<Job>(`/api/projects/${pid}/jobs`, {
+        kind: job.kind,
+        duration_seconds: Number(duration),
+        memory_mb: Number(memory),
+        fail: false,
+        gpu_count: job.gpu_count || 1,
+        vram_mib: vramMib,
+      });
+      setDetailId(null);
+      setNotice(`已用建議值 ${mibToGb(vramMib)} 重新送出：${submittedText(out)}`);
+      reload();
+    } catch (err) {
+      setResubmitError(err);
     } finally {
       setBusy(false);
     }
@@ -105,6 +153,7 @@ export function JobsPage() {
       </p>
       <Toast message={notice} onClose={() => setNotice(null)} />
       <ApiErrorAlert error={cancelError} />
+      <SubmitErrorAlert error={resubmitError} />
       <ApiErrorAlert error={jobs.error} />
 
       <form aria-label="送出工作" className="card section" onSubmit={submit} noValidate>
@@ -153,7 +202,13 @@ export function JobsPage() {
           <input type="checkbox" checked={fail} onChange={(e) => setFail(e.target.checked)} />
           讓這件工作以失敗結束（測試佇列不會卡住）
         </label>
-        <ApiErrorAlert error={error} />
+        {kind === 'training' ? (
+          <details className="training-details">
+            <summary>進階設定：GPU 張數與 VRAM 需求</summary>
+            <GpuRequestFields projectId={pid} params={{ kind: 'training' }} value={gpuReq} onChange={setGpuReq} idPrefix="job-gpu" />
+          </details>
+        ) : null}
+        <SubmitErrorAlert error={error} />
         <div className="row-actions">
           <button type="submit" className="btn btn--primary" disabled={busy}>
             送出工作
@@ -180,8 +235,12 @@ export function JobsPage() {
                 <th scope="col" className="num">
                   工作 ID
                 </th>
+                <th scope="col" className="num">
+                  號碼牌
+                </th>
                 <th scope="col">種類</th>
                 <th scope="col">狀態</th>
+                <th scope="col">GPU／VRAM</th>
                 <th scope="col">使用者</th>
                 <th scope="col">GPU 群組</th>
                 <th scope="col">佇列</th>
@@ -195,7 +254,7 @@ export function JobsPage() {
             <tbody>
               {jobs.loading && !jobs.data && (
                 <tr>
-                  <td colSpan={11} role="status">
+                  <td colSpan={13} role="status">
                     載入中…
                   </td>
                 </tr>
@@ -205,20 +264,39 @@ export function JobsPage() {
                   <th scope="row" className="num">
                     {j.id}
                   </th>
+                  <td className="num">{j.ticket_no != null ? `#${j.ticket_no}` : '—'}</td>
                   <td>{QUEUE_KIND_LABELS[j.kind] ?? j.kind}</td>
                   <td>
                     <StatusBadge tone={STATUS_TONE[j.status] ?? 'neutral'}>{JOB_STATUS_LABELS[j.status] ?? j.status}</StatusBadge>
+                    {j.status === 'queued' && j.position ? <span className="text-muted">（第 {j.position} 位）</span> : null}
                   </td>
+                  <td>{jobGpuText(j)}</td>
                   <td>{j.user}</td>
                   <td>{j.gpu_group ?? '—'}</td>
                   <td>{j.queue}</td>
                   <td>{formatTime(j.created_at)}</td>
                   <td>{formatTime(j.started_at)}</td>
                   <td>{formatTime(j.finished_at)}</td>
-                  <td>{j.message || '—'}</td>
                   <td>
+                    {j.message || (j.status === 'queued' && j.wait_reason ? '' : '—')}
+                    {j.status === 'queued' && j.wait_reason ? <span className="gpu-wait">等待原因：{j.wait_reason}</span> : null}
+                    <VramSuggestion job={j} busy={busy} onResubmit={(mib) => void resubmit(j, mib)} />
+                  </td>
+                  <td>
+                    <div className="row-actions">
+                      <button
+                        type="button"
+                        className="btn btn--secondary btn--small"
+                        aria-label={`工作 ${j.id} 詳情`}
+                        onClick={() => {
+                          setResubmitError(null);
+                          setDetailId(j.id);
+                        }}
+                      >
+                        詳情
+                      </button>
                     {isOpen(j.status) ? (
-                      <div className="row-actions">
+                      <>
                         {j.status === 'queued' && (
                           <button
                             type="button"
@@ -254,16 +332,15 @@ export function JobsPage() {
                         >
                           取消
                         </button>
-                      </div>
-                    ) : (
-                      '—'
-                    )}
+                      </>
+                    ) : null}
+                    </div>
                   </td>
                 </tr>
               ))}
               {jobs.data?.length === 0 && (
                 <tr>
-                  <td colSpan={11}>這個專案還沒有工作</td>
+                  <td colSpan={13}>這個專案還沒有工作</td>
                 </tr>
               )}
             </tbody>
@@ -271,6 +348,14 @@ export function JobsPage() {
         </div>
         {pager}
       </section>
+
+      <JobDetail
+        job={(jobs.data ?? []).find((j) => j.id === detailId) ?? null}
+        onClose={() => setDetailId(null)}
+        busy={busy}
+        error={resubmitError}
+        onResubmit={(j, mib) => void resubmit(j, mib)}
+      />
 
       {cancelling && (
         <ConfirmDialog
@@ -287,5 +372,51 @@ export function JobsPage() {
         </ConfirmDialog>
       )}
     </SchedulingPage>
+  );
+}
+
+function submittedText(job: Job): string {
+  const ticket = job.ticket_no != null ? `，號碼牌 #${job.ticket_no}` : '';
+  const pos = job.status === 'queued' && job.position ? `，目前第 ${job.position} 位` : '';
+  return `已送出工作 ${job.id}，進入佇列 ${job.queue}${ticket}${pos}`;
+}
+
+/** 工作詳情（右側滑出）：號碼牌、順位、GPU 需求與來源、使用的區塊、最高用量、等待原因、失敗建議。 */
+function JobDetail({ job, onClose, busy, error, onResubmit }: {
+  job: Job | null;
+  onClose: () => void;
+  busy: boolean;
+  error: unknown;
+  onResubmit: (job: Job, vramMib: number) => void;
+}) {
+  return (
+    <SlideOver open={job !== null} title={job ? `工作 ${job.id} 詳情` : ''} onClose={onClose}>
+      {job ? (
+        <div className="stack">
+          <InfoList
+            items={[
+              { label: '狀態', value: <StatusBadge tone={STATUS_TONE[job.status] ?? 'neutral'}>{JOB_STATUS_LABELS[job.status] ?? job.status}</StatusBadge> },
+              { label: '種類', value: QUEUE_KIND_LABELS[job.kind] ?? job.kind },
+              { label: '佇列', value: job.queue },
+              { label: '號碼牌', value: job.ticket_no != null ? `#${job.ticket_no}` : '—' },
+              ...(job.status === 'queued' ? [{ label: '目前順位', value: job.position ? `第 ${job.position} 位` : '—' }] : []),
+              ...(job.status === 'queued' && job.wait_reason ? [{ label: '等待原因', value: job.wait_reason }] : []),
+              { label: 'GPU 張數', value: job.gpu_count ? `${job.gpu_count} 張` : '—' },
+              { label: 'VRAM 需求（每張）', value: job.vram_mib ? mibToGb(job.vram_mib) : '—' },
+              { label: 'VRAM 來源', value: vramSourceLabel(job.vram_source) || '—' },
+              { label: '使用的區塊', value: blocksText(job.gpu_blocks) || '—' },
+              { label: '實際最高用量', value: job.peak_vram_mib ? mibToGb(job.peak_vram_mib) : '—' },
+              { label: '建立時間', value: formatTime(job.created_at) },
+              { label: '開始時間', value: formatTime(job.started_at) },
+              { label: '結束時間', value: formatTime(job.finished_at) },
+              { label: '訊息', value: job.message || '—' },
+              { label: 'Kubernetes Job', value: <span className="mono">{job.k8s_name}</span> },
+            ]}
+          />
+          <VramSuggestion job={job} busy={busy} onResubmit={(mib) => onResubmit(job, mib)} />
+          <SubmitErrorAlert error={error} />
+        </div>
+      ) : null}
+    </SlideOver>
   );
 }

@@ -15,6 +15,7 @@ import type { Dataset, TargetFeature } from '../tabular/types';
 import { isImageKind, useTrainingApi, type Catalogue, type LabelDataset, type TrainingApi, type TrainingKind, type TrainingSetting } from './api';
 import { ALGORITHM_NAMES, SettingForm } from './SettingForm';
 import { emptyForm, formFromSetting, suggestedValidation, suggestKind, type FormState } from './settingForm';
+import { EMPTY_GPU_REQUEST, GpuRequestFields, gpuRequestBody, SubmitErrorAlert, type EstimateParams, type GpuRequest } from '../scheduling/gpu';
 import '../../styles/pages.css';
 import './training.css';
 
@@ -157,6 +158,8 @@ function Wizard({ api }: { api: TrainingApi }) {
   const [form, setForm] = useState<FormState | null>(null);
   const [error, setError] = useState<unknown>(null);
   const [executor, setExecutor] = useState('template');
+  // 進階設定：GPU 張數與 VRAM 需求（VRAM 空白＝由平台預估）
+  const [gpuReq, setGpuReq] = useState<GpuRequest>(EMPTY_GPU_REQUEST);
   const [formKey, setFormKey] = useState(0);
   // 送出訓練（建立版本、排入佇列）可能要幾秒：期間鎖住表單，避免重複送出
   const [submitting, setSubmitting] = useState(false);
@@ -202,7 +205,7 @@ function Wizard({ api }: { api: TrainingApi }) {
     setError(null);
     setSubmitting(true);
     try {
-      const run = await api.submit(setting.id, executor);
+      const run = await api.submit(setting.id, executor, gpuRequestBody(gpuReq));
       navigate(`/training/runs/${run.id}`, { state: { submitted: setting.name } });
     } catch (err) {
       setError(err);
@@ -306,8 +309,11 @@ function Wizard({ api }: { api: TrainingApi }) {
                   ) : null}
                   <p className="trn-summary-note"><Icon name="info" />送出後可在訓練紀錄查看進度。</p>
                   {submitting ? <p role="status">正在送出訓練，完成後會打開這次訓練的頁面…</p> : null}
-                  <ApiErrorAlert error={error} />
+                  <SubmitErrorAlert error={error} />
                 </>
+              ),
+              resources: (f) => (
+                <GpuRequestFields projectId={project?.id} params={estimateParams(f)} value={gpuReq} onChange={setGpuReq} idPrefix="wizard-gpu" />
               ),
               extra: fakeAllowed ? (
                 <div className="field field--inline">
@@ -324,6 +330,21 @@ function Wizard({ api }: { api: TrainingApi }) {
       )}
     </div>
   );
+}
+
+/** VRAM 預估的查詢條件：範本（訓練種類）、骨幹、影像大小、batch（docs/specs/gpu-ticket-vram.md 9.6） */
+export function estimateParams(f: FormState): EstimateParams {
+  const pick = (k: string) => {
+    const v = f.hyper[k];
+    return typeof v === 'string' && v ? v : undefined;
+  };
+  return {
+    kind: 'training',
+    template: f.kind,
+    backbone: pick('backbone'),
+    image_size: isImageKind(f.kind) ? f.resizeH || undefined : undefined,
+    batch_size: pick('batch_size'),
+  };
 }
 
 function WizardSide({ children }: { children: ReactNode }) {

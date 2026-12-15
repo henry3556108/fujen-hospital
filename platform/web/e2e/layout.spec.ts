@@ -11,7 +11,7 @@ const ADMIN_PAGES: { name: string; path: string; heading: string }[] = [
   { name: 'admin-projects', path: '/admin/projects', heading: '帳號管理' },
   { name: 'admin-users', path: '/admin/users', heading: '帳號管理' },
   { name: 'admin-members', path: '/admin/members', heading: '帳號管理' },
-  { name: 'admin-scheduling', path: '/admin/scheduling', heading: '共享排程設定' },
+  { name: 'admin-scheduling', path: '/admin/scheduling', heading: 'GPU 容量與區塊' },
   { name: 'data', path: '/data', heading: '數據管理' },
   { name: 'labeling', path: '/labeling', heading: '影像標註' },
   { name: 'auto-labeling', path: '/auto-labeling', heading: '自動影像分類標註' },

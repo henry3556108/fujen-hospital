@@ -106,7 +106,9 @@ export async function projectTab(page: Page, project: string, tab: string) {
 const COMPUTE_MAP: Record<string, { tab: string; path: string }> = {
   'GPU Dashboard': { tab: 'GPU Dashboard', path: '/admin/compute/gpu' },
   佇列順序: { tab: '佇列排程', path: '/admin/compute/queues' },
-  共享排程設定: { tab: '共享排程設定', path: '/admin/compute/shared' },
+  // 「共享排程設定」改為「GPU 容量與區塊」（docs/specs/gpu-ticket-vram.md 第 3 節）；舊名稱呼叫也導到新分頁
+  共享排程設定: { tab: 'GPU 容量與區塊', path: '/admin/compute/capacity' },
+  'GPU 容量與區塊': { tab: 'GPU 容量與區塊', path: '/admin/compute/capacity' },
   'GPU 群組': { tab: 'GPU 群組', path: '/admin/compute/groups' },
   叢集節點: { tab: '節點', path: '/admin/compute/nodes' },
 };
@@ -152,7 +154,7 @@ export async function submitJob(page: Page, opts: { kind?: '訓練（GPU）' | '
   await expect(msg).toBeVisible();
   await expect.poll(async () => (await msg.innerText()) !== before).toBeTruthy();
   const text = (await msg.innerText()).trim();
-  const m = /已送出工作 (\d+)，進入佇列 (\S+)/.exec(text)!;
+  const m = /已送出工作 (\d+)，進入佇列 ([\w-]+)/.exec(text)!;
   return { id: Number(m[1]), queue: m[2], text };
 }
 
@@ -171,8 +173,10 @@ export async function jobStatus(page: Page, id: number) {
 export async function jobCells(page: Page, id: number) {
   const row = jobRow(page, id);
   const cells = (await row.locator('th, td').allInnerTexts()).map((s) => s.trim());
-  const [jid, kind, status, user, group, queue, created, started, finished, message] = cells;
-  return { jid, kind, status, user, group, queue, created, started, finished, message };
+  // 欄位（2026-12-15 起）：工作 ID、號碼牌、種類、狀態（排隊中附「（第 N 位）」）、GPU／VRAM、使用者、GPU 群組、佇列、建立、開始、結束、訊息
+  const [jid, ticket, kind, statusCell, gpu, user, group, queue, created, started, finished, message] = cells;
+  const status = (statusCell ?? '').replace(/（第 \d+ 位）$/, '').trim();
+  return { jid, ticket, kind, status, gpu, user, group, queue, created, started, finished, message };
 }
 
 /** 等待叢集 platform-jobs 沒有排隊／執行中的 Pod（避免前一案的工作影響下一案） */

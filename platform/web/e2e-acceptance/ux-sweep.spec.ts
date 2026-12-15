@@ -35,7 +35,7 @@ const RESEARCH = [
 
 const ADMIN = [
   '/admin', '/admin/users', '/admin/projects', pid && `/admin/projects/${pid}`,
-  '/admin/compute/gpu', '/admin/compute/queues', '/admin/compute/shared', '/admin/compute/groups', '/admin/compute/nodes',
+  '/admin/compute/gpu', '/admin/compute/queues', '/admin/compute/capacity', '/admin/compute/groups', '/admin/compute/nodes',
   '/admin/compute/jobs', '/admin/monitoring',
   '/admin/fhir/resources', '/admin/fhir/sources', '/admin/fhir/schedules', '/admin/fhir/graph', '/admin/fhir/alerts', '/admin/fhir/gateway',
   '/admin/audit', '/admin/approvals',

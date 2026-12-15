@@ -10,7 +10,7 @@ const VIEWPORTS = [
 ];
 
 const PAGES: { name: string; path: string; ready: { role: 'table' | 'form' | 'list' | 'heading'; name: string | RegExp } }[] = [
-  { name: 'scheduling-settings', path: '/admin/scheduling', ready: { role: 'form', name: '修改共享排程設定' } },
+  { name: 'scheduling-settings', path: '/admin/scheduling', ready: { role: 'table', name: '區塊' } },
   { name: 'scheduling-groups', path: '/admin/scheduling/groups', ready: { role: 'table', name: 'GPU 群組列表' } },
   { name: 'scheduling-nodes', path: '/admin/scheduling/nodes', ready: { role: 'table', name: '叢集節點列表' } },
   { name: 'scheduling-gpu-dashboard', path: '/admin/scheduling/gpu-dashboard', ready: { role: 'list', name: 'GPU Dashboard' } },

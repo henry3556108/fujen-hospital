@@ -6,6 +6,7 @@ import { ApiErrorAlert } from '../../components/Alert';
 import { formatTime } from '../../components/format';
 import { Card, Icon, PageHeader, StatTile, StatusDot, type IconName } from '../../components/ui';
 import type { GatewayRoute } from '../fhir/types';
+import { gpuBlockText, useGpuBlocks } from '../scheduling/gpuBlocks';
 import { gpuShareSummary, gpuShareText, type ClusterNode, type GpuAllocation } from '../scheduling/types';
 import './admin.css';
 
@@ -82,12 +83,14 @@ function PendingCard({ items }: { items: PendingItem[] }) {
   );
 }
 
-/** 系統狀態：只顯示 API 讀得到的項目（運算節點、GPU 份數、API Gateway）；其他服務請到系統監控 */
+/** 系統狀態：只顯示 API 讀得到的項目（運算節點、GPU 實體卡與區塊（舊版 API：GPU 份數）、API Gateway）；其他服務請到系統監控 */
 function SystemCard() {
   const { api } = useSession();
   const nodes = useResource(() => api.get<ClusterNode[]>('/api/admin/cluster/nodes'));
   const gpu = useResource(() => api.get<GpuAllocation[]>('/api/admin/cluster/gpu-dashboard'));
   const routes = useResource(() => api.get<GatewayRoute[]>('/api/admin/gateway/routes'));
+  // 有 GPU 容量設定時用「實體卡＋區塊」的說法；沒有時用份數
+  const blocks = useGpuBlocks();
   const list = nodes.data;
   const notReady = list ? list.filter((n) => !n.ready).length : 0;
   const enabledRoutes = routes.data ? routes.data.filter((r) => r.enabled).length : 0;
@@ -123,8 +126,14 @@ function SystemCard() {
         </li>
         <li>
           <Icon name="grid" />
-          <span className="adm-status__name">GPU 份數</span>
-          {gpu.error || nodes.error ? (
+          <span className="adm-status__name">{blocks.data ? 'GPU 實體卡與區塊' : 'GPU 份數'}</span>
+          {blocks.loading ? (
+            <span className="text-muted">載入中…</span>
+          ) : blocks.data ? (
+            <Link to="/admin/compute/gpu" className="adm-status__value">
+              {gpuBlockText(blocks.data.summary)}
+            </Link>
+          ) : gpu.error || nodes.error ? (
             <StatusDot tone="neutral">無法讀取</StatusDot>
           ) : !gpu.data || !list ? (
             <span className="text-muted">載入中…</span>
