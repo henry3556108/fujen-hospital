@@ -14,7 +14,8 @@ from app.training.inference import FakeInferenceBackend
 from app.training.tracking import InMemoryTracker
 
 PLATFORM = Path(__file__).resolve().parents[3]
-sys.path.insert(0, str(PLATFORM / "training"))
+if str(PLATFORM / "training") not in sys.path:
+    sys.path.append(str(PLATFORM / "training"))  # 用 append：插到最前面會讓 tests.conftest 指到 platform/training/tests
 
 SPLIT = {"train": 0.6, "validation": 0.2, "test": 0.2}
 AUGMENT = {"rotation_range": 15, "width_shift_range": 0.1, "height_shift_range": 0.2, "shear_range": 5,

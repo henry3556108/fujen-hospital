@@ -14,7 +14,7 @@ from app.audit import AuditCategory, record
 from app.llm.errors import Conflict, Forbidden, Invalid, LlmServiceError, NotFound, Unavailable
 from app.llm.models import (InstalledModel, KnowledgeBase, ModelDownload, ModelLoadConfig, ModelProposal, ModelWhitelist,
                             PublishedService, RemoteCodeApproval)
-from app.llm import resources
+from app.llm import resources, vram_guard
 from app.llm.runtime import LoadRequest, ModelRuntime, RuntimeLoadError, digests_path, write_digests
 from app.llm.sources import (HF_SOURCE_HOST, ModelSource, SourceAuthError, SourceError, SourceIntegrityError, SourceListing,
                              SourceNotFound, SourceUnreachable)
@@ -575,6 +575,8 @@ def put_load_config(session: Session, *, actor: str, source_ip: str | None, name
     if quantization not in QUANTIZATIONS:
         raise Invalid(f"量化方式只能是 {'、'.join(QUANTIZATIONS)}")
     group = resources.check_gpu(session, gpu_type, gpu_count)
+    # 規格 5.6：已載入模型預估用量＋這個模型 ≤ Ollama 常駐保留，超過 422（四段訊息）
+    vram_guard.check(session, name, quantization=quantization, memory_gb=memory_gb, gpu_type=gpu_type)
     config = session.scalar(select(ModelLoadConfig).where(ModelLoadConfig.name == name))
     if config is None:
         config = ModelLoadConfig(name=name, updated_by=actor)
@@ -623,6 +625,13 @@ def load_model(session: Session, *, runtime: ModelRuntime, actor: str, source_ip
         resources.check_runtime_pool(session, config.gpu_type, config.gpu_count, runtime_pool)
     except Invalid as exc:
         _load_failed(session, actor=actor, source_ip=source_ip, name=name, reason=str(exc), gpu_type=config.gpu_type)
+        raise
+    try:
+        vram_guard.check(session, name, quantization=config.quantization, memory_gb=config.memory_gb,
+                         gpu_type=config.gpu_type)
+    except vram_guard.ResidentReserveExceeded as exc:
+        _load_failed(session, actor=actor, source_ip=source_ip, name=name, reason=exc.payload["technical"],
+                     gpu_type=config.gpu_type)
         raise
     request = LoadRequest(name=name, location=model.location, quantization=config.quantization, cpu=config.cpu,
                           memory_gb=config.memory_gb, gpu_type=config.gpu_type, gpu_count=config.gpu_count,

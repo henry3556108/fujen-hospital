@@ -43,6 +43,32 @@ kubectl -n monitoring get pods -o wide        # 多出 mailpit、alert-webhook�
 網頁「系統監控」的連結：overlay 的 web Deployment 加環境變數
 `WEB_MAILPIT_URL=https://<主機>:8025`、`WEB_ALERT_WEBHOOK_URL=https://<主機>:8026`。
 
+## GPU 用量代理（gpu-usage-agent，2026-12-15）
+
+GPU 區塊（`../k8s/components/gpu-blocks/README.md`）的超用規則與最高用量要讀每個工作實際的 VRAM：
+`gpu-usage-agent.yaml`（DaemonSet＋headless Service `gpu-usage-agent:9411`，每台 GPU 節點一份）每 5 秒跑
+`nvidia-smi --query-compute-apps`，以 `/proc/<pid>/cgroup` 對出 Pod，`GET /usage` 回報；平台 API（`kube.py` 的
+`GPU_USAGE_AGENT_URL`，預設 `http://gpu-usage-agent.monitoring.svc.cluster.local:9411`）解析 Service 的每個 Pod IP 逐一查詢。
+連入只開給 `ai-platform` 命名空間的 `app=api`（`networkpolicy.yaml` 的 `gpu-usage-agent-from-platform-api`）。
+
+映像是平台自建的（程式在 `platform/gpu-usage-agent/`），**套用監控堆疊前先建置並匯入 k3s**，否則 Pod 會停在 ErrImageNeverPull／ImagePullBackOff
+（不影響其他監控元件；平台只是讀不到用量，超用規則不作用）：
+
+```bash
+TAG=20261215a          # 與 gpu-usage-agent.yaml 的 image 相同；改程式時換新 tag 並同步改 yaml
+docker build -t platform-gpu-usage-agent:$TAG platform/gpu-usage-agent
+docker save platform-gpu-usage-agent:$TAG | sudo k3s ctr -n k8s.io images import -
+# 之後照上面「套用到正式機」第 3 步（rsync＋kubectl apply -k ~/fujen-prod/monitoring）
+kubectl -n monitoring rollout status ds/gpu-usage-agent
+kubectl -n monitoring get endpoints gpu-usage-agent        # 每台 GPU 節點一個 IP:9411
+# 平台 API 讀得到（與 API 同一條網路政策路徑）：
+kubectl -n ai-platform exec deploy/api -- python -c "import socket,urllib.request as u;print([u.urlopen(f'http://{a[4][0]}:9411/usage',timeout=3).read()[:300] for a in socket.getaddrinfo('gpu-usage-agent.monitoring.svc.cluster.local',9411)])"
+```
+
+只套這一個元件（不動其他監控）：`kubectl apply -f ~/fujen-prod/monitoring/gpu-usage-agent.yaml -f ~/fujen-prod/monitoring/networkpolicy.yaml`。
+退回：`kubectl delete -f ~/fujen-prod/monitoring/gpu-usage-agent.yaml`、`kubectl -n monitoring delete networkpolicy gpu-usage-agent-from-platform-api`
+（平台讀不到用量時 `gpu_usage()` 回空，排程不受影響）。
+
 ## 驗證
 
 ```bash

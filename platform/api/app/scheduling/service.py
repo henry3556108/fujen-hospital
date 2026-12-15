@@ -12,9 +12,12 @@ from app.models import Project, User, utcnow
 from app.permissions import AccountType
 from collections.abc import Callable
 
-from app.scheduling import resources
+from dataclasses import dataclass, replace
+
+from app.scheduling import capacity_settings, estimate as vram, notify, resources, tickets
 from app.scheduling.backend import BackendJob, JobBackend, JobSpec, NotWaiting, PartialReorder, Workload
-from app.scheduling.models import GpuGroup, Job, JobHold, NodeSetting, SharedSchedulingSettings
+from app.scheduling.capacity import EXCLUSIVE, SHARED, Layout
+from app.scheduling.models import GpuCapacitySettings, GpuGroup, Job, JobHold, NodeSetting, SharedSchedulingSettings
 from app.scheduling.states import TERMINAL, InvalidTransition, JobStatus, check_transition, path_to
 
 # 兩個 GPU 池（架構決策：獨占 2 張、共享 1 張時間片；不用 MIG）
@@ -59,6 +62,7 @@ def lock_cluster_changes(session: Session) -> None:
 
 class SchedulingError(Exception):
     status_code = 400
+    payload: dict | None = None     # 有值時 API 的 detail 回這個物件（例：四段拒絕訊息），否則回訊息字串
 
 
 class Conflict(SchedulingError):
@@ -81,6 +85,39 @@ class Forbidden(SchedulingError):
     status_code = 403
 
 
+class CapacityRejected(Invalid):
+    """送出時超過 GPU 池上限（R4）：HTTP 422，detail＝{code, title, reason, action, technical}。"""
+
+    def __init__(self, code: str, title: str, reason: str, action: str, technical: str):
+        self.code, self.title, self.reason, self.action, self.technical = code, title, reason, action, technical
+        self.payload = {"code": code, "title": title, "reason": reason, "action": action, "technical": technical}
+        super().__init__(f"{title}。{reason}；{action}（{technical}）")
+
+    @classmethod
+    def of(cls, problem: tickets.Problem) -> "CapacityRejected":
+        return cls(problem.code, problem.title, problem.reason, problem.action, problem.technical)
+
+    def detail(self) -> dict:
+        return dict(self.payload)
+
+
+class CapacityInvalid(Invalid):
+    """GPU 容量設定不合法：HTTP 422，detail＝{code, message, errors}。"""
+
+    def __init__(self, errors: list[str]):
+        self.payload = {"code": "invalid_capacity", "message": "GPU 容量設定不合法", "errors": list(errors)}
+        super().__init__("GPU 容量設定不合法：" + "；".join(errors))
+
+
+class ConfirmRequired(Conflict):
+    """改設定會讓排隊中的工作超過新上限：HTTP 409，detail＝{code, message, affected}，確認後再送一次。"""
+
+    def __init__(self, affected: list[dict]):
+        message = (f"有 {len(affected)} 件排隊中的工作會超過新的上限；確認後這些工作會標為失敗並通知送出者")
+        self.payload = {"code": "confirm_required", "message": message, "affected": affected}
+        super().__init__(message)
+
+
 def ensure_defaults(session: Session) -> SharedSchedulingSettings:
     """首次使用排程功能時建立共享排程設定與種子基線的 2 個 GPU 群組。
     以設定列是否存在判斷「首次」，所以管理者刪掉預設群組後不會被自動加回。"""
@@ -93,6 +130,11 @@ def ensure_defaults(session: Session) -> SharedSchedulingSettings:
             if name not in existing:
                 session.add(GpuGroup(name=name, pool=pool, gpu_count=count, mode=mode))
         session.commit()
+    if session.get(GpuCapacitySettings, 1) is None:
+        # GPU 容量設定（第一次建立時搬舊的共享排程設定）與兩個池的號碼牌計數器
+        capacity_settings.ensure_settings(session)
+        session.commit()
+    vram.load_benchmarks(session)     # VRAM 對照表初始資料（每個程序一次）
     return settings
 
 
@@ -349,19 +391,155 @@ def settings_out(s: SharedSchedulingSettings) -> dict:
 
 def update_shared_settings(session: Session, backend: JobBackend, *, actor: str, time_slice_replicas: int,
                            job_timeout_minutes: int, source_ip: str | None) -> SharedSchedulingSettings:
+    """舊的共享排程設定（相容）：寫入 GPU 容量設定的 max_concurrent_shared、job_timeout_minutes，舊表同步。"""
     settings = ensure_defaults(session)
     settings.time_slice_replicas = time_slice_replicas
     settings.job_timeout_minutes = job_timeout_minutes
+    cap = capacity_settings.ensure_settings(session)
+    cap.max_concurrent_shared, cap.job_timeout_minutes = time_slice_replicas, job_timeout_minutes
+    cap.updated_by, cap.updated_at = actor, utcnow()
     record(session, actor=actor, category=AuditCategory.PROJECT, action="shared_scheduling.update",
            target="shared_scheduling", source_ip=source_ip, detail=settings_out(settings))
     session.flush()
     try:
-        backend.configure_shared(time_slice_replicas)
+        layout = capacity_settings.current_layout(session, backend)
+        if layout is not None and hasattr(backend, "configure_capacity"):
+            capacity_settings.apply(backend, layout)
+        else:   # 沒有卡片資訊或舊版後端：沿用舊的時間片設定
+            backend.configure_shared(time_slice_replicas)
     except Exception as exc:
         session.rollback()
         raise Unavailable(f"無法套用共享排程設定到叢集：{exc}")
     session.commit()
     return settings
+
+
+# ---------- GPU 容量設定（docs/specs/gpu-ticket-vram.md 9.7） ----------
+
+NO_CARDS = "目前沒有 GPU 卡片資訊（環境變數 GPU_CARDS 未設定，排程後端也沒有回報）；送出時不檢查 VRAM 上限"
+
+
+def capacity_overview(session: Session, backend: JobBackend | None) -> dict:
+    row = capacity_settings.ensure_settings(session)
+    s = capacity_settings.to_settings(row)
+    cards = capacity_settings.cards_of(backend)
+    layout, errors = capacity_settings.layout_for(cards, s)
+    if not cards:
+        errors = [NO_CARDS]
+    return {"settings": capacity_settings.row_out(row, cards), "cards": capacity_settings.cards_out(cards),
+            "layout": layout.to_dict() if layout else None, "error": errors}
+
+
+def _waiting_gpu_jobs(session: Session, backend: JobBackend | None) -> list[Job]:
+    """排隊中、還沒被放行的 GPU 工作（已放行、容器啟動中的不算）。讀不到佇列順序時全部算。"""
+    out = []
+    for pool in tickets.GPU_POOLS:
+        jobs = tickets.queued_jobs(session, pool)
+        if not jobs:
+            continue
+        try:
+            order = set(backend.order(pool)) if backend is not None else None
+        except Exception:  # noqa: BLE001
+            order = None
+        out += [j for j in jobs if order is None or j.k8s_name in order]
+    return sorted(out, key=lambda j: j.id)
+
+
+def affected_jobs(session: Session, backend: JobBackend | None, layout: Layout | None) -> list[tuple[Job, tickets.Problem]]:
+    if layout is None:
+        return []
+    out = []
+    for job in _waiting_gpu_jobs(session, backend):
+        problem = tickets.limit_problem(layout, job.queue, job.gpu_count or (1 if job.vram_mib else 0),
+                                        job.vram_mib or 0)
+        if problem is not None:
+            out.append((job, problem))
+    return out
+
+
+def affected_out(items: list[tuple[Job, tickets.Problem]]) -> list[dict]:
+    return [{"job_id": j.id, "ticket_no": j.ticket_no, "pool": j.queue, "vram_mib": j.vram_mib,
+             "gpu_count": j.gpu_count, "project_id": j.project_id, "user": j.user, "reason": p.reason,
+             "code": p.code} for j, p in items]
+
+
+def preview_capacity(session: Session, backend: JobBackend | None, changes: dict) -> dict:
+    row = capacity_settings.ensure_settings(session)
+    try:
+        s = capacity_settings.merged(row, changes)
+    except (KeyError, TypeError, ValueError) as exc:
+        return {"layout": None, "error": [f"區塊設定格式不正確：{exc}"], "affected": []}
+    cards = capacity_settings.cards_of(backend)
+    layout, errors = capacity_settings.layout_for(cards, s)
+    if errors:
+        return {"layout": None, "error": errors, "affected": []}
+    return {"layout": layout.to_dict() if layout else None, "error": None if cards else [NO_CARDS],
+            "affected": affected_out(affected_jobs(session, backend, layout))}
+
+
+def fail_job(session: Session, backend: JobBackend | None, job: Job, *, message: str, actor: str,
+             action: str = "job.fail", source_ip: str | None = None, detail: dict | None = None) -> bool:
+    """平台主動讓排隊中或執行中的工作失敗：從叢集刪除、狀態改 failed、寫原因與稽核。不 commit、不通知。"""
+    if JobStatus(job.status) not in (JobStatus.QUEUED, JobStatus.RUNNING):
+        return False
+    if backend is not None and job.k8s_name:
+        try:
+            backend.cancel(job.k8s_name)
+        except Exception:  # noqa: BLE001  刪不掉：狀態仍記失敗；叢集的 Job 之後由同步或人工清掉
+            log.warning("讓工作 %s 失敗時刪除叢集 Job %s 失敗", job.id, job.k8s_name, exc_info=True)
+    _apply(job, JobStatus.FAILED)
+    job.message = message[:512]
+    record(session, actor=actor, category=_category(job.kind), action=action, target=f"job:{job.id}",
+           result="failure", source_ip=source_ip,
+           detail={"project_id": job.project_id, "k8s_name": job.k8s_name, "message": job.message, **(detail or {})})
+    return True
+
+
+def notify_failed(job: Job, title: str, message: str, code: str = "") -> None:
+    notify.job_failed(user=job.user, title=title, message=message, job_name=job.k8s_name, job_id=job.id,
+                      project_id=job.project_id, code=code)
+
+
+def update_capacity(session: Session, backend: JobBackend | None, *, actor: str, changes: dict, confirm: bool,
+                    source_ip: str | None) -> dict:
+    row = capacity_settings.ensure_settings(session)
+    try:
+        s = capacity_settings.merged(row, changes)
+    except (KeyError, TypeError, ValueError) as exc:
+        raise CapacityInvalid([f"區塊設定格式不正確：{exc}"])
+    cards = capacity_settings.cards_of(backend)
+    layout, errors = capacity_settings.layout_for(cards, s)
+    if errors:
+        raise CapacityInvalid(errors)
+    hit = affected_jobs(session, backend, layout)
+    if hit and not confirm:
+        session.rollback()
+        raise ConfirmRequired(affected_out(hit))
+    before = capacity_settings.row_out(row)
+    capacity_settings.store(row, s, actor)
+    after = capacity_settings.row_out(row)
+    changed = {k: after[k] for k in after if k not in ("updated_by", "updated_at") and before.get(k) != after[k]}
+    record(session, actor=actor, category=AuditCategory.PROJECT, action="gpu_capacity.update",
+           target="gpu_capacity", source_ip=source_ip,
+           detail={"changes": changed, "before": {k: before.get(k) for k in changed},
+                   "failed_jobs": [j.id for j, _ in hit]})
+    session.flush()
+    try:
+        capacity_settings.apply(backend, layout)
+    except Exception as exc:
+        session.rollback()
+        raise Unavailable(f"無法套用 GPU 容量設定到叢集：{exc}")
+    failed = []
+    for job, problem in hit:      # 叢集已套用新設定之後才讓受影響的工作失敗
+        message = (f"GPU 容量設定已由 {actor} 修改，這個排隊中的工作超過新的上限，已標為失敗：{problem.reason}；"
+                   f"{problem.action}（{problem.technical}）")
+        if fail_job(session, backend, job, message=message, actor=actor, action="job.fail", source_ip=source_ip,
+                    detail={"reason": "gpu_capacity.update", "code": problem.code}):
+            failed.append((job, problem, message))
+    session.commit()
+    for job, problem, message in failed:
+        notify_failed(job, "工作已失敗：GPU 容量設定改變後超過上限", message, problem.code)
+    return capacity_overview(session, backend)
 
 
 # ---------- 工作 ----------
@@ -396,13 +574,75 @@ def user_message(message: str | None) -> str:
     return "" if message.startswith(_INTERNAL_MESSAGE_PREFIXES) else message
 
 
-def job_out(job: Job) -> dict:
+OOM_MARKERS = ("VRAM_OOM", "vram_overuse")
+
+
+def suggested_vram(job: Job, message: str | None = None) -> int | None:
+    """記憶體不足（runner 回報 VRAM_OOM）或共享池超用被停止時的建議值；其他情況 None。"""
+    text = message if message is not None else (job.message or "")
+    if job.status != JobStatus.FAILED.value or not any(m in text for m in OOM_MARKERS):
+        return None
+    return vram.suggested_mib(job.peak_vram_mib, job.vram_mib)
+
+
+def job_out(job: Job, wait: dict | None = None) -> dict:
+    """wait：job_waits() 的結果（{job_id: {position, wait_reason}}）；沒給時 position、wait_reason 為 None。"""
+    queued = job.status == JobStatus.QUEUED.value
+    mine = (wait or {}).get(job.id) if queued else None
     return {
         "id": job.id, "project_id": job.project_id, "user": job.user, "kind": job.kind,
         "gpu_group": job.gpu_group, "queue": job.queue, "status": job.status, "k8s_name": job.k8s_name,
         "message": user_message(job.message), "created_at": job.created_at, "started_at": job.started_at,
         "finished_at": job.finished_at,
+        "ticket_no": job.ticket_no, "gpu_count": job.gpu_count or 0, "vram_mib": job.vram_mib or 0,
+        "vram_source": job.vram_source or "", "peak_vram_mib": job.peak_vram_mib, "gpu_blocks": job.gpu_blocks or "",
+        "position": mine["position"] if mine else None, "wait_reason": mine["wait_reason"] if mine else None,
+        "suggested_vram_mib": suggested_vram(job),
     }
+
+
+def job_waits(session: Session, backend: JobBackend | None, jobs: list[Job]) -> dict[int, dict]:
+    """排隊中工作的順位與等待原因（順位以整個佇列計，不只這幾件）。讀不到佇列時回空的。"""
+    queues = sorted({j.queue for j in jobs if j.status == JobStatus.QUEUED.value})
+    if not queues or backend is None:
+        return {}
+    out: dict[int, dict] = {}
+    layout, usage = None, None
+    if any(q in tickets.GPU_POOLS for q in queues):
+        try:
+            layout = capacity_settings.current_layout(session, backend)
+        except Exception:  # noqa: BLE001
+            layout = None
+        usage = tickets.block_usage(backend)
+    for queue in queues:
+        try:
+            order = {name: i for i, name in enumerate(backend.order(queue))}
+        except Exception:  # noqa: BLE001
+            continue
+        waiting = sorted((j for j in tickets.queued_jobs(session, queue) if j.k8s_name in order),
+                         key=lambda j: order[j.k8s_name])
+        out |= tickets.wait_info(session, backend, layout, queue, waiting,
+                                 usage=usage if queue in tickets.GPU_POOLS else None)
+        for j in tickets.queued_jobs(session, queue):
+            if j.k8s_name not in order:
+                out[j.id] = {"position": None, "wait_reason": "已放行，容器啟動中"}
+    return out
+
+
+def record_blocks(session: Session, usage: dict[str, list[tuple[str, int]]] | None) -> None:
+    """把後端回報的「區塊 → 工作」寫回 jobs.gpu_blocks（放行後才知道）。不 commit。"""
+    if not usage:
+        return
+    by_name: dict[str, list[str]] = {}
+    for block_id, rows in usage.items():
+        for name, _ in rows:
+            by_name.setdefault(name, []).append(block_id)
+    if not by_name:
+        return
+    for job in session.scalars(select(Job).where(Job.k8s_name.in_(list(by_name)))):
+        value = ",".join(sorted(set(by_name[job.k8s_name])))[:64]
+        if job.gpu_blocks != value:
+            job.gpu_blocks = value
 
 
 def job_labels(job: Job, training_id: int | None = None) -> dict[str, str]:
@@ -413,36 +653,135 @@ def job_labels(job: Job, training_id: int | None = None) -> dict[str, str]:
     return labels
 
 
+@dataclass(frozen=True)
+class GpuRequest:
+    """送出前決定好的 GPU 需求（docs/specs/gpu-ticket-vram.md 9.4、9.6）。"""
+    pool: str
+    gpu_count: int
+    vram_mib: int
+    source: str
+    detail: str
+    key: dict | None
+
+
+def _gpu_group(session: Session, project: Project) -> GpuGroup:
+    if not project.gpu_group:
+        raise Conflict(f"專案「{project.name}」尚未綁定 GPU 群組，無法送出 GPU 工作")
+    group = session.scalar(select(GpuGroup).where(GpuGroup.name == project.gpu_group))
+    if group is None:
+        raise Conflict(f"專案綁定的 GPU 群組「{project.gpu_group}」不存在")
+    return group
+
+
+def _clean_count(value) -> int | None:
+    if value is None:
+        return None
+    if isinstance(value, bool) or not isinstance(value, int) or value < 1 or value > 64:
+        raise Invalid("GPU 區塊數必須是 1 以上的整數")
+    return value
+
+
+def _clean_vram(value) -> int | None:
+    if value is None:
+        return None
+    if isinstance(value, bool) or not isinstance(value, int) or not vram.MIN_VRAM_MIB <= value <= vram.MAX_VRAM_MIB:
+        raise Invalid(f"VRAM 需求必須是 {vram.MIN_VRAM_MIB}～{vram.MAX_VRAM_MIB} MiB 的整數")
+    return value
+
+
+def gpu_request(session: Session, *, pool: str, kind: str, gpu_count: int | None = None,
+                vram_mib: int | None = None, estimate: dict | None = None,
+                vram_override_mib: int | None = None) -> GpuRequest:
+    """區塊數：獨佔預設 1（使用者可指定）、共享一律 1。VRAM：管理員覆寫 → 使用者 → 歷史 → 對照表 → 範本預設。"""
+    count = _clean_count(gpu_count)
+    user_mib = _clean_vram(vram_mib)
+    count = (count or 1) if pool == EXCLUSIVE else 1
+    est = vram.resolve(session, kind=kind, key=estimate, user_mib=user_mib, override_mib=vram_override_mib)
+    return GpuRequest(pool=pool, gpu_count=count, vram_mib=est.vram_mib, source=est.source, detail=est.detail,
+                      key=estimate)
+
+
+def reject(session: Session, *, project_id: int, actor: str, kind: str, req: GpuRequest,
+           problem: tickets.Problem, source_ip: str | None) -> CapacityRejected:
+    """拒絕送出：放棄呼叫端尚未 commit 的變更（不建立 Job、不取號），寫稽核 job.reject、通知送出者。
+    回傳例外由呼叫端 raise。"""
+    session.rollback()
+    record(session, actor=actor, category=_category(kind), action="job.reject", target=f"project:{project_id}",
+           result="failure", source_ip=source_ip,
+           detail={"project_id": project_id, "kind": kind, "queue": req.pool, "gpu_count": req.gpu_count,
+                   "vram_mib": req.vram_mib, "vram_source": req.source, **problem.detail()})
+    session.commit()
+    notify.job_failed(user=actor, title=problem.title, message=f"{problem.reason}；{problem.action}",
+                      project_id=project_id, code=problem.code)
+    return CapacityRejected.of(problem)
+
+
+def check_submission(session: Session, backend: JobBackend | None, *, project: Project, actor: str, kind: str,
+                     source_ip: str | None, gpu_count: int | None = None, vram_mib: int | None = None,
+                     estimate: dict | None = None, vram_override_mib: int | None = None) -> GpuRequest | None:
+    """送出前檢查（訓練在凍結資料之前先呼叫，讓 422 直接回給使用者）。CPU 工作回 None。
+    超過上限時丟 CapacityRejected（已寫稽核、已通知）。"""
+    if not JOB_KINDS[kind]:
+        return None
+    group = _gpu_group(session, project)
+    req = gpu_request(session, pool=group.pool, kind=kind, gpu_count=gpu_count, vram_mib=vram_mib,
+                      estimate=estimate, vram_override_mib=vram_override_mib)
+    layout, errors, _, _ = capacity_settings.current(session, backend)
+    if errors:
+        raise Unavailable("GPU 容量設定不合法，暫時無法送出 GPU 工作，請管理員到「GPU 容量設定」修正："
+                          + "；".join(errors))
+    per_block = tickets.per_block_vram(layout, req.pool, req.gpu_count, req.vram_mib, req.source)
+    if per_block != req.vram_mib:
+        req = replace(req, vram_mib=per_block,
+                      detail=f"{req.detail}（整個任務約 {tickets.gb(req.vram_mib)}，平分到 {req.gpu_count} 塊）")
+    problem = tickets.limit_problem(layout, req.pool, req.gpu_count, req.vram_mib, source=req.source)
+    if problem is not None:
+        project_id = project.id
+        raise reject(session, project_id=project_id, actor=actor, kind=kind, req=req, problem=problem,
+                     source_ip=source_ip)
+    return req
+
+
 def submit_job(session: Session, backend: JobBackend, *, project: Project, actor: str, kind: str,
                duration_seconds: int = 30, fail: bool = False, memory_mb: int = 16, source_ip: str | None,
-               workload: Workload | None = None, on_created: Callable[[Job], None] | None = None) -> Job:
+               workload: Workload | None = None, on_created: Callable[[Job], None] | None = None,
+               gpu_count: int | None = None, vram_mib: int | None = None, estimate: dict | None = None,
+               vram_override_mib: int | None = None) -> Job:
     """workload 有值時送出真實工作（映像＋指令），否則是假工作。
-    on_created 在 Job 取得 id 之後、送進排程系統之前呼叫，讓呼叫端在同一個交易內建立關聯。"""
+    on_created 在 Job 取得 id 之後、送進排程系統之前呼叫，讓呼叫端在同一個交易內建立關聯。
+    GPU 工作：gpu_count／vram_mib 選填（沒給依 9.6 的順序決定），estimate＝estimate_key（歷史與對照表用），
+    vram_override_mib＝訓練設定的管理員覆寫值。超過池上限丟 CapacityRejected（422），不建立 Job、不取號。"""
     settings = ensure_defaults(session)
+    cap = capacity_settings.ensure_settings(session)
     uses_gpu = JOB_KINDS[kind]
-    group = None
-    if uses_gpu:
-        if not project.gpu_group:
-            raise Conflict(f"專案「{project.name}」尚未綁定 GPU 群組，無法送出 GPU 工作")
-        group = session.scalar(select(GpuGroup).where(GpuGroup.name == project.gpu_group))
-        if group is None:
-            raise Conflict(f"專案綁定的 GPU 群組「{project.gpu_group}」不存在")
+    group = _gpu_group(session, project) if uses_gpu else None
     pool = group.pool if group else CPU_POOLS[kind]
+    if uses_gpu and estimate is None and workload is None:
+        estimate = vram.make_key(vram.TEST_TEMPLATE)     # 測試工作頁的「訓練（GPU）」
+    req = check_submission(session, backend, project=project, actor=actor, kind=kind, source_ip=source_ip,
+                           gpu_count=gpu_count, vram_mib=vram_mib, estimate=estimate,
+                           vram_override_mib=vram_override_mib)
     job = Job(project_id=project.id, user=actor, kind=kind, gpu_group=group.name if group else None, queue=pool)
+    if req is not None:
+        job.gpu_count, job.vram_mib, job.vram_source, job.estimate_key = (req.gpu_count, req.vram_mib, req.source,
+                                                                          req.key)
+        if pool in tickets.GPU_POOLS:
+            job.ticket_no = tickets.take(session, pool)     # 同一交易：送出失敗回滾時號碼一起回滾
     session.add(job)
     session.flush()
     job.k8s_name = f"job-{job.id}-{secrets.token_hex(3)}"
     # 共享池是大家輪流用的卡，加上執行時限；獨占池的長時間訓練不設限
-    timeout = settings.job_timeout_minutes * 60 if group and group.mode == "shared" else None
+    timeout = cap.job_timeout_minutes * 60 if group and group.mode == "shared" else None
+    gpu = {"gpu_count": job.gpu_count, "vram_mib": job.vram_mib} if req is not None else {}
     if workload is None:
         # 假工作（測試工作分頁）：資料清洗套用工作資源設定的 CPU 與記憶體上限，可在 Pod 上驗證設定生效
         extra = {}
         if kind in RESOURCE_PROFILE_OF_TEST_KIND:
             res = resources.resolve(session, RESOURCE_PROFILE_OF_TEST_KIND[kind])
             extra = {"cpu_request": res.cpu_request, "cpu_limit": res.cpu_limit, "memory_limit_mb": res.memory_mb}
-        spec = JobSpec(name=job.k8s_name, queue=pool, pool=pool, gpus=1 if uses_gpu else 0,
+        spec = JobSpec(name=job.k8s_name, queue=pool, pool=pool, gpus=job.gpu_count if uses_gpu else 0,
                        duration_seconds=duration_seconds, fail=fail, memory_mb=memory_mb,
-                       labels=job_labels(job), timeout_seconds=timeout, **extra)
+                       labels=job_labels(job), timeout_seconds=timeout, **extra, **gpu)
     else:
         env, cpu_request, cpu_limit, mem = dict(workload.env), workload.cpu_request, None, workload.memory_mb
         if workload.profile:
@@ -450,23 +789,42 @@ def submit_job(session: Session, backend: JobBackend, *, project: Project, actor
             cpu_request, cpu_limit, mem = res.cpu_request, res.cpu_limit, res.memory_mb
             if "TRAIN_THREADS" in env:
                 env["TRAIN_THREADS"] = str(res.threads)
-        spec = JobSpec(name=job.k8s_name, queue=pool, pool=pool, gpus=1 if uses_gpu else 0,
+        spec = JobSpec(name=job.k8s_name, queue=pool, pool=pool, gpus=job.gpu_count if uses_gpu else 0,
                        duration_seconds=workload.expected_seconds, memory_mb=mem,
                        labels=job_labels(job, workload.training_id), timeout_seconds=timeout,
                        image=workload.image, command=tuple(workload.command),
-                       env=tuple(sorted(env.items())), cpu_request=cpu_request, cpu_limit=cpu_limit)
+                       env=tuple(sorted(env.items())), cpu_request=cpu_request, cpu_limit=cpu_limit, **gpu)
     if on_created is not None:
         on_created(job)
     record(session, actor=actor, category=_category(kind), action="job.submit", target=f"job:{job.id}",
            source_ip=source_ip, detail={"project_id": project.id, "kind": kind, "queue": pool,
-                                        "gpu_group": job.gpu_group, "k8s_name": job.k8s_name})
+                                        "gpu_group": job.gpu_group, "k8s_name": job.k8s_name,
+                                        **({"ticket_no": job.ticket_no, "gpu_count": job.gpu_count,
+                                            "vram_mib": job.vram_mib, "vram_source": job.vram_source}
+                                           if req is not None else {})})
+    capacity_settings.ensure_applied(session, backend)   # 第一次用到這個後端：先套用區塊設定
     try:
         backend.submit(spec)
     except Exception as exc:
         session.rollback()
+        # 回應遺失（逾時、連線中斷）時叢集可能其實已建好 Job：補償刪除，免得留下資料庫不知道的孤兒 Job
+        # （會被 Kueue 放行、占用區塊，平台卻看不到也不能取消）。刪除失敗只記錄，同步迴圈的孤兒清理會再補刪
+        _compensate_cancel(backend, spec.name)
         raise Unavailable(f"無法送出工作到排程系統：{exc}")
-    session.commit()
+    try:
+        session.commit()
+    except Exception:
+        session.rollback()
+        _compensate_cancel(backend, spec.name)    # 資料庫沒記下來：叢集那件也刪掉
+        raise
     return job
+
+
+def _compensate_cancel(backend: JobBackend, name: str) -> None:
+    try:
+        backend.cancel(name)
+    except Exception:  # noqa: BLE001
+        log.warning("送出失敗後補償刪除 Job %s 失敗，留給同步迴圈清理", name, exc_info=True)
 
 
 def _apply(job: Job, status: JobStatus, observed: BackendJob | None = None) -> None:
@@ -512,8 +870,14 @@ def sync_job(backend: JobBackend, job: Job) -> None:
         return
     for step in steps:
         _apply(job, step, observed)
-    if message:
+    if message and not _has_oom_report(job):
         job.message = message
+
+
+def _has_oom_report(job: Job) -> bool:
+    """容器（runner）已回報 VRAM_OOM，或平台因共享池超用停止：叢集之後的「工作失敗：BackoffLimitExceeded」
+    不能蓋掉，否則工作 API 拿不到建議值（suggested_vram）。"""
+    return bool(job.message) and any(m in job.message for m in OOM_MARKERS)
 
 
 def mark_reported(job: Job, status: JobStatus, message: str = "") -> None:
@@ -629,6 +993,12 @@ def mark_resumed(session: Session, backend: JobBackend, job: Job, *, actor: str,
     hold = session.get(JobHold, job.id)
     if hold is None:
         raise Conflict(f"找不到工作 {job.id} 暫存的定義，請取消後重新送出")
+    if job.queue in tickets.GPU_POOLS and (job.gpu_count or job.vram_mib):
+        problem = tickets.limit_problem(capacity_settings.current_layout(session, backend), job.queue,
+                                        job.gpu_count, job.vram_mib)
+        if problem is not None:
+            raise Conflict(f"無法恢復排隊：GPU 容量設定已改變，{problem.reason}；請取消後調整 VRAM 需求重新送出"
+                           f"（{problem.technical}）")
     name = _new_name(job)
     try:
         backend.restore(hold.manifest, name)
@@ -680,13 +1050,16 @@ def _links(session: Session, ids: list[int]) -> dict[int, dict]:
 
 
 def _queue_row(job: Job, *, projects: dict[int, str], links: dict[int, dict], position: int | None,
-               admitted: bool = False, hold: JobHold | None = None) -> dict:
+               admitted: bool = False, hold: JobHold | None = None, wait_reason: str | None = None) -> dict:
     link = links.get(job.id, {})
     return {"id": job.id, "project_id": job.project_id, "project_name": projects.get(job.project_id, ""),
             "user": job.user, "kind": job.kind, "status": job.status, "queue": job.queue, "k8s_name": job.k8s_name,
             "created_at": job.created_at, "started_at": job.started_at, "position": position,
             "admitted": admitted, "training_run": link.get("training_run"), "inference_id": link.get("inference_id"),
-            "held_by": hold.held_by if hold else None, "held_at": hold.held_at if hold else None}
+            "held_by": hold.held_by if hold else None, "held_at": hold.held_at if hold else None,
+            "ticket_no": job.ticket_no, "gpu_count": job.gpu_count or 0, "vram_mib": job.vram_mib or 0,
+            "vram_source": job.vram_source or "", "gpu_blocks": job.gpu_blocks or "",
+            "peak_vram_mib": job.peak_vram_mib, "wait_reason": wait_reason}
 
 
 def _waiting_order(backend: JobBackend, queue: str) -> list[str]:
@@ -716,6 +1089,14 @@ def queue_overview(session: Session, backend: JobBackend) -> list[dict]:
         usage = backend.queue_usage()
     except Exception:      # noqa: BLE001 —— 配額只是顯示用，讀不到不影響佇列清單
         usage = {}
+    try:
+        layout = capacity_settings.current_layout(session, backend)
+    except Exception:      # noqa: BLE001 —— 容量只是顯示用
+        layout = None
+    blocks = tickets.block_usage(backend)
+    if blocks:
+        record_blocks(session, blocks)
+        session.commit()
     out = []
     for queue in names:
         jobs = [j for j in active if j.queue == queue]
@@ -730,12 +1111,16 @@ def queue_overview(session: Session, backend: JobBackend) -> list[dict]:
         def row(j: Job, **kw) -> dict:
             return _queue_row(j, projects=projects, links=links, **kw)
 
+        waits = tickets.wait_info(session, backend, layout, queue, waiting, usage=blocks)
         out.append({
             "queue": queue,
             "running": [row(j, position=None, admitted=j.status == JobStatus.QUEUED.value) for j in started],
-            "waiting": [row(j, position=i + 1) for i, j in enumerate(waiting)],
+            "waiting": [row(j, position=i + 1, wait_reason=waits.get(j.id, {}).get("wait_reason"))
+                        for i, j in enumerate(waiting)],
             "held": [row(j, position=None, hold=holds.get(j.id)) for j in held],
             "usage": usage.get(queue),      # {"cpu": {"quota", "used"}, "memory": {...位元組}, "gpu": {...}}；讀不到為 None
+            # GPU 池容量（docs/specs/gpu-ticket-vram.md 9.4）；CPU 池或沒有卡片資訊時為 None
+            "capacity": tickets.pool_capacity(layout, blocks, queue),
         })
     return out
 

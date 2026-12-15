@@ -1,5 +1,10 @@
-# Kueue 佇列：每個節點池一個 ResourceFlavor（對應 platform/pool 標籤）、一個 ClusterQueue、namespace platform-jobs 內同名 LocalQueue。
+# Kueue 佇列：每個節點池一個 ResourceFlavor、一個 ClusterQueue、namespace platform-jobs 內同名 LocalQueue。
 # StrictFIFO：排頭放不下時後面的工作不插隊，確保照提交順序執行（TC-C01-05、TC-C01-08）。
+# GPU 區塊（docs/specs/gpu-ticket-vram.md 9.3，2026-12-15）：兩個 GPU 池的 ResourceFlavor 改用節點標籤
+# platform/gpu-exclusive／platform/gpu-shared（單節點兩者皆有，不能再用 platform/pool），配額改為區塊資源；
+# 兩個 GPU ClusterQueue 掛放行前檢查 platform-gpu-placement（平台 API 選區塊，api/app/scheduling/placement.py）。
+# kind 是 3 張假卡（overlays/kind 的 GPU_CARDS）：GPU 0（worker4）共享、GPU 1、2（worker3）各一塊獨佔。
+# 配額數字由平台 API 依「GPU 資源設定」同步（kube.py configure_capacity）；這裡是預設設定算出的初始值。
 apiVersion: v1
 kind: Namespace
 metadata:
@@ -11,7 +16,7 @@ metadata:
   name: gpu-exclusive
 spec:
   nodeLabels:
-    platform/pool: gpu-exclusive
+    platform/gpu-exclusive: "true"
 ---
 apiVersion: kueue.x-k8s.io/v1beta2
 kind: ResourceFlavor
@@ -19,7 +24,7 @@ metadata:
   name: gpu-shared
 spec:
   nodeLabels:
-    platform/pool: gpu-shared
+    platform/gpu-shared: "true"
 ---
 apiVersion: kueue.x-k8s.io/v1beta2
 kind: ResourceFlavor
@@ -29,7 +34,16 @@ spec:
   nodeLabels:
     platform/pool: cpu-data
 ---
-# 獨占池：2 張 GPU，一件工作一張卡（影像訓練、LLM serving）
+# 放行前檢查：Kueue 保留配額後，由平台 API（controllerName）選區塊並設為 Ready；Active 條件也由平台 API 設定，
+# 平台 API 沒在跑時 GPU 佇列不放行（CPU 佇列不受影響）。
+apiVersion: kueue.x-k8s.io/v1beta2
+kind: AdmissionCheck
+metadata:
+  name: platform-gpu-placement
+spec:
+  controllerName: platform.fujen.ai/gpu-placement
+---
+# 獨佔池：platform/gpu-block＝獨佔區塊數（一件工作最多申請這麼多塊；影像訓練、LLM serving）
 # 記憶體配額要大於單一工作的需求（影像訓練預設上限 8 GB、request 4 GB），否則工作會永遠排不進去
 apiVersion: kueue.x-k8s.io/v1beta2
 kind: ClusterQueue
@@ -38,16 +52,20 @@ metadata:
 spec:
   namespaceSelector: {}
   queueingStrategy: StrictFIFO
+  admissionChecksStrategy:
+    admissionChecks:
+      - name: platform-gpu-placement
   resourceGroups:
-    - coveredResources: ["cpu", "memory", "nvidia.com/gpu"]
+    - coveredResources: ["cpu", "memory", "platform/gpu-block"]
       flavors:
         - name: gpu-exclusive
           resources:
             - { name: cpu, nominalQuota: "2" }
             - { name: memory, nominalQuota: 16Gi }
-            - { name: nvidia.com/gpu, nominalQuota: "2" }
+            - { name: platform/gpu-block, nominalQuota: "2" }
 ---
-# 共享池：1 張 GPU × 時間片 4 份（推論、自動標註、結構式訓練、小模型）；份數由平台的共享排程設定調整
+# 共享池：platform/vram-mib＝共享區塊任務上限總和（已扣常駐服務）、platform/gpu-shared＝同時執行數上限
+# （推論、自動影像標注、結構式訓練、小模型）。預設 GPU 0 一塊共享：(97887−512)×95%−常駐 24576＝67930 MiB
 apiVersion: kueue.x-k8s.io/v1beta2
 kind: ClusterQueue
 metadata:
@@ -55,14 +73,18 @@ metadata:
 spec:
   namespaceSelector: {}
   queueingStrategy: StrictFIFO
+  admissionChecksStrategy:
+    admissionChecks:
+      - name: platform-gpu-placement
   resourceGroups:
-    - coveredResources: ["cpu", "memory", "nvidia.com/gpu"]
+    - coveredResources: ["cpu", "memory", "platform/vram-mib", "platform/gpu-shared"]
       flavors:
         - name: gpu-shared
           resources:
             - { name: cpu, nominalQuota: "2" }
             - { name: memory, nominalQuota: 8Gi }
-            - { name: nvidia.com/gpu, nominalQuota: "4" }
+            - { name: platform/vram-mib, nominalQuota: "67930" }
+            - { name: platform/gpu-shared, nominalQuota: "4" }
 ---
 # 資料清洗（CPU）
 apiVersion: kueue.x-k8s.io/v1beta2

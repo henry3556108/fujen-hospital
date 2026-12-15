@@ -27,10 +27,15 @@ def test_manifest_is_kueue_managed_and_labelled():
         assert m["spec"]["template"]["metadata"]["labels"][key] == value
     assert m["spec"]["suspend"] is True and m["spec"]["backoffLimit"] == 0
     pod = m["spec"]["template"]["spec"]
-    assert pod["nodeSelector"] == {"platform/pool": "gpu-exclusive"}
+    # GPU 區塊（docs/specs/gpu-ticket-vram.md 9.2）：GPU 工作改導向有獨佔區塊的節點（節點標籤），
+    # 請求自訂資源 platform/gpu-block（區塊數），不再請求 nvidia.com/gpu；Pod 仍帶 platform/pool 標籤
+    assert pod["nodeSelector"] == {"platform/gpu-exclusive": "true"}
+    assert m["spec"]["template"]["metadata"]["labels"]["platform/pool"] == "gpu-exclusive"
+    assert m["spec"]["template"]["metadata"]["annotations"] == {"platform/gpu-count": "1", "platform/vram-mib": "0"}
     assert pod["restartPolicy"] == "Never"
     res = pod["containers"][0]["resources"]
-    assert res["limits"]["nvidia.com/gpu"] == "1" and res["requests"]["nvidia.com/gpu"] == "1"
+    assert res["limits"]["platform/gpu-block"] == "1" and res["requests"]["platform/gpu-block"] == "1"
+    assert "nvidia.com/gpu" not in res["limits"] and "nvidia.com/gpu" not in res["requests"]
     assert {"key": "nvidia.com/gpu", "operator": "Exists", "effect": "NoSchedule"} in pod["tolerations"]
     assert "activeDeadlineSeconds" not in m["spec"]
 
@@ -296,9 +301,16 @@ def test_tc_b05_05_workload_manifest_runs_image_and_command_without_credentials(
     container = pod["containers"][0]
     assert container["image"] == "platform-trainer:dev" and container["command"] == ["python", "-m", "trainer.runner"]
     assert container["imagePullPolicy"] == "IfNotPresent"
-    # 容器拿到的環境變數只有提交者列舉的三個
-    assert {e["name"] for e in container["env"]} == {"JOB_IO_TOKEN", "JOB_IO_URL", "RUN_ID"}
-    assert all("valueFrom" not in e for e in container["env"]) and "envFrom" not in container
+    # 容器拿到的環境變數只有提交者列舉的三個，加上平台的 GPU 變數（放行時選的卡、區塊、VRAM 上限）
+    gpu_env = {"NVIDIA_VISIBLE_DEVICES", "PLATFORM_GPU_BLOCKS", "PLATFORM_VRAM_LIMIT_MIB", "NVIDIA_DRIVER_CAPABILITIES"}
+    assert {e["name"] for e in container["env"]} == {"JOB_IO_TOKEN", "JOB_IO_URL", "RUN_ID"} | gpu_env
+    assert "envFrom" not in container
+    # GPU 變數只從自己 Pod 的 platform/* 註記取值（downward API）；沒有任何 Secret／ConfigMap 參照
+    for e in container["env"]:
+        if "valueFrom" in e:
+            assert set(e["valueFrom"]) == {"fieldRef"}, e
+            assert e["valueFrom"]["fieldRef"]["fieldPath"].startswith("metadata.annotations['platform/"), e
+    assert {e["name"] for e in container["env"] if "valueFrom" in e} == gpu_env - {"NVIDIA_DRIVER_CAPABILITIES"}
     # 不掛 ServiceAccount token、不注入叢集服務位址、沒有 Secret／ConfigMap／hostPath 掛載
     assert pod["automountServiceAccountToken"] is False and pod["enableServiceLinks"] is False
     assert "serviceAccountName" not in pod
@@ -313,8 +325,9 @@ def test_workload_manifest_keeps_kueue_queue_labels_gpu_and_deadline():
     assert m["metadata"]["labels"]["kueue.x-k8s.io/queue-name"] == "gpu-exclusive" and m["spec"]["suspend"] is True
     # Pod 也帶 platform/pool：路由檢查（招標九-4）以 Pod 標籤判斷宣告的池
     assert m["spec"]["template"]["metadata"]["labels"] == LABELS | {"platform/pool": "gpu-exclusive"}
-    assert pod["nodeSelector"] == {"platform/pool": "gpu-exclusive"}
-    assert pod["containers"][0]["resources"]["limits"] == {"memory": "1024Mi", "nvidia.com/gpu": "1"}
+    # GPU 區塊：導向有獨佔區塊的節點、請求區塊數
+    assert pod["nodeSelector"] == {"platform/gpu-exclusive": "true"}
+    assert pod["containers"][0]["resources"]["limits"] == {"memory": "1024Mi", "platform/gpu-block": "1"}
     assert {"key": "nvidia.com/gpu", "operator": "Exists", "effect": "NoSchedule"} in pod["tolerations"]
     assert m["spec"]["activeDeadlineSeconds"] == 90 and m["spec"]["backoffLimit"] == 0
 
@@ -375,30 +388,46 @@ def test_pinned_shared_from_env():
     assert PinnedShared.from_env({"GPU_SHARED_DEVICES": "GPU-a", "GPU_SHARED_RESOURCE": "x/y"}).resource == "x/y"
 
 
-def test_pinned_shared_job_requests_custom_resource_and_is_pointed_at_shared_card():
+# 2026-12-15 起 GPU 改用區塊（docs/specs/gpu-ticket-vram.md 9.2），build_job_manifest 的 pinned 參數保留相容但不再使用：
+# 下面三個測試由「共享卡固定」改寫成區塊模式的等價斷言（共享工作請求自訂資源、卡由放行時的註記指定、
+# 獨佔／CPU 工作不受影響、送出不改節點）。
+
+def test_block_shared_job_requests_shared_resources_and_card_comes_from_placement():
     spec = gpu_spec(queue="gpu-shared", pool="gpu-shared", image="platform-trainer:dev", command=("python",),
-                    memory_mb=1024, env=(("RUN_ID", "7"), ("NVIDIA_VISIBLE_DEVICES", "all")))
-    pod = build_job_manifest(spec, namespace="n", image="x", pinned=PINNED)["spec"]["template"]["spec"]
+                    memory_mb=1024, env=(("RUN_ID", "7"), ("NVIDIA_VISIBLE_DEVICES", "all")), gpu_count=1,
+                    vram_mib=4096)
+    m = build_job_manifest(spec, namespace="n", image="x", pinned=PINNED)
+    pod = m["spec"]["template"]["spec"]
     c = pod["containers"][0]
-    assert c["resources"]["limits"] == {"memory": "1024Mi", "platform/gpu-shared": "1"}
-    assert c["resources"]["requests"]["platform/gpu-shared"] == "1" and "nvidia.com/gpu" not in c["resources"]["requests"]
-    env = [(e["name"], e["value"]) for e in c["env"]]
-    # 工作自己帶的 NVIDIA_VISIBLE_DEVICES 不能蓋過共享卡
-    assert env == [("RUN_ID", "7"), ("NVIDIA_VISIBLE_DEVICES", "GPU-aaa"), ("NVIDIA_DRIVER_CAPABILITIES", "compute,utility")]
-    fake = build_job_manifest(gpu_spec(queue="gpu-shared", pool="gpu-shared"), namespace="n", image="b", pinned=PINNED)
-    assert fake["spec"]["template"]["spec"]["containers"][0]["resources"]["limits"]["platform/gpu-shared"] == "1"
+    assert c["resources"]["limits"] == {"memory": "1024Mi", "platform/gpu-shared": "1", "platform/vram-mib": "4096"}
+    assert c["resources"]["requests"]["platform/vram-mib"] == "4096" and "nvidia.com/gpu" not in c["resources"]["requests"]
+    assert pod["nodeSelector"] == {"platform/gpu-shared": "true"}
+    assert m["spec"]["template"]["metadata"]["annotations"] == {"platform/gpu-count": "1", "platform/vram-mib": "4096"}
+    env = {e["name"]: e for e in c["env"]}
+    # 工作自己帶的 NVIDIA_VISIBLE_DEVICES 不能蓋過放行時選的卡（Pod 註記 platform/gpu-devices）
+    assert [e["name"] for e in c["env"]].count("NVIDIA_VISIBLE_DEVICES") == 1
+    assert env["NVIDIA_VISIBLE_DEVICES"]["valueFrom"]["fieldRef"]["fieldPath"] == \
+        "metadata.annotations['platform/gpu-devices']"
+    assert env["NVIDIA_DRIVER_CAPABILITIES"]["value"] == "compute,utility" and env["RUN_ID"]["value"] == "7"
+    # 共享池一件工作只放一個區塊（給 2 也只請求 1）
+    two = build_job_manifest(gpu_spec(queue="gpu-shared", pool="gpu-shared", gpu_count=2, vram_mib=1024),
+                             namespace="n", image="b")
+    assert two["spec"]["template"]["spec"]["containers"][0]["resources"]["limits"]["platform/gpu-shared"] == "1"
 
 
-def test_pinned_exclusive_and_cpu_jobs_are_unchanged():
-    excl = build_job_manifest(workload_spec(), namespace="n", image="x", pinned=PINNED)["spec"]["template"]["spec"]
-    c = excl["containers"][0]
-    assert c["resources"]["limits"]["nvidia.com/gpu"] == "1"
-    assert not any(e["name"] == "NVIDIA_VISIBLE_DEVICES" for e in c["env"])
+def test_block_exclusive_and_cpu_jobs_and_pinned_is_ignored():
+    excl = build_job_manifest(workload_spec(gpu_count=2), namespace="n", image="x", pinned=PINNED)
+    c = excl["spec"]["template"]["spec"]["containers"][0]
+    assert c["resources"]["limits"]["platform/gpu-block"] == "2" and "nvidia.com/gpu" not in c["resources"]["limits"]
+    assert excl["spec"]["template"]["spec"]["nodeSelector"] == {"platform/gpu-exclusive": "true"}
     assert build_job_manifest(workload_spec(), namespace="n", image="x") == build_job_manifest(
-        workload_spec(), namespace="n", image="x", pinned=None)
+        workload_spec(), namespace="n", image="x", pinned=PINNED)
     cpu = build_job_manifest(workload_spec(gpus=0, queue="gpu-shared", pool="gpu-shared"), namespace="n", image="x",
-                             pinned=PINNED)["spec"]["template"]["spec"]["containers"][0]
-    assert set(cpu["resources"]["limits"]) == {"memory"} and not any(e["name"].startswith("NVIDIA") for e in cpu["env"])
+                             pinned=PINNED)["spec"]["template"]["spec"]
+    c = cpu["containers"][0]
+    assert set(c["resources"]["limits"]) == {"memory"} and not any(e["name"].startswith(("NVIDIA", "PLATFORM_"))
+                                                                   for e in c["env"])
+    assert cpu["nodeSelector"] == {"platform/pool": "gpu-shared"} and cpu["tolerations"] == []
 
 
 def single_node(shared=None, replicas=None, whole=2):
@@ -437,15 +466,22 @@ def test_pinned_ensure_shared_capacity_restores_after_kubelet_reset():
     assert ok.patched == []
 
 
-def test_pinned_submit_of_shared_job_ensures_capacity_first():
-    core, batch = FakeCore(nodes=[single_node(shared=0, replicas=4)]), FakeBatch()
+def test_block_submit_does_not_touch_nodes_and_ensure_capacity_restores_from_annotation():
+    """區塊模式：送出只建立 Job（不再像共享卡固定時先補節點份數）；kubelet 清掉的自訂資源由同步迴圈的
+    ensure_capacity() 依節點註記 platform/gpu-capacity 補回。"""
+    import json
+    n = single_node(shared=0, replicas=4)
+    values = {"platform/gpu-block": 2, "platform/gpu-shared": 4, "platform/vram-mib": 18778}
+    n.metadata.annotations = {"platform/gpu-capacity": json.dumps(values)}
+    core, batch = FakeCore(nodes=[n]), FakeBatch()
     b = make_backend(core=core, batch=batch)
-    b.pinned = PINNED
-    b.submit(gpu_spec(name="excl"))
+    b.submit(gpu_spec(name="s1", queue="gpu-shared", pool="gpu-shared", vram_mib=4096))
     assert core.patched == []
-    b.submit(gpu_spec(name="s1", queue="gpu-shared", pool="gpu-shared"))
-    assert core.patched == [("maies", {"status": {"capacity": {"platform/gpu-shared": "4"}}})]
     assert batch.created[-1]["spec"]["template"]["spec"]["containers"][0]["resources"]["limits"]["platform/gpu-shared"] == "1"
+    b.ensure_capacity()
+    status = [body for name, body in core.patched if name == "maies"]
+    assert status == [{"status": {"capacity": {"platform/gpu-block": "2", "platform/vram-mib": "18778",
+                                               "platform/gpu-shared": "4"}}}]
 
 
 def test_pinned_node_info_and_allocations_split_shared_and_whole_cards():

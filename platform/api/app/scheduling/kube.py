@@ -10,6 +10,11 @@
 - 調整順序與暫存：ClusterQueue 是 StrictFIFO、沒有優先權，Kueue 依 Workload 建立時間放行。
   所以「移到後面」＝刪掉還在等待（suspend）的 Job，以新名稱照原定義重建（新的建立時間排在最後）。
   刪除時帶 resourceVersion 前置條件：Job 一旦被 Kueue 放行（解除 suspend）就刪不掉，不會誤刪即將執行的工作。
+- GPU 區塊（docs/specs/gpu-ticket-vram.md 9.3，2026-12-15 起）：GPU 工作不再要求 nvidia.com/gpu。
+  獨佔池要 platform/gpu-block × 塊數、共享池要 platform/vram-mib × VRAM＋platform/gpu-shared × 1（節點 status patch 宣告）；
+  Kueue 保留配額後由放行前檢查（placement.py）選區塊，Pod 註記帶區塊與卡的 UUID，容器以 downward API 讀成
+  NVIDIA_VISIBLE_DEVICES、PLATFORM_GPU_BLOCKS、PLATFORM_VRAM_LIMIT_MIB。節點以 platform/gpu-exclusive、
+  platform/gpu-shared 標籤選（單節點兩者皆有），不再用 platform/pool。
 """
 import copy
 import json
@@ -23,6 +28,9 @@ from dataclasses import dataclass, replace
 
 from app.scheduling.backend import (LABEL_GPU_PHYSICAL, LABEL_GPU_PRODUCT, LABEL_GPU_SOURCE, LABEL_POOL, Allocation, BackendJob, GpuCard, JobSpec, NodeInfo,
                                     NotWaiting, PartialReorder, Placement, slot_position)
+from app.scheduling.capacity import EXCLUSIVE, SHARED, Card, Layout, cards_from_env
+from app.scheduling.placement import (ANN_BLOCKS, ANN_DEVICES, ANN_GPU_COUNT, ANN_VRAM, ANN_VRAM_LIMIT,
+                                      PLACEMENT_ANNOTATIONS, RES_BLOCK, RES_SHARED, RES_VRAM, PlacementController)
 from app.scheduling.states import JobStatus
 
 GPU = "nvidia.com/gpu"
@@ -40,6 +48,16 @@ DEVICE_PLUGIN_DAEMONSET = "kube-system/nvidia-device-plugin-daemonset"
 DEVICE_PLUGIN_CONFIG_KEY = "config.yaml"
 REPLICAS_ANNOTATION = "platform/time-slice-replicas"
 SHARED_RESOURCE_DEFAULT = "platform/gpu-shared"
+# GPU 區塊：節點標籤（有獨佔／共享區塊的節點，ResourceFlavor 的 nodeLabels）與節點註記（自訂資源容量，kubelet 清掉時補回）
+LABEL_NODE_EXCLUSIVE = "platform/gpu-exclusive"
+LABEL_NODE_SHARED = "platform/gpu-shared"
+NODE_SELECTOR_BY_POOL = {EXCLUSIVE: LABEL_NODE_EXCLUSIVE, SHARED: LABEL_NODE_SHARED}
+CAPACITY_ANNOTATION = "platform/gpu-capacity"
+BLOCK_RESOURCES = (RES_BLOCK, RES_VRAM, RES_SHARED)
+# 沒有 GPU_CARDS 時（kind 假 GPU）每張卡的總量；與正式機 RTX PRO 6000 相同，畫面數字才一致
+FAKE_GPU_MIB = 97887
+# 用量代理（platform/gpu-usage-agent）：headless Service，每個 GPU 節點一個 Pod，各自回報本機的用量
+GPU_USAGE_AGENT_URL = "http://gpu-usage-agent.monitoring.svc.cluster.local:9411"
 
 log = logging.getLogger(__name__)
 
@@ -86,6 +104,13 @@ def portable_manifest(job) -> dict:
     template_meta.pop("creationTimestamp", None)
     template_meta["labels"] = {k: v for k, v in (template_meta.get("labels") or {}).items()
                                if k not in GENERATED_LABELS}
+    # 放行時 podSetUpdates 加的區塊註記：重建的工作還沒放行，要拿掉（Kueue 不接受 podSetUpdates 改既有的鍵）
+    annotations = {k: v for k, v in (template_meta.get("annotations") or {}).items()
+                   if k not in PLACEMENT_ANNOTATIONS}
+    if annotations:
+        template_meta["annotations"] = annotations
+    else:
+        template_meta.pop("annotations", None)
     out_meta = {"labels": {k: v for k, v in (meta.get("labels") or {}).items() if k not in GENERATED_LABELS}}
     if meta.get("annotations"):
         out_meta["annotations"] = dict(meta["annotations"])
@@ -102,23 +127,23 @@ def is_waiting(job) -> bool:
     return bool(job.spec.suspend) and not _finished(job)
 
 
-def _workload_pod(spec: JobSpec, tolerations: list, gpu: dict, extra_env: tuple = ()) -> dict:
+def _workload_pod(spec: JobSpec, tolerations: list, gpu: dict, env: list[dict], node_selector: dict) -> dict:
     """真實工作的 Pod：不掛 ServiceAccount token、不注入叢集服務的環境變數、以非 root 執行。
-    容器拿到的只有 spec.env（由提交者列舉），所以不會帶到任何平台憑證。"""
+    容器拿到的只有 spec.env（由提交者列舉）與平台的 GPU 變數，所以不會帶到任何平台憑證。"""
     limits = {"memory": f"{spec.memory_mb}Mi"} | ({"cpu": spec.cpu_limit} if spec.cpu_limit else {}) | gpu
     requests = {"cpu": spec.cpu_request, "memory": f"{max(spec.memory_mb // 2, 64)}Mi"} | gpu
     return {
         "restartPolicy": "Never",
         "automountServiceAccountToken": False,
         "enableServiceLinks": False,
-        "nodeSelector": {LABEL_POOL: spec.pool},
+        "nodeSelector": node_selector,
         "tolerations": tolerations,
         "terminationGracePeriodSeconds": 5,
         "securityContext": {"runAsNonRoot": True, "runAsUser": 10001, "runAsGroup": 10001, "fsGroup": 10001},
         "containers": [{
             "name": "job", "image": spec.image, "imagePullPolicy": "IfNotPresent",
             "command": list(spec.command),
-            "env": _env(spec.env, extra_env),
+            "env": env,
             "resources": {"requests": requests, "limits": limits},
             "securityContext": {"allowPrivilegeEscalation": False, "capabilities": {"drop": ["ALL"]}},
             "volumeMounts": [{"name": "work", "mountPath": "/work"}],
@@ -128,27 +153,57 @@ def _workload_pod(spec: JobSpec, tolerations: list, gpu: dict, extra_env: tuple 
 
 
 def _env(env, extra) -> list[dict]:
-    """extra 覆蓋同名變數（共享卡的 NVIDIA_VISIBLE_DEVICES 不能被工作自己的設定改掉）。"""
-    names = {k for k, _ in extra}
-    return [{"name": k, "value": v} for k, v in env if k not in names] + [{"name": k, "value": v} for k, v in extra]
+    """extra（平台設定的變數，值或 valueFrom）覆蓋同名變數：GPU 卡與上限不能被工作自己的設定改掉。"""
+    extra = [e if isinstance(e, dict) else {"name": e[0], "value": e[1]} for e in extra]
+    names = {e["name"] for e in extra}
+    return [{"name": k, "value": v} for k, v in env if k not in names] + extra
 
 
-def _gpu_request(spec: JobSpec, pinned: "PinnedShared | None") -> tuple[str, tuple]:
-    """工作要的 GPU 資源名稱與要加的環境變數：共享卡固定時，共享池的工作改要自訂資源並指到共享卡。"""
-    if pinned and pinned.uses(spec):
-        return pinned.resource, (("NVIDIA_VISIBLE_DEVICES", ",".join(pinned.devices)),
-                                 ("NVIDIA_DRIVER_CAPABILITIES", "compute,utility"))
-    return GPU, ()
+def _annotation_env(name: str, annotation: str) -> dict:
+    return {"name": name, "valueFrom": {"fieldRef": {"fieldPath": f"metadata.annotations['{annotation}']"}}}
+
+
+# 放行時才知道區塊與卡：Pod 註記（placement.py 的 podSetUpdates）經 downward API 給容器
+GPU_ENV = (
+    _annotation_env("NVIDIA_VISIBLE_DEVICES", ANN_DEVICES),
+    _annotation_env("PLATFORM_GPU_BLOCKS", ANN_BLOCKS),
+    _annotation_env("PLATFORM_VRAM_LIMIT_MIB", ANN_VRAM_LIMIT),
+    {"name": "NVIDIA_DRIVER_CAPABILITIES", "value": "compute,utility"},
+)
+
+
+def gpu_count(spec: JobSpec) -> int:
+    """JobSpec.gpu_count（區塊數）；舊的呼叫端只給 gpus。"""
+    return int(getattr(spec, "gpu_count", 0) or spec.gpus or 0)
+
+
+def _gpu_parts(spec: JobSpec) -> tuple[dict, list, dict, dict]:
+    """GPU 工作的（資源請求、環境變數、nodeSelector、Pod 註記）。CPU 工作：資源與註記空、nodeSelector 用 platform/pool。"""
+    count = gpu_count(spec)
+    if not count or spec.pool not in NODE_SELECTOR_BY_POOL:
+        return {}, [], {LABEL_POOL: spec.pool}, {}
+    vram = int(getattr(spec, "vram_mib", 0) or 0)
+    if spec.pool == EXCLUSIVE:
+        resources = {RES_BLOCK: str(count)}
+    else:
+        count = 1   # 共享池一件工作只放在一個區塊
+        resources = {RES_SHARED: "1"} | ({RES_VRAM: str(vram)} if vram > 0 else {})
+    annotations = {ANN_GPU_COUNT: str(count), ANN_VRAM: str(vram)}
+    return resources, list(GPU_ENV), {NODE_SELECTOR_BY_POOL[spec.pool]: "true"}, annotations
 
 
 def build_job_manifest(spec: JobSpec, *, namespace: str, image: str, pinned: "PinnedShared | None" = None) -> dict:
-    resource, extra_env = _gpu_request(spec, pinned)
+    """pinned 保留參數相容（2026-12-15 起 GPU 改用區塊，不再使用）。"""
+    gpu, gpu_env, node_selector, annotations = _gpu_parts(spec)
+    tolerations = [{"key": GPU, "operator": "Exists", "effect": "NoSchedule"}] if gpu else []
+    template_meta = {"labels": dict(spec.labels) | {LABEL_POOL: spec.pool}}
+    if annotations:
+        template_meta["annotations"] = annotations
     if spec.command:
-        gpu = {resource: str(spec.gpus)} if spec.gpus else {}
-        tolerations = [{"key": GPU, "operator": "Exists", "effect": "NoSchedule"}] if spec.gpus else []
         job_spec = {"suspend": True, "backoffLimit": 0, "ttlSecondsAfterFinished": 86400,
-                    "template": {"metadata": {"labels": dict(spec.labels) | {LABEL_POOL: spec.pool}},
-                                 "spec": _workload_pod(spec, tolerations, gpu, extra_env)}}
+                    "template": {"metadata": template_meta,
+                                 "spec": _workload_pod(spec, tolerations, gpu, _env(spec.env, gpu_env),
+                                                       node_selector)}}
         if spec.timeout_seconds:
             job_spec["activeDeadlineSeconds"] = spec.timeout_seconds
         return {"apiVersion": "batch/v1", "kind": "Job",
@@ -158,28 +213,24 @@ def build_job_manifest(spec: JobSpec, *, namespace: str, image: str, pinned: "Pi
     # 假工作：在記憶體型 emptyDir 寫入 memory_mb 的資料（算進 Pod 記憶體），睡 duration 秒，再以 0 或 1 結束
     script = (f"dd if=/dev/zero of=/scratch/alloc bs=1M count={spec.memory_mb} 2>/dev/null; "
               f"sleep {spec.duration_seconds}; exit {1 if spec.fail else 0}")
-    requests = {"cpu": spec.cpu_request, "memory": f"{spec.memory_mb + 16}Mi"}
-    limits = {"memory": f"{max(spec.memory_mb + 48, spec.memory_limit_mb or 0)}Mi"}
+    requests = {"cpu": spec.cpu_request, "memory": f"{spec.memory_mb + 16}Mi"} | gpu
+    limits = {"memory": f"{max(spec.memory_mb + 48, spec.memory_limit_mb or 0)}Mi"} | gpu
     if spec.cpu_limit:
         limits["cpu"] = spec.cpu_limit
-    tolerations = []
-    if spec.gpus:
-        requests[resource] = limits[resource] = str(spec.gpus)
-        tolerations.append({"key": GPU, "operator": "Exists", "effect": "NoSchedule"})
     job_spec = {
         "suspend": True,
         "backoffLimit": 0,
         "ttlSecondsAfterFinished": 86400,
         "template": {
-            "metadata": {"labels": dict(spec.labels) | {LABEL_POOL: spec.pool}},
+            "metadata": template_meta,
             "spec": {
                 "restartPolicy": "Never",
-                "nodeSelector": {LABEL_POOL: spec.pool},
+                "nodeSelector": node_selector,
                 "tolerations": tolerations,
                 "terminationGracePeriodSeconds": 1,
                 "containers": [{
                     "name": "job", "image": image, "command": ["sh", "-c", script],
-                    "env": _env((), extra_env),
+                    "env": _env((), gpu_env),
                     "resources": {"requests": requests, "limits": limits},
                     "volumeMounts": [{"name": "scratch", "mountPath": "/scratch"}],
                 }],
@@ -300,12 +351,101 @@ def _pod_gpus(pod, resource: str = GPU) -> int:
     return sum(_qty((c.resources.limits or {}).get(resource)) for c in pod.spec.containers if c.resources)
 
 
+def _selector_pool(selector: dict | None) -> str | None:
+    """Pod 的 nodeSelector 指向哪個池：CPU 工作看 platform/pool；GPU 工作看區塊標籤（platform/gpu-exclusive 等）。"""
+    selector = selector or {}
+    for pool, label in NODE_SELECTOR_BY_POOL.items():
+        if selector.get(label) == "true":
+            return pool
+    return selector.get(LABEL_POOL)
+
+
+def _block_selector(selector: dict | None) -> str | None:
+    """GPU 區塊工作的 nodeSelector 標籤（platform/gpu-exclusive 或 platform/gpu-shared）；不是區塊工作回 None。"""
+    selector = selector or {}
+    return next((label for label in NODE_SELECTOR_BY_POOL.values() if selector.get(label) == "true"), None)
+
+
 def _own_namespace() -> str | None:
     try:
         with open("/var/run/secrets/kubernetes.io/serviceaccount/namespace", encoding="utf-8") as f:
             return f.read().strip() or None
     except OSError:
         return None
+
+
+def _gpu_node(node) -> bool:
+    """有 GPU 的節點：GPU 池（platform/pool）或 platform/gpu-physical／nvidia.com/gpu 有數量。"""
+    labels = node.metadata.labels or {}
+    capacity = (node.status.capacity or {}) if node.status else {}
+    return (labels.get(LABEL_POOL) in (EXCLUSIVE, SHARED) or _qty(labels.get(LABEL_GPU_PHYSICAL)) > 0
+            or _qty(capacity.get(GPU)) > 0)
+
+
+def _has_block_labels(node) -> bool:
+    labels = node.metadata.labels or {}
+    return LABEL_NODE_EXCLUSIVE in labels or LABEL_NODE_SHARED in labels
+
+
+def resident_count(layout: Layout) -> int:
+    """常駐服務（Ollama、MONAI Label…）的個數：resident_reserve 裡保留量大於 0 的項目。畫面上各占常駐區塊的一份。"""
+    if layout.resident_block is None:
+        return 0
+    return sum(1 for v in layout.settings.resident_reserve.values() if int(v) > 0)
+
+
+def slots_of(layout: Layout, block) -> int:
+    """區塊在 GPU Dashboard 上的份數：獨佔＝1；共享＝同時執行數上限（常駐區塊再加常駐服務的份數）。"""
+    if block.pool == EXCLUSIVE:
+        return 1
+    extra = resident_count(layout) if layout.resident_block and block.id == layout.resident_block.id else 0
+    return max(1, layout.settings.max_concurrent_shared) + extra
+
+
+def block_slots(layout: Layout) -> tuple[dict[int, int], dict[int, int], dict[str, int]]:
+    """（每張卡的份數、每張卡常駐服務占的份數、每個區塊的工作從第幾份開始）。
+    同一張卡上常駐區塊排最前面（常駐服務占它的前幾份，與舊畫面「常駐在前」一致），其餘區塊依號碼。"""
+    slots: dict[int, int] = defaultdict(int)
+    reserved: dict[int, int] = defaultdict(int)
+    offset: dict[str, int] = {}
+    resident = layout.resident_block
+    for space in layout.cards:
+        index = space.card.index
+        on_card = sorted((b for b in layout.blocks if b.card.index == index),
+                         key=lambda b: (not (resident is not None and b.id == resident.id), b.number))
+        for b in on_card:
+            start = slots[index]
+            if resident is not None and b.id == resident.id:
+                reserved[index] = resident_count(layout)
+                start += reserved[index]
+            offset[b.id] = start
+            slots[index] += slots_of(layout, b)
+    return dict(slots), dict(reserved), offset
+
+
+def _query_usage_agents(url: str, timeout: float = 2.0) -> list[dict]:
+    """查每個用量代理（headless Service 解析出所有 Pod IP）的 GET /usage。讀不到的節點略過。"""
+    import socket
+    import urllib.request
+    from urllib.parse import urlsplit
+
+    parts = urlsplit(url)
+    host, port = parts.hostname or "", parts.port or 80
+    try:
+        addrs = sorted({a[4][0] for a in socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)})
+    except OSError:
+        return []
+    rows: list[dict] = []
+    for addr in addrs:
+        target = f"{parts.scheme or 'http'}://{'[' + addr + ']' if ':' in addr else addr}:{port}/usage"
+        try:
+            with urllib.request.urlopen(target, timeout=timeout) as resp:    # noqa: S310 —— 叢集內固定網址
+                data = json.loads(resp.read().decode("utf-8") or "[]")
+        except (OSError, ValueError):
+            log.debug("GPU 用量代理 %s 讀取失敗", target, exc_info=True)
+            continue
+        rows.extend(r for r in data if isinstance(r, dict))
+    return rows
 
 
 class KubernetesJobBackend:
@@ -326,6 +466,11 @@ class KubernetesJobBackend:
         self._lock = threading.RLock()
         # 平台服務所在的命名空間（路由檢查用）；叢集內以 ServiceAccount 的命名空間為準
         self.platform_namespace = os.environ.get("PLATFORM_NAMESPACE") or _own_namespace() or "ai-platform"
+        # GPU 區塊：configure_capacity 記住的配置（放行時選區塊用）與放行前檢查
+        self._layout: Layout | None = None
+        self._layout_missing_logged = False
+        self.placement = PlacementController(custom=custom, core=core, namespace=namespace)
+        self.gpu_usage_agent_url = os.environ.get("GPU_USAGE_AGENT_URL", GPU_USAGE_AGENT_URL)
 
     @classmethod
     def from_env(cls) -> "KubernetesJobBackend":
@@ -346,10 +491,7 @@ class KubernetesJobBackend:
 
     # --- JobBackend ---
     def submit(self, spec: JobSpec) -> None:
-        if self.pinned and self.pinned.uses(spec):
-            self.ensure_shared_capacity()
-        self._create(spec.queue, build_job_manifest(spec, namespace=self.namespace, image=self.image,
-                                                    pinned=self.pinned))
+        self._create(spec.queue, build_job_manifest(spec, namespace=self.namespace, image=self.image))
 
     def _create(self, queue: str, manifest: dict) -> None:
         with self._lock:
@@ -401,11 +543,14 @@ class KubernetesJobBackend:
         return out
 
     def nodes(self) -> list[NodeInfo]:
-        resource = self.pinned.resource if self.pinned else None
+        layout = self._layout
+        resource = self.pinned.resource if self.pinned and layout is None else None
         usage = self._node_usage()
         infos = [node_info(n, resource) for n in self.core.list_node().items]
         infos = [replace(i, cpu_usage=usage[i.name][0], memory_usage=usage[i.name][1]) if i.name in usage else i
                  for i in infos]
+        if layout is not None:
+            return [self._with_blocks(i, layout) for i in infos]
         if self.pinned:
             return [self._with_layout(i) for i in infos]
         # 常駐服務的份數依節點名稱順序算在有真 GPU 的節點上（單節點部署就是那一台）
@@ -433,6 +578,22 @@ class KubernetesJobBackend:
         for k in range(max(0, info.gpu_physical - shared_cards)):
             cards.append(GpuCard(index=shared_cards + k, pool="gpu-exclusive", slots=1))
         return replace(info, gpus=tuple(cards), gpu_reserved=sum(c.reserved for c in cards))
+
+    @staticmethod
+    def _with_blocks(info: NodeInfo, layout: Layout) -> NodeInfo:
+        """區塊模式：實體卡＝layout 裡所在節點是這台的卡（GPU_CARDS，不把區塊算成卡），每張卡的份數見 block_slots。
+        nvidia.com/gpu（device plugin time-slicing）與 platform/gpu-physical 標籤都不再用來算卡與份數。"""
+        slots, reserved, _ = block_slots(layout)
+        cards = []
+        for space in sorted((c for c in layout.cards if c.card.node == info.name), key=lambda c: c.card.index):
+            index = space.card.index
+            pools = {b.pool for b in layout.blocks if b.card.index == index}
+            pool = SHARED if SHARED in pools else EXCLUSIVE if pools else (info.pool or "")
+            cards.append(GpuCard(index=index, pool=pool, slots=slots.get(index, 0), reserved=reserved.get(index, 0)))
+        total = sum(c.slots for c in cards)
+        shared = sum(slots_of(layout, b) for b in layout.shared if b.card.node == info.name)
+        return replace(info, gpu_physical=len(cards), gpu_capacity=total, gpu_allocatable=total, gpus=tuple(cards),
+                       gpu_reserved=sum(c.reserved for c in cards), shared_capacity=shared)
 
     def queue_usage(self) -> dict[str, dict]:
         """各 ClusterQueue 的配額（spec nominalQuota）與已放行工作的用量（status.flavorsUsage）。只讀。"""
@@ -476,25 +637,54 @@ class KubernetesJobBackend:
                 rows.append(Placement(namespace=ns, kind=kind, workload=w.metadata.name, declared_pool=declared,
                                       pod=p.metadata.name, pod_pool=(p.spec.node_selector or {}).get(LABEL_POOL),
                                       node=p.spec.node_name, phase=(p.status.phase if p.status else "") or ""))
+        node_labels: dict[str, dict] | None = None
         for p in self.core.list_namespaced_pod(self.namespace, label_selector="platform/job-id").items:
             labels = p.metadata.labels or {}
+            pod_pool = _selector_pool(p.spec.node_selector)
+            block_label = _block_selector(p.spec.node_selector)
+            if block_label and p.spec.node_name:
+                # GPU 區塊工作以 platform/gpu-exclusive／gpu-shared 選節點（單節點兩者皆有），不是 platform/pool；
+                # 節點確實有這個標籤＝排對了，以節點的池回報（路由檢查比對節點的 platform/pool）
+                if node_labels is None:
+                    node_labels = {n.metadata.name: (n.metadata.labels or {}) for n in self.core.list_node().items}
+                on = node_labels.get(p.spec.node_name) or {}
+                if on.get(block_label) == "true" and on.get(LABEL_POOL):
+                    pod_pool = on[LABEL_POOL]
             rows.append(Placement(namespace=self.namespace, kind="Job", workload=labels.get("job-name", p.metadata.name),
                                   declared_pool=labels.get(LABEL_POOL), pod=p.metadata.name,
-                                  pod_pool=(p.spec.node_selector or {}).get(LABEL_POOL), node=p.spec.node_name,
+                                  pod_pool=pod_pool, node=p.spec.node_name,
                                   phase=(p.status.phase if p.status else "") or ""))
         return rows
 
+    def list_job_names(self) -> dict[str, float]:
+        """工作命名空間裡平台建立的 Job（帶 platform/job-id 標籤）：名稱 → 建立時間（epoch 秒）。
+        同步迴圈以此找出資料庫沒有對應工作的孤兒 Job（例如送出後交易回滾）。只讀。"""
+        from datetime import datetime
+
+        out: dict[str, float] = {}
+        for j in self.batch.list_namespaced_job(self.namespace, label_selector="platform/job-id").items:
+            created = j.metadata.creation_timestamp
+            if isinstance(created, str):
+                created = datetime.fromisoformat(created.replace("Z", "+00:00"))
+            out[j.metadata.name] = created.timestamp() if created is not None else 0.0
+        return out
+
     def allocations(self) -> list[Allocation]:
-        nodes = {n.name: n for n in self.nodes()}
         pods = self.core.list_namespaced_pod(self.namespace, label_selector="platform/job-id",
                                              field_selector="status.phase=Running").items
+        if self._layout is not None:
+            # 區塊模式：只看帶區塊註記的工作；nvidia.com/gpu 與舊的固定共享卡份數不再用
+            return self._block_allocations(pods)
+        nodes = {n.name: n for n in self.nodes()}
         shared_resource = self.pinned.resource if self.pinned else None
+        rows = []
         by_node = defaultdict(list)
         for p in pods:
+            if ANN_BLOCKS in (p.metadata.annotations or {}):
+                continue
             uses = _pod_gpus(p) or (shared_resource and _pod_gpus(p, shared_resource))
             if p.status.phase == "Running" and uses and p.spec.node_name in nodes:
                 by_node[p.spec.node_name].append(p)
-        rows = []
         for node_name, node_pods in by_node.items():
             info = nodes[node_name]
             next_slot = next_shared = 0
@@ -524,6 +714,34 @@ class KubernetesJobBackend:
                                                           info.gpu_capacity or 1)
                     rows.append(Allocation(gpu_index=gpu_index, slot=time_slice, **row))
                     next_slot += 1
+        return rows
+
+    def _block_allocations(self, pods) -> list[Allocation]:
+        """區塊工作的卡號＝區塊所在卡（GPU_CARDS 的編號，與 nodes() 的 gpus 一致）；slot＝區塊在那張卡上的份數位置
+        （block_slots：常駐服務在前；共享區塊裡的多件工作依開始時間各占一份，不重疊）。沒有配置時不回報。"""
+        layout = self._layout
+        if layout is None:
+            return []
+        _, _, offset = block_slots(layout)
+        seen: dict[str, int] = defaultdict(int)
+        rows = []
+        ordered = sorted(pods, key=lambda p: (p.status is None or p.status.start_time is None,
+                                              (p.status.start_time if p.status else None) or 0, p.metadata.name))
+        for p in ordered:
+            ann = p.metadata.annotations or {}
+            if ANN_BLOCKS not in ann or (p.status and p.status.phase != "Running"):
+                continue
+            labels = p.metadata.labels or {}
+            for bid in (b.strip() for b in ann[ANN_BLOCKS].split(",") if b.strip()):
+                block = layout.block(bid)
+                if block is None:
+                    continue
+                slot = offset.get(bid, 0) + seen[bid]
+                if block.pool == SHARED:
+                    seen[bid] += 1
+                rows.append(Allocation(node=p.spec.node_name or block.card.node, gpu_index=block.card.index,
+                                       slot=slot, job_name=labels.get("job-name", p.metadata.name),
+                                       labels={k: v for k, v in labels.items() if k.startswith("platform/")}))
         return rows
 
     def configure_shared(self, replicas: int) -> None:
@@ -593,6 +811,204 @@ class KubernetesJobBackend:
         self.apps.patch_namespaced_daemon_set(
             ds_name, ds_ns,
             {"spec": {"template": {"metadata": {"annotations": {REPLICAS_ANNOTATION: str(replicas)}}}}})
+
+    # --- GPU 區塊（docs/specs/gpu-ticket-vram.md 9.2、9.3） ---
+    def cards(self) -> list[Card]:
+        """實體卡清單。GPU_CARDS（部署事實，正式機 overlay 設定）優先；沒設時由節點推算（kind 假 GPU）：
+        有 GPU 的節點依「共享池節點在前、再依名稱」編號，每個節點 platform/gpu-physical 張，UUID 是假的。"""
+        listed = cards_from_env()
+        if listed:
+            if any(not c.node for c in listed):
+                gpu_nodes = [n.metadata.name for n in self.core.list_node().items if _gpu_node(n)]
+                if len(gpu_nodes) == 1:   # 單節點：GPU_CARDS 可以不寫 @節點
+                    listed = [c if c.node else replace(c, node=gpu_nodes[0]) for c in listed]
+            return listed
+        nodes = [n for n in self.core.list_node().items if _gpu_node(n)]
+        nodes.sort(key=lambda n: ((n.metadata.labels or {}).get(LABEL_POOL) != SHARED, n.metadata.name))
+        out: list[Card] = []
+        for n in nodes:
+            labels = n.metadata.labels or {}
+            physical = _qty(labels.get(LABEL_GPU_PHYSICAL)) or 1
+            total = _qty(labels.get("nvidia.com/gpu.memory")) or FAKE_GPU_MIB
+            for i in range(physical):
+                out.append(Card(index=len(out), uuid=f"GPU-fake-{n.metadata.name}-{i}", total_mib=total,
+                                node=n.metadata.name))
+        return out
+
+    @staticmethod
+    def node_capacity(layout: Layout) -> dict[str, dict[str, int]]:
+        """每個節點要宣告的自訂資源。共享池同時執行數只宣告在常駐區塊所在節點；
+        共享區塊在多個節點時按共享區塊數比例分配（每個至少 1），餘數給常駐區塊的節點。"""
+        out: dict[str, dict[str, int]] = defaultdict(lambda: {r: 0 for r in BLOCK_RESOURCES})
+        shared_blocks: dict[str, int] = defaultdict(int)
+        for b in layout.blocks:
+            node = b.card.node
+            if b.pool == EXCLUSIVE:
+                out[node][RES_BLOCK] += 1
+            else:
+                out[node][RES_VRAM] += max(0, b.task_limit_mib)
+                shared_blocks[node] += 1
+        limit = layout.settings.max_concurrent_shared
+        resident = layout.resident_block.card.node if layout.resident_block else None
+        total_shared = sum(shared_blocks.values())
+        if total_shared:
+            for node, count in shared_blocks.items():
+                if node != resident:
+                    out[node][RES_SHARED] = max(1, limit * count // total_shared)
+            others = sum(out[n][RES_SHARED] for n in shared_blocks if n != resident)
+            if resident is not None:
+                out[resident][RES_SHARED] = max(1, limit - others)
+        return {k: dict(v) for k, v in out.items()}
+
+    def configure_capacity(self, layout: Layout) -> None:
+        """依區塊設定更新節點標籤、自訂資源（含註記）與 ClusterQueue 配額，並記住 layout 供放行時選區塊。"""
+        with self._lock:
+            self._layout = layout
+            self._check_resident_devices(layout)
+            want = self.node_capacity(layout)
+            if "" in want:
+                log.warning("GPU_CARDS 有卡沒寫所在節點（@節點），這些區塊不會宣告到任何節點")
+                want.pop("")
+            for n in self.core.list_node().items:
+                name = n.metadata.name
+                if name in want:
+                    self._apply_node_capacity(n, want[name])
+                elif CAPACITY_ANNOTATION in (n.metadata.annotations or {}) or _has_block_labels(n):
+                    self._clear_node_capacity(n)
+            self._patch_queue_quota(EXCLUSIVE, {RES_BLOCK: layout.exclusive_count})
+            self._patch_queue_quota(SHARED, {RES_VRAM: layout.shared_total_mib,
+                                             RES_SHARED: layout.settings.max_concurrent_shared})
+        try:
+            self.placement.ensure_check_active()
+        except Exception:      # noqa: BLE001 —— 同步迴圈的 ensure_capacity 會再試
+            log.warning("設定 AdmissionCheck 為 Active 失敗", exc_info=True)
+
+    @staticmethod
+    def _check_resident_devices(layout: Layout, env=os.environ) -> bool:
+        """常駐服務（Ollama、MONAI Label）的 NVIDIA_VISIBLE_DEVICES 來自部署設定 GPU_RESIDENT_DEVICES（components/gpu-blocks），
+        平台扣常駐保留的是號碼最小的共享區塊。兩者指到不同卡時只能記警告（改部署設定、重啟常駐服務），不自動修。"""
+        configured = {d.strip() for d in env.get("GPU_RESIDENT_DEVICES", "").split(",") if d.strip()}
+        block = layout.resident_block
+        if not configured or block is None or block.card.uuid in configured:
+            return True
+        log.warning("常駐區塊 %s 在 GPU %d（%s），但 GPU_RESIDENT_DEVICES＝%s：常駐服務跑在別張卡上，"
+                    "VRAM 記帳會不準。請改 overlay 的 gpu-blocks ConfigMap 並重啟 ollama、monai-label",
+                    block.id, block.card.index, block.card.uuid, ",".join(sorted(configured)))
+        return False
+
+    def _apply_node_capacity(self, node, values: dict[str, int]) -> None:
+        name = node.metadata.name
+        labels = {LABEL_NODE_EXCLUSIVE: "true" if values.get(RES_BLOCK) else None,
+                  LABEL_NODE_SHARED: "true" if values.get(RES_VRAM) or values.get(RES_SHARED) else None}
+        self.core.patch_node(name, {"metadata": {"labels": labels,
+                                                 "annotations": {CAPACITY_ANNOTATION: json.dumps(values, sort_keys=True)}}})
+        capacity = {r: (str(values[r]) if values.get(r) else None) for r in BLOCK_RESOURCES}
+        current = (node.status.capacity or {}) if node.status else {}
+        if any(_qty(current.get(r)) != (values.get(r) or 0) or (r in current and not values.get(r))
+               for r in BLOCK_RESOURCES):
+            self.core.patch_node_status(name, {"status": {"capacity": capacity}})
+
+    def _clear_node_capacity(self, node) -> None:
+        name = node.metadata.name
+        self.core.patch_node(name, {"metadata": {"labels": {LABEL_NODE_EXCLUSIVE: None, LABEL_NODE_SHARED: None},
+                                                 "annotations": {CAPACITY_ANNOTATION: None}}})
+        current = (node.status.capacity or {}) if node.status else {}
+        if any(r in current for r in BLOCK_RESOURCES):
+            self.core.patch_node_status(name, {"status": {"capacity": {r: None for r in BLOCK_RESOURCES}}})
+
+    def _patch_queue_quota(self, name: str, quotas: dict[str, int]) -> None:
+        """改 ClusterQueue 的區塊資源配額，cpu／memory 不動。ClusterQueue 還沒切到區塊模式（coveredResources 沒有這些資源）
+        時只記警告、不改：切換要照 components/gpu-blocks/README.md 一起套用 Kueue 設定。"""
+        cq = self.custom.get_cluster_custom_object(KUEUE_GROUP, KUEUE_VERSION, "clusterqueues", name)
+        groups = cq["spec"]["resourceGroups"]
+        changed = False
+        for group in groups:
+            covered = set(group.get("coveredResources") or [])
+            todo = {r: q for r, q in quotas.items() if r in covered}
+            for flavor in group.get("flavors") or []:
+                items = flavor.setdefault("resources", [])
+                for r, q in todo.items():
+                    item = next((i for i in items if i.get("name") == r), None)
+                    if item is None:
+                        items.append({"name": r, "nominalQuota": str(q)})
+                        changed = True
+                    elif str(item.get("nominalQuota")) != str(q):
+                        item["nominalQuota"] = str(q)
+                        changed = True
+            quotas = {r: q for r, q in quotas.items() if r not in covered}
+        if quotas:
+            log.warning("ClusterQueue %s 沒有涵蓋 %s：還沒切換到 GPU 區塊模式，配額不更新", name, ", ".join(quotas))
+        if changed:
+            self.custom.patch_cluster_custom_object(KUEUE_GROUP, KUEUE_VERSION, "clusterqueues", name,
+                                                    {"spec": {"resourceGroups": groups}})
+
+    def ensure_capacity(self) -> None:
+        """kubelet 重啟可能清掉 status patch 宣告的自訂資源：依節點註記 platform/gpu-capacity 補回容量與標籤。
+        同時確認 AdmissionCheck 是 Active（否則 GPU 佇列不放行）。同步迴圈每次呼叫；失敗只記錄。"""
+        try:
+            for n in self.core.list_node().items:
+                raw = (n.metadata.annotations or {}).get(CAPACITY_ANNOTATION)
+                if not raw:
+                    continue
+                try:
+                    values = {k: int(v) for k, v in json.loads(raw).items() if k in BLOCK_RESOURCES}
+                except (ValueError, TypeError, AttributeError):
+                    log.warning("節點 %s 的 %s 註記看不懂：%s", n.metadata.name, CAPACITY_ANNOTATION, raw)
+                    continue
+                current = (n.status.capacity or {}) if n.status else {}
+                labels = n.metadata.labels or {}
+                missing = [r for r in BLOCK_RESOURCES if _qty(current.get(r)) != values.get(r, 0)]
+                label_ok = ((labels.get(LABEL_NODE_EXCLUSIVE) == "true") == bool(values.get(RES_BLOCK)) and
+                            (labels.get(LABEL_NODE_SHARED) == "true") == bool(values.get(RES_VRAM) or values.get(RES_SHARED)))
+                if missing or not label_ok:
+                    log.warning("節點 %s 的 GPU 區塊資源不符（%s），依註記補回", n.metadata.name, ", ".join(missing) or "標籤")
+                    self._apply_node_capacity(n, values)
+        except Exception:      # noqa: BLE001
+            log.warning("補回 GPU 區塊資源失敗", exc_info=True)
+        try:
+            self.placement.ensure_check_active()
+        except Exception:      # noqa: BLE001
+            log.warning("設定 AdmissionCheck 為 Active 失敗", exc_info=True)
+
+    def place_admitted(self) -> None:
+        """放行前檢查（placement.py）：配額已保留、檢查 Pending 的 Workload 依號碼牌順序選區塊。"""
+        layout = self._layout
+        if layout is None:
+            if not self._layout_missing_logged:
+                log.warning("還沒有 GPU 區塊設定（configure_capacity 未呼叫），GPU 工作暫不放行")
+                self._layout_missing_logged = True
+            return
+        self._layout_missing_logged = False
+        try:
+            self.placement.run(layout)
+        except Exception:      # noqa: BLE001 —— 下一輪再試；不影響同步迴圈的其他步驟
+            log.warning("GPU 區塊放行前檢查失敗", exc_info=True)
+
+    def block_usage(self) -> dict[str, list[tuple[str, int]]]:
+        """區塊代號 → [(k8s Job 名稱, 宣告 VRAM MiB)]，只含已放行（執行中或正在啟動）的工作。
+        有配置時每個區塊都列出（沒有工作＝空清單），與假後端相同。"""
+        out = {b.id: [] for b in self._layout.blocks} if self._layout else {}
+        for block_id, rows in self.placement.usage().items():
+            out.setdefault(block_id, []).extend(rows)
+        return out
+
+    def gpu_usage(self) -> dict[str, int]:
+        """k8s Job 名稱 → 目前實際 VRAM MiB（用量代理 gpu-usage-agent，9.5）。讀不到回 {}。"""
+        rows = _query_usage_agents(self.gpu_usage_agent_url)
+        if not rows:
+            return {}
+        try:
+            pods = self.core.list_namespaced_pod(self.namespace, label_selector="platform/job-id").items
+        except Exception:      # noqa: BLE001
+            log.warning("讀取工作 Pod 失敗，GPU 用量無法對回工作", exc_info=True)
+            return {}
+        job_by_uid = {p.metadata.uid: (p.metadata.labels or {}).get("job-name") for p in pods}
+        out: dict[str, int] = defaultdict(int)
+        for row in rows:
+            job = job_by_uid.get(str(row.get("pod_uid") or ""))
+            if job:
+                out[job] += _qty(row.get("used_mib"))
+        return dict(out)
 
     # --- 佇列順序與暫存 ---
     def order(self, queue: str) -> list[str]:

@@ -1,7 +1,10 @@
 # 平台 API 以叢集內 ServiceAccount 送工作（不用 kubeconfig）。只給 app/scheduling/kube.py 實際呼叫的權限：
-#   platform-jobs：Job 建立／讀取／刪除（cancel 用 Background 刪除，Pod 由 GC 回收）、Pod 讀取（找節點、算 GPU 配置）
-#   叢集：Node 讀取（節點清單、GPU 容量）、Kueue ClusterQueue gpu-shared 讀取與修改（共享份數同步配額）
-# kind overlay 另給 nodes/status patch（假 GPU 的份數）；甲方由 NVIDIA device plugin 管份數，不給。
+#   platform-jobs：Job 建立／讀取／刪除（cancel 用 Background 刪除，Pod 由 GC 回收）、Pod 讀取（找節點、算 GPU 配置）、
+#                  Kueue Workload 讀取與 status 修改（GPU 區塊的放行前檢查，app/scheduling/placement.py）
+#   叢集：Node 讀取（節點清單、GPU 容量）、Kueue ClusterQueue gpu-shared／gpu-exclusive 讀取與修改（區塊配額同步）、
+#         AdmissionCheck platform-gpu-placement 讀取與 status 修改（Active 條件由平台 API 設定）、
+#         Node 與 nodes/status 修改（2026-12-15 GPU 區塊：節點標籤 platform/gpu-exclusive／gpu-shared、
+#         註記 platform/gpu-capacity、自訂資源 platform/gpu-block、platform/vram-mib、platform/gpu-shared）
 apiVersion: v1
 kind: ServiceAccount
 metadata:
@@ -19,6 +22,13 @@ rules:
   - apiGroups: [""]
     resources: ["pods"]
     verbs: ["get", "list", "watch"]
+  # GPU 區塊放行前檢查：列出配額已保留的 Workload，選到區塊後把 admissionChecks 設為 Ready（帶 podSetUpdates）
+  - apiGroups: ["kueue.x-k8s.io"]
+    resources: ["workloads"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: ["kueue.x-k8s.io"]
+    resources: ["workloads/status"]
+    verbs: ["get", "update", "patch"]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
@@ -44,8 +54,19 @@ rules:
     verbs: ["get", "list", "watch"]
   - apiGroups: ["kueue.x-k8s.io"]
     resources: ["clusterqueues"]
-    resourceNames: ["gpu-shared"]
+    resourceNames: ["gpu-shared", "gpu-exclusive"]
     verbs: ["get", "patch"]
+  # GPU 區塊（2026-12-15）：AdmissionCheck 的 Active 條件、節點的區塊標籤與自訂資源
+  - apiGroups: ["kueue.x-k8s.io"]
+    resources: ["admissionchecks"]
+    verbs: ["get", "list"]
+  - apiGroups: ["kueue.x-k8s.io"]
+    resources: ["admissionchecks/status"]
+    resourceNames: ["platform-gpu-placement"]
+    verbs: ["get", "update", "patch"]
+  - apiGroups: [""]
+    resources: ["nodes", "nodes/status"]
+    verbs: ["patch"]
   # 「佇列排程」顯示各佇列的配額與用量（只讀）；「節點」頁的 CPU／記憶體即時用量（metrics-server）
   - apiGroups: ["kueue.x-k8s.io"]
     resources: ["clusterqueues"]

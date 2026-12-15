@@ -8,6 +8,7 @@
 #   dcgm-exporter 9400     ← Prometheus
 #   Mailpit SMTP 1025      ← Alertmanager、平台 API（ALERT_SMTP_HOST）；網頁 8025 ← Traefik（basicAuth，notify-ingress.yaml）
 #   alert-webhook 8080     ← Alertmanager、平台 API（ALERT_WEBHOOK_URL 示範）、Traefik（basicAuth，notify-ingress.yaml）
+#   gpu-usage-agent 9411   ← 平台 API（GPU 區塊的實際 VRAM 用量 GET /usage，kube.py gpu_usage；gpu-usage-agent.yaml）
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata: {name: default-deny-ingress, namespace: monitoring}
@@ -72,3 +73,16 @@ spec:
         - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: ai-platform}}
           podSelector: {matchLabels: {app: api}}
       ports: [{port: 9093, protocol: TCP}]
+---
+# GPU 用量代理（gpu-usage-agent.yaml，headless Service gpu-usage-agent:9411）：只給平台 API 查（app=api，與 alertmanager 同一組選擇器）
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: gpu-usage-agent-from-platform-api, namespace: monitoring}
+spec:
+  podSelector: {matchLabels: {app: gpu-usage-agent}}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: ai-platform}}
+          podSelector: {matchLabels: {app: api}}
+      ports: [{port: 9411, protocol: TCP}]

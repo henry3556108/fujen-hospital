@@ -26,7 +26,7 @@ def test_finished_jobs_are_synced_without_anyone_opening_the_page(client, backen
     session.commit()
     backend.advance(10)                                  # 叢集已完成，資料庫仍是 running
     out = reconcile.sync_active_jobs(session, backend)
-    assert out == {"checked": 1, "changed": 1, "errors": 0}
+    assert out == {"checked": 1, "changed": 1, "errors": 0, "orphans": 0}   # orphans：孤兒 Job 清理件數
     assert session.get(Job, job_id).status == JobStatus.SUCCEEDED.value
 
 

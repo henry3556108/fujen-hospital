@@ -1,6 +1,6 @@
 from datetime import datetime
 
-from sqlalchemy import JSON, DateTime, ForeignKey, Integer, String
+from sqlalchemy import JSON, DateTime, Float, ForeignKey, Integer, String
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.models import Base, utcnow
@@ -36,6 +36,14 @@ class Job(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
     finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
+    # GPU 號碼牌與 VRAM（docs/specs/gpu-ticket-vram.md 9.1）。既有資料庫由 db_init.add_columns 補欄位
+    ticket_no: Mapped[int | None] = mapped_column(Integer, default=None)        # 每個 GPU 池各自遞增；CPU 工作沒有
+    gpu_count: Mapped[int] = mapped_column(Integer, default=0)                  # 區塊數（共享池固定 1、CPU 工作 0）
+    vram_mib: Mapped[int] = mapped_column(Integer, default=0)                   # 每塊宣告的 VRAM
+    vram_source: Mapped[str] = mapped_column(String(16), default="")           # admin｜user｜history｜benchmark｜default
+    peak_vram_mib: Mapped[int | None] = mapped_column(Integer, default=None)    # 執行期間觀察到的最高用量
+    gpu_blocks: Mapped[str] = mapped_column(String(64), default="")            # 放行後的區塊代號，逗號分隔
+    estimate_key: Mapped[dict | None] = mapped_column(JSON, default=None)       # {template, backbone, image_size, batch_size}
 
 
 class JobHold(Base):
@@ -79,3 +87,39 @@ class JobResourceProfile(Base):
     memory_mb: Mapped[int] = mapped_column(Integer)
     updated_by: Mapped[str] = mapped_column(String(64), default="")
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+
+
+class GpuCapacitySettings(Base):
+    """GPU 容量設定，單列（id=1），取代 shared_scheduling_settings（舊表保留，相容 API 讀寫時同步）。
+    blocks 為 BlockDef.to_dict() 清單；空清單＝依實體卡數用 capacity.default_blocks。"""
+    __tablename__ = "gpu_capacity_settings"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    driver_reserve_mib: Mapped[int] = mapped_column(Integer, default=512)
+    safety_margin_pct: Mapped[float] = mapped_column(Float, default=5)
+    resident_reserve: Mapped[dict] = mapped_column(JSON, default=dict)
+    blocks: Mapped[list] = mapped_column(JSON, default=list)
+    max_concurrent_shared: Mapped[int] = mapped_column(Integer, default=4)
+    job_timeout_minutes: Mapped[int] = mapped_column(Integer, default=60)
+    updated_by: Mapped[str] = mapped_column(String(64), default="")
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+
+
+class GpuTicket(Base):
+    """號碼牌計數器：每個 GPU 池一列。取號 SELECT … FOR UPDATE，與建立 Job 同一交易（回滾不跳號）。"""
+    __tablename__ = "gpu_tickets"
+    pool: Mapped[str] = mapped_column(String(64), primary_key=True)
+    next_no: Mapped[int] = mapped_column(Integer, default=1)
+
+
+class VramBenchmark(Base):
+    """VRAM 對照表：範本 × 骨幹 × 影像大小 × batch × GPU 型號 → 實測最高用量（不含 CUDA context 與係數）。"""
+    __tablename__ = "vram_benchmarks"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    template: Mapped[str] = mapped_column(String(64))
+    backbone: Mapped[str] = mapped_column(String(64), default="")
+    image_size: Mapped[int] = mapped_column(Integer, default=0)
+    batch_size: Mapped[int] = mapped_column(Integer, default=0)
+    gpu_product: Mapped[str] = mapped_column(String(128), default="")
+    peak_mib: Mapped[int] = mapped_column(Integer)
+    measured_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    source: Mapped[str] = mapped_column(String(16), default="stage0")   # stage0｜admin

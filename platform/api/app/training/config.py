@@ -428,7 +428,7 @@ def normalise(data: Any) -> dict[str, Any]:
     if not isinstance(data, dict):
         raise ConfigError("訓練設定必須是物件")
     known = {"version", "kind", "source", "split", "seed", "validation", "image", "tabular", "augmentation",
-             "hyperparameters", "label_dataset_id"}
+             "hyperparameters", "label_dataset_id", "vram_override_mib"}
     unknown = sorted(set(data) - known)
     if unknown:
         raise ConfigError(f"不支援的設定欄位：{'、'.join(unknown)}")
@@ -465,12 +465,16 @@ def normalise(data: Any) -> dict[str, Any]:
         if group is not None and group == out["tabular"]["target"]:
             raise ConfigError("分組欄位不能是 Target")
         out["hyperparameters"] = normalise_hyperparameters(data.get("hyperparameters"), allowed, fill=True)
+    # 管理員覆寫的 VRAM 需求（MiB，docs/specs/gpu-ticket-vram.md 9.6）；只有 Admin 能設定（service 檢查）。
+    # 沒設時不出現這個鍵，既有設定正規化後不變
+    if data.get("vram_override_mib") is not None:
+        out["vram_override_mib"] = _number(data["vram_override_mib"], int, "VRAM 覆寫值（MiB）", 256, 1024 * 1024)
     return out
 
 
 def job_config(setting: dict[str, Any], *, executor: str, label_names: list[str] | None = None) -> dict[str, Any]:
     """交給 Job 的 config.json：設定去掉資料來源（資料已凍結在資料包內），加上執行方式。"""
-    config = copy.deepcopy({k: v for k, v in setting.items() if k != "source"})
+    config = copy.deepcopy({k: v for k, v in setting.items() if k not in ("source", "vram_override_mib")})
     config["executor"] = executor
     if "image" in config and not config["image"].get("labels") and label_names:
         config["image"]["labels"] = list(label_names)

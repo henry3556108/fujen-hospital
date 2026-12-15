@@ -1,0 +1,121 @@
+# 正式機 MAIES（k3s 單節點 maies）的 Kueue 物件：GPU 區塊模式。不在 kustomize 裡（叢集層級、與平台 overlay 分開套用），
+# 由 README.md「正式機切換」第 4 步 kubectl apply -f。取代 ~/fujen-prod/cluster/kueue-queues.yaml（time-slicing 版，退回用）。
+# CPU／記憶體配額沿用正式機現值（2026-12-15 kubectl get clusterqueue）：gpu-exclusive、gpu-shared 各 16 核／32Gi，cpu-data 16 核／24Gi。
+# 區塊配額是預設設定（驗收模式：GPU 0 獨佔 24 GB × 2＋共享其餘）算出的初始值，平台 API 啟動後依「GPU 資源設定」同步：
+#   任務空間 (97887−512)×95%＝92,506；共享區塊 92,506−24,576×2＝43,354；扣常駐 Ollama 16,384＋MONAI Label 8,192 ⇒ 18,778 MiB
+# ResourceFlavor 的 nodeLabels 改成 platform/gpu-exclusive／platform/gpu-shared（單節點兩者皆有）；GPU 工作不再帶 platform/pool，
+# 所以單節點導向政策（~/fujen-prod/cluster/single-node-pool-policy.yaml）不會改到 GPU 工作，CPU 工作照舊。
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: platform-jobs
+---
+apiVersion: kueue.x-k8s.io/v1beta2
+kind: ResourceFlavor
+metadata:
+  name: gpu-exclusive
+spec:
+  nodeLabels:
+    platform/gpu-exclusive: "true"
+---
+apiVersion: kueue.x-k8s.io/v1beta2
+kind: ResourceFlavor
+metadata:
+  name: gpu-shared
+spec:
+  nodeLabels:
+    platform/gpu-shared: "true"
+---
+apiVersion: kueue.x-k8s.io/v1beta2
+kind: ResourceFlavor
+metadata:
+  name: cpu-data
+spec:
+  nodeLabels:
+    platform/pool: cpu-data
+---
+# 放行前檢查：平台 API 選區塊（api/app/scheduling/placement.py）。Active 條件由平台 API 設定。
+apiVersion: kueue.x-k8s.io/v1beta2
+kind: AdmissionCheck
+metadata:
+  name: platform-gpu-placement
+spec:
+  controllerName: platform.fujen.ai/gpu-placement
+---
+apiVersion: kueue.x-k8s.io/v1beta2
+kind: ClusterQueue
+metadata:
+  name: gpu-exclusive
+spec:
+  namespaceSelector: {}
+  queueingStrategy: StrictFIFO
+  admissionChecksStrategy:
+    admissionChecks:
+      - name: platform-gpu-placement
+  resourceGroups:
+    - coveredResources: ["cpu", "memory", "platform/gpu-block"]
+      flavors:
+        - name: gpu-exclusive
+          resources:
+            - { name: cpu, nominalQuota: "16" }
+            - { name: memory, nominalQuota: "32Gi" }
+            - { name: platform/gpu-block, nominalQuota: "2" }
+---
+apiVersion: kueue.x-k8s.io/v1beta2
+kind: ClusterQueue
+metadata:
+  name: gpu-shared
+spec:
+  namespaceSelector: {}
+  queueingStrategy: StrictFIFO
+  admissionChecksStrategy:
+    admissionChecks:
+      - name: platform-gpu-placement
+  resourceGroups:
+    - coveredResources: ["cpu", "memory", "platform/vram-mib", "platform/gpu-shared"]
+      flavors:
+        - name: gpu-shared
+          resources:
+            - { name: cpu, nominalQuota: "16" }
+            - { name: memory, nominalQuota: "32Gi" }
+            - { name: platform/vram-mib, nominalQuota: "18778" }
+            - { name: platform/gpu-shared, nominalQuota: "4" }
+---
+apiVersion: kueue.x-k8s.io/v1beta2
+kind: ClusterQueue
+metadata:
+  name: cpu-data
+spec:
+  namespaceSelector: {}
+  queueingStrategy: StrictFIFO
+  resourceGroups:
+    - coveredResources: ["cpu", "memory"]
+      flavors:
+        - name: cpu-data
+          resources:
+            - { name: cpu, nominalQuota: "16" }
+            - { name: memory, nominalQuota: "24Gi" }
+---
+apiVersion: kueue.x-k8s.io/v1beta2
+kind: LocalQueue
+metadata:
+  name: gpu-exclusive
+  namespace: platform-jobs
+spec:
+  clusterQueue: gpu-exclusive
+---
+apiVersion: kueue.x-k8s.io/v1beta2
+kind: LocalQueue
+metadata:
+  name: gpu-shared
+  namespace: platform-jobs
+spec:
+  clusterQueue: gpu-shared
+---
+apiVersion: kueue.x-k8s.io/v1beta2
+kind: LocalQueue
+metadata:
+  name: cpu-data
+  namespace: platform-jobs
+spec:
+  clusterQueue: cpu-data

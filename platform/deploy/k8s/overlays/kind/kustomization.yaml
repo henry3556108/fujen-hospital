@@ -49,6 +49,10 @@ configMapGenerator:
       - ALERT_SMTP_PORT=1025
       - ALERT_EMAIL_FROM=ai-platform@localhost
       - ALERT_EMAIL_TO=ops@ai-platform.test
+      # GPU 區塊（docs/specs/gpu-ticket-vram.md 9.3）：3 張假卡，UUID 是假的。GPU 0 在共享池節點（worker4），GPU 1、2 在獨佔池節點（worker3）。
+      # WSL2 開發機的 worker4 接真 GPU（kind/gpu-node.sh）時，GPU 0 要換成真卡的 UUID（nvidia-smi -L），
+      # 否則 nvidia runtime 找不到 NVIDIA_VISIBLE_DEVICES 指的卡，共享池的工作起不來。
+      - GPU_CARDS=0:GPU-00000000-0000-0000-0000-000000000000:97887@ai-platform-worker4,1:GPU-00000000-0000-0000-0000-000000000001:97887@ai-platform-worker3,2:GPU-00000000-0000-0000-0000-000000000002:97887@ai-platform-worker3
   - name: pacs
     behavior: merge
     literals:

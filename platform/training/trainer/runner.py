@@ -23,12 +23,16 @@ import httpx
 
 PACKAGE = Path(__file__).resolve().parent
 TEMPLATES = PACKAGE / "templates"
+VRAM_GUARD = PACKAGE / "vram_guard"       # sitecustomize：子程式匯入 TensorFlow／PyTorch 時套用 VRAM 上限
 UPLOADS = ("model.h5", "model.pkl", "preprocess.pkl", "metrics.json", "splits.json", "model_card.json",
            "charts.json")
 # 子程序可以看到的環境變數：只有執行 Python 所需的
 PASS_THROUGH = ("PATH", "LANG", "LC_ALL", "TRAIN_THREADS", "TF_CPP_MIN_LOG_LEVEL", "CUDA_VISIBLE_DEVICES",
                 "LD_LIBRARY_PATH", "NVIDIA_VISIBLE_DEVICES", "KERAS_BACKEND", "TF_FORCE_GPU_ALLOW_GROWTH",
-                "CUBLAS_WORKSPACE_CONFIG", "PRETRAINED_WEIGHTS_DIR")      # 預訓練權重的資料夾（GPU 映像內建）
+                "CUBLAS_WORKSPACE_CONFIG", "PRETRAINED_WEIGHTS_DIR",      # 預訓練權重的資料夾（GPU 映像內建）
+                "NVIDIA_DRIVER_CAPABILITIES",
+                "PLATFORM_VRAM_LIMIT_MIB",    # 這次工作的 VRAM 上限（MiB），vram_guard 讀它設框架上限
+                "PLATFORM_GPU_BLOCKS")        # 放行時分到的區塊代號（只用於紀錄）
 
 
 class JobIO:
@@ -62,6 +66,8 @@ def clean_env(workdir: Path) -> dict[str, str]:
     env.setdefault("PATH", "/usr/local/bin:/usr/bin:/bin")
     env |= {"HOME": str(workdir), "PYTHONDONTWRITEBYTECODE": "1", "PYTHONUNBUFFERED": "1",
             "PYTHONIOENCODING": "utf-8", "MPLCONFIGDIR": str(workdir)}
+    if VRAM_GUARD.is_dir():          # 放在最前面：Python 啟動時匯入的 sitecustomize 是 vram_guard 的
+        env["PYTHONPATH"] = str(VRAM_GUARD)
     return env
 
 
@@ -125,8 +131,49 @@ def clip(message: str, limit: int = 1000) -> str:
     return reason + sep + details[-(limit - len(reason) - len(sep)):]
 
 
-def failure_message(code: int, log: str) -> str:
-    """訓練程式失敗：從輸出找出最後一個例外訊息當作原因（範本的錯誤都是繁體中文），堆疊放在技術細節。"""
+# GPU 記憶體不足的字樣（TensorFlow、PyTorch、CUDA／cuBLAS／cuDNN），依可讀性排序：先找最能說明的那一行
+VRAM_OOM = "VRAM_OOM"
+_VRAM_OOM_PATTERNS = (
+    re.compile(r"CUDA out of memory", re.I),
+    re.compile(r"OOM when allocating"),
+    re.compile(r"\bOutOfMemoryError\b"),
+    re.compile(r"ResourceExhaustedError"),
+    re.compile(r"CUDA_ERROR_OUT_OF_MEMORY|cudaErrorMemoryAllocation|CUBLAS_STATUS_ALLOC_FAILED"
+               r"|CUDNN_STATUS_ALLOC_FAILED|CUDNN_STATUS_NOT_ENOUGH_WORKSPACE"),
+    re.compile(r"ran out of memory trying to allocate", re.I),
+)
+_CPU_ALLOCATOR = re.compile(r"allocator\s+(?:mklcpu|cpu)\b", re.I)
+_GPU_HINT = re.compile(r"GPU_\d+_bfc|device:GPU|cuda", re.I)
+
+
+def vram_limit_mib() -> int | None:
+    try:
+        return int(float(os.environ.get("PLATFORM_VRAM_LIMIT_MIB", "")))
+    except ValueError:
+        return None
+
+
+def vram_oom_line(log: str) -> str | None:
+    """輸出中有 GPU 記憶體不足的錯誤 → 回傳那一行（截短）；CPU 配置器的 OOM 不算。"""
+    if _CPU_ALLOCATOR.search(log) and not _GPU_HINT.search(log):
+        return None             # TensorFlow 在 CPU 上配置失敗（主記憶體不足），不是 VRAM
+    lines = [line.strip() for line in log.splitlines() if line.strip()]
+    for pattern in _VRAM_OOM_PATTERNS:
+        for line in reversed(lines):
+            if pattern.search(line) and not _CPU_ALLOCATOR.search(line):
+                return line if len(line) <= 300 else line[:300] + "…"
+    return None
+
+
+def failure_message(code: int, log: str, vram_limit: int | None = None) -> str:
+    """訓練程式失敗：從輸出找出最後一個例外訊息當作原因（範本的錯誤都是繁體中文），堆疊放在技術細節。
+    GPU 記憶體不足時開頭是代碼「VRAM_OOM：」（平台據此算建議值），並附實際錯誤摘要。"""
+    oom = vram_oom_line(log)
+    if oom:
+        limit = f"（上限 {vram_limit} MiB）" if vram_limit else ""
+        reason = (f"{VRAM_OOM}：訓練時 GPU 記憶體不足{limit}。請調低影像尺寸或批次大小、改用較小的骨幹，"
+                  f"或提高 VRAM 需求後重新送出。\n實際錯誤：{oom}")
+        return f"{reason}{DETAILS}訓練程式以 {code} 結束：\n{_tail(log)}"
     reason = ""
     for line in reversed(log.strip().splitlines()):
         match = _EXCEPTION.match(line.strip())
@@ -179,7 +226,7 @@ def run_job(io_: JobIO, workdir: Path, *, python: str = sys.executable, template
             log = (out / "train.log").read_text(encoding="utf-8", errors="replace") + log
         io_.upload("train.log", log.encode("utf-8"))
         if code != 0:
-            io_.complete("failed", failure_message(code, log))
+            io_.complete("failed", failure_message(code, log, vram_limit_mib()))
             return 1
         missing = [n for n in ("model_card.json",) if not (out / n).is_file()]
         if missing or not any((out / n).is_file() for n in ("model.h5", "model.pkl")):

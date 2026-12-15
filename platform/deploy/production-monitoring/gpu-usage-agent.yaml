@@ -1,0 +1,103 @@
+# GPU 用量代理（docs/specs/gpu-ticket-vram.md 9.5）：每台 GPU 節點一份，回報每個 Pod 在每張卡上實際用了多少 VRAM。
+# 平台 API（kube.py gpu_usage）經 headless Service 查每一份的 GET /usage，以 Pod UID 對回工作；超用規則與最高用量由平台判斷。
+# - hostPID：nvidia-smi 回報的是主機的 PID，要讀 /proc/<pid>/cgroup 才知道是哪個 Pod。只讀、不提權、不要求 nvidia.com/gpu。
+# - k3s 預設 runtime 是 nvidia：NVIDIA_VISIBLE_DEVICES=all 看到整台的卡（與 dcgm-exporter 相同做法）。
+# - 節點選擇與 dcgm-exporter 相同（platform/gpu-source＝device-plugin／device-plugin-exclusive）。
+# 映像：platform/gpu-usage-agent 的 Dockerfile（建置與匯入見本目錄 README.md「GPU 用量代理」；改 tag 時同步改下面的 image）。
+# 連入只開給平台 API（networkpolicy.yaml 的 gpu-usage-agent-from-platform-api）。
+# 本檔是唯一的部署定義：本目錄整個同步到正式機 ~/fujen-prod/monitoring，所以放在這裡、不以相對路徑引用 platform/gpu-usage-agent。
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: gpu-usage-agent
+  namespace: monitoring
+---
+# 只讀 Pod（查本節點 Pod 的 namespace／名稱，補在回報裡）；不能讀 Secret、不能修改
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: gpu-usage-agent
+rules:
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["list"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: gpu-usage-agent
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: gpu-usage-agent
+subjects:
+  - kind: ServiceAccount
+    name: gpu-usage-agent
+    namespace: monitoring
+---
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: gpu-usage-agent
+  namespace: monitoring
+spec:
+  selector:
+    matchLabels: { app: gpu-usage-agent }
+  updateStrategy: { type: RollingUpdate }
+  template:
+    metadata:
+      labels: { app: gpu-usage-agent }
+    spec:
+      serviceAccountName: gpu-usage-agent
+      hostPID: true
+      enableServiceLinks: false
+      affinity:
+        nodeAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            nodeSelectorTerms:
+              - matchExpressions:
+                  - { key: platform/gpu-source, operator: In, values: [device-plugin, device-plugin-exclusive] }
+      tolerations: [{ operator: Exists }]
+      containers:
+        - name: agent
+          image: platform-gpu-usage-agent:20261215a
+          imagePullPolicy: IfNotPresent
+          env:
+            - { name: NVIDIA_VISIBLE_DEVICES, value: all }
+            - { name: NVIDIA_DRIVER_CAPABILITIES, value: utility }
+            - { name: LISTEN_PORT, value: "9411" }
+            - { name: INTERVAL_SECONDS, value: "5" }
+            - name: NODE_NAME
+              valueFrom: { fieldRef: { fieldPath: spec.nodeName } }
+          ports: [{ name: http, containerPort: 9411 }]
+          # 讀其他使用者行程的 /proc/<pid>/cgroup 與 NVML 的行程清單要 root；不加任何 capability、根目錄唯讀
+          securityContext:
+            runAsUser: 0
+            runAsNonRoot: false
+            readOnlyRootFilesystem: true
+            allowPrivilegeEscalation: false
+            capabilities: { drop: [ALL] }
+          readinessProbe:
+            httpGet: { path: /healthz, port: 9411 }
+            initialDelaySeconds: 5
+            periodSeconds: 15
+          livenessProbe:
+            httpGet: { path: /healthz, port: 9411 }
+            initialDelaySeconds: 60
+            periodSeconds: 30
+            failureThreshold: 6
+          resources:
+            requests: { cpu: 20m, memory: 32Mi }
+            limits: { cpu: 200m, memory: 128Mi }
+---
+# headless：平台 API 解析出每一份的 Pod IP 逐一查詢（每台節點只回報自己的卡）
+apiVersion: v1
+kind: Service
+metadata:
+  name: gpu-usage-agent
+  namespace: monitoring
+spec:
+  clusterIP: None
+  selector: { app: gpu-usage-agent }
+  ports:
+    - { name: http, port: 9411, targetPort: 9411 }

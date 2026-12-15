@@ -220,9 +220,18 @@ def test_api_rbac_is_least_privilege(rendered):
     resources = sorted(res for _, _, r in rules for res in r["resources"])
     # kind 另有：假 GPU 份數（nodes/status）、真 GPU 節點的 device plugin 設定（只限那一個 ConfigMap 與 DaemonSet）
     kind_only = ["nodes/status", "configmaps", "daemonsets"]
-    expected = ["clusterqueues", "jobs", "nodes", "pods"] + ["deployments", "pods", "statefulsets"] \
+    # GPU 區塊（docs/specs/gpu-ticket-vram.md 9.3）：放行前檢查讀寫 Workload 狀態與 AdmissionCheck 的 Active 條件，
+    # 依區塊設定改節點自訂資源（nodes、nodes/status patch）與兩個 GPU ClusterQueue 的配額
+    blocks = ["workloads", "workloads/status", "admissionchecks", "admissionchecks/status", "nodes", "nodes/status",
+              "clusterqueues", "nodes"]
+    expected = ["clusterqueues", "jobs", "nodes", "pods"] + ["deployments", "pods", "statefulsets"] + blocks \
         + (kind_only if overlay == "kind" else [])
     assert resources == sorted(expected)
+    for _, _, r in rules:
+        if r["resources"] == ["admissionchecks/status"]:
+            assert r["resourceNames"] == ["platform-gpu-placement"]
+        if "nodes/status" in r["resources"] or r["resources"] == ["workloads/status"]:
+            assert "delete" not in r["verbs"] and "create" not in r["verbs"]
     for _, name, r in rules:
         if name == GPU_PLUGIN_ROLE:
             assert sorted(r["verbs"]) == ["get", "patch"]
@@ -230,8 +239,9 @@ def test_api_rbac_is_least_privilege(rendered):
     for _, name, r in rules:
         if name == ROUTING_ROLE:
             assert sorted(r["verbs"]) == ["get", "list"]
-    [cq] = [r for _, _, r in rules if r["resources"] == ["clusterqueues"]]
-    assert cq["resourceNames"] == ["gpu-shared"] and sorted(cq["verbs"]) == ["get", "patch"]
+    patchable = [r for _, _, r in rules if r["resources"] == ["clusterqueues"] and "patch" in r["verbs"]]
+    assert len(patchable) == 1 and sorted(patchable[0]["resourceNames"]) == ["gpu-exclusive", "gpu-shared"]
+    assert sorted(patchable[0]["verbs"]) == ["get", "patch"]
 
 
 def test_api_uses_in_cluster_config(rendered):

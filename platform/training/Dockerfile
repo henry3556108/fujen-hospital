@@ -27,12 +27,14 @@ COPY --from=build /app/.venv /app/.venv
 
 # 發行版（客戶安裝包）：trainer 與結構式資料函式庫編譯成機器碼（.so）。
 # 訓練範本（trainer/templates）保持明文：契約要求使用者可匯出、修改後再執行。
+# trainer/vram_guard 也保持明文：sitecustomize 要是 .py，Python 啟動時才會自動匯入（runner 把這個目錄放進子程式 PYTHONPATH；
+# 編成 .so 會以套件名稱 trainer.vram_guard.sitecustomize 編譯，當成頂層 sitecustomize 自動匯入不可靠，VRAM 框架上限可能失效）。
 FROM build AS compile
 RUN apt-get update && apt-get install -y --no-install-recommends gcc libc6-dev && rm -rf /var/lib/apt/lists/* \
  && uv pip install --python /app/.venv/bin/python -q cython setuptools
 COPY release/compile_py.py /tmp/compile_py.py
 RUN SITE=$(/app/.venv/bin/python -c "import site;print(site.getsitepackages()[0])") \
- && /app/.venv/bin/python /tmp/compile_py.py "$SITE/trainer" --keep templates \
+ && /app/.venv/bin/python /tmp/compile_py.py "$SITE/trainer" --keep templates --keep vram_guard \
  && /app/.venv/bin/python /tmp/compile_py.py "$SITE/tabular" \
  && uv pip uninstall --python /app/.venv/bin/python -q cython setuptools \
  && cp -r "$SITE/trainer" /app/trainer-compiled

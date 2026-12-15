@@ -1,0 +1,58 @@
+# GPU 區塊（docs/specs/gpu-ticket-vram.md 第 2、9 節，2026-12-15）：號碼牌排程＋VRAM 區塊。
+# 平台 API 依「GPU 資源設定」把實體卡切成區塊（獨佔／共享），節點以 status patch 宣告區塊資源、Kueue 依配額保留、
+# 放行前檢查（AdmissionCheck platform-gpu-placement）選區塊，工作容器以 NVIDIA_VISIBLE_DEVICES 指到區塊所在卡。
+# 本元件：
+#   - api 讀 ConfigMap gpu-blocks（GPU_CARDS：實體卡清單，部署事實）
+#   - 常駐服務（Ollama、MONAI Label，不經 Kueue）的 NVIDIA_VISIBLE_DEVICES 指到常駐區塊所在卡（GPU_RESIDENT_DEVICES）
+#     單卡（驗收模式）時它們仍各要 1 份 nvidia.com/gpu（device plugin time-slicing，只有一張卡，指到的必然是同一張）；
+#     多卡時再加 resident-direct/ 子元件，拿掉 nvidia.com/gpu，卡只由 GPU_RESIDENT_DEVICES 決定（README「正式三卡」）
+#   - Ollama 固定 context 長度與同時請求數（規格 5.6／T0-3：未固定時一個 27B 模型可吃掉 59 GB）
+# 用法：overlay 的 components 加上本目錄，並在 overlay 的 configMapGenerator 建立 gpu-blocks：
+#   - name: gpu-blocks
+#     options: {disableNameSuffixHash: true}   # 元件的 patch 以固定名稱引用；改值後要重啟 api、ollama、monai-label
+#     literals:
+#       - GPU_CARDS=0:GPU-xxxxxxxx-…:97887@<節點>        # 編號:UUID:總量MiB@節點，多張以逗號分隔（nvidia-smi -L、nvidia-smi --query-gpu=memory.total）
+#       - GPU_RESIDENT_DEVICES=GPU-xxxxxxxx-…           # 常駐區塊（號碼最小的共享區塊）所在卡的 UUID
+# 叢集端（節點標籤、Kueue 物件、切換與退回）見 README.md。不要與 components/gpu-pinned-shared 同時啟用
+# （它讓常駐服務要 platform/gpu-shared，這個名稱在區塊模式是共享池同時執行數，會被常駐服務占走）。
+# Ollama、MONAI Label 不存在的 overlay（kind）以 target 選取，沒有對象時不套用。
+apiVersion: kustomize.config.k8s.io/v1alpha1
+kind: Component
+patches:
+  - target: {kind: Deployment, name: api}
+    patch: |-
+      - op: add
+        path: /spec/template/spec/containers/0/envFrom/-
+        value: {configMapRef: {name: gpu-blocks}}
+  - target: {kind: Deployment, name: ollama}
+    patch: |-
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata: {name: ollama}
+      spec:
+        template:
+          spec:
+            containers:
+              - name: ollama
+                env:
+                  - name: NVIDIA_VISIBLE_DEVICES
+                    valueFrom: {configMapKeyRef: {name: gpu-blocks, key: GPU_RESIDENT_DEVICES}}
+                  - {name: NVIDIA_DRIVER_CAPABILITIES, value: "compute,utility"}
+                  # 常駐保留 16 GB（resident_reserve.ollama）的前提：context 8192、同時 2 個請求、最多 2 個模型
+                  - {name: OLLAMA_CONTEXT_LENGTH, value: "8192"}
+                  - {name: OLLAMA_NUM_PARALLEL, value: "2"}
+                  - {name: OLLAMA_MAX_LOADED_MODELS, value: "2"}
+  - target: {kind: Deployment, name: monai-label}
+    patch: |-
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata: {name: monai-label}
+      spec:
+        template:
+          spec:
+            containers:
+              - name: monai-label
+                env:
+                  - name: NVIDIA_VISIBLE_DEVICES
+                    valueFrom: {configMapKeyRef: {name: gpu-blocks, key: GPU_RESIDENT_DEVICES}}
+                  - {name: NVIDIA_DRIVER_CAPABILITIES, value: "compute,utility"}

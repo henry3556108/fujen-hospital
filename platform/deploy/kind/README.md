@@ -68,6 +68,10 @@ WITH_GPU_IMAGE=1 SKIP_BUILD=1 NODES=ai-platform-worker4 GPU_NODES=ai-platform-wo
   （沒有要求 `nvidia.com/gpu` 的 Pod 也看得到；平台的 Job 都有 limit，排程數字仍正確）。時間片只是排程份數，
   不隔離記憶體與算力，與 compose 的 Ollama、MONAI Label 共用同一張卡。GPU Dashboard 的卡號仍依開始時間推算（沒有 DCGM）。
 - **Kueue v0.19.6**（`kueue/queues.yaml`）：每個池一個 ResourceFlavor、ClusterQueue（`StrictFIFO`）、`platform-jobs` 內同名 LocalQueue。
+  GPU 區塊（2026-12-15，`docs/specs/gpu-ticket-vram.md`）：兩個 GPU 池改以節點標籤 `platform/gpu-exclusive`／`platform/gpu-shared` 選節點、
+  配額是區塊資源（`platform/gpu-block`、`platform/vram-mib`、`platform/gpu-shared`），並掛放行前檢查 `platform-gpu-placement`
+  （平台 API 選區塊、設定 Active；API 沒在跑時 GPU 佇列不放行）。3 張假卡由 `overlays/kind` 的 `GPU_CARDS` 宣告，
+  節點資源由平台 API 啟動時宣告（`k8s/components/gpu-blocks/README.md`）。
 - **調整順序與暫存**（平台「排程與叢集 → 佇列順序」，API `GET /api/admin/queues`、`PUT /api/admin/queues/{queue}/order`）：
   沒有優先權，Kueue 依 Workload 建立時間放行，所以平台把要往後移的等待中 Job（仍是 `suspend`）刪掉、以新名稱
   `job-{id}-{亂數}` 照原定義重建，相鄰間隔 1.05 秒（建立時間是秒級）。刪除帶 `resourceVersion` 前置條件，

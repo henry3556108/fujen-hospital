@@ -22,8 +22,8 @@ from sqlalchemy.orm import Session, object_session
 from app.audit import AuditCategory, record
 from app.deps import ProjectContext
 from app.models import Membership, Project, User, utcnow
-from app.permissions import Permission
-from app.scheduling import service as scheduling
+from app.permissions import AccountType, Permission
+from app.scheduling import estimate as vram, service as scheduling
 from app.scheduling.backend import JobBackend, Workload
 from app.scheduling.models import Job
 from app.scheduling.states import TERMINAL, JobStatus
@@ -98,6 +98,15 @@ class Unavailable(TrainingError):
     status_code = 503
 
 
+class CapacityRejected(TrainingError):
+    """送出時超過 GPU 池上限（scheduling.CapacityRejected）：HTTP 422，detail＝四段訊息物件。"""
+    status_code = 422
+
+    def __init__(self, exc: "scheduling.CapacityRejected"):
+        super().__init__(str(exc))
+        self.payload = exc.detail()
+
+
 def _iso(value) -> str | None:
     """一律輸出帶時區的 UTC 時間：SQLite 讀回來的時間沒有時區資訊，不補的話重新載入會與存檔時不同。"""
     if value is None:
@@ -138,9 +147,17 @@ def _same_name(session: Session, project_id: int, name: str, *, exclude: int | N
         raise Conflict(f"訓練設定「{name}」已存在")
 
 
+def _check_override(ctx: ProjectContext, normal: dict, before: Any) -> None:
+    """VRAM 覆寫值（vram_override_mib）只有 Admin 能設定或修改；其他人存檔時必須維持原值。"""
+    after = normal.get("vram_override_mib")
+    if after != before and getattr(ctx.user, "account_type", None) != AccountType.ADMIN:
+        raise Forbidden("只有 Admin 可以設定訓練設定的 VRAM 覆寫值")
+
+
 def create_setting(ctx: ProjectContext, *, name: Any, config: Any, source_ip: str | None,
-                   detail: dict[str, Any] | None = None) -> TrainingSetting:
+                   detail: dict[str, Any] | None = None, inherited_override: Any = None) -> TrainingSetting:
     name, normal = _check_name(name), cfg.normalise(config)
+    _check_override(ctx, normal, inherited_override)
     _same_name(ctx.session, ctx.project.id, name)
     row = TrainingSetting(project_id=ctx.project.id, name=name, kind=normal["kind"], config=normal,
                           created_by=ctx.user.username, updated_by=ctx.user.username)
@@ -168,13 +185,15 @@ def copy_setting(ctx: ProjectContext, setting_id: int, *, source_ip: str | None)
     """複製訓練設定（同專案）：自動取不重複的名稱，稽核記下來源。"""
     src = get_setting(ctx.session, ctx.project.id, setting_id)
     return create_setting(ctx, name=copy_name(ctx.session, ctx.project.id, src.name), config=src.config,
-                          source_ip=source_ip, detail={"copied_from": src.id})
+                          source_ip=source_ip, detail={"copied_from": src.id},
+                          inherited_override=(src.config or {}).get("vram_override_mib"))
 
 
 def update_setting(ctx: ProjectContext, setting_id: int, *, name: Any, config: Any,
                    source_ip: str | None) -> TrainingSetting:
     row = get_setting(ctx.session, ctx.project.id, setting_id)
     name, normal = _check_name(name), cfg.normalise(config)
+    _check_override(ctx, normal, (row.config or {}).get("vram_override_mib"))
     _same_name(ctx.session, ctx.project.id, name, exclude=row.id)
     from app.training import stages
 
@@ -223,11 +242,34 @@ def run_out(run: TrainingRun, version: DatasetVersion | None = None, model: Trai
            "finished_at": _iso(run.finished_at), "custom_source": run.source_key is not None,
            # 送出時由匯入檔控制的環節（例如 ["preprocess", "train"]）；沒有時是空清單
            "imported_stages": sorted(run.imported.stages) if run.imported is not None else [],
-           "label_dataset": _label_dataset_of(run), "test_count": run.test_count}
+           "label_dataset": _label_dataset_of(run), "test_count": run.test_count, "gpu": _gpu_of(run)}
     if version is not None:
         out["dataset_version"] = snapshot.version_out(version)
     out["model_id"] = model.id if model is not None else None
     return out
+
+
+def _gpu_of(run: TrainingRun) -> dict | None:
+    """訓練工作的號碼牌與 VRAM（docs/specs/gpu-ticket-vram.md 9.4）；還沒送進佇列時 None。"""
+    session = object_session(run)
+    job = session.get(Job, run.job_id) if session is not None and run.job_id else None
+    if job is None:
+        return None
+    message = " ".join(m for m in (run.message, job.message) if m)
+    return {"ticket_no": job.ticket_no, "queue": job.queue, "gpu_count": job.gpu_count or 0,
+            "vram_mib": job.vram_mib or 0, "vram_source": job.vram_source or "",
+            "vram_source_label": vram.SOURCE_LABELS.get(job.vram_source or "", ""),
+            "peak_vram_mib": job.peak_vram_mib, "gpu_blocks": job.gpu_blocks or "",
+            "suggested_vram_mib": scheduling.suggested_vram(job, message) if run.status == JobStatus.FAILED.value
+            else None}
+
+
+def gpu_args(config: dict | None, *, gpu_count: int | None = None, vram_mib: int | None = None) -> dict:
+    """送出訓練時給 scheduling.submit_job 的 GPU 參數：使用者指定值、estimate_key（範本、骨幹、影像大小、batch，
+    取自訓練設定）、管理員覆寫值。"""
+    config = config or {}
+    return {"gpu_count": gpu_count, "vram_mib": vram_mib, "estimate": vram.key_from_config(config),
+            "vram_override_mib": config.get("vram_override_mib")}
 
 
 def _label_dataset_of(run: TrainingRun) -> dict | None:
@@ -310,7 +352,8 @@ def _workload(state, run: TrainingRun, token: str, *, timeout: int | None = None
 
 
 def _start(ctx: ProjectContext, state, backend: JobBackend, *, run: TrainingRun, version: DatasetVersion,
-           action: str, source_ip: str | None, detail: dict[str, Any], timeout: int | None = None) -> TrainingRun:
+           action: str, source_ip: str | None, detail: dict[str, Any], timeout: int | None = None,
+           gpu: dict | None = None) -> TrainingRun:
     session = ctx.session
     session.add(run)
     session.flush()
@@ -338,7 +381,10 @@ def _start(ctx: ProjectContext, state, backend: JobBackend, *, run: TrainingRun,
     try:
         scheduling.submit_job(session, backend, project=ctx.project, actor=ctx.user.username, kind="training",
                               source_ip=source_ip, workload=_workload(state, run, token, timeout=timeout),
-                              on_created=link)
+                              on_created=link, **(gpu or gpu_args(run.config)))
+    except scheduling.CapacityRejected as exc:      # 已寫稽核 job.reject、已通知送出者
+        session.rollback()
+        raise CapacityRejected(exc) from exc
     except scheduling.SchedulingError as exc:
         session.rollback()
         error = Unavailable if exc.status_code == 503 else Conflict
@@ -528,7 +574,8 @@ def _launch(ctx, state, backend: JobBackend, plan: dict, version: DatasetVersion
         detail["source_sha256"] = hashlib.sha256(plan["source"]).hexdigest()
     try:
         out = _start(ctx, state, backend, run=run, version=version, action=action, source_ip=source_ip,
-                     detail=detail, timeout=IMPORTED_CODE_TIMEOUT if executor == "source" else None)
+                     detail=detail, timeout=IMPORTED_CODE_TIMEOUT if executor == "source" else None,
+                     gpu=plan.get("gpu"))
     except TrainingError:
         if run.source_key:
             state.store.delete(run.source_key)
@@ -583,7 +630,7 @@ def _continue_prepared(state, backend: JobBackend, run_id: int, plan: dict, prep
 
 
 def submit_run(ctx: ProjectContext, state, backend: JobBackend, *, setting: TrainingSetting, executor: Any,
-               source_ip: str | None) -> TrainingRun:
+               source_ip: str | None, gpu_count: int | None = None, vram_mib: int | None = None) -> TrainingRun:
     """送出訓練。身分、權限與專案邊界已由呼叫端（路由的相依）在請求內驗證；這裡在請求內完成設定檢查，
     資料凍結（影像要從影像節點打包，可能很久）交給背景執行緒：TRAINING_PREPARE_WAIT_SECONDS 秒內完成就直接
     送進佇列（錯誤照常回 4xx）；沒完成就先建立「準備資料中」的訓練並回應，凍結完成後在背景送出。"""
@@ -601,6 +648,16 @@ def submit_run(ctx: ProjectContext, state, backend: JobBackend, *, setting: Trai
     if problem:
         ctx.session.rollback()
         raise Conflict(f"匯入控制的環節需要處理，處理完才能送出訓練：{problem}")
+    # GPU 需求先檢查（超過池上限直接回 422，不必等凍結資料）；送進佇列時 submit_job 會再檢查一次
+    gpu = gpu_args(setting.config, gpu_count=gpu_count, vram_mib=vram_mib)
+    try:
+        scheduling.check_submission(ctx.session, backend, project=ctx.project, actor=ctx.user.username,
+                                    kind="training", source_ip=source_ip, **gpu)
+    except scheduling.CapacityRejected as exc:
+        raise CapacityRejected(exc) from exc
+    except scheduling.SchedulingError as exc:
+        ctx.session.rollback()
+        raise _scheduling_error(exc) from exc
     custom = stages.custom_stages(ctx.session, setting.id)
     source, used = stages.compose_source(ctx.session, state.store, setting)
     if source is not None and executor == "template":
@@ -610,7 +667,8 @@ def submit_run(ctx: ProjectContext, state, backend: JobBackend, *, setting: Trai
             "used": used, "actor": ctx.user.username, "source_ip": source_ip,
             # 標註或前處理用了自訂程式時，欄位可能由程式產生，留到訓練時檢查
             "check_tabular": setting.kind in cfg.TABULAR_KINDS and not (custom.get("labels") or custom.get("preprocess")),
-            "label": ((label_version.dataset_id, label_version.version) if label_version is not None else None)}
+            "label": ((label_version.dataset_id, label_version.version) if label_version is not None else None),
+            "gpu": gpu}
     ctx.session.commit()
     prep = _prepare(state, ctx.project.id, frozen_config, ctx.user.username)
     prep.done.wait(_prepare_wait(state))
@@ -641,8 +699,19 @@ def submit_run(ctx: ProjectContext, state, backend: JobBackend, *, setting: Trai
         raise
 
 
+def _rerun_gpu(ctx: ProjectContext, run: TrainingRun, gpu_count: int | None, vram_mib: int | None) -> dict:
+    """重跑的 GPU 參數：沒指定區塊數時沿用原訓練的；管理員覆寫值取自原訓練設定（設定已刪除則無）。"""
+    parent = ctx.session.get(Job, run.job_id) if run.job_id else None
+    if gpu_count is None and parent is not None and parent.gpu_count:
+        gpu_count = parent.gpu_count
+    setting = ctx.session.get(TrainingSetting, run.setting_id) if run.setting_id else None
+    out = gpu_args(run.config, gpu_count=gpu_count, vram_mib=vram_mib)
+    out["vram_override_mib"] = (setting.config or {}).get("vram_override_mib") if setting is not None else None
+    return out
+
+
 def rerun(ctx: ProjectContext, state, backend: JobBackend, *, run: TrainingRun,
-          source_ip: str | None) -> TrainingRun:
+          source_ip: str | None, gpu_count: int | None = None, vram_mib: int | None = None) -> TrainingRun:
     """重現：同一個資料版本、同一份設定、同一個亂數種子。"""
     if run.dataset_version_id is None:
         raise Conflict(f"訓練 {run.id} 沒有凍結的資料版本（準備資料中或準備失敗），請重新送出訓練")
@@ -654,7 +723,7 @@ def rerun(ctx: ProjectContext, state, backend: JobBackend, *, run: TrainingRun,
                         label_dataset_id=run.label_dataset_id, label_dataset_version=run.label_dataset_version,
                         created_by=ctx.user.username)
     return _start(ctx, state, backend, run=clone, version=version, action="training.rerun", source_ip=source_ip,
-                  detail={"parent_run_id": run.id})
+                  detail={"parent_run_id": run.id}, gpu=_rerun_gpu(ctx, run, gpu_count, vram_mib))
 
 
 def run_with_source(ctx: ProjectContext, state, backend: JobBackend, *, run: TrainingRun, data: bytes,
@@ -691,7 +760,8 @@ def run_with_source(ctx: ProjectContext, state, backend: JobBackend, *, run: Tra
     try:
         return _start(ctx, state, backend, run=child, version=version, action="training.run_source",
                       source_ip=source_ip, detail={"parent_run_id": run.id, "source_sha256": digest,
-                                                   "files": sorted(files)})
+                                                   "files": sorted(files)},
+                      gpu=_rerun_gpu(ctx, run, None, None) | {"estimate": vram.key_from_config(config)})
     except TrainingError:
         state.store.delete(child.source_key)
         raise
@@ -771,6 +841,8 @@ def sync_run(session: Session, state, backend: JobBackend, run: TrainingRun) -> 
         run.status, run.message = JobStatus.FAILED.value, "排程工作不存在"
     else:
         scheduling.sync_job(backend, job)
+        if run.reported == "failed" and run.message:
+            _report_to_job(job, run.message)
         run.started_at = job.started_at
         if job.status == JobStatus.SUCCEEDED.value:
             _finalise(session, state, run)
@@ -1057,7 +1129,17 @@ def io_complete(session: Session, run: TrainingRun, *, status: str, message: str
     run.reported, run.io_closed = status, True
     if message:
         run.message = message[:1024]
+    if status == "failed" and message:
+        _report_to_job(session.get(Job, run.job_id) if run.job_id else None, message)
     session.commit()
+
+
+def _report_to_job(job: Job | None, message: str) -> None:
+    """runner 回報的失敗原因也寫進排程工作（jobs.message）：工作 API（job_out）才拿得到 VRAM_OOM 的建議值。
+    之後叢集回報的「工作失敗：BackoffLimitExceeded」不會蓋掉（scheduling.sync_job 保留 OOM 訊息）。"""
+    if job is not None and message and any(m in message for m in scheduling.OOM_MARKERS) \
+            and job.message != message[:512]:
+        job.message = message[:512]
 
 
 # ---------------------------------------------------------------- 模型

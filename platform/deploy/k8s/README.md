@@ -89,10 +89,13 @@ kubectl -n ai-platform create job seed-$(date +%s) --from=cronjob/seed      # ki
 - **放置**：所有平台 Pod `nodeSelector: platform/pool=cpu-web`。推論服務也在 cpu-web（映像約 6 GB，`build-and-load.sh` 會匯入）。
   例外是 production 的 Ollama 與 MONAI Label：GPU 共享池（`platform/pool=gpu-shared`，容忍 `nvidia.com/gpu` taint，各要 1 份 `nvidia.com/gpu`）。
   這兩份不經 Kueue，`GPU_SHARED_RESERVED=2` 讓平台同步共享份數時從 `gpu-shared` 配額扣掉，避免訓練工作被放行後排不上節點。
+- **GPU 區塊**（2026-12-15，`docs/specs/gpu-ticket-vram.md`）：GPU 工作改以「區塊」排程（號碼牌＋VRAM），不再要求 `nvidia.com/gpu`；
+  常駐服務改從共享區塊扣 VRAM。元件、Kueue 物件與**正式機從 time-slicing 切換的步驟、退回方法**見 `components/gpu-blocks/README.md`。
 - **NetworkPolicy**：命名空間預設拒絕所有進入流量；命名空間外只能連 Gateway 與 Keycloak。平台 API 另接受 `platform-jobs`（Job 以一次性 token 回連工作 I/O）。`platform-jobs` 內的 Job 只能連 DNS 與平台 API 的 8000（`jobs-egress-api-only`；Job 可能執行使用者匯入的程式），也不接受進入流量。
   標籤 `platform/backend=true`（平台程式的 Pod）可連內部服務，`platform/db-client=true` 可連 PostgreSQL。只管進入流量。
-- **RBAC**（`base/rbac.yaml`）：`platform-jobs` 的 Job 建立／讀取／刪除、Pod 讀取；Node 讀取；Kueue ClusterQueue `gpu-shared` 讀取與修改。
-  kind 另給 `nodes/status` patch（假 GPU 份數），甲方不給。
+- **RBAC**（`base/rbac.yaml`）：`platform-jobs` 的 Job 建立／讀取／刪除、Pod 讀取、Kueue Workload 讀取與 status 修改；Node 讀取；
+  Kueue ClusterQueue `gpu-shared`／`gpu-exclusive` 讀取與修改、AdmissionCheck `platform-gpu-placement` 的 status。
+  2026-12-15 起（GPU 區塊）甲方也給 `nodes`、`nodes/status` patch：平台 API 宣告節點的區塊標籤與自訂資源。kind 另給 device plugin 設定的 Role。
 - **探針**：逾時 5 秒、存活探針連續 6 次失敗才重啟（主機忙碌時 1 秒逾時會讓健康的服務被重啟，開發機實際發生過）。
 - **記憶體上限**：Keycloak `-XX:MaxRAMPercentage=40`、HAPI `-Xmx640m`、MinIO 與 Mailpit `GOMEMLIMIT`、APISIX 2 個 worker、
   ClamAV `ConcurrentDatabaseReload no`（重載病毒碼時不同時保留兩份）。CPU 上限不超過 0.75 核（監控的 HighPodCpu 門檻是 0.8 核）。

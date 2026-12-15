@@ -112,6 +112,14 @@ ADDED_COLUMNS = (
     ("llm_published_services", "prompt_content", "TEXT NOT NULL DEFAULT ''"),
     # 結構式資料集的來源檔（檔名與 SHA-256；多檔合併時有多筆）：舊資料集為 NULL
     ("tabular_datasets", "sources", "JSON"),
+    # GPU 號碼牌與 VRAM（docs/specs/gpu-ticket-vram.md 9.1）：既有工作沒有號碼、宣告 0
+    ("jobs", "ticket_no", "INTEGER"),
+    ("jobs", "gpu_count", "INTEGER NOT NULL DEFAULT 0"),
+    ("jobs", "vram_mib", "INTEGER NOT NULL DEFAULT 0"),
+    ("jobs", "vram_source", "VARCHAR(16) NOT NULL DEFAULT ''"),
+    ("jobs", "peak_vram_mib", "INTEGER"),
+    ("jobs", "gpu_blocks", "VARCHAR(64) NOT NULL DEFAULT ''"),
+    ("jobs", "estimate_key", "JSON"),
 )
 
 

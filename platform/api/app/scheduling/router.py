@@ -2,7 +2,7 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from typing import Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -11,7 +11,7 @@ from app.deps import ProjectContext, client_ip, get_session, require_admin, requ
 from app.models import User
 from app.permissions import Permission
 from app.audit import AuditCategory, record
-from app.scheduling import alert_routing, alert_test, resources, service
+from app.scheduling import alert_routing, alert_test, capacity_settings, estimate as vram, resources, service, tickets
 from app.scheduling.backend import JobBackend, backend_from_env
 from app.scheduling.models import GpuGroup
 
@@ -23,7 +23,8 @@ def _errors() -> Iterator[None]:
     try:
         yield
     except service.SchedulingError as exc:
-        raise HTTPException(exc.status_code, str(exc))
+        # 送出被拒（CapacityRejected）、容量設定不合法、需要確認：detail 是物件；其他是訊息字串
+        raise HTTPException(exc.status_code, exc.payload or str(exc))
 
 
 def sched_session(session: Session = Depends(get_session)) -> Session:
@@ -42,6 +43,14 @@ def get_backend(request: Request) -> JobBackend:
     return backend
 
 
+def optional_backend(request: Request) -> JobBackend | None:
+    """GPU 型號偵測用：排程後端沒設定時回 None（群組清單照常顯示）。"""
+    try:
+        return get_backend(request)
+    except HTTPException:
+        return None
+
+
 # ---------- 專案工作（需 training 權限） ----------
 
 class JobIn(BaseModel):
@@ -49,6 +58,14 @@ class JobIn(BaseModel):
     duration_seconds: int = Field(default=30, ge=1, le=3600)
     fail: bool = False
     memory_mb: int = Field(default=16, ge=1, le=256)
+    # GPU 工作（選填）：區塊數（獨佔池）與每塊 VRAM（MiB）；沒給依預估（docs/specs/gpu-ticket-vram.md 9.6）
+    gpu_count: int | None = Field(default=None, ge=1, le=64)
+    vram_mib: int | None = Field(default=None, ge=vram.MIN_VRAM_MIB, le=vram.MAX_VRAM_MIB)
+
+
+def _with_waits(session: Session, backend: JobBackend, jobs: list) -> list[dict]:
+    waits = service.job_waits(session, backend, jobs)
+    return [service.job_out(j, waits) for j in jobs]
 
 
 @router.post("/api/projects/{project_id}/jobs", status_code=201)
@@ -57,20 +74,64 @@ def submit_job(body: JobIn, request: Request, ctx: ProjectContext = Depends(requ
     with _errors():
         job = service.submit_job(ctx.session, backend, project=ctx.project, actor=ctx.user.username,
                                  source_ip=client_ip(request), **body.model_dump())
-    return service.job_out(job)
+    return _with_waits(ctx.session, backend, [job])[0]
 
 
 @router.get("/api/projects/{project_id}/jobs")
 def list_jobs(ctx: ProjectContext = Depends(require_project_permission(Permission.TRAINING)),
               backend: JobBackend = Depends(get_backend)) -> list[dict]:
-    return [service.job_out(j) for j in service.list_jobs(ctx.session, backend, ctx.project.id)]
+    return _with_waits(ctx.session, backend, service.list_jobs(ctx.session, backend, ctx.project.id))
 
 
 @router.get("/api/projects/{project_id}/jobs/{job_id}")
 def get_job(job_id: int, ctx: ProjectContext = Depends(require_project_permission(Permission.TRAINING)),
             backend: JobBackend = Depends(get_backend)) -> dict:
     with _errors():
-        return service.job_out(service.refresh_job(ctx.session, backend, ctx.project.id, job_id))
+        return _with_waits(ctx.session, backend, [service.refresh_job(ctx.session, backend, ctx.project.id, job_id)])[0]
+
+
+@router.get("/api/projects/{project_id}/vram-estimate")
+def vram_estimate(kind: Literal["training", "inference"] = "training", template: str | None = None,
+                  backbone: str | None = None, image_size: int | None = Query(None, ge=0, le=100000),
+                  batch_size: int | None = Query(None, ge=0, le=100000),
+                  gpu_count: int | None = Query(None, ge=1, le=64), setting_id: int | None = None,
+                  ctx: ProjectContext = Depends(require_project_permission(Permission.TRAINING)),
+                  backend: JobBackend | None = Depends(optional_backend)) -> dict:
+    """VRAM 需求預估與池上限（docs/specs/gpu-ticket-vram.md 9.6）。setting_id 有值時套用該訓練設定的管理員覆寫值，
+    並以設定內容當 estimate_key（template 等參數沒給時）。"""
+    with _errors():
+        service.ensure_defaults(ctx.session)      # 含 VRAM 對照表初始資料
+        override = None
+        if setting_id is not None:
+            from app.training import service as training
+
+            try:
+                setting = training.get_setting(ctx.session, ctx.project.id, setting_id)
+            except training.TrainingError as exc:
+                raise service.NotFound(str(exc))
+            override = (setting.config or {}).get("vram_override_mib")
+            if template is None:
+                key = vram.key_from_config(setting.config)
+                template, backbone = key["template"], key["backbone"]
+                image_size, batch_size = key["image_size"], key["batch_size"]
+        key = vram.make_key(template or (vram.TEST_TEMPLATE if kind == "training" else None), backbone, image_size,
+                            batch_size)
+        group = service._gpu_group(ctx.session, ctx.project)
+        est = vram.resolve(ctx.session, kind=kind, key=key, override_mib=override)
+        layout = capacity_settings.current_layout(ctx.session, backend)
+        if group.pool == service.EXCLUSIVE:
+            limits = {"pool": group.pool, "max_vram_mib": layout.exclusive_max_vram_mib if layout else None,
+                      "max_gpu_count": layout.exclusive_count if layout else None}
+        else:
+            limits = {"pool": group.pool, "max_vram_mib": layout.shared_max_vram_mib if layout else None,
+                      "max_gpu_count": 1}
+        count = (gpu_count or 1) if group.pool == service.EXCLUSIVE else 1
+        per_block = tickets.per_block_vram(layout, group.pool, count, est.vram_mib, est.source)
+        problem = tickets.limit_problem(layout, group.pool, count, per_block, source=est.source)
+        ctx.session.rollback()
+        return {"vram_mib": per_block, "total_vram_mib": est.vram_mib, "source": est.source, "source_label": est.source_label,
+                "detail": est.detail, "key": key, "limits": limits,
+                "problem": problem.detail() if problem else None}
 
 
 @router.post("/api/projects/{project_id}/jobs/{job_id}/cancel")
@@ -162,14 +223,6 @@ class GroupPatch(BaseModel):
     mode: str = Field(default=None)
     gpu_model: str = Field(default=None, max_length=128)
     gpu_tier: str = Field(default=None, max_length=16)
-
-
-def optional_backend(request: Request) -> JobBackend | None:
-    """GPU 型號偵測用：排程後端沒設定時回 None（群組清單照常顯示）。"""
-    try:
-        return get_backend(request)
-    except HTTPException:
-        return None
 
 
 @router.get("/api/admin/gpu-groups")
@@ -326,6 +379,66 @@ def put_shared_settings(body: SharedSettingsIn, request: Request, admin: User = 
         s = service.update_shared_settings(session, backend, actor=admin.username, source_ip=client_ip(request),
                                            **body.model_dump())
     return service.settings_out(s)
+
+
+# ---------- GPU 容量設定（docs/specs/gpu-ticket-vram.md 9.7，取代共享排程設定） ----------
+
+class BlockIn(BaseModel):
+    id: str = Field(min_length=1, max_length=16, pattern=r"^[A-Za-z0-9_-]+$")
+    card: int = Field(ge=0, le=63)
+    pool: Literal["gpu-exclusive", "gpu-shared"]
+    size_mib: int | None = Field(default=None, ge=1, le=10 * 1024 * 1024)
+
+
+class CapacityIn(BaseModel):
+    """沒給的欄位維持目前的值；blocks 給空清單＝改回依卡數的預設區塊。"""
+    driver_reserve_mib: int | None = Field(default=None, ge=0, le=1024 * 1024)
+    safety_margin_pct: float | None = Field(default=None, ge=0, lt=50)
+    resident_reserve: dict[str, int] | None = None
+    blocks: list[BlockIn] | None = Field(default=None, max_length=64)
+    max_concurrent_shared: int | None = Field(default=None, ge=1, le=64)
+    job_timeout_minutes: int | None = Field(default=None, ge=1, le=1440)
+    confirm: bool = False
+
+    def changes(self) -> dict:
+        data = self.model_dump(exclude={"confirm"})
+        if self.resident_reserve is not None:
+            for name, value in self.resident_reserve.items():
+                if not name.strip() or len(name) > 64 or value < 0:
+                    raise HTTPException(422, {"code": "invalid_capacity", "message": "GPU 容量設定不合法",
+                                              "errors": [f"常駐服務保留「{name}」不合法（名稱 1～64 字、MiB 不能是負數）"]})
+        return data
+
+
+@router.get("/api/admin/cluster/gpu-capacity")
+def get_gpu_capacity(admin: User = Depends(require_admin), session: Session = Depends(sched_session),
+                     backend: JobBackend | None = Depends(optional_backend)) -> dict:
+    """{settings, cards, layout, error}：layout＝每張卡的任務空間、每個區塊的任務上限、兩個池的上限。"""
+    with _errors():
+        out = service.capacity_overview(session, backend)
+        session.commit()
+        return out
+
+
+@router.post("/api/admin/cluster/gpu-capacity/preview")
+def preview_gpu_capacity(body: CapacityIn, admin: User = Depends(require_admin),
+                         session: Session = Depends(sched_session),
+                         backend: JobBackend | None = Depends(optional_backend)) -> dict:
+    """不儲存：回算好的 layout（或 error 清單）與會受影響的排隊中工作。"""
+    with _errors():
+        out = service.preview_capacity(session, backend, body.changes())
+        session.rollback()
+        return out
+
+
+@router.put("/api/admin/cluster/gpu-capacity")
+def put_gpu_capacity(body: CapacityIn, request: Request, admin: User = Depends(require_admin),
+                     session: Session = Depends(sched_session),
+                     backend: JobBackend | None = Depends(optional_backend)) -> dict:
+    """有排隊中的工作會超過新上限且 confirm 不是 true → 409 {code, message, affected}；確認後這些工作失敗並通知。"""
+    with _errors():
+        return service.update_capacity(session, backend, actor=admin.username, changes=body.changes(),
+                                       confirm=body.confirm, source_ip=client_ip(request))
 
 
 # ---------- 工作資源設定（每種工作的 CPU／記憶體，Admin） ----------

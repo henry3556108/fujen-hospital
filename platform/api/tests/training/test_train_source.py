@@ -131,7 +131,13 @@ def test_tc_b05_05_modified_code_runs_and_sees_no_credentials(client, pi, projec
     assert set(seen) <= {"PATH", "HOME", "LANG", "LC_ALL", "PYTHONDONTWRITEBYTECODE", "PYTHONUNBUFFERED",
                          "PYTHONIOENCODING", "MPLCONFIGDIR", "TRAIN_THREADS", "TF_CPP_MIN_LOG_LEVEL",
                          "LC_CTYPE", "CUDA_VISIBLE_DEVICES", "LD_LIBRARY_PATH", "NVIDIA_VISIBLE_DEVICES",
-                         "PYTHONHASHSEED"}
+                         "PYTHONHASHSEED",
+                         # GPU 區塊（docs/specs/gpu-ticket-vram.md）：runner 轉交的 GPU 變數，與載入 VRAM 上限的
+                         # sitecustomize（trainer/vram_guard）所在的 PYTHONPATH；都不是憑證
+                         "NVIDIA_DRIVER_CAPABILITIES", "PLATFORM_VRAM_LIMIT_MIB", "PLATFORM_GPU_BLOCKS",
+                         "PYTHONPATH"}
+    if "PYTHONPATH" in seen:     # 只能指向 runner 自己的 vram_guard，不能把平台程式碼目錄帶給使用者程式
+        assert Path(seen["PYTHONPATH"]).name == "vram_guard" and os.pathsep not in seen["PYTHONPATH"], seen
     assert os.environ["S3_SECRET_KEY"] == "minio-dev-secret", "runner 所在的程序確實帶著帳密"
 
 

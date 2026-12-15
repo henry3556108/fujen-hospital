@@ -1,0 +1,41 @@
+# GPU 區塊：常駐服務不經 NVIDIA device plugin（多卡必用；單卡可選）。放在 ../ （components/gpu-blocks）之後：
+#   components:
+#     - ../../components/gpu-blocks
+#     - ../../components/gpu-blocks/resident-direct
+# Ollama、MONAI Label 不再要求 nvidia.com/gpu，只靠 ../ 設好的 NVIDIA_VISIBLE_DEVICES（GPU_RESIDENT_DEVICES，常駐區塊所在卡）。
+# 為什麼：device plugin（time-slicing）會自己挑一張卡，並以 Allocate 回應注入 NVIDIA_VISIBLE_DEVICES；
+# 多卡時它挑到的可能是獨佔卡，與 Pod 自己設的值同名衝突（哪個生效取決於 kubelet／runtime 的合併順序），
+# 常駐服務就可能吃到獨佔區塊的記憶體。不要求 nvidia.com/gpu 時沒有這個衝突，卡只由 GPU_RESIDENT_DEVICES 決定；
+# 做法與區塊工作相同（k3s default-runtime nvidia，nvidia-container-runtime 依 NVIDIA_VISIBLE_DEVICES 掛卡；
+# /etc/nvidia-container-runtime/config.toml 的 accept-nvidia-visible-devices-envvar-when-unprivileged 要是預設 true）。
+# 之後節點上沒有任何 Pod 要求 nvidia.com/gpu，device plugin 留著不影響排程（README「正式三卡」）。
+# 節點仍以 platform/pool: gpu-shared 選（ollama.yaml、autolabel-monai.yaml 原樣）；nvidia.com/gpu 的容忍保留（無害）。
+apiVersion: kustomize.config.k8s.io/v1alpha1
+kind: Component
+patches:
+  - target: {kind: Deployment, name: ollama}
+    patch: |-
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata: {name: ollama}
+      spec:
+        template:
+          spec:
+            containers:
+              - name: ollama
+                resources:
+                  requests: {nvidia.com/gpu: null}
+                  limits: {nvidia.com/gpu: null}
+  - target: {kind: Deployment, name: monai-label}
+    patch: |-
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata: {name: monai-label}
+      spec:
+        template:
+          spec:
+            containers:
+              - name: monai-label
+                resources:
+                  requests: {nvidia.com/gpu: null}
+                  limits: {nvidia.com/gpu: null}

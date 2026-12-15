@@ -24,7 +24,7 @@ from app.audit import AuditCategory, record
 from app.deps import ProjectContext
 from app.imaging.models import ImagingInstance, ImagingSeries, ImagingStudy
 from app.models import Project, utcnow
-from app.scheduling import service as scheduling
+from app.scheduling import estimate as vram, service as scheduling
 from app.scheduling.backend import JobBackend, Workload
 from app.scheduling.models import Job
 from app.scheduling.states import TERMINAL, JobStatus
@@ -32,7 +32,7 @@ from app.storage import ObjectNotFound, ObjectStore
 from app.training import config as cfg, snapshot
 from app.training.inference import InferenceError
 from app.training.models import DatasetVersion, InferenceBatch, InferenceRecord, TrainedModel, TrainingRun
-from app.training.service import (SUBSETS, Conflict, Invalid, NotFound, TrainingError, Unauthorized, Unavailable,
+from app.training.service import (SUBSETS, CapacityRejected, Conflict, Invalid, NotFound, TrainingError, Unauthorized, Unavailable,
                                   _artifact, _read_csv, _splits, _store_result, _tabular_result, _write_csv,
                                   job_image, memory_limits, positive_label)
 
@@ -126,7 +126,11 @@ def submit(ctx: ProjectContext, state, backend: JobBackend, *, model: TrainedMod
     try:
         scheduling.submit_job(session, backend, project=ctx.project, actor=ctx.user.username,
                               kind="inference" if _image(model) else "inference-cpu", source_ip=source_ip,
-                              workload=_workload(state, row, model, token), on_created=link)
+                              workload=_workload(state, row, model, token), on_created=link,
+                              estimate=vram.make_key(f"inference-{model.kind}"))   # 歷史校正依模型種類
+    except scheduling.CapacityRejected as exc:      # 已寫稽核 job.reject、已通知送出者
+        session.rollback()
+        raise CapacityRejected(exc) from exc
     except scheduling.SchedulingError as exc:
         session.rollback()
         raise (Unavailable if exc.status_code == 503 else Conflict)(str(exc)) from exc

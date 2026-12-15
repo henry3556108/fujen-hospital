@@ -7,7 +7,7 @@ from typing import Any
 from urllib.parse import quote
 
 from fastapi import APIRouter, Body, Depends, File, Form, Header, HTTPException, Query, Request, Response, UploadFile
-from pydantic import BaseModel, StrictBool
+from pydantic import BaseModel, Field, StrictBool
 from sqlalchemy.orm import Session
 
 from app import scanning
@@ -32,7 +32,8 @@ def _errors() -> Iterator[None]:
     try:
         yield
     except service.TrainingError as exc:
-        raise HTTPException(exc.status_code, str(exc))
+        # 超過 GPU 池上限（CapacityRejected）：detail 是四段訊息物件；其他是訊息字串
+        raise HTTPException(exc.status_code, getattr(exc, "payload", None) or str(exc))
     except cfg.ConfigError as exc:
         raise HTTPException(422, str(exc))
     except stages.StageInvalid as exc:
@@ -265,6 +266,15 @@ def package_import(request: Request, file: UploadFile = File(...), dataset_id: s
 
 class RunIn(BaseModel):
     executor: str = "template"
+    # GPU 需求（選填，docs/specs/gpu-ticket-vram.md 9.6）：區塊數（獨佔池）與每塊 VRAM（MiB）
+    gpu_count: int | None = Field(default=None, ge=1, le=64)
+    vram_mib: int | None = Field(default=None, ge=256, le=1024 * 1024)
+
+
+class RerunIn(BaseModel):
+    """重跑（例：「用建議值重新送出」）可改 GPU 需求；沒給時區塊數沿用原訓練、VRAM 重新預估。"""
+    gpu_count: int | None = Field(default=None, ge=1, le=64)
+    vram_mib: int | None = Field(default=None, ge=256, le=1024 * 1024)
 
 
 def _created(ctx: ProjectContext, request: Request, backend: JobBackend, run) -> dict:
@@ -276,8 +286,9 @@ def submit_run(setting_id: int, request: Request, body: RunIn | None = None,
                ctx: ProjectContext = Depends(can_train), backend: JobBackend = Depends(get_backend)) -> dict:
     with _errors():
         setting = service.get_setting(ctx.session, ctx.project.id, setting_id)
-        run = service.submit_run(ctx, request.app.state, backend, setting=setting,
-                                 executor=(body or RunIn()).executor, source_ip=client_ip(request))
+        body = body or RunIn()
+        run = service.submit_run(ctx, request.app.state, backend, setting=setting, executor=body.executor,
+                                 source_ip=client_ip(request), gpu_count=body.gpu_count, vram_mib=body.vram_mib)
         return _created(ctx, request, backend, run)
 
 
@@ -303,15 +314,17 @@ def get_run(run_id: int, request: Request, ctx: ProjectContext = Depends(can_tra
 
 
 @router.post(BASE + "/training/runs/{run_id}/rerun", status_code=201)
-def rerun(run_id: int, request: Request, ctx: ProjectContext = Depends(can_train),
+def rerun(run_id: int, request: Request, body: RerunIn | None = None, ctx: ProjectContext = Depends(can_train),
           backend: JobBackend = Depends(get_backend)) -> dict:
     with _errors():
         run = service.get_run(ctx.session, ctx.project.id, run_id)
         if run.source_key and Permission.CODING not in _permissions(ctx):
             raise HTTPException(403, {"code": "forbidden", "permission": "coding",
                                       "message": "重跑使用者原始碼的訓練需要 coding 權限"})
+        body = body or RerunIn()
         return _created(ctx, request, backend, service.rerun(ctx, request.app.state, backend, run=run,
-                                                             source_ip=client_ip(request)))
+                                                             source_ip=client_ip(request), gpu_count=body.gpu_count,
+                                                             vram_mib=body.vram_mib))
 
 
 def _permissions(ctx: ProjectContext):
