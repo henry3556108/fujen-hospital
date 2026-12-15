@@ -1,0 +1,50 @@
+[
+  {
+    "zh": "接著上傳 25 位病人的臨床資料。",
+    "en": "Next, upload clinical data for the 25 patients."
+  },
+  {
+    "zh": "平台自動判斷每一欄的型態，並標出缺值和可疑的值。",
+    "en": "The platform detects each column's type and flags missing or suspicious values."
+  },
+  {
+    "zh": "不符合規則的資料會被擋下，並說明原因。",
+    "en": "Rows that break the rules are rejected with a reason."
+  },
+  {
+    "zh": "少見的值確認無誤後，清空「允許的值」。",
+    "en": "After checking the rare values, clear \"Allowed values\"."
+  },
+  {
+    "zh": "這次 25 列全部通過。",
+    "en": "All 25 rows pass this time."
+  },
+  {
+    "zh": "先看看各欄的基本統計和分布。",
+    "en": "Start with basic statistics and distributions for each column."
+  },
+  {
+    "zh": "預測兩年內是否死亡，只選治療前就知道的欄位。",
+    "en": "Predict death within two years, using only pre-treatment columns."
+  },
+  {
+    "zh": "文字類別轉成數字、缺值補上。",
+    "en": "encode categories and fill missing values."
+  },
+  {
+    "zh": "相關矩陣幫助我們看出哪些因素彼此相關。",
+    "en": "The correlation matrix shows which factors are related."
+  },
+  {
+    "zh": "用存活分析比較單發與多發腫瘤的存活時間。",
+    "en": "Survival analysis compares single- and multi-nodule tumors."
+  },
+  {
+    "zh": "平台直接算出各組人數、中位存活和 p 值。",
+    "en": "The platform reports group sizes, median survival and the p-value."
+  },
+  {
+    "zh": "多發中位存活較短（約 71 對 128 週），p=0.13 尚未顯著。",
+    "en": "Multinodular median survival is shorter (~71 vs 128 weeks), p=0.13, not yet significant."
+  }
+]

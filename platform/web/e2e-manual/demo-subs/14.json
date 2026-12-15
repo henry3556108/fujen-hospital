@@ -1,0 +1,66 @@
+[
+  {
+    "zh": "設定院內系統的 FHIR 資料來源（本片使用模擬資料）。",
+    "en": "Configure a hospital FHIR data source (simulated data in this video)."
+  },
+  {
+    "zh": "選擇資料要寫入的研究專案。",
+    "en": "Choose the research project that receives the data."
+  },
+  {
+    "zh": "按「資料接入與對應」分頁。",
+    "en": "Open the \"Data ingestion & mapping\" tab."
+  },
+  {
+    "zh": "按「＋ 新增來源」，選模擬的 HL7 入院訊息檔。",
+    "en": "Click \"+ Add source\" and choose the simulated HL7 admission file."
+  },
+  {
+    "zh": "按「新增來源」。",
+    "en": "Click \"Add source\"."
+  },
+  {
+    "zh": "設定 FHIR 欄位如何對應到研究用的欄位。",
+    "en": "Map FHIR fields to research data fields."
+  },
+  {
+    "zh": "按「排程任務」分頁，設定每天自動同步。",
+    "en": "Open \"Scheduled jobs\" and sync automatically every day."
+  },
+  {
+    "zh": "可以排程自動同步，也可以手動立即執行。",
+    "en": "Sync on a schedule or run it immediately."
+  },
+  {
+    "zh": "回到「資料接入與對應」，按「執行轉換」。",
+    "en": "Back in \"Data ingestion & mapping\", click \"Run conversion\"."
+  },
+  {
+    "zh": "轉換完成，顯示讀取與寫入的筆數。",
+    "en": "Conversion finished, showing records read and written."
+  },
+  {
+    "zh": "平台也能接收 HL7 訊息，自動轉成 FHIR 格式。",
+    "en": "The platform also receives HL7 messages and converts them to FHIR."
+  },
+  {
+    "zh": "設定哪個院內系統送來的訊息歸到哪個專案。",
+    "en": "Set which hospital system's messages go to which project."
+  },
+  {
+    "zh": "院方介面引擎送出一則入院訊息，平台回覆 AA 已寫入。",
+    "en": "The interface engine sends an admission message; the platform replies AA (stored)."
+  },
+  {
+    "zh": "在 FHIR Resource 查得到這位病人。",
+    "en": "The patient now appears in FHIR Resources."
+  },
+  {
+    "zh": "經平台的 FHIR API 送一筆正確的病人資料。",
+    "en": "A valid patient record is sent through the platform FHIR API."
+  },
+  {
+    "zh": "格式錯誤的資料會被擋下並記錄原因。",
+    "en": "Invalid data is rejected and the reason is recorded."
+  }
+]

@@ -1,0 +1,30 @@
+[
+  {
+    "zh": "先設定這個研究可以收哪些影像：只有清單上的檢查編號會進入專案。",
+    "en": "First, define which images this study may receive: only listed accession numbers are accepted."
+  },
+  {
+    "zh": "研究助理從電腦上傳 20 位病人的 CT。",
+    "en": "The research assistant uploads CT scans of 20 patients from the computer."
+  },
+  {
+    "zh": "平台先檢查檔案格式，再分批上傳，大量影像也不會中斷。",
+    "en": "Files are checked first and uploaded in batches, so large uploads do not break."
+  },
+  {
+    "zh": "上傳結果逐一列出，成功、重複和失敗的數量一目了然。",
+    "en": "The result shows how many files were added, duplicated or rejected."
+  },
+  {
+    "zh": "影像依病人整理好，可以用病歷號、日期、檢查描述篩選。",
+    "en": "Studies are organized by patient and can be filtered by ID, date or description."
+  },
+  {
+    "zh": "點一下就能在瀏覽器裡看 CT，不需要另外安裝軟體。",
+    "en": "Open the CT in the browser with one click—no extra software needed."
+  },
+  {
+    "zh": "清單外的影像不會直接進專案，會先進待審核區，由主持人決定。",
+    "en": "Images outside the list go to a review queue for the investigator to decide."
+  }
+]

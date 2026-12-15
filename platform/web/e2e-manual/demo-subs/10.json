@@ -1,0 +1,50 @@
+[
+  {
+    "zh": "這裡的語言模型跑在醫院自己的主機上，病人資料不會傳到院外。",
+    "en": "The language model runs on the hospital's own server; patient data never leaves the hospital."
+  },
+  {
+    "zh": "把研究計畫書和院內規範放進知識庫，之後直接用問的。",
+    "en": "Put the study protocol and hospital rules into a knowledge base, then just ask."
+  },
+  {
+    "zh": "先把回答設定成穩定、夠長，temperature 設 0。",
+    "en": "Set answers to be stable and long enough; temperature is set to 0."
+  },
+  {
+    "zh": "回答會附上出自哪份文件、哪一段，可以直接核對。",
+    "en": "Each answer shows which document and passage it came from."
+  },
+  {
+    "zh": "不確定能不能做的事，直接問規範，不用再翻文件。",
+    "en": "Not sure what is allowed? Ask the rules instead of digging through documents."
+  },
+  {
+    "zh": "接著處理臨床上最花時間的事：整理一位病人的治療歷程。",
+    "en": "Next, the most time-consuming task: summarizing one patient's treatment history."
+  },
+  {
+    "zh": "選提示範本「治療歷程時間軸」，一鍵整理成時間軸。",
+    "en": "Pick the \"treatment timeline\" prompt to organize the record in one click."
+  },
+  {
+    "zh": "時間軸依日期列出診斷、每次 TACE、AFP 與影像變化。",
+    "en": "The timeline lists diagnosis, each TACE, AFP and imaging changes by date."
+  },
+  {
+    "zh": "時間軸的內容都標出引用的病歷段落，可以逐一核對。",
+    "en": "The timeline cites the record passages it is based on, so each point can be checked."
+  },
+  {
+    "zh": "病歷沒寫的，模型會直接說沒有提到，不會自己編。",
+    "en": "If the record does not say it, the model says so instead of making it up."
+  },
+  {
+    "zh": "好用的設定可以發布成 API，之後接到院內系統。",
+    "en": "A useful setup can be published as an API for hospital systems."
+  },
+  {
+    "zh": "誰在什麼時候查了哪位病人，都留有紀錄。",
+    "en": "Who looked up which patient, and when, is all recorded."
+  }
+]

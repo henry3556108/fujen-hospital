@@ -1,0 +1,38 @@
+[
+  {
+    "zh": "王醫師用整理好的臨床資料，直接建立預測模型，",
+    "en": "Dr. Wang builds a prediction model from the cleaned data,"
+  },
+  {
+    "zh": "不需要寫程式。",
+    "en": "with no coding required."
+  },
+  {
+    "zh": "資料少於 1,000 筆，平台自動建議用 5 折交叉驗證。",
+    "en": "With fewer than 1,000 rows, the platform suggests 5-fold cross-validation."
+  },
+  {
+    "zh": "每個參數都有白話說明；",
+    "en": "Every parameter has a plain explanation,"
+  },
+  {
+    "zh": "送出前會先檢查設定和資料是否一致。",
+    "en": "and settings are checked before submission."
+  },
+  {
+    "zh": "訓練進度會自動更新。",
+    "en": "Training progress updates automatically."
+  },
+  {
+    "zh": "只有 25 位病人，模型接近亂猜（AUC 約 0.5），平台如實呈現。",
+    "en": "With only 25 patients the model is near chance (AUC ~0.5), reported honestly."
+  },
+  {
+    "zh": "這些圖說明模型主要依據哪些因素做判斷。",
+    "en": "These charts show which factors drive the model's predictions."
+  },
+  {
+    "zh": "報表、模型檔和原始碼都可以下載保存。",
+    "en": "The report, model file and source code can all be downloaded."
+  }
+]

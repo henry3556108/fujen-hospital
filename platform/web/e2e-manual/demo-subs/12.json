@@ -1,0 +1,42 @@
+[
+  {
+    "zh": "目前一張 GPU 切成 3 個區塊：2 塊獨佔、1 塊共享。",
+    "en": "One GPU is split into three blocks: two exclusive and one shared."
+  },
+  {
+    "zh": "監控畫面以實體卡為單位，不會把區塊算成多張卡。",
+    "en": "The dashboard counts physical cards, not blocks."
+  },
+  {
+    "zh": "獨佔池的工作會拿到一整塊，不和別人共用。",
+    "en": "An exclusive job gets a whole block to itself."
+  },
+  {
+    "zh": "需要兩塊的工作，會等兩塊都空出來才開始。",
+    "en": "A job needing two blocks waits until both are free."
+  },
+  {
+    "zh": "後面的工作即使只要一塊，也不會插隊，照號碼牌順序。",
+    "en": "A later job needing just one block does not jump the queue."
+  },
+  {
+    "zh": "共享池可以同時跑多件小工作。",
+    "en": "The shared pool runs several small jobs at the same time."
+  },
+  {
+    "zh": "超過上限的工作在送出時就會被擋下，並說明怎麼調整。",
+    "en": "Jobs over the limit are rejected at submission with advice on how to fix them."
+  },
+  {
+    "zh": "管理員可以視需要調整排隊順序，號碼牌保持不變。",
+    "en": "Admins can reorder the queue; ticket numbers stay the same."
+  },
+  {
+    "zh": "工作失敗時資源會馬上釋放，下一個工作接著執行。",
+    "en": "When a job fails, its resources are released and the next job starts."
+  },
+  {
+    "zh": "之後擴充成三張卡時，只要改設定，運作方式不變。",
+    "en": "With three cards later, only the settings change—everything else works the same."
+  }
+]

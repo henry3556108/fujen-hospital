@@ -1,0 +1,38 @@
+[
+  {
+    "zh": "先把團隊共同的欄位定義寫在 Wiki，每個人抄資料的標準才會一致。",
+    "en": "The team's field definitions live in the Wiki so everyone extracts data the same way."
+  },
+  {
+    "zh": "把收案步驟串成工作流：讀病歷、照定義抽欄位、檢查缺漏、比對既有資料。",
+    "en": "The intake steps become a workflow: read, extract by definition, check gaps, compare."
+  },
+  {
+    "zh": "輸入一位病人的病歷和臨床資料那一列，執行工作流。",
+    "en": "Enter one patient's record and clinical-table row, then run the workflow."
+  },
+  {
+    "zh": "每個步驟的輸入和輸出都看得到，哪一步出錯一目了然。",
+    "en": "Every step's input and output is visible, so problems are easy to find."
+  },
+  {
+    "zh": "抽出來的每個值都附上病歷原文，方便確認。",
+    "en": "Each extracted value comes with the original text for checking."
+  },
+  {
+    "zh": "數值互相矛盾時，工作流會標出「需確認」，請人確認。",
+    "en": "When values contradict each other, the workflow flags them for review."
+  },
+  {
+    "zh": "工程師用 API 權杖一次處理全部 25 位病人，不用一位一位按。",
+    "en": "IT staff run all 25 patients at once through the API, no clicking one by one."
+  },
+  {
+    "zh": "25 位中 3 位需確認、2 位缺值，其餘 20 位自動通過。",
+    "en": "Of 25 patients, 3 need review and 2 have missing values; the other 20 pass automatically."
+  },
+  {
+    "zh": "研究助理只要人工看這幾位，修正後接回存活分析。",
+    "en": "The research assistant only reviews these few, then feeds corrections back into survival analysis."
+  }
+]

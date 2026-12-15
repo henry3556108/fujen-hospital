@@ -1,0 +1,14 @@
+[
+  {
+    "zh": "資訊室從這裡掌握整個平台的運作狀況。",
+    "en": "IT staff monitor the whole platform from here."
+  },
+  {
+    "zh": "Grafana 提供更詳細的歷史曲線。",
+    "en": "Grafana provides detailed historical charts."
+  },
+  {
+    "zh": "異常時平台會發出告警並通知負責人。",
+    "en": "The platform raises alerts and notifies the people in charge."
+  }
+]

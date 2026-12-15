@@ -1,0 +1,26 @@
+[
+  {
+    "zh": "手動標註 20 位病人很花時間，改用自動影像標注一次處理。",
+    "en": "Annotating 20 patients by hand takes time, so we use auto image annotation in batch."
+  },
+  {
+    "zh": "送出後可以離開頁面，處理完成會通知。",
+    "en": "You can leave the page after submitting; you will be notified when it finishes."
+  },
+  {
+    "zh": "自動結果先存成草稿，必須由醫師確認才算數。",
+    "en": "Auto results are saved as drafts and count only after a doctor confirms them."
+  },
+  {
+    "zh": "醫師可以直接修改自動結果，再按確認。",
+    "en": "Doctors can edit the automatic result and then confirm it."
+  },
+  {
+    "zh": "可以只顯示需要的器官，畫面更清楚。",
+    "en": "Show only the organs you need for a cleaner view."
+  },
+  {
+    "zh": "資料格式不符合時，平台用白話說明原因和該怎麼做。",
+    "en": "If the data format is not supported, the platform explains why and what to do."
+  }
+]

@@ -1,0 +1,18 @@
+[
+  {
+    "zh": "放射科醫師開始在 CT 上標註腫瘤。",
+    "en": "The radiologist starts annotating tumors on the CT."
+  },
+  {
+    "zh": "用筆刷沿著腫瘤塗出範圍，可以調整筆刷大小和透明度。",
+    "en": "Paint the tumor region with a brush; size and opacity are adjustable."
+  },
+  {
+    "zh": "每次儲存都會留下版本，之後可以比較或還原。",
+    "en": "Every save creates a version that can be compared or restored."
+  },
+  {
+    "zh": "同一個工作台也能做分類和框選，對應不同的模型種類。",
+    "en": "The same workspace supports classification and bounding boxes for other model types."
+  }
+]

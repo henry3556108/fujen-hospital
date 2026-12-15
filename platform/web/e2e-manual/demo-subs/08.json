@@ -1,0 +1,22 @@
+[
+  {
+    "zh": "接著用醫師確認過的標註，訓練腫瘤分割模型。",
+    "en": "Next, train a tumor segmentation model using doctor-confirmed annotations."
+  },
+  {
+    "zh": "平台會依模型和影像大小，預估需要多少 GPU 記憶體。",
+    "en": "The platform estimates how much GPU memory the job needs."
+  },
+  {
+    "zh": "每個訓練都會拿到一個號碼牌，照號碼順序使用 GPU。",
+    "en": "Each job gets a ticket number and uses the GPU in that order."
+  },
+  {
+    "zh": "排隊時可以看到前面還有幾位，以及在等什麼資源。",
+    "en": "While waiting, you can see your position and which resource you are waiting for."
+  },
+  {
+    "zh": "完成後比較模型畫的腫瘤和醫師標的腫瘤。",
+    "en": "When done, compare the model's tumor outline with the doctor's."
+  }
+]

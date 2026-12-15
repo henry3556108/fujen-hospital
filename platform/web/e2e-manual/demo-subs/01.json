@@ -1,0 +1,50 @@
+[
+  {
+    "zh": "點兩下桌面的「AI 平台入口」，就能看到平台所有的服務入口。",
+    "en": "Double-click \"AI Platform Portal\" on the desktop to see every entry point of the platform."
+  },
+  {
+    "zh": "「平台網頁」是主要的操作介面。",
+    "en": "The web app is the main interface."
+  },
+  {
+    "zh": "「登入服務」是帳號登入與修改密碼的入口。",
+    "en": "The sign-in service is where accounts sign in and change passwords."
+  },
+  {
+    "zh": "「OHIF」用來檢視醫療影像。",
+    "en": "OHIF is the medical image viewer."
+  },
+  {
+    "zh": "「Grafana」用來監控系統。",
+    "en": "Grafana is for system monitoring."
+  },
+  {
+    "zh": "按「平台網頁」的「開啟」，進入平台。",
+    "en": "Click \"Open\" next to the web app to enter the platform."
+  },
+  {
+    "zh": "所有人都用院內帳號登入，",
+    "en": "Everyone signs in with a hospital account,"
+  },
+  {
+    "zh": "帳號由平台管理員建立。",
+    "en": "created by the platform administrator."
+  },
+  {
+    "zh": "管理員一登入就能看到平台各項服務和 GPU 的狀態。",
+    "en": "Administrators see the status of all services and GPUs right after signing in."
+  },
+  {
+    "zh": "按「登出」，改用王醫師的帳號 pi01 登入。",
+    "en": "Sign out, then sign in as Dr. Wang (pi01)."
+  },
+  {
+    "zh": "研究人員登入後，只會看到自己有權限的專案和功能。",
+    "en": "Researchers only see the projects and features they are allowed to use."
+  },
+  {
+    "zh": "介面支援 Chrome 和 Edge，畫面大小改變時版面會自動調整。",
+    "en": "The interface supports Chrome and Edge and adapts to different screen sizes."
+  }
+]

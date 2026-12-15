@@ -1,0 +1,38 @@
+[
+  {
+    "zh": "所有操作都留有紀錄：誰、什麼時候、做了什麼。",
+    "en": "Every action is logged: who did what, and when."
+  },
+  {
+    "zh": "篩選今天、和專案有關的紀錄。",
+    "en": "Filter today's project-related records."
+  },
+  {
+    "zh": "按「查詢」。",
+    "en": "Click \"Search\"."
+  },
+  {
+    "zh": "點本專案建立的那一筆。",
+    "en": "Click the record of creating this project."
+  },
+  {
+    "zh": "每筆紀錄都能看到細節，用來追查或稽核。",
+    "en": "Each record shows details for tracing and audits."
+  },
+  {
+    "zh": "交付文件放在交付資料夾。",
+    "en": "Delivery documents are in the delivery folder."
+  },
+  {
+    "zh": "平台使用的開源元件都列出授權，",
+    "en": "All open-source components are listed with their licenses,"
+  },
+  {
+    "zh": "並做過漏洞掃描。",
+    "en": "and scanned for vulnerabilities."
+  },
+  {
+    "zh": "交付包含操作手冊和教育訓練教材。",
+    "en": "Delivery includes user manuals and training materials."
+  }
+]

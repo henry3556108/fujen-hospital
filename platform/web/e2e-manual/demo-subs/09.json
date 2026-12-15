@@ -1,0 +1,22 @@
+[
+  {
+    "zh": "王醫師把模型分享給臨床的同事使用。",
+    "en": "Dr. Wang shares the model with clinical colleagues."
+  },
+  {
+    "zh": "輸入一位病人的資料，就看到兩年內死亡機率和主要影響因素。",
+    "en": "Enter one patient's data to see the 2-year death probability and key factors."
+  },
+  {
+    "zh": "臨床醫師用模型一次預測 5 位病人，每位都附死亡機率。",
+    "en": "The clinician predicts 5 patients at once, each with a death probability."
+  },
+  {
+    "zh": "有實際結果時，平台自動對照、算出預測對了幾位。",
+    "en": "When actual outcomes exist, the platform checks them and counts correct predictions."
+  },
+  {
+    "zh": "資訊人員也可以用 API，把模型接到其他系統。",
+    "en": "IT staff can call the model through an API from other systems."
+  }
+]
