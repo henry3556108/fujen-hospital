@@ -5,4 +5,7 @@ services:
   api:
     environment:
       LLM_MODEL_SOURCE: huggingface
+      GPU_USAGE_AGENT_URL: http://ai-platform-gpu:9411   # GPU 用量代理（hostNetwork，在 GPU 節點上）：記錄工作的實際 VRAM 最高用量
+      # 常駐服務預設保留（只影響第一次建立的設定）：客戶機實測 MONAI Label 約 10.9 GB、Ollama（4B＋向量模型）約 5 GB
+      PLATFORM_RESIDENT_RESERVE_DEFAULT: '{"ollama": 8192, "monai-label": 12288}'
       TRAINING_GPU_IMAGE: platform-trainer-gpu:release   # Keras 影像工作（訓練、批次推論）用 GPU 訓練映像（安裝時建置、載入 GPU 節點）

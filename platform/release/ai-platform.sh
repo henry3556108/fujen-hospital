@@ -229,6 +229,14 @@ carry_over_settings() {
   echo "  沿用上一版的設定：$old/deploy/local/.env"
   cp "$old/deploy/local/.env" "$LOCAL/.env"
   [ -d "$old/deploy/local/generated" ] && cp -r "$old/deploy/local/generated" "$LOCAL/"
+  # 上一版臨時加的疊加檔（例如現場的 hotfix）這一版沒有：從 COMPOSE_FILE 拿掉，否則 compose 會找不到檔案
+  local cf keep="" f
+  cf=$(grep -E '^COMPOSE_FILE=' "$LOCAL/.env" | cut -d= -f2-)
+  IFS=: read -ra parts <<< "$cf"
+  for f in "${parts[@]}"; do
+    if [ -f "$LOCAL/$f" ]; then keep="${keep:+$keep:}$f"; else echo "  這一版不再需要：$f（已從 COMPOSE_FILE 移除）"; fi
+  done
+  [ -z "$cf" ] || { sed -i '/^COMPOSE_FILE=/d' "$LOCAL/.env"; echo "COMPOSE_FILE=$keep" >> "$LOCAL/.env"; }
   return 0
 }
 
@@ -266,6 +274,9 @@ cmd_install() {
     else echo "已安裝舊版（$(cat "$STATE")），升級到 $(cat "$PKG/VERSION")（資料保留）"; fi
     cmd_start; return
   fi
+  exec 9>"$STATE_DIR/launcher.lock"
+  flock -n 9 || die "另一個安裝／啟動流程正在執行中（可能在另一個終端機視窗），請等它結束再執行。"
+  trap 'rc=$?; [ $rc = 0 ] || gpu_stop_downloads' EXIT
   gpu_check_or_die
   local mode free need=40 gpu_ok=1
   mode=$(gpu_mode)
@@ -307,7 +318,8 @@ cmd_start() {
   need_docker
   [ -f "$STATE" ] || die "還沒安裝：請先執行 ./ai-platform.sh install"
   exec 9>"$STATE_DIR/launcher.lock"
-  flock -n 9 || die "另一個啟動流程正在執行中，請稍候"
+  flock -n 9 || die "另一個安裝／啟動流程正在執行中（可能在另一個終端機視窗），請等它結束再執行。$( r=$(gpu_running_downloads); [ -n "$r" ] && echo "目前在背景下載：$r（紀錄在 $(GPU_DL_DIR)）")"
+  trap 'rc=$?; [ $rc = 0 ] || gpu_stop_downloads' EXIT
   # 這個安裝包比已安裝的新：升級（載入新映像；資料庫等 Docker volume 保留）
   gpu_check_or_die
   local upgrade=0 mode gpu_ok=1

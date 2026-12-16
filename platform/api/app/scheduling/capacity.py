@@ -9,6 +9,7 @@
 """
 from __future__ import annotations
 
+import json
 import os
 from dataclasses import dataclass, field
 
@@ -19,6 +20,9 @@ POOLS = (EXCLUSIVE, SHARED)
 DEFAULT_DRIVER_RESERVE_MIB = 512
 DEFAULT_SAFETY_MARGIN_PCT = 5
 DEFAULT_RESIDENT_RESERVE = {"ollama": 16384, "monai-label": 8192}
+# 安裝包可依部署覆寫預設值（只影響第一次建立的設定；已存的設定以管理後台為準），JSON，例如 {"ollama": 8192, "monai-label": 12288}
+if os.environ.get("PLATFORM_RESIDENT_RESERVE_DEFAULT"):
+    DEFAULT_RESIDENT_RESERVE = {str(k): int(v) for k, v in json.loads(os.environ["PLATFORM_RESIDENT_RESERVE_DEFAULT"]).items()}
 DEFAULT_MAX_CONCURRENT_SHARED = 4
 DEFAULT_JOB_TIMEOUT_MINUTES = 60
 # 驗收模式每個獨佔區塊的預設大小（階段 0 實測：所有平台範本在 512×512、batch 16 以內用得下，見規格 6.3）

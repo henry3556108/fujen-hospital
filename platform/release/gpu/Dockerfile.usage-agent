@@ -1,0 +1,15 @@
+# 安裝包用的 GPU 用量代理（平台程式編譯，不含原始碼）。建置：build-release.sh
+#   docker build -f release/gpu/Dockerfile.usage-agent -t platform-gpu-usage-agent:release platform
+FROM python:3.12-slim AS compile
+RUN apt-get update -qq && apt-get install -y -qq --no-install-recommends gcc libc6-dev >/dev/null && rm -rf /var/lib/apt/lists/* \
+ && pip install -q --no-cache-dir cython setuptools
+COPY gpu-usage-agent/agent.py /app/gpu_usage_agent/agent.py
+COPY release/compile_py.py /tmp/compile_py.py
+RUN touch /app/gpu_usage_agent/__init__.py && python /tmp/compile_py.py /app/gpu_usage_agent
+
+FROM python:3.12-slim
+WORKDIR /app
+COPY --from=compile /app/gpu_usage_agent /app/gpu_usage_agent
+ENV PYTHONUNBUFFERED=1
+EXPOSE 9411
+ENTRYPOINT ["python", "-m", "gpu_usage_agent.agent"]

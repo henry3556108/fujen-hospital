@@ -184,9 +184,10 @@ gpu_downloads_start() {
   local d; d=$(GPU_DL_DIR); mkdir -p "$d"; rm -f "$d"/*.status
   local ollama_image; ollama_image=$(awk '/^  ollama:/{f=1} f&&/image:/{print $2; exit}' "$LOCAL/compose.ollama.yaml")
   say "平行下載與建置（大型映像與模型都從網路下載；紀錄在 $d）"
-  _bg() {  # _bg 名稱 指令…
+  _bg() {  # _bg 名稱 指令…（背景工作不持有啟動鎖 fd 9；pid 記在 .pid，安裝失敗時一起停掉）
     local name=$1; shift
-    ( if "$@" > "$d/$name.log" 2>&1; then echo ok > "$d/$name.status"; else echo fail > "$d/$name.status"; fi ) &
+    ( if "$@" > "$d/$name.log" 2>&1; then echo ok > "$d/$name.status"; else echo fail > "$d/$name.status"; fi ) 9>&- &
+    echo $! > "$d/$name.pid"
     echo "  開始：$name"
   }
   if docker image inspect "$ollama_image" >/dev/null 2>&1; then echo ok > "$d/ollama.status"
@@ -246,12 +247,25 @@ gpu_cluster_up() {  # kind_up 之後：先加入並確認真 GPU 節點，再拿
     [ -z "$active" ] || { echo "  還有工作在模擬 GPU 節點上執行：$active"; echo "  請等工作結束（或在平台上取消）後再執行一次。"; return 1; }
   fi
   (cd "$KIND_DIR" && ./gpu-node-native.sh) || return 1
+  gpu_usage_agent_up || return 1
   [ -n "$(kubectl --context kind-ai-platform get node "$GPU_NODE" -o jsonpath='{.status.allocatable.nvidia\.com/gpu}' 2>/dev/null)" ] \
     || { echo "  真 GPU 節點沒有回報 nvidia.com/gpu：維持原本的模擬節點"; return 1; }
   for n in $fakes; do
     echo "  移除模擬 GPU 節點 $n"
     (cd "$KIND_DIR" && ./remove-node.sh "$n" >/dev/null) || return 1
   done
+}
+
+gpu_usage_agent_up() {  # GPU 用量代理：記錄每個工作實際用到的 VRAM（最高用量、超用判斷）
+  local img=platform-gpu-usage-agent:release k=(kubectl --context kind-ai-platform)
+  if ! docker exec "$GPU_NODE" crictl images 2>/dev/null | grep -qE 'platform-gpu-usage-agent +release'; then
+    docker save "$img" | docker exec -i "$GPU_NODE" ctr -n k8s.io images import - >/dev/null || return 1
+  fi
+  "${k[@]}" create namespace monitoring >/dev/null 2>&1 || true
+  "${k[@]}" apply -f "$PKG/lib/gpu-usage-agent.yaml" >/dev/null || return 1
+  "${k[@]}" -n monitoring rollout status ds/gpu-usage-agent --timeout=120s >/dev/null \
+    || { echo "  GPU 用量代理沒有啟動（工作的實際 VRAM 用量不會記錄）"; return 1; }
+  echo "  GPU 用量代理已啟動"
 }
 
 gpu_reset_custom_blocks() {  # 原本的區塊設定是對模擬的 3 張卡做的：切換到真卡時改回依實際卡數的預設區塊
@@ -265,10 +279,32 @@ gpu_reset_custom_blocks() {  # 原本的區塊設定是對模擬的 3 張卡做�
 }
 
 gpu_models() {  # LLM 模型（Hugging Face 公開模型，不需要 token），背景執行
-  local d; d=$(GPU_DL_DIR)
+  local d; d=$(GPU_DL_DIR); rm -f "$d/models.status"
   ( if compose exec -T api /app/.venv/bin/python -m app.llm.model_setup /opt/llm-models.json > "$d/models.log" 2>&1
-    then echo ok > "$d/models.status"; else echo fail > "$d/models.status"; fi ) &
+    then echo ok > "$d/models.status"; else echo fail > "$d/models.status"; fi ) 9>&- &
+  echo $! > "$d/models.pid"
   echo "  開始：models（LLM 模型下載與載入）"
+}
+
+gpu_running_downloads() {  # 還在跑的背景下載名稱
+  local d f n; d=$(GPU_DL_DIR)
+  for f in "$d"/*.pid; do
+    [ -f "$f" ] || continue; n=$(basename "$f" .pid)
+    [ -f "$d/$n.status" ] && continue
+    kill -0 "$(cat "$f")" 2>/dev/null && printf '%s ' "$n"
+  done
+}
+
+gpu_stop_downloads() {  # 安裝／啟動失敗時：停掉還在跑的背景下載（下次執行會重新開始，已下載的映像層會保留）
+  local d f n pid stopped=""; d=$(GPU_DL_DIR)
+  for f in "$d"/*.pid; do
+    [ -f "$f" ] || continue; n=$(basename "$f" .pid); pid=$(cat "$f")
+    if [ ! -f "$d/$n.status" ] && kill -0 "$pid" 2>/dev/null; then
+      pkill -TERM -P "$pid" 2>/dev/null; kill "$pid" 2>/dev/null; stopped="$stopped $n"
+    fi
+    rm -f "$f"
+  done
+  [ -z "$stopped" ] || echo "  已停止背景下載：$stopped（再執行一次會從頭繼續，已下載的部分會保留）" >&2
 }
 
 gpu_failed_banner() {

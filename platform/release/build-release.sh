@@ -45,6 +45,7 @@ docker build -q -t ai-platform-web:latest "$P/web"
 # 大型基底（NGC TensorFlow、PyTorch、MONAI Label、Ollama）不進安裝包，客戶端安裝時從網路下載／建置。
 docker buildx build --load -q --target release --build-context releasetools="$P/release" -t platform-autolabel:dev "$P/autolabel/adapter"
 docker build -q -f "$P/release/gpu/Dockerfile.payload" -t ai-platform-gpu-payload "$P"
+docker build -q -f "$P/release/gpu/Dockerfile.usage-agent" -t platform-gpu-usage-agent:release "$P"
 
 say "檢查映像內沒有平台原始碼"
 check() {  # $1 映像 $2 要檢查的目錄（空白分隔）
@@ -68,6 +69,7 @@ check platform-trainer:dev "/app/trainer $SITE/trainer $SITE/tabular"
 check ai-platform-fakes:latest "/app/fakes"
 check ai-platform-web:latest "/usr/share/nginx/html"
 check platform-autolabel:dev "/app/autolabel_adapter"
+check platform-gpu-usage-agent:release "/app/gpu_usage_agent"
 PAYLOAD="$WORK/trainer-gpu-payload.tar.gz"
 cid=$(docker create ai-platform-gpu-payload); docker cp "$cid:/payload.tar.gz" "$PAYLOAD" >/dev/null; docker rm "$cid" >/dev/null
 mkdir -p "$WORK/payload" && tar -xzf "$PAYLOAD" -C "$WORK/payload"
@@ -81,6 +83,11 @@ docker run --rm --entrypoint /app/.venv/bin/python ai-platform-api:latest -c "im
 docker run --rm --entrypoint python platform-trainer:dev -c "import trainer.runner, trainer.serve, trainer.batch, trainer.predict; print('  trainer OK')"
 docker run --rm --entrypoint /app/.venv/bin/python ai-platform-fakes:latest -c "import fakes.autolabel, fakes.llm; print('  fakes OK')"
 docker run --rm --entrypoint /app/.venv/bin/python platform-autolabel:dev -c "import autolabel_adapter, autolabel_adapter.app, autolabel_adapter.monai; print('  autolabel adapter OK')"
+# 用映像本身的啟動指令跑起來（python -m autolabel_adapter）：5 秒內沒有因匯入或入口錯誤而結束才算通過
+cid=$(docker run -d platform-autolabel:dev); sleep 5
+if [ "$(docker inspect -f '{{.State.Running}}' "$cid")" = true ]; then echo "  autolabel adapter 啟動 OK"; docker rm -f "$cid" >/dev/null
+else docker logs "$cid" 2>&1 | tail -5; docker rm -f "$cid" >/dev/null; die "autolabel adapter 用映像的啟動指令跑不起來"; fi
+docker run --rm --entrypoint python platform-gpu-usage-agent:release -c "import gpu_usage_agent.agent; print('  gpu usage agent OK')"
 
 say "組成安裝包 $DEST"
 rm -rf "$DEST"; mkdir -p "$DEST"/{images,bin,deploy,docs}
@@ -96,6 +103,7 @@ cp -r "$P/deploy/kind" "$DEST/deploy/kind"; rm -f "$DEST/deploy/kind/README.md"
 # GPU 模組與客戶端建置用的檔案（基底映像與權重在客戶端從網路下載）
 mkdir -p "$DEST/lib" "$DEST/gpu/trainer" "$DEST/gpu/monailabel"
 cp "$HERE/gpu/gpu.sh" "$DEST/lib/gpu.sh"
+python3 "$HERE/gpu/usage_agent_manifest.py" "$P/deploy/production-monitoring/gpu-usage-agent.yaml" > "$DEST/lib/gpu-usage-agent.yaml"
 cp "$HERE/gpu/Dockerfile.trainer-gpu" "$P/training/constraints-gpu.txt" "$P/training/requirements-gpu.txt" "$PAYLOAD" "$DEST/gpu/trainer/"
 cp "$P/autolabel/Dockerfile.monailabel" "$DEST/gpu/monailabel/"; cp -r "$P/autolabel/monailabel" "$DEST/gpu/monailabel/monailabel"
 chmod +x "$DEST"/deploy/kind/*.sh "$DEST/deploy/local/platform-host.sh"
@@ -107,7 +115,7 @@ kv=$("$KIND_BIN" version | awk '{print $2}')
 cp "$KIND_BIN" "$KUBECTL_BIN" "$DEST/bin/"
 
 say "匯出映像（約 5 分鐘）"
-docker save ai-platform-api:latest ai-platform-web:latest ai-platform-fakes:latest platform-autolabel:dev | gzip -1 > "$DEST/images/platform.tar.gz"
+docker save ai-platform-api:latest ai-platform-web:latest ai-platform-fakes:latest platform-autolabel:dev platform-gpu-usage-agent:release | gzip -1 > "$DEST/images/platform.tar.gz"
 docker save platform-trainer:dev | gzip -1 > "$DEST/images/trainer.tar.gz"
 
 cp "$HERE/測試手冊.md" "$DEST/docs/"

@@ -8,6 +8,7 @@
 - 可用 python -m 執行的模組（有 if __name__ == "__main__":）：擴充模組不能直接 -m 執行，所以本體改名為
   _<名稱>__impl 編譯，`if __name__ == "__main__":` 改成函式 __release_main__()；原名稱留一個只有轉接、
   沒有任何邏輯的入口檔（import 時換成本體模組，-m 執行時呼叫 __release_main__），原本的指令都不必改。
+- 套件的 __main__.py（python -m 套件）：整個檔案包成 __release_main__() 編譯，原檔換成入口檔。
 - 結束時檢查：除了 --keep 的檔案與入口檔，目錄內不得再有 .py、.pyc、.c。
 """
 import argparse
@@ -43,7 +44,15 @@ def split_entrypoints(sources: list[Path], base: Path) -> list[Path]:
     out = []
     for p in sources:
         text = p.read_text(encoding="utf-8")
-        if p.name != "__init__.py" and GUARD.search(text):
+        if p.name == "__main__.py":
+            # 套件的 __main__.py（python -m 套件）整個檔案就是執行內容：包成 __release_main__()，原檔換成入口檔
+            impl = p.with_name("_pkg_main__impl.py")
+            body = "".join(("    " + ln) if ln.strip() else ln for ln in text.splitlines(keepends=True))
+            impl.write_text("def __release_main__():\n" + (body if body.strip() else "    pass\n"), encoding="utf-8")
+            pkg = ".".join(p.parent.relative_to(base).parts)
+            p.write_text(STUB.format(impl=impl.stem, pkg=pkg), encoding="utf-8")
+            out.append(impl)
+        elif p.name != "__init__.py" and GUARD.search(text):
             impl = p.with_name(f"_{p.stem}__impl.py")
             impl.write_text(GUARD.sub("def __release_main__():", text), encoding="utf-8")
             pkg = ".".join(p.parent.relative_to(base).parts)
