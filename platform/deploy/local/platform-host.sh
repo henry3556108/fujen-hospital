@@ -296,23 +296,25 @@ trust_local() {  # 這台主機的瀏覽器信任平台根憑證：Firefox 各�
   if ! command -v certutil >/dev/null; then
     echo "  略過：沒有 certutil（sudo apt install libnss3-tools 後再執行 ./platform-host.sh trust）"; return 0
   fi
-  local nick fp db n=0 ff
+  local nick fp db n=0 ff roots
   fp=$(openssl x509 -in "$CA_CRT" -noout -fingerprint -sha256 | cut -d= -f2 | tr -d : | cut -c1-12)
   nick="AI Platform Local CA $fp"
+  # Firefox 設定檔位置：舊版 ~/.mozilla、新版（XDG）~/.config/mozilla，snap 版在 ~/snap/firefox/common 底下
+  roots=("$HOME/.mozilla/firefox" "$HOME/.config/mozilla/firefox"
+         "$HOME/snap/firefox/common/.mozilla/firefox" "$HOME/snap/firefox/common/.config/mozilla/firefox")
+  ff_dbs() { find "${roots[@]}" -mindepth 2 -maxdepth 2 -name cert9.db 2>/dev/null || true; }   # 不存在的位置不算錯
   # Firefox 第一次使用前還沒有設定檔：先用無視窗模式建立預設設定檔（Firefox 沒在執行時）
   ff=$(command -v firefox || true)
-  if [ -n "$ff" ] && ! ls -d "$HOME"/.mozilla/firefox/*/ "$HOME"/snap/firefox/common/.mozilla/firefox/*/ >/dev/null 2>&1 \
-     && ! pgrep -u "$(id -u)" -x firefox >/dev/null 2>&1; then
+  if [ -n "$ff" ] && [ -z "$(ff_dbs)" ] && ! pgrep -u "$(id -u)" -x firefox >/dev/null 2>&1; then
     timeout 90 "$ff" --headless --screenshot /dev/null about:blank >/dev/null 2>&1 || true
   fi
   mkdir -p "$HOME/.pki/nssdb"
   [ -f "$HOME/.pki/nssdb/cert9.db" ] || certutil -N --empty-password -d "sql:$HOME/.pki/nssdb" 2>/dev/null || true
-  for db in "$HOME"/.mozilla/firefox/*/ "$HOME"/snap/firefox/common/.mozilla/firefox/*/ \
-            "$HOME/.pki/nssdb/" "$HOME"/snap/chromium/current/.pki/nssdb/; do
-    [ -f "$db/cert9.db" ] || continue
+  while IFS= read -r db; do
+    db=$(dirname "$db")
     certutil -L -d "sql:$db" -n "$nick" >/dev/null 2>&1 && { n=$((n+1)); continue; }
     certutil -A -d "sql:$db" -n "$nick" -t "C,," -i "$CA_CRT" 2>/dev/null && n=$((n+1))
-  done
+  done < <(ff_dbs; for db in "$HOME/.pki/nssdb" "$HOME/snap/chromium/current/.pki/nssdb"; do [ -f "$db/cert9.db" ] && echo "$db/cert9.db"; done)
   echo "  這台主機的瀏覽器已信任平台根憑證（$n 個憑證資料庫）"
 }
 

@@ -172,7 +172,7 @@ EOF
   # GNOME 桌面要「信任」才能點兩下執行（等同右鍵「允許啟動」）；沒有桌面工作階段時會失敗，略過
   gio set "$f" metadata::trusted true >/dev/null 2>&1 || true
   echo "  桌面圖示：$f"
-  (cd "$LOCAL" && ./platform-host.sh trust) || true
+  (cd "$LOCAL" && ./platform-host.sh trust) >&2 || true   # 顯示在畫面上（make_shortcuts 的一般輸出會被呼叫端隱藏）
   [ -f "$PKG/AI平台入口.html" ] && echo "  入口頁（可複製給院內其他電腦）：$PKG/AI平台入口.html"
   return 0
 }
