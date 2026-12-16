@@ -5,3 +5,4 @@ services:
   api:
     environment:
       LLM_MODEL_SOURCE: huggingface
+      TRAINING_GPU_IMAGE: platform-trainer-gpu:release   # Keras 影像工作（訓練、批次推論）用 GPU 訓練映像（安裝時建置、載入 GPU 節點）
