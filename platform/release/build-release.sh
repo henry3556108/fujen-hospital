@@ -25,6 +25,7 @@ WORK=$(mktemp -d)
 trap 'rm -rf "$WORK"' EXIT
 DEST="$OUT_ROOT/$NAME"
 KUEUE_VERSION=v0.19.6
+KIND_VERSION=v0.33.0   # 要能讀 deploy/kind/kind-config.yaml 的 kindest/node:v1.37.0（舊版 kind 載入映像會失敗：unknown containerd config version）
 
 say() { printf '\n== %s %s\n' "$(date '+%H:%M:%S')" "$*"; }
 die() { printf "\n!! %s\n" "$*" >&2; exit 1; }
@@ -82,6 +83,8 @@ chmod +x "$DEST"/deploy/kind/*.sh "$DEST/deploy/local/platform-host.sh"
 curl -fsSL -o "$DEST/deploy/kueue-manifests.yaml" "https://github.com/kubernetes-sigs/kueue/releases/download/$KUEUE_VERSION/manifests.yaml"
 KIND_BIN=${KIND_BIN:-$(command -v kind || true)}; KUBECTL_BIN=${KUBECTL_BIN:-$(command -v kubectl || true)}
 [ -x "$KIND_BIN" ] && [ -x "$KUBECTL_BIN" ] || die "找不到 kind 或 kubectl：放進 PATH，或用 KIND_BIN=… KUBECTL_BIN=… 指定"
+kv=$("$KIND_BIN" version | awk '{print $2}')
+[ "$kv" = "$KIND_VERSION" ] || die "kind 版本是 $kv，安裝包需要 $KIND_VERSION（可用上一版安裝包的 bin/kind，或從 https://github.com/kubernetes-sigs/kind/releases 下載）"
 cp "$KIND_BIN" "$KUBECTL_BIN" "$DEST/bin/"
 
 say "匯出映像（約 5 分鐘）"

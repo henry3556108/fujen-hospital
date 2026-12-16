@@ -8,6 +8,7 @@
 #   ./ai-platform.sh status           服務狀態與網址
 #   ./ai-platform.sh host [IP]        變更平台 IP（不給 IP 就自動偵測）
 #   ./ai-platform.sh demo-reject [代碼|off]  示範用自動標注服務模擬「資料格式不允許」（測試錯誤說明）
+#   ./ai-platform.sh load-trainer     重新把訓練映像載入叢集（安裝時這一步失敗才需要）
 #   ./ai-platform.sh shortcuts        重建桌面圖示「AI 平台入口」與 AI平台入口.html（install、start、host 會自動做）
 #
 # 點兩下開啟：桌面「AI 平台入口」或安裝包根目錄的「開啟平台.sh」（沒在執行就先啟動，再開網址總覽頁）。
@@ -179,9 +180,31 @@ load_images() {
   for f in "$PKG"/images/*.tar.gz; do echo "  $(basename "$f")"; gzip -dc "$f" | docker load -q; done
 }
 
+# 訓練映像載入叢集。失敗時回傳非 0（呼叫端要明確告知；不要讓安裝顯示成功）
 load_trainer() {
   say "訓練映像載入叢集（約 3～5 分鐘）"
-  (cd "$KIND_DIR" && SKIP_BUILD=1 bash ./load-trainer-image.sh) || echo "  （訓練映像載入失敗：模型訓練無法執行，其他功能正常）"
+  (cd "$KIND_DIR" && SKIP_BUILD=1 bash ./load-trainer-image.sh)
+}
+
+trainer_loaded() {  # 每個要跑訓練的節點都有 platform-trainer:dev
+  local n
+  for n in ai-platform-worker2 ai-platform-worker3 ai-platform-worker4; do
+    docker exec "$n" crictl images 2>/dev/null | grep -q 'platform-trainer' || return 1
+  done
+}
+
+trainer_failed_banner() {
+  printf '\n!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!\n' >&2
+  printf '!! 訓練映像沒有載入叢集：模型訓練與批次推論無法執行（其他功能正常）。\n' >&2
+  printf '!! 請把上面的錯誤訊息截圖給平台管理者，處理後執行：./ai-platform.sh load-trainer\n' >&2
+  printf '!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!\n' >&2
+}
+
+cmd_load_trainer() {
+  need_docker
+  [ -f "$STATE" ] || die "還沒安裝：請先執行 ./ai-platform.sh install"
+  load_trainer || { trainer_failed_banner; exit 1; }
+  echo "訓練映像已載入。"
 }
 
 record_install() {
@@ -246,12 +269,14 @@ cmd_install() {
   compose exec -T api /app/.venv/bin/python -m app.seed
   compose exec -T api /app/.venv/bin/python -m app.llm.wiki_setup || echo "  （Wiki 設定失敗，不影響其他功能）"
 
-  load_trainer
+  local trainer_ok=1
+  load_trainer || trainer_ok=0
 
   record_install
   say "桌面圖示"
   make_shortcuts || true
   cmd_status
+  [ "$trainer_ok" = 1 ] || { trainer_failed_banner; exit 1; }
 }
 
 cmd_start() {
@@ -280,13 +305,14 @@ cmd_start() {
   compose up -d --no-build --wait
   wait_keycloak
   (cd "$LOCAL" && ./platform-host.sh sync-keycloak)
-  if [ "$upgrade" = 1 ]; then
-    load_trainer
-    record_install
-  fi
+  local trainer_ok=1
+  # 升級要載入新版訓練映像；平常啟動時若節點上沒有（例如上次載入失敗）也補載入
+  if [ "$upgrade" = 1 ] || ! trainer_loaded; then load_trainer || trainer_ok=0; fi
+  [ "$upgrade" = 1 ] && record_install
   printf '%s\n' "$PKG" > "$PKG_RECORD"
   make_shortcuts >/dev/null || true
   cmd_status
+  [ "$trainer_ok" = 1 ] || { trainer_failed_banner; exit 1; }
 }
 
 cmd_stop() {
@@ -331,6 +357,7 @@ cmd_demo_reject() {
 
 case "${1:-}" in
   install-docker) cmd_install_docker ;;
+  load-trainer) cmd_load_trainer ;;
   install) cmd_install ;;
   start) cmd_start ;;
   stop) cmd_stop ;;
