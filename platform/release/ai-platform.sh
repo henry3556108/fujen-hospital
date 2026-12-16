@@ -197,7 +197,7 @@ trainer_loaded() {  # 每個要跑訓練的節點都有 platform-trainer:dev
   local nodes="ai-platform-worker2 ai-platform-worker3 ai-platform-worker4"
   [ "$(gpu_mode)" = real ] && nodes="ai-platform-worker2 $GPU_NODE"
   for n in $nodes; do
-    docker exec "$n" crictl images 2>/dev/null | grep -q 'platform-trainer' || return 1
+    docker exec "$n" crictl images 2>/dev/null | grep -qE 'platform-trainer +dev' || return 1
   done
 }
 
@@ -281,7 +281,7 @@ cmd_install() {
   (cd "$LOCAL" && ./platform-host.sh auto --no-restart)
 
   kind_up
-  if [ "$mode" = real ]; then gpu_bringup_pre || die "GPU 服務的映像下載失敗：網路恢復後再點兩下「安裝.sh」會從中斷處繼續"; fi
+  if [ "$mode" = real ]; then gpu_bringup_pre || die "GPU 環境設定沒有完成（見上面的訊息）：處理後再點兩下「安裝.sh」會從中斷處繼續"; fi
   say "第三方映像下載與服務啟動（第一次約 10～20 分鐘，需要網路）"
   compose up -d --no-build --wait
   wait_keycloak
@@ -317,6 +317,10 @@ cmd_start() {
   local switched=1
   [ "$mode" = real ] && ! grep -q 'compose.gpu.yaml' "$LOCAL/.env" 2>/dev/null && switched=0
   if [ "$upgrade" = 0 ] && [ "$switched" = 1 ] && gpu_complete && running; then echo "平台已在執行，不重複啟動。"; make_shortcuts >/dev/null || true; cmd_status; return; fi
+  if [ "$mode" = real ] && { [ "$switched" = 0 ] || ! docker image inspect "$GPU_TRAINER_IMAGE" >/dev/null 2>&1; }; then
+    local free; free=$(df -BG --output=avail "$PKG" | tail -1 | tr -dc 0-9)
+    [ "$free" -ge "$GPU_MIN_FREE_GB" ] || die "磁碟可用空間只有 ${free} GB，真實 GPU 模式至少需要 ${GPU_MIN_FREE_GB} GB"
+  fi
   [ "$mode" = real ] && gpu_downloads_start
   if [ "$upgrade" = 1 ]; then
     say "升級：已安裝 $(installed_version) → 這個安裝包 $(cat "$PKG/VERSION")（資料保留）"
@@ -332,8 +336,8 @@ cmd_start() {
   fi
   kind_up
   if [ "$mode" = real ]; then
-    [ "$switched" = 0 ] && gpu_backup_once
-    gpu_bringup_pre || die "GPU 服務的映像下載失敗：網路恢復後再點兩下「安裝.sh」會從中斷處繼續"
+    if [ "$switched" = 0 ]; then gpu_backup_once; gpu_reset_custom_blocks || die "GPU 區塊設定重設失敗，已停止切換"; fi
+    gpu_bringup_pre || die "切換到真實 GPU 沒有完成（見上面的訊息）；平台設定維持原狀，處理後再點兩下「安裝.sh」會從中斷處繼續"
   fi
   say "啟動服務"
   compose up -d --no-build --wait
@@ -354,11 +358,12 @@ cmd_start() {
 # 真實 GPU 模式：compose up 之前（GPU 節點、.env、等 Ollama 與 MONAI 映像）
 gpu_bringup_pre() {
   # 先等 Ollama 與 MONAI 映像下載好才改叢集與 .env：下載失敗時平台設定維持原狀，重新執行會從這裡繼續
+  # （在 || 左邊呼叫的函式不受 set -e 保護，每一步都要明確檢查）
   say "等 GPU 服務映像（Ollama、MONAI Label）"
   gpu_wait ollama monai || return 1
   say "GPU 節點（真卡）與設定"
-  gpu_cluster_up
-  gpu_configure_env
+  gpu_cluster_up || return 1
+  gpu_configure_env || return 1
 }
 
 # compose up 之後：LLM 模型下載、GPU 訓練映像載入 GPU 節點（與模型下載平行）
