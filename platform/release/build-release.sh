@@ -3,6 +3,7 @@
 #
 #   platform/release/build-release.sh [輸出目錄]        預設輸出到 ~/ai-platform-release
 #   DEMO_DATA=~/demo-data/hcc-tace-seg platform/release/build-release.sh   一併附上演示資料（也可指向上一版安裝包的 demo-data/）
+#   DEMO_LLM_DOCS=~/demo-data/llm-docs                                      一併附上 LLM 演示文件
 #
 # 1. 從目前的 git commit 取出乾淨的原始碼（未提交的修改不會進安裝包）
 # 2. 建置發行版映像：API、trainer、假服務的 Python 程式編譯成機器碼（.so）；網頁是壓縮過的 JS，沒有 source map
@@ -69,7 +70,8 @@ docker run --rm --entrypoint /app/.venv/bin/python ai-platform-fakes:latest -c "
 say "組成安裝包 $DEST"
 rm -rf "$DEST"; mkdir -p "$DEST"/{images,bin,deploy,docs}
 echo "$VERSION" > "$DEST/VERSION"
-cp "$HERE/ai-platform.sh" "$HERE/開啟平台.sh" "$DEST/"; chmod +x "$DEST/ai-platform.sh" "$DEST/開啟平台.sh"   # 開啟平台.sh：點兩下啟動並開網址總覽
+cp "$HERE/ai-platform.sh" "$HERE/開啟平台.sh" "$HERE/安裝.sh" "$HERE/安裝說明.txt" "$DEST/"
+chmod +x "$DEST/ai-platform.sh" "$DEST/開啟平台.sh" "$DEST/安裝.sh"   # 安裝.sh：點兩下安裝；開啟平台.sh：點兩下啟動並開網址總覽
 # 設定：compose 的 build: 換成 image:（客戶端不建置）；不帶開發機的 .env、憑證、kubeconfig
 mkdir -p "$DEST/deploy/local"
 (cd "$P/deploy/local" && tar --exclude=.env --exclude=generated --exclude=kubeconfig.kind --exclude=README.md --exclude='compose.monai.yaml' --exclude='compose.ollama.yaml' -cf - .) | tar -x -C "$DEST/deploy/local"
@@ -106,6 +108,8 @@ if [ -n "${DEMO_DATA:-}" ]; then
   cp "$DEMO_DATA/clinical.csv" "$D/臨床資料.csv"
   cp "$DEMO_DATA/README.md" "$D/README.md"
   fi
+  # LLM 演示文件（模擬病歷、研究文件、Wiki、工作流）：DEMO_LLM_DOCS 指定
+  [ -n "${DEMO_LLM_DOCS:-}" ] && [ -d "$DEMO_LLM_DOCS" ] && cp -r "$DEMO_LLM_DOCS" "$D/LLM文件"
 fi
 
 (cd "$DEST" && find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS)
