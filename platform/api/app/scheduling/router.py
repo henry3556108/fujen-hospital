@@ -443,14 +443,16 @@ class CapacityIn(BaseModel):
     job_timeout_minutes: int | None = Field(default=None, ge=1, le=1440)
     confirm: bool = False
 
-    def changes(self) -> dict:
-        data = self.model_dump(exclude={"confirm"})
-        if self.resident_reserve is not None:
-            for name, value in self.resident_reserve.items():
-                if not name.strip() or len(name) > 64 or value < 0:
-                    raise HTTPException(422, {"code": "invalid_capacity", "message": "GPU 容量設定不合法",
-                                              "errors": [f"常駐服務保留「{name}」不合法（名稱 1～64 字、MiB 不能是負數）"]})
-        return data
+
+# 不放成 CapacityIn 的方法：發行版以 Cython 編譯後，模型內的一般方法會變成 cyfunction，pydantic 會當成沒標型別的欄位而拒絕載入。
+def _capacity_changes(body: CapacityIn) -> dict:
+    data = body.model_dump(exclude={"confirm"})
+    if body.resident_reserve is not None:
+        for name, value in body.resident_reserve.items():
+            if not name.strip() or len(name) > 64 or value < 0:
+                raise HTTPException(422, {"code": "invalid_capacity", "message": "GPU 容量設定不合法",
+                                          "errors": [f"常駐服務保留「{name}」不合法（名稱 1～64 字、MiB 不能是負數）"]})
+    return data
 
 
 @router.get("/api/admin/cluster/gpu-capacity")
@@ -469,7 +471,7 @@ def preview_gpu_capacity(body: CapacityIn, admin: User = Depends(require_admin),
                          backend: JobBackend | None = Depends(optional_backend)) -> dict:
     """不儲存：回算好的 layout（或 error 清單）與會受影響的排隊中工作。"""
     with _errors():
-        out = service.preview_capacity(session, backend, body.changes())
+        out = service.preview_capacity(session, backend, _capacity_changes(body))
         session.rollback()
         return out
 
@@ -480,7 +482,7 @@ def put_gpu_capacity(body: CapacityIn, request: Request, admin: User = Depends(r
                      backend: JobBackend | None = Depends(optional_backend)) -> dict:
     """有排隊中的工作會超過新上限且 confirm 不是 true → 409 {code, message, affected}；確認後這些工作失敗並通知。"""
     with _errors():
-        return service.update_capacity(session, backend, actor=admin.username, changes=body.changes(),
+        return service.update_capacity(session, backend, actor=admin.username, changes=_capacity_changes(body),
                                        confirm=body.confirm, source_ip=client_ip(request))
 
 
