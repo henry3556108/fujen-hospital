@@ -296,7 +296,7 @@ trust_local() {  # 這台主機的瀏覽器信任平台根憑證：Firefox 各�
   if ! command -v certutil >/dev/null; then
     echo "  略過：沒有 certutil（sudo apt install libnss3-tools 後再執行 ./platform-host.sh trust）"; return 0
   fi
-  local nick fp db n=0 ff roots
+  local nick fp db n=0 added_ff=0 ff roots
   fp=$(openssl x509 -in "$CA_CRT" -noout -fingerprint -sha256 | cut -d= -f2 | tr -d : | cut -c1-12)
   nick="AI Platform Local CA $fp"
   # Firefox 設定檔位置：舊版 ~/.mozilla、新版（XDG）~/.config/mozilla，snap 版在 ~/snap/firefox/common 底下
@@ -313,9 +313,14 @@ trust_local() {  # 這台主機的瀏覽器信任平台根憑證：Firefox 各�
   while IFS= read -r db; do
     db=$(dirname "$db")
     certutil -L -d "sql:$db" -n "$nick" >/dev/null 2>&1 && { n=$((n+1)); continue; }
-    certutil -A -d "sql:$db" -n "$nick" -t "C,," -i "$CA_CRT" 2>/dev/null && n=$((n+1))
+    if certutil -A -d "sql:$db" -n "$nick" -t "C,," -i "$CA_CRT" 2>/dev/null; then
+      n=$((n+1)); case "$db" in */mozilla/firefox/*) added_ff=1 ;; esac
+    fi
   done < <(ff_dbs; for db in "$HOME/.pki/nssdb" "$HOME/snap/chromium/current/.pki/nssdb"; do [ -f "$db/cert9.db" ] && echo "$db/cert9.db"; done)
   echo "  這台主機的瀏覽器已信任平台根憑證（$n 個憑證資料庫）"
+  if [ "$added_ff" = 1 ] && pgrep -u "$(id -u)" -x firefox >/dev/null 2>&1; then
+    echo "  ⚠ Firefox 正在執行：請把 Firefox 全部關閉再重新開啟，才會套用平台根憑證（否則仍會看到憑證警告）。"
+  fi
 }
 
 compose() {  # 在這個目錄執行 docker compose；COMPOSE_FILE 等由 .env 提供
@@ -337,6 +342,11 @@ wait_keycloak() {
 update_keycloak_clients() {  # 依 realm 檔的預設網址，加上目前 IP 的 HTTPS 網址（舊 IP 的網址會移除）
   local ip="$1"
   local kc=(exec -i ai-platform-keycloak-1 /opt/keycloak/bin/kcadm.sh)
+  docker_cmd "${kc[@]}" config credentials --server http://localhost:8080 --realm master \
+    --user "$KC_ADMIN_USER" --password "$KC_ADMIN_PASSWORD" >/dev/null
+  # 管理台（master realm）只在主機本機用：它的登入頁固定走 http://localhost:8080，不經區網 9443（9443 只轉平台的 realm）
+  docker_cmd "${kc[@]}" update realms/master -s 'attributes.frontendUrl=http://localhost:8080' >/dev/null
+  # 改了 master 的網址，剛才登入的 token 簽發者跟著變：重新登入一次再改 client
   docker_cmd "${kc[@]}" config credentials --server http://localhost:8080 --realm master \
     --user "$KC_ADMIN_USER" --password "$KC_ADMIN_PASSWORD" >/dev/null
   for pair in "ai-platform-web:9443" "ai-platform-ohif:9444"; do
