@@ -248,7 +248,16 @@ cmd_prepare() {
   STATE_DIR="$(getent passwd "${SUDO_USER:?}" | cut -d: -f6)/.local/state/ai-platform"
   if ! command -v docker >/dev/null; then install_docker_pkgs; fi
   # certutil：讓這台主機的 Firefox、Chrome 信任平台根憑證（舊版安裝過的主機也補裝）
-  command -v certutil >/dev/null || { apt-get update && apt-get install -y libnss3-tools; } || echo "  （libnss3-tools 安裝失敗：主機瀏覽器需手動接受憑證）"
+  # apt-get update 偶爾因鏡像站同步中回錯誤（部分索引沒更新），仍照樣安裝；失敗就隔 15 秒再試一次
+  if ! command -v certutil >/dev/null; then
+    local try
+    for try in 1 2; do
+      apt-get update || true
+      apt-get install -y libnss3-tools && break
+      [ "$try" = 2 ] || { echo "  libnss3-tools 安裝失敗，15 秒後重試"; sleep 15; }
+    done
+    command -v certutil >/dev/null || echo "  !! libnss3-tools 安裝失敗（網路？）：這台主機的瀏覽器會出現憑證警告。網路正常後再點兩下「安裝.sh」會再試一次。"
+  fi
   gpu_prepare_host
   echo; echo "== 準備完成。接著執行：./ai-platform.sh install（或再點兩下「安裝.sh」）"
 }
