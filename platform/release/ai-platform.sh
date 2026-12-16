@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # AI 模型開發管理軟體平台：安裝與啟動（客戶安裝包）
 #
-#   ./ai-platform.sh install-docker   第一次：安裝 Docker（需要 sudo，只做一次；做完請登出再登入）
-#   ./ai-platform.sh install          第一次：載入映像、建立叢集、啟動服務、建立示範帳號（約 20～40 分鐘）
+#   ./ai-platform.sh prepare          第一次：安裝 Docker；有 NVIDIA 顯示卡時也安裝定版的驅動與 NVIDIA Container Toolkit（需要 sudo；裝了驅動要重開機）
+#   ./ai-platform.sh install          第一次：載入映像、建立叢集、啟動服務、建立示範帳號（約 20～40 分鐘；真實 GPU 模式另需下載約 25 GB）
 #   ./ai-platform.sh start            啟動服務（已在執行就不重複啟動）
 #   ./ai-platform.sh stop             停止服務（資料保留）
 #   ./ai-platform.sh status           服務狀態與網址
@@ -29,6 +29,8 @@ STATE="$STATE_DIR/installed"
 PKG_RECORD="$STATE_DIR/package-dir"   # 目前使用中的安裝包目錄（升級時從這裡帶過 .env 與憑證）
 export PATH="$PKG/bin:$PATH"
 export KUEUE_MANIFEST="$PKG/deploy/kueue-manifests.yaml"
+# shellcheck source=gpu/gpu.sh
+. "$PKG/lib/gpu.sh"
 
 say() { printf '\n== %s %s\n' "$(date '+%H:%M:%S')" "$*"; }
 die() { printf '\n!! %s\n' "$*" >&2; exit 1; }
@@ -36,7 +38,7 @@ die() { printf '\n!! %s\n' "$*" >&2; exit 1; }
 compose() { (cd "$LOCAL" && docker compose -p ai-platform "$@"); }
 
 need_docker() {
-  command -v docker >/dev/null || die "還沒安裝 Docker：請先執行 ./ai-platform.sh install-docker"
+  command -v docker >/dev/null || die "還沒安裝 Docker：請先點兩下「安裝.sh」（或執行 ./ai-platform.sh prepare）"
   docker info >/dev/null 2>&1 || die "Docker 沒有在執行，或目前帳號沒有權限（請登出再登入，或執行 sudo systemctl start docker）"
 }
 
@@ -64,7 +66,7 @@ wait_keycloak() {
 kind_up() {
   say "kind 叢集（訓練排程、監控）"
   if docker ps -a --format '{{.Names}}' | grep -q '^ai-platform-control-plane$'; then
-    docker ps -a --filter name=ai-platform- --format '{{.Names}}' | grep -E '^ai-platform-(control-plane|worker[0-9]*)$' \
+    docker ps -a --filter name=ai-platform- --format '{{.Names}}' | grep -E '^ai-platform-(control-plane|worker[0-9]*|gpu)$' \
       | xargs -r docker start >/dev/null
     for _ in $(seq 1 60); do
       kubectl --context kind-ai-platform get nodes >/dev/null 2>&1 && break; sleep 3
@@ -183,12 +185,18 @@ load_images() {
 # 訓練映像載入叢集。失敗時回傳非 0（呼叫端要明確告知；不要讓安裝顯示成功）
 load_trainer() {
   say "訓練映像載入叢集（約 3～5 分鐘）"
-  (cd "$KIND_DIR" && SKIP_BUILD=1 bash ./load-trainer-image.sh)
+  if [ "$(gpu_mode)" = real ]; then
+    (cd "$KIND_DIR" && SKIP_BUILD=1 NODES=ai-platform-worker2,$GPU_NODE bash ./load-trainer-image.sh)
+  else
+    (cd "$KIND_DIR" && SKIP_BUILD=1 bash ./load-trainer-image.sh)
+  fi
 }
 
 trainer_loaded() {  # 每個要跑訓練的節點都有 platform-trainer:dev
   local n
-  for n in ai-platform-worker2 ai-platform-worker3 ai-platform-worker4; do
+  local nodes="ai-platform-worker2 ai-platform-worker3 ai-platform-worker4"
+  [ "$(gpu_mode)" = real ] && nodes="ai-platform-worker2 $GPU_NODE"
+  for n in $nodes; do
     docker exec "$n" crictl images 2>/dev/null | grep -q 'platform-trainer' || return 1
   done
 }
@@ -224,8 +232,17 @@ carry_over_settings() {
   return 0
 }
 
-cmd_install_docker() {
-  [ "$(id -u)" -eq 0 ] || exec sudo SUDO_USER="$USER" "$0" install-docker
+cmd_prepare() {
+  [ "$(id -u)" -eq 0 ] || exec sudo SUDO_USER="$USER" "$0" prepare
+  # sudo 下 $HOME 可能是 /root：狀態目錄改用原本使用者的
+  STATE_DIR="$(getent passwd "${SUDO_USER:?}" | cut -d: -f6)/.local/state/ai-platform"
+  if ! command -v docker >/dev/null; then install_docker_pkgs; fi
+  gpu_prepare_host
+  echo; echo "== 準備完成。接著執行：./ai-platform.sh install（或再點兩下「安裝.sh」）"
+}
+
+install_docker_pkgs() {
+  say "安裝 Docker"
   apt-get update
   apt-get install -y ca-certificates curl zenity
   install -m 0755 -d /etc/apt/keyrings
@@ -239,7 +256,6 @@ cmd_install_docker() {
   systemctl enable --now docker
   printf 'fs.inotify.max_user_watches = 524288\nfs.inotify.max_user_instances = 8192\n' > /etc/sysctl.d/99-kind.conf
   sysctl --system >/dev/null
-  echo; echo "== Docker 安裝完成。接著執行：./ai-platform.sh install"
 }
 
 cmd_install() {
@@ -250,9 +266,14 @@ cmd_install() {
     else echo "已安裝舊版（$(cat "$STATE")），升級到 $(cat "$PKG/VERSION")（資料保留）"; fi
     cmd_start; return
   fi
-  local free
+  gpu_check_or_die
+  local mode free need=40 gpu_ok=1
+  mode=$(gpu_mode)
+  [ "$mode" = real ] && need=$GPU_MIN_FREE_GB
   free=$(df -BG --output=avail "$PKG" | tail -1 | tr -dc 0-9)
-  [ "$free" -ge 40 ] || die "磁碟可用空間只有 ${free} GB，至少需要 40 GB"
+  [ "$free" -ge "$need" ] || die "磁碟可用空間只有 ${free} GB，至少需要 ${need} GB"
+  say "GPU 模式：$([ "$mode" = real ] && echo '真實 GPU' || echo '示範版（模擬 GPU）')"
+  [ "$mode" = real ] && gpu_downloads_start
 
   load_images
 
@@ -260,6 +281,7 @@ cmd_install() {
   (cd "$LOCAL" && ./platform-host.sh auto --no-restart)
 
   kind_up
+  if [ "$mode" = real ]; then gpu_bringup_pre || die "GPU 服務的映像下載失敗：網路恢復後再點兩下「安裝.sh」會從中斷處繼續"; fi
   say "第三方映像下載與服務啟動（第一次約 10～20 分鐘，需要網路）"
   compose up -d --no-build --wait
   wait_keycloak
@@ -271,12 +293,14 @@ cmd_install() {
 
   local trainer_ok=1
   load_trainer || trainer_ok=0
+  if [ "$mode" = real ]; then gpu_bringup_post || gpu_ok=0; fi
 
   record_install
   say "桌面圖示"
   make_shortcuts || true
   cmd_status
   [ "$trainer_ok" = 1 ] || { trainer_failed_banner; exit 1; }
+  [ "$gpu_ok" = 1 ] || { gpu_failed_banner; exit 1; }
 }
 
 cmd_start() {
@@ -285,9 +309,15 @@ cmd_start() {
   exec 9>"$STATE_DIR/launcher.lock"
   flock -n 9 || die "另一個啟動流程正在執行中，請稍候"
   # 這個安裝包比已安裝的新：升級（載入新映像；資料庫等 Docker volume 保留）
-  local upgrade=0
+  gpu_check_or_die
+  local upgrade=0 mode gpu_ok=1
+  mode=$(gpu_mode)
   [ "$(installed_version)" = "$(cat "$PKG/VERSION")" ] || upgrade=1
-  if [ "$upgrade" = 0 ] && running; then echo "平台已在執行，不重複啟動。"; make_shortcuts >/dev/null || true; cmd_status; return; fi
+  # 真實 GPU 模式但還沒切換過（例如原本是示範版）：不算「已在執行」，要走一次切換
+  local switched=1
+  [ "$mode" = real ] && ! grep -q 'compose.gpu.yaml' "$LOCAL/.env" 2>/dev/null && switched=0
+  if [ "$upgrade" = 0 ] && [ "$switched" = 1 ] && gpu_complete && running; then echo "平台已在執行，不重複啟動。"; make_shortcuts >/dev/null || true; cmd_status; return; fi
+  [ "$mode" = real ] && gpu_downloads_start
   if [ "$upgrade" = 1 ]; then
     say "升級：已安裝 $(installed_version) → 這個安裝包 $(cat "$PKG/VERSION")（資料保留）"
     carry_over_settings
@@ -301,6 +331,10 @@ cmd_start() {
     (cd "$LOCAL" && ./platform-host.sh auto --no-restart)
   fi
   kind_up
+  if [ "$mode" = real ]; then
+    [ "$switched" = 0 ] && gpu_backup_once
+    gpu_bringup_pre || die "GPU 服務的映像下載失敗：網路恢復後再點兩下「安裝.sh」會從中斷處繼續"
+  fi
   say "啟動服務"
   compose up -d --no-build --wait
   wait_keycloak
@@ -308,18 +342,42 @@ cmd_start() {
   local trainer_ok=1
   # 升級要載入新版訓練映像；平常啟動時若節點上沒有（例如上次載入失敗）也補載入
   if [ "$upgrade" = 1 ] || ! trainer_loaded; then load_trainer || trainer_ok=0; fi
+  if [ "$mode" = real ]; then gpu_bringup_post || gpu_ok=0; fi
   [ "$upgrade" = 1 ] && record_install
   printf '%s\n' "$PKG" > "$PKG_RECORD"
   make_shortcuts >/dev/null || true
   cmd_status
   [ "$trainer_ok" = 1 ] || { trainer_failed_banner; exit 1; }
+  [ "$gpu_ok" = 1 ] || { gpu_failed_banner; exit 1; }
+}
+
+# 真實 GPU 模式：compose up 之前（GPU 節點、.env、等 Ollama 與 MONAI 映像）
+gpu_bringup_pre() {
+  # 先等 Ollama 與 MONAI 映像下載好才改叢集與 .env：下載失敗時平台設定維持原狀，重新執行會從這裡繼續
+  say "等 GPU 服務映像（Ollama、MONAI Label）"
+  gpu_wait ollama monai || return 1
+  say "GPU 節點（真卡）與設定"
+  gpu_cluster_up
+  gpu_configure_env
+}
+
+# compose up 之後：LLM 模型下載、GPU 訓練映像載入 GPU 節點（與模型下載平行）
+gpu_bringup_post() {
+  local rc=0
+  [ -f "$STATE_DIR/models-done" ] || gpu_models
+  say "等 GPU 訓練映像（第一次約 15～30 分鐘，視網路速度）"
+  if gpu_wait trainer-gpu; then gpu_load_trainer_to_node || { echo "  GPU 訓練映像載入節點失敗"; rc=1; }; else rc=1; fi
+  if [ ! -f "$STATE_DIR/models-done" ]; then
+    if gpu_wait models; then touch "$STATE_DIR/models-done"; else rc=1; fi
+  fi
+  return $rc
 }
 
 cmd_stop() {
   need_docker
   say "停止服務（資料保留）"
   compose stop
-  docker ps --filter name=ai-platform- --format '{{.Names}}' | grep -E '^ai-platform-(control-plane|worker[0-9]*)$' \
+  docker ps --filter name=ai-platform- --format '{{.Names}}' | grep -E '^ai-platform-(control-plane|worker[0-9]*|gpu)$' \
     | xargs -r docker stop >/dev/null || true
   echo "已停止。再次使用：./ai-platform.sh start"
 }
@@ -336,6 +394,7 @@ cmd_status() {
 網址總覽：${web:-https://localhost:9443}/services.html （第一次開啟時瀏覽器會警告憑證，見測試手冊）
 平台 IP：${ip:-（未設定）}
 EOF
+  gpu_banner
 }
 
 cmd_host() {
@@ -356,7 +415,7 @@ cmd_demo_reject() {
 }
 
 case "${1:-}" in
-  install-docker) cmd_install_docker ;;
+  prepare|install-docker) cmd_prepare ;;
   load-trainer) cmd_load_trainer ;;
   install) cmd_install ;;
   start) cmd_start ;;

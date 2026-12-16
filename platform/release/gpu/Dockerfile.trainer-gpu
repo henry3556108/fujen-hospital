@@ -1,0 +1,34 @@
+# GPU 訓練映像（platform-trainer-gpu:release）：安裝時在客戶端建置。
+#   大型基底（NVIDIA NGC TensorFlow 25.02、PyTorch cu128）與預訓練權重都從網路下載，不放進安裝包；
+#   平台程式來自安裝包的 trainer-gpu-payload.tar.gz（已編譯成機器碼，不含原始碼）。
+# 為什麼用 NGC TensorFlow：官方 pip 版只編到 sm_89／compute_90，RTX PRO 6000 Blackwell（sm_120）用不到 GPU；
+# NGC 25.02（TF 2.17、CUDA 12.8）原生編了 sm_120。映像受 NVIDIA Deep Learning Container License 規範。
+FROM nvcr.io/nvidia/tensorflow:25.02-tf2-py3
+ENV PIP_NO_CACHE_DIR=1 PIP_DISABLE_PIP_VERSION_CHECK=1 PIP_ROOT_USER_ACTION=ignore PIP_DEFAULT_TIMEOUT=60 PIP_RETRIES=10
+COPY constraints-gpu.txt /tmp/req/
+RUN pip install -q -c /tmp/req/constraints-gpu.txt torch==2.8.0 --index-url https://download.pytorch.org/whl/cu128
+COPY requirements-gpu.txt /tmp/req/
+RUN pip install -q -c /tmp/req/constraints-gpu.txt -r /tmp/req/requirements-gpu.txt
+ARG KERAS_WEIGHTS_URL=https://storage.googleapis.com
+RUN mkdir -p /opt/keras-weights && cd /opt/keras-weights \
+ && curl -fsSL --retry 5 -O "$KERAS_WEIGHTS_URL/tensorflow/keras-applications/densenet/densenet121_weights_tf_dim_ordering_tf_kernels_notop.h5" \
+ && curl -fsSL --retry 5 -O "$KERAS_WEIGHTS_URL/keras-applications/efficientnetb0_notop.h5" \
+ && curl -fsSL --retry 5 -O "$KERAS_WEIGHTS_URL/tensorflow/keras-applications/resnet/resnet50_weights_tf_dim_ordering_tf_kernels_notop.h5" \
+ && printf '%s  %s\n' \
+      acdb8da1b8e1e82feebe6be07ef63ce75e8dcfb302eaa49065b9d0311c089d3e densenet121_weights_tf_dim_ordering_tf_kernels_notop.h5 \
+      0683edcf6151811fb3ddd6f098ac48df644d74592c4919a5acdee1c37554add2 efficientnetb0_notop.h5 \
+      66c8b43daff3fcc15bc4f30e3d2a167e21a14d9c9598a5394e5516471f4af504 resnet50_weights_tf_dim_ordering_tf_kernels_notop.h5 \
+    | sha256sum -c - \
+ && chmod 0444 /opt/keras-weights/*.h5
+ADD trainer-gpu-payload.tar.gz /tmp/payload/
+RUN SITE=$(python -c "import site;print(site.getsitepackages()[0])") \
+ && mkdir -p /app && cp -r /tmp/payload/app/trainer /app/trainer && cp -r /tmp/payload/site/tabular "$SITE/tabular" \
+ && rm -rf /tmp/payload /tmp/req /root/.cache \
+ && useradd --uid 10001 --no-create-home app && mkdir -p /work && chown app /work \
+ && PYTHONPATH=/app python -c "import tabular, trainer.runner, trainer.serve, trainer.batch, trainer.predict; print('compiled trainer OK')"
+ENV TF_CPP_MIN_LOG_LEVEL=2 TF_FORCE_GPU_ALLOW_GROWTH=true CUBLAS_WORKSPACE_CONFIG=:4096:8 \
+    KERAS_BACKEND=tensorflow PYTHONPATH=/app PRETRAINED_WEIGHTS_DIR=/opt/keras-weights
+USER app
+WORKDIR /work
+ENTRYPOINT []
+CMD ["python", "-m", "trainer.runner"]

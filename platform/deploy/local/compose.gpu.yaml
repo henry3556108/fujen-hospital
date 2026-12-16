@@ -1,0 +1,7 @@
+# 疊加檔（真實 GPU 模式，客戶安裝包偵測到 NVIDIA GPU 時自動加入 COMPOSE_FILE）：疊在 compose.ollama.yaml、compose.monai.yaml 之後。
+# - 模型只從 Hugging Face 下載（fake 來源只給驗收測試用）
+# - GPU_CARDS、RESIDENT_GPU_INDEX 由安裝腳本依 nvidia-smi 寫進 .env（compose.kind.yaml 讀 GPU_CARDS）
+services:
+  api:
+    environment:
+      LLM_MODEL_SOURCE: huggingface

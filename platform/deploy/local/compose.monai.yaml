@@ -40,7 +40,7 @@ services:
       resources:
         reservations:
           devices:
-            - {driver: nvidia, count: 1, capabilities: [gpu]}
+            - {driver: nvidia, device_ids: ["${RESIDENT_GPU_INDEX:-0}"], capabilities: [gpu]}   # 常駐服務固定在常駐區塊的卡
 
 volumes:
   monai-studies: {}

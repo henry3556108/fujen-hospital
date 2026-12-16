@@ -41,6 +41,10 @@ docker build -q -f "$P/api/Dockerfile" --target release -t ai-platform-api:lates
 docker build -q -f "$P/training/Dockerfile" --target release -t platform-trainer:dev "$P"
 docker build -q --target release --build-context releasetools="$P/release" -t ai-platform-fakes:latest "$P/fakes"
 docker build -q -t ai-platform-web:latest "$P/web"
+# 真實 GPU 模式：MONAI Label 轉接服務（平台程式，編譯）與 GPU 訓練映像要用的平台程式（編譯後的 payload）。
+# 大型基底（NGC TensorFlow、PyTorch、MONAI Label、Ollama）不進安裝包，客戶端安裝時從網路下載／建置。
+docker buildx build --load -q --target release --build-context releasetools="$P/release" -t platform-autolabel:dev "$P/autolabel/adapter"
+docker build -q -f "$P/release/gpu/Dockerfile.payload" -t ai-platform-gpu-payload "$P"
 
 say "檢查映像內沒有平台原始碼"
 check() {  # $1 映像 $2 要檢查的目錄（空白分隔）
@@ -63,11 +67,20 @@ check ai-platform-api:latest "/app/app $SITE/tabular"
 check platform-trainer:dev "/app/trainer $SITE/trainer $SITE/tabular"
 check ai-platform-fakes:latest "/app/fakes"
 check ai-platform-web:latest "/usr/share/nginx/html"
+check platform-autolabel:dev "/app/autolabel_adapter"
+PAYLOAD="$WORK/trainer-gpu-payload.tar.gz"
+cid=$(docker create ai-platform-gpu-payload); docker cp "$cid:/payload.tar.gz" "$PAYLOAD" >/dev/null; docker rm "$cid" >/dev/null
+mkdir -p "$WORK/payload" && tar -xzf "$PAYLOAD" -C "$WORK/payload"
+left=$(find "$WORK/payload" \( -name '*.py' -o -name '*.c' -o -name '*.pyc' \) ! -path '*/trainer/templates/*' ! -path '*/vram_guard/sitecustomize.py' \
+       -exec sh -c 'head -c 60 "$1" | grep -q "入口檔（發行版自動產生）" || echo "$1"' _ {} \;)
+[ -z "$left" ] || { echo "$left" | head; die "GPU 訓練 payload 內仍有原始碼"; }
+echo "  trainer-gpu payload：沒有平台原始碼"
 
 say "冒煙測試：編譯後的模組可以載入"
 docker run --rm --entrypoint /app/.venv/bin/python ai-platform-api:latest -c "import app.main, app.seed, app.db_init, app.storage_init, app.fhir.worker, app.llm.wiki_setup; print('  api OK')"
 docker run --rm --entrypoint python platform-trainer:dev -c "import trainer.runner, trainer.serve, trainer.batch, trainer.predict; print('  trainer OK')"
 docker run --rm --entrypoint /app/.venv/bin/python ai-platform-fakes:latest -c "import fakes.autolabel, fakes.llm; print('  fakes OK')"
+docker run --rm --entrypoint /app/.venv/bin/python platform-autolabel:dev -c "import autolabel_adapter, autolabel_adapter.app, autolabel_adapter.monai; print('  autolabel adapter OK')"
 
 say "組成安裝包 $DEST"
 rm -rf "$DEST"; mkdir -p "$DEST"/{images,bin,deploy,docs}
@@ -76,9 +89,15 @@ cp "$HERE/ai-platform.sh" "$HERE/開啟平台.sh" "$HERE/安裝.sh" "$HERE/安�
 chmod +x "$DEST/ai-platform.sh" "$DEST/開啟平台.sh" "$DEST/安裝.sh"   # 安裝.sh：點兩下安裝；開啟平台.sh：點兩下啟動並開網址總覽
 # 設定：compose 的 build: 換成 image:（客戶端不建置）；不帶開發機的 .env、憑證、kubeconfig
 mkdir -p "$DEST/deploy/local"
-(cd "$P/deploy/local" && tar --exclude=.env --exclude=generated --exclude=kubeconfig.kind --exclude=README.md --exclude='compose.monai.yaml' --exclude='compose.ollama.yaml' -cf - .) | tar -x -C "$DEST/deploy/local"
+(cd "$P/deploy/local" && tar --exclude=.env --exclude=generated --exclude=kubeconfig.kind --exclude=README.md -cf - .) | tar -x -C "$DEST/deploy/local"
+mkdir -p "$DEST/deploy/local/llm/preload"
 python3 "$HERE/release_compose.py" "$DEST/deploy/local"
 cp -r "$P/deploy/kind" "$DEST/deploy/kind"; rm -f "$DEST/deploy/kind/README.md"
+# GPU 模組與客戶端建置用的檔案（基底映像與權重在客戶端從網路下載）
+mkdir -p "$DEST/lib" "$DEST/gpu/trainer" "$DEST/gpu/monailabel"
+cp "$HERE/gpu/gpu.sh" "$DEST/lib/gpu.sh"
+cp "$HERE/gpu/Dockerfile.trainer-gpu" "$P/training/constraints-gpu.txt" "$P/training/requirements-gpu.txt" "$PAYLOAD" "$DEST/gpu/trainer/"
+cp "$P/autolabel/Dockerfile.monailabel" "$DEST/gpu/monailabel/"; cp -r "$P/autolabel/monailabel" "$DEST/gpu/monailabel/monailabel"
 chmod +x "$DEST"/deploy/kind/*.sh "$DEST/deploy/local/platform-host.sh"
 curl -fsSL -o "$DEST/deploy/kueue-manifests.yaml" "https://github.com/kubernetes-sigs/kueue/releases/download/$KUEUE_VERSION/manifests.yaml"
 KIND_BIN=${KIND_BIN:-$(command -v kind || true)}; KUBECTL_BIN=${KUBECTL_BIN:-$(command -v kubectl || true)}
@@ -88,7 +107,7 @@ kv=$("$KIND_BIN" version | awk '{print $2}')
 cp "$KIND_BIN" "$KUBECTL_BIN" "$DEST/bin/"
 
 say "匯出映像（約 5 分鐘）"
-docker save ai-platform-api:latest ai-platform-web:latest ai-platform-fakes:latest | gzip -1 > "$DEST/images/platform.tar.gz"
+docker save ai-platform-api:latest ai-platform-web:latest ai-platform-fakes:latest platform-autolabel:dev | gzip -1 > "$DEST/images/platform.tar.gz"
 docker save platform-trainer:dev | gzip -1 > "$DEST/images/trainer.tar.gz"
 
 cp "$HERE/測試手冊.md" "$DEST/docs/"

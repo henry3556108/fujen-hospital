@@ -1,0 +1,15 @@
+# 打包機用（不進安裝包）：把 GPU 訓練映像要用的平台程式（trainer、tabular）編譯成機器碼。
+# 基底與 NGC TensorFlow 25.02 相同：Ubuntu 24.04、Python 3.12.3、glibc 2.39，編出來的 .so 在客戶端的 GPU 訓練映像裡可以直接載入。
+#   docker build -f release/gpu/Dockerfile.payload -t ai-platform-gpu-payload platform/
+FROM ubuntu:24.04
+RUN apt-get update && apt-get install -y --no-install-recommends python3.12 python3.12-dev python3-pip gcc libc6-dev \
+ && rm -rf /var/lib/apt/lists/* \
+ && pip install -q --break-system-packages cython setuptools
+COPY release/compile_py.py /tmp/compile_py.py
+COPY training/trainer /out/app/trainer
+COPY libs/tabular/tabular /out/site/tabular
+RUN find /out -name __pycache__ -prune -exec rm -rf {} + \
+ && python3.12 /tmp/compile_py.py /out/app/trainer --keep templates --keep vram_guard \
+ && python3.12 /tmp/compile_py.py /out/site/tabular \
+ && find /out -name build -prune -exec rm -rf {} + 2>/dev/null; \
+    find /out -name '*.c' -delete; tar -C /out -czf /payload.tar.gz app site

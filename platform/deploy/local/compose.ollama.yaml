@@ -12,8 +12,9 @@ services:
     image: ollama/ollama:0.40.3
     environment:
       OLLAMA_KEEP_ALIVE: "-1"           # 載入後常駐，卸載由平台決定
-      OLLAMA_MAX_LOADED_MODELS: "4"
-      OLLAMA_NUM_PARALLEL: "4"
+      OLLAMA_MAX_LOADED_MODELS: "2"       # 與正式機相同的上限：沒限制時 27B＋長 context 曾用到 59 GB
+      OLLAMA_NUM_PARALLEL: "2"
+      OLLAMA_CONTEXT_LENGTH: "8192"
     volumes:
       - ollama-data:/root/.ollama
     healthcheck:
@@ -26,7 +27,7 @@ services:
         reservations:
           devices:
             - driver: nvidia
-              count: all
+              device_ids: ["${RESIDENT_GPU_INDEX:-0}"]   # 常駐服務固定在編號最小的共享卡（GPU 區塊的常駐區塊）
               capabilities: [gpu]
 
   api:
