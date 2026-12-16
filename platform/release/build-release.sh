@@ -50,6 +50,7 @@ check() {  # $1 映像 $2 要檢查的目錄（空白分隔）
     done" | while read -r f; do
       case "$f" in
         */trainer/templates/*|/app/training-templates/*) ;;   # 訓練範本：契約要求明文（使用者可匯出修改）
+        */trainer/vram_guard/sitecustomize.py) ;;   # VRAM 框架上限：sitecustomize 必須是 .py 才會自動匯入（見 training/Dockerfile）
         *) if docker run --rm --entrypoint sh "$1" -c "head -c 60 '$f' 2>/dev/null" | grep -q '入口檔（發行版自動產生）'; then :; else echo "$f"; fi ;;
       esac
     done)
