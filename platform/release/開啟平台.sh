@@ -8,7 +8,10 @@ HERE=$(cd "$(dirname "$(readlink -f "$0")")" && pwd)
 AP="$HERE/ai-platform.sh"
 SELF="$HERE/$(basename "$(readlink -f "$0")")"
 
-open_overview() { "$HERE/deploy/local/platform-host.sh" open; }
+open_overview() {  # 先讓這台主機的瀏覽器信任平台根憑證（已信任就略過），再開網址總覽頁
+  "$HERE/deploy/local/platform-host.sh" trust >/dev/null 2>&1 || true
+  "$HERE/deploy/local/platform-host.sh" open
+}
 
 start_and_open() {  # 在終端機裡執行
   echo "== AI 平台沒有在執行，現在啟動（約 3～10 分鐘，請不要關閉這個視窗）"

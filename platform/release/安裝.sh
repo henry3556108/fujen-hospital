@@ -25,8 +25,9 @@ run_install() {
   if [ -f "$STATE_DIR/needs-reboot" ] && ! gpu_driver_ok; then
     fail "NVIDIA 驅動已安裝，但這台電腦還沒重新開機。請重新開機後再點兩下「安裝.sh」。"
   fi
-  if ! command -v docker >/dev/null 2>&1 || { [ "${AI_PLATFORM_GPU:-}" != off ] && gpu_present && ! gpu_ready; }; then
-    echo "== 第 1 步：準備主機（Docker$(gpu_present && echo '、NVIDIA 驅動與 Container Toolkit')；請輸入這台電腦的登入密碼）"
+  if ! command -v docker >/dev/null 2>&1 || ! command -v certutil >/dev/null 2>&1 \
+     || { [ "${AI_PLATFORM_GPU:-}" != off ] && gpu_present && ! gpu_ready; }; then
+    echo "== 第 1 步：準備主機（Docker、憑證工具$(gpu_present && echo '、NVIDIA 驅動與 Container Toolkit')；請輸入這台電腦的登入密碼）"
     "$AP" prepare || fail "主機準備失敗，請把上面的訊息截圖給平台管理者。"
     if [ -f "$STATE_DIR/needs-reboot" ]; then
       echo

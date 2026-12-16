@@ -9,10 +9,17 @@
 #   ./platform-host.sh sync-keycloak   只把目前 IP 的網址寫進 Keycloak（第一次安裝時，Keycloak 啟動後執行）
 #   ./platform-host.sh open            用瀏覽器開網址總覽頁（安裝包的「開啟平台.sh」、桌面圖示「AI 平台入口」使用）
 #   ./platform-host.sh pages           依目前 IP 重新產生網址總覽頁與 AI平台入口.html（不重啟服務）
+#   ./platform-host.sh refresh         用已記錄的 IP 重新產生設定（升級時使用；憑證有效就沿用，不重簽）
+#   ./platform-host.sh trust           讓這台主機的 Firefox、Chrome 信任平台根憑證（不需要 sudo；開啟平台前自動執行）
 #   ./platform-host.sh gui             圖形視窗：選擇或輸入 IP
 #   選項：--no-restart                 只產生設定，不重啟服務（安裝流程在服務啟動前使用）
 #
-# 套用時：寫 .env（compose 會自動讀）→ 產生自簽憑證、Gateway 設定、網址總覽頁、
+# 憑證：平台有自己固定的根憑證（本機 CA，10 年），放在安裝包目錄以外的 ~/.local/state/ai-platform/tls/，
+#       升級、重裝都沿用；伺服器憑證由它簽發，只有 IP 變了、快到期或不是這個 CA 簽的才重簽。
+#       每台電腦匯入一次根憑證（網址總覽頁可下載 ai-platform-ca.crt）就不會再跳憑證警告。
+# 登入服務（Keycloak）也走 9443（/realms/ai-platform/、/resources/），區網只要信任一個網址；
+# Keycloak 管理台只在主機本機 http://localhost:8080/admin。
+# 套用時：寫 .env（compose 會自動讀）→ 產生伺服器憑證、Gateway 設定、網址總覽頁、
 #        單檔入口頁 AI平台入口.html（寫死目前 IP，可複製給院內其他電腦；generated/）
 #        → 重啟受影響的服務 → 把新網址加進 Keycloak 允許的登入轉址。資料庫與種子資料不受影響。
 set -euo pipefail
@@ -20,6 +27,9 @@ cd "$(dirname "$0")"
 HERE=$(pwd)
 ENV_FILE="$HERE/.env"
 GEN="$HERE/generated"
+TLS_STATE="${AI_PLATFORM_STATE_DIR:-$HOME/.local/state/ai-platform}/tls"
+CA_CRT="$TLS_STATE/ai-platform-ca.crt"
+CA_KEY="$TLS_STATE/ai-platform-ca.key"
 DEFAULT_COMPOSE_FILE="compose.yaml:compose.kind.yaml:compose.labeling.yaml:compose.training.yaml:compose.fhir.yaml:compose.llm.yaml:compose.compliance.yaml:compose.web.yaml:compose.lan.yaml"
 KC_ADMIN_USER=kcadmin
 KC_ADMIN_PASSWORD=kcadmin-dev   # 本機測試值，與 compose.yaml 相同
@@ -72,29 +82,70 @@ print_urls() {
   cat <<EOF
 平台 IP：$ip（設定時間 $(env_get PLATFORM_HOST_SET_AT)）
 
-區網其他電腦（第一次開啟會出現憑證警告，按「進階」→「繼續前往」；Keycloak 8443 也要各點一次）：
+區網其他電腦（匯入一次平台根憑證就不會跳警告：https://$ip:9443/ai-platform-ca.crt；
+沒匯入時第一次開會出現憑證警告，按「進階」→「繼續前往」）：
   網址總覽      https://$ip:9443/services.html
   網頁          https://$ip:9443
   OHIF 檢視器   https://$ip:9444
-  Keycloak      https://$ip:8443/admin   （管理帳號見 compose.yaml）
+  登入服務      https://$ip:9443/realms/ai-platform/   （與網頁同一個網址，不必另外接受憑證）
 只能在這台機器開：
+  Keycloak 管理台 http://localhost:8080/admin   （管理帳號見 compose.yaml）
   Grafana       http://127.0.0.1:33000
   Prometheus    http://127.0.0.1:39090
   Mailpit       http://127.0.0.1:8025
 EOF
 }
 
+ensure_ca() {  # 平台根憑證：沒有才建立；之後升級、重裝都沿用（不放在安裝包目錄、不會被網頁提供）
+  [ -s "$CA_CRT" ] && [ -s "$CA_KEY" ] && return 0
+  [ "$(id -u)" -ne 0 ] || die "第一次建立平台根憑證請用一般使用者執行（不要用 sudo）"
+  mkdir -p "$TLS_STATE"; chmod 700 "$TLS_STATE"
+  local tag; tag="$(hostname -s 2>/dev/null || echo host) $(date +%Y%m%d)-$(openssl rand -hex 4)"
+  echo "  建立平台根憑證（本機 CA，10 年）：$CA_CRT"
+  ( umask 077
+    openssl req -x509 -newkey rsa:3072 -nodes -days 3650 -sha256 \
+      -keyout "$CA_KEY" -out "$CA_CRT" \
+      -subj "/O=AI Platform/OU=$tag/CN=AI Platform Local CA ($tag)" \
+      -addext "basicConstraints=critical,CA:TRUE,pathlen:0" \
+      -addext "keyUsage=critical,keyCertSign,cRLSign" \
+      -addext "subjectKeyIdentifier=hash" 2>/dev/null ) || die "建立平台根憑證失敗"
+  chmod 600 "$CA_KEY"; chmod 644 "$CA_CRT"
+}
+
+leaf_ok() {  # 伺服器憑證可沿用：是這個 CA 簽的、含這個 IP、30 天內不會到期、金鑰相符
+  local ip="$1" crt="$GEN/tls/platform.crt" key="$GEN/tls/platform.key"
+  [ -s "$crt" ] && [ -s "$key" ] || return 1
+  openssl verify -CAfile "$CA_CRT" "$crt" >/dev/null 2>&1 || return 1
+  openssl x509 -in "$crt" -noout -checkend 2592000 >/dev/null 2>&1 || return 1
+  openssl x509 -in "$crt" -noout -ext subjectAltName 2>/dev/null | grep -q "IP Address:$ip\(,\|$\)" || return 1
+  [ "$(openssl x509 -in "$crt" -noout -pubkey 2>/dev/null)" = "$(openssl pkey -in "$key" -pubout 2>/dev/null)" ]
+}
+
 gen_cert() {
-  local ip="$1"
+  local ip="$1" tmp ext
+  ensure_ca
   mkdir -p "$GEN/tls"
-  openssl req -x509 -newkey rsa:2048 -nodes -days 825 -sha256 \
-    -keyout "$GEN/tls/platform.key" -out "$GEN/tls/platform.crt" \
-    -subj "/O=AI Platform (self-signed)/CN=$ip" \
-    -addext "subjectAltName=IP:$ip,IP:127.0.0.1,DNS:localhost,DNS:platform.local" \
-    -addext "basicConstraints=critical,CA:FALSE" \
-    -addext "extendedKeyUsage=serverAuth" 2>/dev/null
-  # Keycloak（uid 1000）與 APISIX 都要讀得到；只是本機自簽憑證
-  chmod 644 "$GEN/tls/platform.key" "$GEN/tls/platform.crt"
+  install -m 644 "$CA_CRT" "$GEN/tls/ai-platform-ca.crt"   # 公開的根憑證（網頁提供下載）；私鑰不複製
+  if leaf_ok "$ip"; then echo "  沿用既有的伺服器憑證（$ip，由平台根憑證簽發）"; return 0; fi
+  echo "  簽發新的伺服器憑證（$ip，由平台根憑證簽發，825 天）"
+  tmp=$(mktemp -d); ext="$tmp/ext.cnf"
+  cat > "$ext" <<EOF
+basicConstraints=critical,CA:FALSE
+keyUsage=critical,digitalSignature,keyEncipherment
+extendedKeyUsage=serverAuth
+subjectAltName=IP:$ip,IP:127.0.0.1,DNS:localhost,DNS:platform.local
+subjectKeyIdentifier=hash
+authorityKeyIdentifier=keyid
+EOF
+  ( umask 077
+    openssl req -new -newkey rsa:2048 -nodes -keyout "$tmp/leaf.key" -out "$tmp/leaf.csr" \
+      -subj "/O=AI Platform/CN=$ip" 2>/dev/null &&
+    openssl x509 -req -in "$tmp/leaf.csr" -CA "$CA_CRT" -CAkey "$CA_KEY" \
+      -set_serial "0x$(openssl rand -hex 16)" -days 825 -sha256 -extfile "$ext" \
+      -out "$tmp/leaf.crt" 2>/dev/null ) || { rm -r "$tmp"; die "簽發伺服器憑證失敗"; }
+  mv "$tmp/leaf.key" "$GEN/tls/platform.key"; mv "$tmp/leaf.crt" "$GEN/tls/platform.crt"
+  rm -r "$tmp"
+  chmod 600 "$GEN/tls/platform.key"; chmod 644 "$GEN/tls/platform.crt"
 }
 
 gen_apisix() {  # apisix/apisix.yaml ＋ 自簽憑證，結尾維持 #END
@@ -128,13 +179,13 @@ dst, ip, at = sys.argv[1:]
 lan = [
     ("網頁（平台主畫面）", f"https://{ip}:9443", "登入後使用所有功能"),
     ("OHIF 影像檢視器", f"https://{ip}:9444", "通常從網頁的標註頁開啟"),
-    ("Keycloak 管理台", f"https://{ip}:8443/admin", "帳號管理；登入頁也在這個埠"),
+    ("登入服務（Keycloak）", f"https://{ip}:9443/realms/ai-platform/", "與網頁同一個網址；網頁登入時自動使用"),
     ("API Gateway", f"https://{ip}:9443/api", "程式呼叫用，與網頁同源"),
 ]
 local = [
     ("網頁（http）", "http://localhost:9082"),
     ("OHIF（http）", "http://localhost:9081"),
-    ("Keycloak（http）", "http://localhost:8080"),
+    ("Keycloak 管理台（帳號管理）", "http://localhost:8080/admin"),
     ("Grafana 監控", "http://127.0.0.1:33000"),
     ("Prometheus", "http://127.0.0.1:39090"),
     ("Alertmanager", "http://127.0.0.1:39093"),
@@ -158,9 +209,12 @@ open(dst, 'w', encoding='utf-8').write(f'''<!DOCTYPE html>
 <h1>AI 模型開發管理平台：服務網址</h1>
 <p class="meta">平台 IP：<strong>{e(ip)}</strong>　設定時間：{e(at)}</p>
 <div class="note">
- 第一次開啟會出現「不安全／憑證無效」警告：按「進階」→「繼續前往」。<br>
- <strong>Keycloak（8443）也要先開一次並按繼續</strong>，否則網頁登入會失敗：<a href="https://{e(ip)}:8443/realms/ai-platform/">點這裡開 Keycloak</a>。<br>
- IP 變更後憑證會重新產生，要再按一次。也可以下載 <a href="/platform.crt">平台憑證</a> 匯入電腦的「受信任的根憑證」，就不會再跳警告（IP 變更後要重新匯入）。
+ <strong>不想看到「不安全／憑證無效」警告：每台電腦匯入一次 <a href="/ai-platform-ca.crt">平台根憑證（ai-platform-ca.crt）</a></strong>，
+ 之後升級、重新安裝、甚至平台 IP 變更都不用再處理。<br>
+ Windows：點兩下憑證 →「安裝憑證」→「本機電腦」→ 存放區選「受信任的根憑證授權單位」，裝完重開瀏覽器（Chrome、Edge、Firefox 都適用）。<br>
+ Mac：點兩下加入「系統」鑰匙圈 → 在鑰匙圈存取點兩下這張憑證 →「信任」設為「永遠信任」。<br>
+ Linux 的 Firefox：設定 →「隱私權與安全性」→「檢視憑證…」→「憑證機構」→「匯入…」→ 勾選「信任由此憑證機構來辨識網站」。<br>
+ 沒有匯入也能用：第一次開啟時按「進階」→「繼續前往」一次即可（登入服務與網頁是同一個網址）。
 </div>
 <h2>區網電腦可用</h2>
 <table><tr><th>服務</th><th>網址</th><th>說明</th></tr>{rows}</table>
@@ -180,13 +234,12 @@ dst, ip, at = sys.argv[1:]
 e = html.escape
 entries = [  # (名稱, 網址, 用途, 可點開)
     ("平台網頁（登入）", f"https://{ip}:9443", "從這裡登入，使用數據管理、影像標註、模型訓練、部署與推論等所有功能。", True),
-    ("登入服務（Keycloak）", f"https://{ip}:8443/realms/ai-platform/", "第一次使用請先開一次並接受憑證，否則平台登入會顯示「無法連線到登入服務」。", True),
-    ("帳號管理台（Keycloak）", f"https://{ip}:8443/admin", "系統管理員管理登入帳號；一般使用者不需要開。", True),
+    ("平台根憑證（只要匯入一次）", f"https://{ip}:9443/ai-platform-ca.crt", "匯入電腦後就不會再出現憑證警告，升級或 IP 變更也不用重新匯入。匯入方式見下方說明。", True),
     ("OHIF 影像檢視器", f"https://{ip}:9444", "瀏覽 DICOM 影像；通常從平台的影像標註頁直接開啟。", True),
     ("網址總覽", f"https://{ip}:9443/services.html", "平台主機上的完整網址清單，含只能在主機上開的監控頁。", True),
     ("API Gateway", f"https://{ip}:9443/api", "程式呼叫用（要帶平台 Token），與網頁同一個網址；呼叫方式見平台「模型部署」的「呼叫說明」分頁。", False),
 ]
-host_only = [("Grafana 監控", "http://127.0.0.1:33000"), ("Prometheus", "http://127.0.0.1:39090"),
+host_only = [("Keycloak 管理台（帳號管理）", "http://localhost:8080/admin"), ("Grafana 監控", "http://127.0.0.1:33000"), ("Prometheus", "http://127.0.0.1:39090"),
              ("Alertmanager", "http://127.0.0.1:39093"), ("Mailpit 收信", "http://127.0.0.1:8025")]
 def card(name, url, desc, link):
     action = (f'<a class="btn" href="{e(url)}" target="_blank" rel="noopener">開啟</a>' if link
@@ -218,14 +271,14 @@ open(dst, "w", encoding="utf-8").write(f"""<!DOCTYPE html>
 {cards}
 </ul>
 <div class="note">
- <strong>第一次開啟會出現「不安全」或「憑證無效」警告</strong>（平台使用自簽憑證）：
+ <strong>避免「不安全」或「憑證無效」警告：每台電腦匯入一次平台根憑證</strong>（上方「平台根憑證」的開啟鈕會下載 ai-platform-ca.crt）：
  <ol>
-  <li>Chrome、Edge：按「進階」→「繼續前往 {e(ip)}（不安全）」。Firefox：「進階」→「接受風險並繼續」。Safari：「顯示詳細資訊」→「瀏覽此網站」。</li>
-  <li><strong>「登入服務（Keycloak）」也要先開一次並同樣按繼續</strong>，否則平台登入會失敗。</li>
+  <li>Windows：點兩下憑證 →「安裝憑證」→「本機電腦」→ 存放區選「受信任的根憑證授權單位」，裝完重開瀏覽器（Chrome、Edge、Firefox 都適用）。</li>
+  <li>Mac：點兩下加入「系統」鑰匙圈 → 在鑰匙圈存取點兩下這張憑證 →「信任」設為「永遠信任」。</li>
+  <li>Linux 的 Firefox：設定 →「隱私權與安全性」→「檢視憑證…」→「憑證機構」→「匯入…」→ 勾選「信任由此憑證機構來辨識網站」。</li>
  </ol>
- 不想每次都按：下載<a href="https://{e(ip)}:9443/platform.crt">平台憑證（platform.crt）</a>匯入電腦。
- Windows：點兩下憑證 →「安裝憑證」→ 存放區選「受信任的根憑證授權單位」。Mac：用「鑰匙圈存取」加入「系統」鑰匙圈，再把這張憑證設為「永遠信任」。
- 平台 IP 變更後憑證會重新產生，要重新匯入。
+ 院內電腦多時，可請資訊室用群組原則（GPO）一次派送這張根憑證。<br>
+ 還沒匯入時，第一次開啟按「進階」→「繼續前往」（Firefox：「接受風險並繼續」）一次即可；登入服務與網頁是同一個網址，不必另外接受。
 </div>
 <h3>帳號</h3>
 <p>示範帳號：admin01（系統管理員）、pi01（計畫主持人）、md01（醫師）、ra01（研究助理）。密碼請向平台管理者索取。</p>
@@ -236,6 +289,31 @@ open(dst, "w", encoding="utf-8").write(f"""<!DOCTYPE html>
 </body></html>
 """)
 PORTAL
+}
+
+trust_local() {  # 這台主機的瀏覽器信任平台根憑證：Firefox 各設定檔與 Chrome／Chromium 的 NSS 資料庫（不需要 sudo）
+  [ -s "$CA_CRT" ] || { echo "還沒有平台根憑證（先安裝平台）"; return 0; }
+  if ! command -v certutil >/dev/null; then
+    echo "  略過：沒有 certutil（sudo apt install libnss3-tools 後再執行 ./platform-host.sh trust）"; return 0
+  fi
+  local nick fp db n=0 ff
+  fp=$(openssl x509 -in "$CA_CRT" -noout -fingerprint -sha256 | cut -d= -f2 | tr -d : | cut -c1-12)
+  nick="AI Platform Local CA $fp"
+  # Firefox 第一次使用前還沒有設定檔：先用無視窗模式建立預設設定檔（Firefox 沒在執行時）
+  ff=$(command -v firefox || true)
+  if [ -n "$ff" ] && ! ls -d "$HOME"/.mozilla/firefox/*/ "$HOME"/snap/firefox/common/.mozilla/firefox/*/ >/dev/null 2>&1 \
+     && ! pgrep -u "$(id -u)" -x firefox >/dev/null 2>&1; then
+    timeout 90 "$ff" --headless --screenshot /dev/null about:blank >/dev/null 2>&1 || true
+  fi
+  mkdir -p "$HOME/.pki/nssdb"
+  [ -f "$HOME/.pki/nssdb/cert9.db" ] || certutil -N --empty-password -d "sql:$HOME/.pki/nssdb" 2>/dev/null || true
+  for db in "$HOME"/.mozilla/firefox/*/ "$HOME"/snap/firefox/common/.mozilla/firefox/*/ \
+            "$HOME/.pki/nssdb/" "$HOME"/snap/chromium/current/.pki/nssdb/; do
+    [ -f "$db/cert9.db" ] || continue
+    certutil -L -d "sql:$db" -n "$nick" >/dev/null 2>&1 && { n=$((n+1)); continue; }
+    certutil -A -d "sql:$db" -n "$nick" -t "C,," -i "$CA_CRT" 2>/dev/null && n=$((n+1))
+  done
+  echo "  這台主機的瀏覽器已信任平台根憑證（$n 個憑證資料庫）"
 }
 
 compose() {  # 在這個目錄執行 docker compose；COMPOSE_FILE 等由 .env 提供
@@ -286,16 +364,16 @@ apply_ip() {
   fi
   echo "== 設定平台 IP：$ip"
   touch "$ENV_FILE"
+  [ "$(env_get PLATFORM_HOST)" = "$ip" ] && [ -n "$(env_get PLATFORM_HOST_SET_AT)" ] || env_set PLATFORM_HOST_SET_AT "$(date '+%Y-%m-%d %H:%M')"
   env_set PLATFORM_HOST "$ip"
-  env_set PLATFORM_HOST_SET_AT "$(date '+%Y-%m-%d %H:%M')"
-  env_set KC_PUBLIC_URL "https://$ip:8443"
+  env_set KC_PUBLIC_URL "https://$ip:9443"   # 登入服務走 Gateway 9443（舊版是 8443）
   env_set WEB_PUBLIC_URL "https://$ip:9443"
   env_set OHIF_PUBLIC_URL "https://$ip:9444"
   [ -n "$(env_get COMPOSE_FILE)" ] || env_set COMPOSE_FILE "$DEFAULT_COMPOSE_FILE"
   case ":$(env_get COMPOSE_FILE):" in *:compose.lan.yaml:*) ;; *) env_set COMPOSE_FILE "$(env_get COMPOSE_FILE):compose.lan.yaml" ;; esac
   [ -n "$(env_get JOB_IO_BASE_URL)" ] || env_set JOB_IO_BASE_URL "http://ai-platform-api-1:8000"
 
-  echo "== 產生自簽憑證、Gateway 設定、網址總覽頁（generated/）"
+  echo "== 伺服器憑證、Gateway 設定、網址總覽頁（generated/）"
   gen_cert "$ip"; gen_apisix "$ip"; gen_services_page "$ip"; gen_portal_page "$ip"
 
   if [ "$restart" = 1 ] && keycloak_running; then
@@ -343,6 +421,10 @@ case "${1:-show}" in
     ip=$(env_get PLATFORM_HOST)
     url="https://${ip:-localhost}:9443/services.html"; [ -n "$ip" ] || url="http://localhost:9082"
     xdg-open "$url" >/dev/null 2>&1 || echo "$url" ;;
+  refresh)  # 升級時：用已記錄的 IP 重新產生（憑證有效就沿用；舊版的 8443 設定改成 9443）
+    ip=$(env_get PLATFORM_HOST); [ -n "$ip" ] || die "還沒有設定平台 IP"
+    apply_ip "$ip" "$restart" ;;
+  trust) trust_local ;;
   pages)
     ip=$(env_get PLATFORM_HOST); [ -n "$ip" ] || die "還沒有設定平台 IP"
     gen_services_page "$ip"; gen_portal_page "$ip"

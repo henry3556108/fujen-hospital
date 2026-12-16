@@ -1,4 +1,4 @@
-# 疊加檔：區網其他電腦用 IP 連線（HTTPS，自簽憑證）。
+# 疊加檔：區網其他電腦用 IP 連線（HTTPS，平台根憑證簽發）。
 #   不要直接改這個檔；用 ./platform-host.sh 設定 IP，它會產生 generated/ 下的憑證與設定、寫 .env，並重啟相關服務。
 #
 # 為什麼要 HTTPS：網頁與 OHIF 的登入（OIDC + PKCE）要用瀏覽器的 crypto.subtle，
@@ -6,28 +6,29 @@
 #
 # | 埠   | 內容 |
 # |------|------|
-# | 9443 | 網頁（Gateway，與 /api 同源）＋ /services.html 網址總覽 |
+# | 9443 | 網頁（Gateway，與 /api 同源）＋ /services.html 網址總覽＋登入服務 Keycloak（/realms/ai-platform/、/resources/） |
 # | 9444 | OHIF 檢視器（Gateway，與 /dicomweb 同源） |
-# | 8443 | Keycloak（Keycloak 自己的 HTTPS） |
 #
-# 原本的 http 埠（8080、9080、9081、9082）照舊，本機開發與驗收測試不受影響。
+# 憑證由平台根憑證（本機 CA）簽發；Keycloak 不再自己開 HTTPS（舊版的 8443 已移除），區網只要信任 9443／9444。
+# Keycloak 的 8080（含管理台 /admin）只開給主機本機（127.0.0.1）。
+# 原本的 http 埠（9080、9081、9082）照舊，本機開發與驗收測試不受影響。
 services:
   keycloak:
     environment:
-      KC_HTTPS_CERTIFICATE_FILE: /opt/keycloak/conf/lan/platform.crt
-      KC_HTTPS_CERTIFICATE_KEY_FILE: /opt/keycloak/conf/lan/platform.key
-      KC_HTTPS_PORT: "8443"
-    volumes:
-      - ./generated/tls:/opt/keycloak/conf/lan:ro
-    ports: ["8443:8443"]
+      # 對外網址（issuer）是 https://<IP>:9443（KC_PUBLIC_URL）；Gateway 轉進來時帶 X-Forwarded-*
+      KC_PROXY_HEADERS: xforwarded
+      # 管理台只在主機本機開
+      KC_HOSTNAME_ADMIN: http://localhost:${KEYCLOAK_HOST_PORT:-8080}
+    ports: !override ["127.0.0.1:${KEYCLOAK_HOST_PORT:-8080}:8080"]
 
   apisix:
     volumes:
-      # platform-host.sh 產生：apisix/apisix.yaml 加上自簽憑證（ssls）
+      # platform-host.sh 產生：apisix/apisix.yaml 加上伺服器憑證（ssls）
       - ./generated/apisix.yaml:/usr/local/apisix/conf/apisix.yaml:ro
     ports: ["9443:9443", "9444:9444"]
 
   web:
     volumes:
       - ./generated/services.html:/usr/share/nginx/html/services.html:ro
-      - ./generated/tls/platform.crt:/usr/share/nginx/html/platform.crt:ro
+      # 平台根憑證（公開憑證，不含私鑰）：區網電腦下載後匯入一次
+      - ./generated/tls/ai-platform-ca.crt:/usr/share/nginx/html/ai-platform-ca.crt:ro

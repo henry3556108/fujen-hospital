@@ -172,6 +172,7 @@ EOF
   # GNOME 桌面要「信任」才能點兩下執行（等同右鍵「允許啟動」）；沒有桌面工作階段時會失敗，略過
   gio set "$f" metadata::trusted true >/dev/null 2>&1 || true
   echo "  桌面圖示：$f"
+  (cd "$LOCAL" && ./platform-host.sh trust) || true
   [ -f "$PKG/AI平台入口.html" ] && echo "  入口頁（可複製給院內其他電腦）：$PKG/AI平台入口.html"
   return 0
 }
@@ -220,7 +221,8 @@ record_install() {
   printf '%s\n' "$PKG" > "$PKG_RECORD"
 }
 
-# 升級：沿用上一版安裝包目錄的 .env（IP、設定）與 generated/（憑證，瀏覽器不必重新接受）
+# 升級：沿用上一版安裝包目錄的 .env（IP、設定）與 generated/；之後 platform-host.sh refresh 會把舊設定升級
+# （伺服器憑證若不是平台根憑證簽的會重簽一次；平台根憑證本身在 ~/.local/state/ai-platform/tls/，不隨安裝包目錄）
 carry_over_settings() {
   local old
   old=$(cat "$PKG_RECORD" 2>/dev/null || true)
@@ -245,6 +247,8 @@ cmd_prepare() {
   # sudo 下 $HOME 可能是 /root：狀態目錄改用原本使用者的
   STATE_DIR="$(getent passwd "${SUDO_USER:?}" | cut -d: -f6)/.local/state/ai-platform"
   if ! command -v docker >/dev/null; then install_docker_pkgs; fi
+  # certutil：讓這台主機的 Firefox、Chrome 信任平台根憑證（舊版安裝過的主機也補裝）
+  command -v certutil >/dev/null || { apt-get update && apt-get install -y libnss3-tools; } || echo "  （libnss3-tools 安裝失敗：主機瀏覽器需手動接受憑證）"
   gpu_prepare_host
   echo; echo "== 準備完成。接著執行：./ai-platform.sh install（或再點兩下「安裝.sh」）"
 }
@@ -252,7 +256,7 @@ cmd_prepare() {
 install_docker_pkgs() {
   say "安裝 Docker"
   apt-get update
-  apt-get install -y ca-certificates curl zenity
+  apt-get install -y ca-certificates curl zenity libnss3-tools
   install -m 0755 -d /etc/apt/keyrings
   curl -fsSL https://download.docker.com/linux/ubuntu/gpg -o /etc/apt/keyrings/docker.asc
   chmod a+r /etc/apt/keyrings/docker.asc
@@ -339,12 +343,15 @@ cmd_start() {
     carry_over_settings
     load_images
   fi
-  # IP 變了（或新安裝包目錄還沒有設定）就改用目前的 IP
+  # IP 變了（或新安裝包目錄還沒有設定）就改用目前的 IP；沒變也重新產生一次設定（憑證有效就沿用），
+  # 讓舊版的設定（登入服務 8443、自簽憑證）跟著升級
   local rc=0
   (cd "$LOCAL" && ./platform-host.sh check >/dev/null 2>&1) || rc=$?
   if [ "$rc" -eq 3 ]; then
     echo "偵測到這台電腦的 IP 已變動，改用新的 IP。"
     (cd "$LOCAL" && ./platform-host.sh auto --no-restart)
+  else
+    (cd "$LOCAL" && ./platform-host.sh refresh --no-restart) || die "平台網址與憑證設定失敗（見上面的訊息）"
   fi
   kind_up
   if [ "$mode" = real ]; then
@@ -408,7 +415,8 @@ cmd_status() {
   cat <<EOF
 
 平台網址：${web:-https://localhost:9443}
-網址總覽：${web:-https://localhost:9443}/services.html （第一次開啟時瀏覽器會警告憑證，見測試手冊）
+網址總覽：${web:-https://localhost:9443}/services.html
+其他電腦不想看到憑證警告：匯入一次平台根憑證 ${web:-https://localhost:9443}/ai-platform-ca.crt（見網址總覽頁）
 平台 IP：${ip:-（未設定）}
 EOF
   gpu_banner

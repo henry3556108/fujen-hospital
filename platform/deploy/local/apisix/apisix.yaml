@@ -99,6 +99,23 @@ routes:
       type: roundrobin
       nodes:
         "ohif:80": 1
+  # ---- 登入服務（Keycloak）走區網 HTTPS 9443（compose.lan.yaml）----
+  # 只轉平台的 realm 與登入頁資源；master realm、管理台 /admin 不對區網開放（管理台在主機 http://localhost:8080/admin）。
+  # 與網頁同一個網址，使用者只要信任 9443。Keycloak 依 X-Forwarded-*（KC_PROXY_HEADERS）知道是 https。
+  - id: keycloak-lan
+    uris: ["/realms/ai-platform", "/realms/ai-platform/*", "/resources/*"]
+    vars: [["server_port", "==", "9443"]]
+    plugins:
+      proxy-rewrite:
+        headers:
+          set:
+            X-Forwarded-Proto: https
+            X-Forwarded-Port: "9443"
+    upstream:
+      type: roundrobin
+      pass_host: pass
+      nodes:
+        "keycloak:8080": 1
   # ---- 網頁前端（platform/web 的正式映像）----
   # 只在 Gateway 的 9082 埠（compose.web.yaml 才會開）；/api/*、/dicomweb/*、/fhir/* 優先序較高，
   # 所以網頁與平台 API 同源（API base 為空字串），不經 CORS。9080 不提供網頁，未知路徑照舊回 404。
