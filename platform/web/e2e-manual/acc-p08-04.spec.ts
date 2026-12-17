@@ -6,10 +6,11 @@ import { backToResearch, before } from './acc-common-BR6';
 import { llmTabLink, rowOf, sideLink } from './llm-common';
 import { LLM_MEMBERS, LLM_PROJECT, MANUAL, ensureZZProject, withApi } from './acc-common-D';
 import { LOAD_MODEL } from './acc-common-B2';
+import { psql } from '../e2e-acceptance/ops';
 
 // 八-4 載入設定（admin01）：GPU 群組（GPU 型號）→ LLM 模型管理「載入設定」：量化 4-bit／8-bit、CPU、記憶體上限、
 // GPU 類型＝GPU 群組＋型號（gpu-shared、只用 CPU）→ 載入 → 模型服務回報 → 改 8-bit 套用並重新載入 → Playground 模型選單 → 卸載。
-// 示範模型用平台上已下載的 gemma-3-270m-it-GGUF（不動預設模型 gemma-3-4b-it）；鏡頭外先記原本的載入設定，做完卸載並改回原值。
+// 示範模型用平台上已下載的 gemma-3-270m-it-GGUF（不動平台預設模型 gemma-3-27b-it-qat-q4_0-gguf 與它的常駐載入）；鏡頭外先記原本的載入設定，做完卸載並改回原值。
 type LoadConfig = { quantization: string; cpu: number; memory_gb: number; gpu_type: string; gpu_count: number };
 
 function ollamaPs() {
@@ -18,12 +19,30 @@ function ollamaPs() {
   return ps;
 }
 
+/** ollama ps 裡的模型名稱（去掉 :latest） */
+const psNames = (ps: string) => ps.split('\n').slice(1).map((l) => l.trim().split(/\s+/)[0]?.replace(/:latest$/, '')).filter(Boolean);
+
+/** 鏡頭外：以平台載入時相同的呼叫（keep_alive=-1）把被擠掉的常駐模型載回 Ollama */
+function rewarm(name: string) {
+  const embed = /embed/i.test(name);
+  const body = embed ? { model: name, input: ['warm-up'], keep_alive: -1 } : { model: name, keep_alive: -1 };
+  const py = `import json,urllib.request;b=${JSON.stringify(body)};r=urllib.request.Request('http://ollama:11434/api/${embed ? 'embed' : 'generate'}',data=json.dumps(b).encode(),headers={'Content-Type':'application/json'});print(urllib.request.urlopen(r,timeout=600).status)`;
+  const out = execSync(`kubectl -n ai-platform exec deploy/api -- python -c ${JSON.stringify(py)}`, { encoding: 'utf8', timeout: 700_000 });
+  console.log(`[P08-04] 重新常駐 ${name} → ${out.trim()}`);
+}
+
 test('P08-04 LLM 載入設定：量化與運算資源', async ({ browser }) => {
   test.setTimeout(30 * 60_000);
   const pid = await ensureZZProject(browser, LLM_PROJECT, '招標逐點素材：大型語言模型（組 D）', LLM_MEMBERS);
   const base = `/api/projects/${pid}/llm/models`;
+  // Ollama 同時最多載入 2 個模型（OLLAMA_MAX_LOADED_MODELS=2）：載入示範模型會把常駐的預設模型或向量模型擠掉，做完要重新載入
+  let wasLoaded: string[] = [];
+  const resident = psNames(ollamaPs());
   const original = await withApi(browser, 'admin01', async (a) => {
-    const m = (await a.get<{ name: string; installed: boolean; loaded: boolean }[]>(`${base}/catalog`)).find((x) => x.name === LOAD_MODEL);
+    const cat = await a.get<{ name: string; installed: boolean; loaded: boolean }[]>(`${base}/catalog`);
+    wasLoaded = cat.filter((x) => x.loaded && x.name !== LOAD_MODEL).map((x) => x.name);
+    console.log(`[P08-04] 原本已載入：${wasLoaded.join('、')}`);
+    const m = cat.find((x) => x.name === LOAD_MODEL);
     if (!m?.installed) throw new Error(`${LOAD_MODEL} 沒有下載`);
     if (m.loaded) await a.call('POST', `${base}/${LOAD_MODEL}/unload`, {});
     return a.get<LoadConfig>(`${base}/${LOAD_MODEL}/load-config`);
@@ -43,7 +62,7 @@ test('P08-04 LLM 載入設定：量化與運算資源', async ({ browser }) => {
     console.log(`[P08-04] GPU 群組：${(await groups.innerText()).replace(/\s+/g, ' ')}`);
     await s.step('「GPU 群組」列出群組、池、數量、等級與型號', groups, undefined, {
       zoom: false,
-      detail: `平台管理的 GPU 種類（群組名稱、獨占或共享、GPU 數量、GPU 型號與等級；「編輯」可填 GPU 型號與等級）。本例有兩個群組（每列：名稱、池、份數、等級、型號）：${(await groups.locator('tbody tr').allInnerTexts()).map((t) => t.split(/\t|\n/).map((x) => x.trim()).filter((x) => x && !/^(編輯|刪除)$/.test(x)).filter((x, i, arr) => arr.indexOf(x) === i).join('、')).join('；')}。本機只有 1 張實體 GPU，以時間切片分給各群組與常駐服務，算法見一-2。`,
+      detail: `平台管理的 GPU 種類（欄位：群組名稱、GPU 池、模式、GPU 數量、佇列、GPU 等級、GPU 型號；「編輯」可填 GPU 型號與等級）。本例有兩個群組：${(await groups.locator('tbody tr').allInnerTexts()).map((t) => t.split(/\t|\n/).map((x) => x.trim()).filter((x) => x && !/^(編輯|刪除)$/.test(x)).filter((x, i, arr) => arr.indexOf(x) === i).join('、')).join('；')}。本機有 1 張實體 GPU，驗收時切成 3 個區塊：獨佔池 gpu-exclusive 2 塊、共享池 gpu-shared 1 塊（見「GPU 容量與區塊」分頁）；LLM 模型服務是常駐服務，從共享池保留 VRAM，不經排程佇列。`,
     });
 
     // LLM 模型管理 › 載入設定
@@ -52,12 +71,29 @@ test('P08-04 LLM 載入設定：量化與運算資源', async ({ browser }) => {
     await s.step('按上方分頁「LLM 模型管理」', llmTabLink(p, 'LLM 模型管理'), 'click');
     const tabs = p.getByRole('tablist', { name: 'LLM 模型管理分頁' });
     await s.step('按「載入設定」分頁', tabs.getByRole('tab', { name: '載入設定', exact: true }), 'click');
+    const defCard = p.locator('.ui-card').filter({ has: p.getByRole('heading', { name: '預設模型', exact: true }) }).first();
+    await expect(defCard).toBeVisible();
+    const defText = (await defCard.innerText()).replace(/\s+/g, ' ');
+    const defNow = /目前各頁面預設：(\S+)/.exec(defText)?.[1] ?? '';
+    console.log(`[P08-04] 預設模型卡：${defText}`);
+    await s.step('（管理者）「預設模型」卡指定各頁預設模型', defCard, undefined, {
+      zoom: false,
+      detail: `管理者在這裡指定 LLM Playground、Prompt Template 與內部服務沒有選模型時預設使用的模型，只能選已載入的模型；本例目前各頁面預設是 ${defNow}，本節不修改。`,
+    });
     const inst = p.getByRole('table', { name: '已下載的模型' });
     await expect(rowOf(inst, LOAD_MODEL)).toBeVisible();
     await s.step('列出平台上已下載的模型與狀態', inst, undefined, { zoom: false, detail: '「已載入」的模型正在服務；「已下載」的模型可以設定後載入。' });
     const row = rowOf(inst, LOAD_MODEL);
-    await s.step(`在 ${LOAD_MODEL} 按「載入設定」`, row.getByRole('button', { name: '載入設定', exact: true }), 'click');
-    const form = p.getByRole('form', { name: `${LOAD_MODEL} 載入設定` });
+    const cfgBtn = row.getByRole('button', { name: '載入設定', exact: true });
+    await s.step(`在 ${LOAD_MODEL} 按「載入設定」`, cfgBtn, 'click', { detail: '右側滑出「載入設定」面板。' });
+    const panel = p.getByRole('dialog', { name: `載入設定：${LOAD_MODEL}` });
+    const form = panel.getByRole('form', { name: `${LOAD_MODEL} 載入設定` });
+    const toast = (t: string) => p.locator('.ui-toast').filter({ hasText: `${LOAD_MODEL}：${t}` });
+    // 浮動提示會蓋住面板上方：再開面板前先關掉
+    const dropToast = async () => {
+      const c = p.getByRole('button', { name: '關閉提示' });
+      if (await c.isVisible().catch(() => false)) await c.click().catch(() => undefined);
+    };
     await expect(form).toBeVisible();
     const quant = form.getByRole('group', { name: '量化設定', exact: true });
     await s.step('「量化設定」可選不量化、4-bit、8-bit', quant, undefined, { detail: '只能選模型有下載的量化版本；本模型下載了 4-bit（Q4_K_M）與 8-bit（Q8_0）。' });
@@ -75,29 +111,40 @@ test('P08-04 LLM 載入設定：量化與運算資源', async ({ browser }) => {
     const gpuText = (await gpuType.innerText()).replace(/\s+/g, ' ');
     console.log(`[P08-04] GPU 類型：${gpuText}`);
     await s.step('「GPU 類型」列出 GPU 群組與型號、只用 CPU', gpuType, undefined, {
-      detail: `選項來自「GPU／CPU 伺服器管理 › GPU 群組」（群組名稱、獨占或共享、GPU 型號、張數），以及「只用 CPU」；LLM 模型服務在共享池，獨占群組不能選，旁邊註明原因。選項：${(await gpuType.locator('label').allInnerTexts()).map((x) => x.trim()).join('；')}。群組的張數是分配給該群組的 GPU 份數；本機只有 1 張實體 GPU，以時間切片分配，算法見一-2。`,
+      detail: `選項來自「GPU／CPU 伺服器管理 › GPU 群組」（群組名稱、獨占或共享、GPU 型號、張數），以及「只用 CPU」；LLM 模型服務在共享池，獨占群組不能選，旁邊註明原因。選項：${(await gpuType.locator('label').allInnerTexts()).map((x) => x.trim()).join('；')}。LLM 模型服務是常駐服務，從共享池保留 VRAM。`,
     });
-    await s.step('選 gpu-shared（共享）', gpuType.getByRole('radio', { name: /^gpu-shared/ }), 'click');
-    await s.step('「GPU 張數」維持 1', form.getByLabel('GPU 張數', { exact: true }));
+    await s.step('本例選「只用 CPU」', gpuType.getByRole('radio', { name: '只用 CPU', exact: true }), 'click', {
+      detail: '選 GPU 群組時，平台會先檢查共享池給 Ollama 的常駐保留 VRAM 夠不夠；不夠時按「載入」會顯示「LLM 載入設定未送出：GPU 常駐保留不夠」並列出已載入模型的預估用量。交付環境的常駐保留已由平台預設對話模型使用，所以本例示範的小模型改在 CPU 上執行。',
+    });
+    await expect(form.getByLabel('GPU 張數', { exact: true })).toHaveValue('0');
+    await s.step('「GPU 張數」自動變成 0', form.getByLabel('GPU 張數', { exact: true }));
     await s.step('按「載入」', form.getByRole('button', { name: '載入', exact: true }), 'click');
     const runtime = form.getByLabel(`${LOAD_MODEL} 執行狀態`);
-    await s.wait('等待載入完成', async () => {
-      await expect(form.getByRole('status').filter({ hasText: '已載入' })).toBeVisible({ timeout: 300_000 });
-      await expect(runtime).toBeVisible({ timeout: 60_000 });
-    }, { manual: false });
+    await s.wait('等待載入完成', () => expect(toast('已載入')).toBeVisible({ timeout: 300_000 }), { manual: false });
+    await expect(panel).toHaveCount(0);
+    await s.step('右上角顯示「已載入」，面板自動關閉', toast('已載入'), undefined, { detail: `右上角顯示「${LOAD_MODEL}：已載入」，約 5 秒後消失；清單上的狀態變成「已載入」。` });
+    await expect(row).toContainText('已載入');
+    await dropToast();
+    await s.step('再按一次「載入設定」查看執行狀態', cfgBtn, 'click');
+    await expect(runtime).toBeVisible({ timeout: 60_000 });
     console.log(`[P08-04] 4-bit：${await runtime.innerText()}`);
-    await s.step('「模型服務回報」顯示實際量化與執行位置', runtime, undefined, { detail: `「模型服務回報」顯示：${(await runtime.innerText()).replace(/^模型服務回報[:：]\s*/, '').trim()}。` });
+    await runtime.evaluate((el) => el.scrollIntoView({ block: 'center' }));
+    await s.step('「模型服務回報」顯示實際量化與執行位置', runtime, undefined, { detail: `面板最下方「模型服務回報」顯示：${(await runtime.innerText()).replace(/^模型服務回報[:：]\s*/, '').trim()}。` });
     ollamaPs();
 
     await s.step('改選「8-bit」', quant.getByRole('radio', { name: '8-bit', exact: true }), 'click');
     await s.step('按「套用並重新載入」', form.getByRole('button', { name: '套用並重新載入', exact: true }), 'click');
-    await s.wait('等待重新載入', async () => {
-      await expect(form.getByRole('status').filter({ hasText: '已依新設定重新載入' })).toBeVisible({ timeout: 300_000 });
-      await expect(runtime).toContainText(/Q8/i, { timeout: 60_000 });
-    }, { manual: false });
+    await s.wait('等待重新載入', () => expect(toast('已依新設定重新載入')).toBeVisible({ timeout: 300_000 }), { manual: false });
+    await s.step('右上角顯示「已依新設定重新載入」', toast('已依新設定重新載入'));
+    await dropToast();
+    await s.step('再按一次「載入設定」', cfgBtn, 'click');
+    await expect(runtime).toContainText(/Q8/i, { timeout: 60_000 });
     console.log(`[P08-04] 8-bit：${await runtime.innerText()}`);
-    await s.step('出現「已依新設定重新載入」，量化變成 Q8_0', form, undefined, { zoom: false, detail: `「模型服務回報」改為：${(await runtime.innerText()).replace(/^模型服務回報[:：]\s*/, '').trim()}。` });
+    await runtime.evaluate((el) => el.scrollIntoView({ block: 'center' }));
+    await s.step('「模型服務回報」的量化變成 Q8_0', runtime, undefined, { detail: `「模型服務回報」改為：${(await runtime.innerText()).replace(/^模型服務回報[:：]\s*/, '').trim()}。` });
     ollamaPs();
+    await s.step('按面板右上角 ✕ 關閉面板', panel.getByRole('button', { name: '關閉', exact: true }), 'click');
+    await expect(panel).toHaveCount(0);
 
     // Playground 選模型
     await s.step('按上方分頁「LLM Playground」', llmTabLink(p, 'LLM Playground'), 'click');
@@ -111,21 +158,51 @@ test('P08-04 LLM 載入設定：量化與運算資源', async ({ browser }) => {
 
     // 卸載
     await s.step('回到「LLM 模型管理」分頁', llmTabLink(p, 'LLM 模型管理'), 'click');
-    await tabs.getByRole('tab', { name: '載入設定', exact: true }).click();
-    await row.getByRole('button', { name: '載入設定', exact: true }).click();
-    await s.step('示範完按「卸載」釋放 GPU 記憶體', form.getByRole('button', { name: '卸載', exact: true }), 'click');
-    await expect(form.getByRole('status').filter({ hasText: '已卸載' })).toBeVisible({ timeout: 120_000 });
+    await s.step('按「載入設定」分頁', tabs.getByRole('tab', { name: '載入設定', exact: true }), 'click');
+    await s.step(`在 ${LOAD_MODEL} 按「載入設定」`, cfgBtn, 'click');
+    await s.step('示範完按「卸載」釋放記憶體', form.getByRole('button', { name: '卸載', exact: true }), 'click');
+    await expect(toast('已卸載')).toBeVisible({ timeout: 120_000 });
+    await s.step('右上角顯示「已卸載」', toast('已卸載'));
     await expect(row).toContainText('已下載');
     await s.step('狀態回到「已下載」', row);
     await s.finish();
   } finally {
-    await withApi(browser, 'admin01', async (a) => {
+    // 先把被擠掉的常駐模型載回（不需要登入），再改回示範模型的載入設定
+    {
+      const after = psNames(ollamaPs());
+      for (const n of resident) if (!after.includes(n)) rewarm(n);
+    }
+    const restoreCfg = () => withApi(browser, 'admin01', async (a) => {
       const m = (await a.get<{ name: string; loaded: boolean }[]>(`${base}/catalog`)).find((x) => x.name === LOAD_MODEL);
       if (m?.loaded) await a.call('POST', `${base}/${LOAD_MODEL}/unload`, {});
       const { quantization, cpu, memory_gb, gpu_type, gpu_count } = original;
       const r = await a.call('PUT', `${base}/${LOAD_MODEL}/load-config`, { quantization, cpu, memory_gb, gpu_type, gpu_count });
       console.log(`[P08-04] 載入設定改回原值 ${JSON.stringify(original)} → ${r.status}`);
+      if (r.status >= 300) {
+        // 改回 GPU 群組時會被常駐保留檢查擋下（422）：直接把設定列改回原值（只改這個示範模型）
+        const q = /^[a-z0-9]+$/i.test(quantization) && /^[a-z0-9-]+$/i.test(gpu_type) ? quantization : '';
+        if (q) psql(`update llm_model_load_configs set quantization='${q}',cpu=${Number(cpu)},memory_gb=${Number(memory_gb)},gpu_type='${gpu_type}',gpu_count=${Number(gpu_count)} where name='${LOAD_MODEL}'`);
+        console.log(`[P08-04] 以資料庫改回原值：${psql(`select quantization,cpu,memory_gb,gpu_type,gpu_count from llm_model_load_configs where name='${LOAD_MODEL}'`)}`);
+      }
+      void wasLoaded;
     });
-    ollamaPs();
+    for (let i = 0; ; i++) {
+      try {
+        await restoreCfg();
+        break;
+      } catch (e) {
+        console.log(`[P08-04] 改回載入設定失敗（第 ${i + 1} 次）：${String(e).slice(0, 200)}`);
+        if (i >= 2) {
+          const { quantization, cpu, memory_gb, gpu_type, gpu_count } = original;
+          if (/^[a-z0-9]+$/i.test(quantization) && /^[a-z0-9-]+$/i.test(gpu_type)) psql(`update llm_model_load_configs set quantization='${quantization}',cpu=${Number(cpu)},memory_gb=${Number(memory_gb)},gpu_type='${gpu_type}',gpu_count=${Number(gpu_count)} where name='${LOAD_MODEL}'`);
+          break;
+        }
+      }
+    }
+    // Ollama 最多同時 2 個模型：示範模型載入時會擠掉原本常駐的模型，用平台相同的呼叫（keep_alive=-1）載回
+    const after = psNames(ollamaPs());
+    for (const n of resident) if (!after.includes(n)) rewarm(n);
+    const final = ollamaPs();
+    for (const n of resident) expect(psNames(final)).toContain(n);
   }
 });

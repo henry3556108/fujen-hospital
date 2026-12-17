@@ -51,7 +51,7 @@ test('P11-06 有一筆錯誤時整批不寫入', async ({ browser }) => {
     user: 'admin01', admin: true,
     prep: [
       '先完成十一-3（內建規則 csv-encounter 已加入；病人 SYN-42-0001～0020 已轉入）。',
-      `新增兩個 CSV 來源（做法同十一-3「新增來源」）：「來源名稱」${A} 選範例檔 zz_batch_1bad_field.csv；${B} 選 zz_batch_1unknown_patient.csv。`,
+      `新增兩個 CSV 來源（做法同十一-3：在「資料來源」按「＋ 新增來源」，在右側面板填寫後按「新增來源」）：「來源名稱」${A} 選範例檔 zz_batch_1bad_field.csv；${B} 選 zz_batch_1unknown_patient.csv。`,
       '本節最後「以指令比對轉換前後的筆數」是給資訊人員的終端機指令：admin01 在右上角帳號 →「API 存取權杖」申請（專案 ZZ素材_FHIR、權限範圍「唯讀」），複製後 `export TOKEN=<權杖>`；示範後在同一頁刪除。需要 curl 與 jq。',
     ],
     files,

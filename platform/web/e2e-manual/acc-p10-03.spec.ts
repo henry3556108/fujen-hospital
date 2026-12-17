@@ -1,3 +1,4 @@
+import './acc-env-G5'; // 先帶入 Grafana 密碼（acc-common-A 載入時就讀）
 import fs from 'node:fs';
 import { expect, test } from '@playwright/test';
 import { GRAFANA, GRAFANA_PW, G_DASH } from './acc-common-A';

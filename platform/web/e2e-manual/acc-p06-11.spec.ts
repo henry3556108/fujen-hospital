@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test';
 import { SIDE, sideNav } from '../e2e-acceptance/helpers';
-import { C_PROJECT, MANUAL, RUN_TREG, cPage, flat, waitRun } from './acc-common-C';
+import { C_PROJECT, MANUAL, RUN_TREG, cPage, flat, searchSetting, waitRun } from './acc-common-C';
 import { startScenario } from './kit';
 import { prep } from './acc-common-A2R6';
 
@@ -22,6 +22,7 @@ test('P06-11 修改自動訓練產生的程式', async ({ browser }) => {
     const m = q.getByRole('checkbox', { name: '只看我建立的' });
     await m.waitFor();
     if (await m.isChecked()) await m.uncheck();
+    await q.getByRole('searchbox', { name: '搜尋設定' }).fill(RUN_TREG);
     await q.getByRole('link', { name: `各階段處理程式碼「${RUN_TREG}」`, exact: true }).first().click();
     await q.getByRole('table', { name: '流程階段' }).waitFor();
     const unlock = q.getByRole('button', { name: '改回用介面設定「訓練」', exact: true });
@@ -39,13 +40,17 @@ test('P06-11 修改自動訓練產生的程式', async ({ browser }) => {
   const mine = p.getByRole('checkbox', { name: '只看我建立的' });
   await mine.waitFor();
   if (await mine.isChecked()) await s.step('取消勾選「只看我建立的」', mine, 'click');
+  await searchSetting(s, RUN_TREG);
   await s.step(`按「${RUN_TREG}」的「各階段處理程式碼」`, p.getByRole('link', { name: `各階段處理程式碼「${RUN_TREG}」`, exact: true }).first(), 'click');
   const panel = p.getByRole('region', { name: `各階段處理程式碼「${RUN_TREG}」` });
   await expect(panel.getByRole('table', { name: '流程階段' })).toBeVisible();
   await s.step('在「訓練」按「檢視程式碼」', panel.getByRole('button', { name: '檢視程式碼「訓練」', exact: true }), 'click');
-  const code = panel.getByLabel('train.py', { exact: true });
+  const codeDlg = p.getByRole('dialog', { name: '訓練程式碼' });
+  await expect(codeDlg).toBeVisible();
+  await p.waitForTimeout(400);
+  const code = codeDlg.getByLabel('train.py', { exact: true });
   await expect(code).toBeVisible();
-  await s.step('顯示自動產生的 train.py，可直接編輯', code, undefined);
+  await s.step('右側滑出面板，顯示自動產生的 train.py，可直接編輯', code, undefined);
   const lines = (await code.inputValue()).split('\n');
   let at = 0;
   lines.forEach((l, i) => { if (/^(import |from \S+ import )/.test(l)) at = i + 1; });
@@ -60,13 +65,22 @@ test('P06-11 修改自動訓練產生的程式', async ({ browser }) => {
     t.setSelectionRange(before, before + len);
     const lh = parseFloat(getComputedStyle(t).lineHeight) || 20;
     t.scrollTop = Math.max(0, lh * (line - 4));
-    t.scrollIntoView({ block: 'center' });
+    // textarea 依行數撐高，捲動的是面板本身：把新加的那一行捲到面板中間附近
+    const body = t.closest('.ui-slideover__body') as HTMLElement | null;
+    const pad = parseFloat(getComputedStyle(t).paddingTop) || 0;
+    const y = t.getBoundingClientRect().top + pad + lh * line - t.scrollTop;
+    if (body) body.scrollTop += y - body.getBoundingClientRect().top - body.clientHeight / 3;
+    else t.scrollIntoView({ block: 'center' });
   }, at);
   await s.step('在 import 下面加入一行 print（反白處）', code, undefined, { detail: `加入 print("${MARK}")。` });
-  await s.step('按「檢查並套用」', panel.getByRole('button', { name: '套用「訓練」', exact: true }), 'click');
-  const ok = panel.getByText('已套用「訓練」');
+  await s.step('按面板下方的「檢查並套用」', codeDlg.getByRole('button', { name: '套用「訓練」', exact: true }), 'click', {
+    detail: '平台先檢查程式；不符合時面板下方列出問題，設定不會改變。',
+  });
+  const ok = p.getByRole('status').filter({ hasText: '已套用「訓練」' }).first();
   await expect(ok).toBeVisible({ timeout: 60_000 });
-  await s.step('顯示「已套用「訓練」」', ok, undefined);
+  console.log(`[P06-11] ${flat(await ok.innerText())}`);
+  await s.step('面板關閉，右上角顯示「已套用「訓練」…」', ok, undefined, { detail: '提示約 5 秒後自動消失。' });
+  await expect(codeDlg).toBeHidden();
   const row = panel.getByRole('table', { name: '流程階段' }).getByRole('row').filter({ has: p.getByRole('rowheader', { name: '訓練', exact: true }) });
   console.log(`[P06-11] ${flat(await row.innerText())}`);
   await s.step('「訓練」改為匯入檔控制、程式已修改', row, undefined);
@@ -75,6 +89,7 @@ test('P06-11 修改自動訓練產生的程式', async ({ browser }) => {
   await s.step('點「訓練設定」分頁', tabs.getByRole('link', { name: '訓練設定' }), 'click');
   await mine.waitFor();
   if (await mine.isChecked()) await mine.uncheck();
+  await searchSetting(s, RUN_TREG);
   await s.step(`在「${RUN_TREG}」按「送出訓練」`, p.getByRole('button', { name: `送出訓練「${RUN_TREG}」`, exact: true }), 'click', {
     detail: '直接用這份設定送出訓練，「訓練」階段會執行剛修改的 train.py。',
   });
@@ -90,15 +105,21 @@ test('P06-11 修改自動訓練產生的程式', async ({ browser }) => {
   const log = p.getByLabel(/^訓練 #\d+ 的輸出$/);
   await expect(log).toContainText(MARK, { timeout: 30_000 });
   console.log(`[P06-11] 輸出：${(await log.innerText()).slice(0, 600)}`);
-  // 捲到印出的那一行
+  // 捲到印出的那一行（面板本身捲動）
   await log.evaluate((el, mark) => {
-    const t = el as HTMLElement;
-    const txt = (t as HTMLTextAreaElement).value ?? t.innerText;
-    const idx = txt.split('\n').findIndex((l) => l.includes(mark));
-    const lh = parseFloat(getComputedStyle(t).lineHeight) || 18;
-    t.scrollTop = Math.max(0, lh * (idx - 3));
-    t.scrollIntoView({ block: 'center' });
+    const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+    for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+      const i = (n.textContent ?? '').indexOf(mark);
+      if (i < 0) continue;
+      const r = document.createRange();
+      r.setStart(n, i);
+      r.setEnd(n, i + mark.length);
+      const body = el.closest('.ui-slideover__body') as HTMLElement | null;
+      if (body) body.scrollTop += r.getBoundingClientRect().top - body.getBoundingClientRect().top - 160;
+      else window.scrollBy(0, r.getBoundingClientRect().top - 200);
+      return;
+    }
   }, MARK);
-  await s.step('輸出裡有修改後程式印出的那一行', log, undefined);
+  await s.step('右側滑出「訓練輸出」，看得到修改後程式印出的那一行', log, undefined, { zoom: false, detail: `輸出中出現「${MARK}」，表示這次訓練執行的是修改後的 train.py。` });
   await s.finish();
 });

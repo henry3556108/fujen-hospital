@@ -2,7 +2,8 @@ import { expect, test } from '@playwright/test';
 import { MANUAL, PRJ_PERM, T_USER, collapseSelect, expandSelect, } from './acc-common-A';
 import { before } from './acc-common-A1R6';
 import { startScenario } from './kit';
-import { PRJ_DEMO, openMembers, selectStep } from './acc-common-A1R3';
+import { PRJ_DEMO } from './acc-common-A1R3';
+import { memberForm, openMembersPanel } from './acc-common-G1';
 
 // 招標三-6：五種角色。角色選單在自己的 ZZ素材_A權限（只展開、不儲存）；五種角色並存的成員清單看 ZZ素材_建模（只看）。
 test('P03-06 角色管理', async ({ browser }) => {
@@ -15,18 +16,25 @@ test('P03-06 角色管理', async ({ browser }) => {
   ]);
   await p.goto('/admin');
   await p.waitForLoadState('networkidle').catch(() => undefined);
-  await openMembers(s, p, PRJ_PERM);
-  const f = p.getByRole('form', { name: '設定專案成員' });
-  await selectStep(s, `右側「帳號」選 ${T_USER}`, f.getByLabel('帳號'), { label: `${T_USER}（已是成員）` });
+  await openMembersPanel(s, p, PRJ_PERM);
+  await s.step(`按 ${T_USER} 那一列的「編輯」`, p.getByRole('button', { name: `編輯 ${T_USER}`, exact: true }), 'click', {
+    detail: '從右側滑出「編輯成員」面板。',
+  });
+  const panel = p.getByRole('dialog', { name: '編輯成員' });
+  const f = memberForm(p);
   const role = f.getByLabel('角色');
+  await expect(role).toBeEnabled();
   await expandSelect(role);
   await s.step('「角色」列出五種角色', role, undefined, {
     detail: 'Viewer、Medical Doctor、Research Assistant、Coder Assistant、Principal Investigator。本步只展開選單，未儲存。',
   });
   await collapseSelect(role);
-  await openMembers(s, p, PRJ_DEMO);
+  await s.step('按面板右上「✕」關閉（未修改）', panel.getByRole('button', { name: '關閉', exact: true }), 'click');
+  await expect(panel).toHaveCount(0);
+  await openMembersPanel(s, p, PRJ_DEMO);
   const list = p.getByRole('table', { name: '目前的專案成員' });
   await expect(list).toContainText('Viewer');
+  for (const r of ['Viewer', 'Medical Doctor', 'Research Assistant', 'Coder Assistant', 'Principal Investigator']) await expect(list).toContainText(r);
   await s.step(`專案「${PRJ_DEMO}」的成員清單同時有五種角色`, list, undefined, { zoom: false });
   await s.finish();
 });

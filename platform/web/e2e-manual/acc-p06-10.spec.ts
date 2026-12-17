@@ -1,14 +1,43 @@
 import { expect, test } from '@playwright/test';
 import { SIDE, sideNav } from '../e2e-acceptance/helpers';
 import { C_PROJECT, MANUAL, RUN_TCLS, flat } from './acc-common-C';
+import { pageFetch, projectIdOf } from './acc-common-B';
+import { waitJobsIdle } from './acc-common-A2R7';
 import { startScenario } from './kit';
 import { prep } from './acc-common-A2R6';
 
 // 六-10（pi01）：訓練紀錄清單、單次訓練結果、歷次訓練結果比較（同一份設定「ZZ素材_結構式分類」訓練多次）；第五輪加「名稱關鍵字」篩選＋刪除訓練紀錄示範。
 test('P06-10 訓練紀錄與比較', async ({ browser }) => {
+  test.setTimeout(30 * 60_000);
   const s = await startScenario(browser, { id: 'P06-10', title: '訓練紀錄、單次結果與歷次比較', role: 'pi01', manual: MANUAL, project: C_PROJECT });
   const p = s.page;
   const DEL_KW = process.env.P0610_KW || '試參';
+  // 鏡頭外：沒有名稱含「試參」的已結束訓練時，用「ZZ素材_結構式分類」的設定另存「ZZ素材_試參-結構式」並送出一次（結構式，CPU），等它完成
+  {
+    const TRY = 'ZZ素材_試參-結構式';
+    const root = `/api/projects/${await projectIdOf(p, C_PROJECT)}/training`;
+    const runs = (await pageFetch(p, 'GET', `${root}/runs`)).body as { id: number; name: string; status: string }[];
+    const done = (r: { status: string }) => ['succeeded', 'failed', 'cancelled'].includes(r.status);
+    if (!runs.some((r) => r.name.includes(DEL_KW) && done(r))) {
+      const settings = (await pageFetch(p, 'GET', `${root}/settings`)).body as { id: number; name: string; config: Record<string, unknown> }[];
+      let st = settings.find((x) => x.name === TRY);
+      if (!st) {
+        const src = settings.find((x) => x.name === RUN_TCLS)!;
+        const { executor: _e, ...config } = src.config;
+        const r = await pageFetch(p, 'POST', `${root}/settings`, { name: TRY, config });
+        console.log(`[P06-10] 鏡頭外建立設定「${TRY}」：HTTP ${r.status}`);
+        st = r.body;
+      }
+      await waitJobsIdle('P06-10');
+      const run = (await pageFetch(p, 'POST', `${root}/settings/${st!.id}/runs`, { executor: 'template' })).body as { id: number };
+      console.log(`[P06-10] 鏡頭外送出試參訓練 #${run.id}`);
+      for (let i = 0; i < 120; i++) {
+        const r = (await pageFetch(p, 'GET', `${root}/runs/${run.id}`)).body as { status: string };
+        if (done(r)) { console.log(`[P06-10] 試參訓練 #${run.id}：${r.status}`); break; }
+        await p.waitForTimeout(10_000);
+      }
+    }
+  }
   prep(s, 'pi01', C_PROJECT, [
     `刪除示範以自己不需要的訓練為例；本例刪除名稱含「${DEL_KW}」的試參數訓練（「ZZ素材_試參-結構式」，事先用最小設定訓練完成）。刪除後無法復原，請確認是自己不需要的訓練。`,
     `後半段的「歷次訓練結果比較」看「${RUN_TCLS}」：六-7、六-8 各訓練過一次，至少有兩次訓練才看得到比較。`,

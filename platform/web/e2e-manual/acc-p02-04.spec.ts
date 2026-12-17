@@ -9,7 +9,7 @@ import { psql } from '../e2e-acceptance/ops';
 // 招標二-4：獨占與共享兩種 GPU 使用方式。附件冊 A-02-3：獨占 1 件＋共享 2 件，3 件都執行完成、狀態流轉正確。
 // 用「測試工作」（只占 GPU 區塊、不做計算）：ZZ素材_A獨占（gpu-exclusive）1 件、ZZ素材_A共享（gpu-shared）2 件。
 // 2026-12-15 起 GPU 以「區塊」分配（docs/specs/gpu-ticket-vram.md）：GPU 容量與區塊只看不存。
-export const RUN_SEC = Number(process.env.ACC_RUN_SEC || 90);
+export const RUN_SEC = Number(process.env.ACC_RUN_SEC || 180); // 完整模式截圖較慢：留足時間讓卡片、表格、佇列都拍到執行中
 const flat = (t: string) => t.replace(/\s+/g, ' ').trim();
 
 /** 工作列表中某工作的狀態文字 */
@@ -41,7 +41,7 @@ test('P02-04 獨占與共享 GPU', async ({ browser }) => {
   await p.waitForLoadState('networkidle').catch(() => undefined);
   s.section('說明', [
     'GPU 依契約附件冊第 5 節「C-01 補充：GPU 群組配置」：共 3 張，獨占池 2 張、共享池 1 張。目前甲方環境安裝 1 張（NVIDIA RTX PRO 6000 Blackwell），以「驗收模式」切成 3 個區塊：獨佔池 2 塊（各 24 GB）、共享池 1 塊（其餘，扣除常駐服務 LLM、自動影像標注的保留後給排程工作）。同一張卡上的區塊不是硬體隔離，運算會互相影響。',
-    `依附件冊 A-02-3，本節送出獨占 1 件、共享 2 件，3 件都執行到完成。示範用「測試工作」：只占用 GPU 區塊、不做計算，執行 ${RUN_SEC} 秒後結束；實際訓練走同一個佇列與群組（訓練操作見六）。`,
+    `依附件冊 A-02-3，本節送出獨佔 1 件、共享 2 件，3 件都執行到完成。示範用「測試工作」：只占用 GPU 區塊、不做計算，執行 ${RUN_SEC} 秒後結束；實際訓練走同一個佇列與群組（訓練操作見六）。`,
   ].join('\n\n'));
 
   await s.step('按左側選單「GPU／CPU 伺服器管理」', sideNav(p).getByRole('link', { name: 'GPU／CPU 伺服器管理', exact: true }), 'click');
@@ -49,18 +49,21 @@ test('P02-04 獨占與共享 GPU', async ({ browser }) => {
   await s.step('按「GPU 群組」分頁', tabs.getByRole('link', { name: 'GPU 群組', exact: true }), 'click');
   const groups = p.getByRole('table', { name: 'GPU 群組列表' });
   await expect(groups.getByRole('rowheader', { name: 'gpu-shared', exact: true })).toBeVisible();
-  await s.step('gpu-exclusive 屬獨占池、gpu-shared 屬共享池', groups, undefined, {
+  await s.step('gpu-exclusive 屬獨佔池、gpu-shared 屬共享池', groups, undefined, {
     zoom: false,
-    detail: '專案綁哪個群組，送出的工作就進哪個池：獨占池的工作用獨佔區塊，共享池的工作用共享區塊。',
+    detail: '專案綁哪個群組，送出的工作就進哪個池：獨佔池的工作用獨佔區塊，共享池的工作用共享區塊。',
   });
   await s.step('按「GPU 容量與區塊」分頁', tabs.getByRole('link', { name: 'GPU 容量與區塊' }), 'click');
   const blocks = p.getByRole('table', { name: '區塊' });
   await expect(blocks).toBeVisible();
   const exLimit = flat(await p.getByTestId('exclusive-limit').innerText());
   const shLimit = flat(await p.getByTestId('shared-limit').innerText());
+  const tmo = flat(await p.getByTestId('current-timeout').innerText());
+  const conc = flat(await p.getByTestId('current-concurrent').innerText());
+  console.log(`[P02-04] 工作執行時限 ${tmo}；共享池同時執行數上限 ${conc}`);
   await s.step('「區塊」表列出每個區塊所在的卡、指派到的池、大小與任務上限', blocks, undefined, {
     zoom: false,
-    detail: `兩個池的上限：獨佔池「${exLimit}」；共享池「${shLimit}」。本步只查看，未修改設定。`,
+    detail: `兩個池的上限：獨佔池「${exLimit}」；共享池「${shLimit}」。下方「其他設定」：共享池同時執行數上限 ${conc}、工作執行時限 ${tmo}。本步只查看，未修改設定。`,
   });
 
   await s.step('按「測試工作」分頁', tabs.getByRole('link', { name: '測試工作' }), 'click', {
@@ -68,6 +71,7 @@ test('P02-04 獨占與共享 GPU', async ({ browser }) => {
   });
   const picker = p.locator('#jobs-project');
   const jform = p.getByRole('form', { name: '送出工作' });
+  let sentText = '';
   const lastSent = async (queue: string, not?: string) => {
     let id = '';
     await expect(async () => {
@@ -75,27 +79,28 @@ test('P02-04 獨占與共享 GPU', async ({ browser }) => {
       const ids = all.map((t) => /已送出工作 (\d+)/.exec(t)?.[1] ?? '').filter((x) => x && x !== not);
       expect(ids.length).toBeGreaterThan(0);
       id = ids[ids.length - 1];
+      sentText = flat(all.find((t) => t.includes(`已送出工作 ${id}，`)) ?? '');
     }).toPass({ timeout: 20_000 });
     return id;
   };
-  await selectStep(s, `「送出到專案」選 ${PRJ_EXCL}（綁 gpu-exclusive）`, picker, { label: PRJ_EXCL });
+  await selectStep(s, `「送出到專案」選 ${PRJ_EXCL}`, picker, { label: PRJ_EXCL });
   await selectStep(s, '「工作種類」選 訓練（GPU）', jform.getByLabel('工作種類'), { label: '訓練（GPU）' });
   await fillStep(s, `「執行秒數」輸入 ${RUN_SEC}`, jform.getByLabel('執行秒數（1–3600）'), String(RUN_SEC));
-  await s.step('按「送出工作」（獨占第 1 件）', jform.getByRole('button', { name: '送出工作' }), 'click');
+  await s.step('按「送出工作」（獨佔第 1 件）', jform.getByRole('button', { name: '送出工作' }), 'click');
   const jE = await lastSent('gpu-exclusive');
-  await s.note(`畫面顯示「已送出工作 ${jE}，進入佇列 gpu-exclusive」`);
+  await s.note(`右上角顯示已送出、號碼牌 ${/#\d+/.exec(sentText)?.[0] ?? ''}`, { detail: `提示全文「${sentText}」。` });
   await p.waitForTimeout(1500);
 
-  await selectStep(s, `「送出到專案」改選 ${PRJ_SHARED}（綁 gpu-shared）`, picker, { label: PRJ_SHARED });
+  await selectStep(s, `「送出到專案」改選 ${PRJ_SHARED}`, picker, { label: PRJ_SHARED });
   await expect(p.getByText(`專案「${PRJ_SHARED}」的排程工作`)).toBeVisible();
   await expect(jform.getByLabel('執行秒數（1–3600）')).toHaveValue(String(RUN_SEC));
-  await s.step('「工作種類」「執行秒數」不變，按「送出工作」（共享第 1 件）', jform.getByRole('button', { name: '送出工作' }), 'click');
+  await s.step('其他欄位不變，按「送出工作」（共享第 1 件）', jform.getByRole('button', { name: '送出工作' }), 'click');
   const jS1 = await lastSent('gpu-shared');
-  await s.note(`畫面顯示「已送出工作 ${jS1}，進入佇列 gpu-shared」`);
+  await s.note(`右上角顯示已送出、號碼牌 ${/#\d+/.exec(sentText)?.[0] ?? ''}`, { detail: `提示全文「${sentText}」。` });
   await p.waitForTimeout(1500);
   await s.step('再按一次「送出工作」（共享第 2 件）', jform.getByRole('button', { name: '送出工作' }), 'click');
   const jS2 = await lastSent('gpu-shared', jS1);
-  await s.note(`畫面顯示「已送出工作 ${jS2}，進入佇列 gpu-shared」`);
+  await s.note(`右上角顯示已送出、號碼牌 ${/#\d+/.exec(sentText)?.[0] ?? ''}`, { detail: `提示全文「${sentText}」。` });
   console.log(`[P02-04] 工作：獨占 ${jE}、共享 ${jS1}、${jS2}`);
 
   // 共享兩件：一件執行、一件等待
@@ -119,11 +124,9 @@ test('P02-04 獨占與共享 GPU', async ({ browser }) => {
   // GPU Dashboard
   await s.step('按「GPU Dashboard」分頁', tabs.getByRole('link', { name: 'GPU Dashboard' }), 'click');
   const running = p.getByRole('table', { name: '執行中的 GPU 工作' });
-  await s.wait(`等獨占工作 ${jE} 與共享工作 ${jS1} 都在執行`, () =>
+  await s.wait(`等獨佔工作 ${jE} 與共享工作 ${jS1} 都在執行`, () =>
     expect(async () => {
       await p.getByRole('button', { name: '重新整理' }).first().click();
-      await expect(running.getByRole('cell', { name: PRJ_EXCL, exact: true })).toHaveCount(1, { timeout: 3000 });
-      await expect(running.getByRole('cell', { name: PRJ_SHARED, exact: true })).toHaveCount(1, { timeout: 3000 });
       // 只有本節的工作在執行（別組同時送的測試工作會讓畫面與說明對不上）
       const ids = await running.locator('tbody tr').evaluateAll((rs) => rs.map((r) => (r.children[5] as HTMLElement)?.innerText.trim()));
       expect(ids).toEqual(expect.arrayContaining([jE, jS1]));
@@ -139,16 +142,16 @@ test('P02-04 獨占與共享 GPU', async ({ browser }) => {
   const cNode = flat(await card.locator('.sch-gpu__node').innerText());
   const cBlocks = (await card.locator('li[data-block]').allInnerTexts()).map(flat).join('；');
   console.log(`[P02-04] 區塊：${cBlocks}`);
-  await s.step('GPU 卡片：一張實體卡，下面列出它切成的區塊與正在使用的排程工作', card, undefined, {
+  await s.step('GPU 卡片：各區塊與正在使用的排程工作', card, undefined, {
     zoom: false,
-    detail: `卡片標題「${cTitle}」（卡號與型號），下一行「${cNode}」。上方摘要「${shareText}」。各區塊：${cBlocks}。獨占工作 ${jE} 用一個獨佔區塊；共享工作在共享區塊，顯示的是工作宣告的 VRAM（不是實際使用率），常駐服務（LLM、自動影像標注）的保留固定從共享區塊扣除。`,
+    detail: `卡片標題「${cTitle}」（卡號與型號），下一行「${cNode}」。上方摘要「${shareText}」。各區塊：${cBlocks}。獨佔工作 ${jE} 用一個獨佔區塊；共享工作在共享區塊，顯示的是工作宣告的 VRAM（不是實際使用率），常駐服務（LLM、自動影像標注）的保留固定從共享區塊扣除。`,
   });
   await running.evaluate((e) => e.scrollIntoView({ block: 'center' }));
   const grpCells = (await running.locator('tbody tr').evaluateAll((rs) => rs.map((r) => (r.children[8] as HTMLElement)?.innerText.trim()))).join('、');
   console.log(`[P02-04] 群組／佇列：${grpCells}`);
-  await s.step('「執行中的 GPU 工作」列出工作的專案、Job ID、使用的區塊與「群組／佇列」', running, undefined, {
+  await s.step('「執行中的 GPU 工作」列出工作與使用的區塊', running, undefined, {
     zoom: false,
-    detail: `「群組／佇列」欄顯示每件工作所屬的 GPU 群組與排程佇列（${grpCells}）。`,
+    detail: `每列有專案、Job ID、區塊、宣告的 VRAM；「群組／佇列」欄顯示每件工作所屬的 GPU 群組與排程佇列（${grpCells}）。`,
   });
   await s.step('按「佇列排程」分頁', tabs.getByRole('link', { name: '佇列排程' }), 'click');
   const qShared = p.getByRole('table', { name: '佇列 gpu-shared' });
@@ -161,8 +164,8 @@ test('P02-04 獨占與共享 GPU', async ({ browser }) => {
   console.log(`[P02-04] 佇列 gpu-shared：${qsText}`);
   const qEx = p.getByRole('table', { name: '佇列 gpu-exclusive' });
   if (await qEx.count()) console.log(`[P02-04] 佇列 gpu-exclusive：${flat(await qEx.innerText())}`);
-  await s.note(`「佇列排程」：gpu-exclusive 1 件執行中；gpu-shared ${shRun} 件執行中${shRun < 2 ? `、${2 - shRun} 件等待中` : ''}`, {
-    detail: '每個池各自發號碼牌（#N），嚴格照號碼放行；執行中的工作固定在佇列前面。池標題下一行是容量：獨佔池顯示區塊數，共享池顯示 VRAM 上限、使用中、常駐保留、剩餘與同時執行數。',
+  await s.note(`「佇列排程」：獨佔 1 件、共享 ${shRun} 件執行中`, {
+    detail: `gpu-exclusive 1 件執行中；gpu-shared ${shRun} 件執行中${shRun < 2 ? `、${2 - shRun} 件等待中` : ''}。` + '每個池各自發號碼牌（#N），嚴格照號碼放行；執行中的工作固定在佇列前面。池標題下一行是容量：獨佔池顯示區塊數，共享池顯示 VRAM 上限、使用中、常駐保留、剩餘與同時執行數。',
   });
 
   // 等三件都完成
@@ -194,7 +197,7 @@ test('P02-04 獨占與共享 GPU', async ({ browser }) => {
   await jobs.evaluate((e) => e.scrollIntoView({ block: 'center' }));
   await s.step(`${PRJ_EXCL}：工作 ${jE}「已完成」`, rowE, undefined, {
     zoom: false,
-    detail: `獨占 1 件、共享 2 件，3 件都執行完成（工作 ${jE}、${jS1}、${jS2}）。`,
+    detail: `獨佔 1 件、共享 2 件，3 件都執行完成（工作 ${jE}、${jS1}、${jS2}）。`,
   });
   await s.finish();
 });

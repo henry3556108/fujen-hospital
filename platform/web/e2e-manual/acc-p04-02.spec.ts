@@ -116,7 +116,7 @@ test('P04-02 匯入 DICOM、NIfTI、ITK、makesense', async ({ browser }) => {
   console.log(`[P04-02] makesense：${flat(await posm.innerText())}；${flat(await p.locator('.file-viewer__facts').innerText())}`);
   await p.waitForTimeout(800);
   await s.note('makesense 方框疊在 ZZB0401 第 2 張 DICOM 上', {
-    detail: '上方列出影像檔名（ZZB0401/IM_002.dcm）、Accession Number 與這張的方框類別（nodule）；方框依 makesense JSON 的座標畫在配對的 DICOM 影像上。',
+    detail: '上方列出影像檔名（ZZB0401/IM_002.dcm）、檢查編號（Accession）與這張的方框類別（nodule）；方框依 makesense JSON 的座標畫在配對的 DICOM 影像上。',
   });
   await s.step('按「下一張」', p.getByRole('button', { name: '下一張', exact: true }), 'click');
   await expect(vpm).toHaveAttribute('data-ready', '1', { timeout: 60_000 });
@@ -171,6 +171,9 @@ test('P04-02 匯入 DICOM、NIfTI、ITK、makesense', async ({ browser }) => {
   await s.step('點「檔案與配對」分頁', p.getByRole('navigation', { name: '影像分頁' }).getByRole('link', { name: '檔案與配對' }), 'click');
   await expect(table.locator('tbody tr').first()).toBeVisible({ timeout: 30_000 });
   await p.waitForLoadState('networkidle').catch(() => undefined);
+  await selectStep(s, '「每頁顯示」改成 50 筆', p.getByRole('combobox', { name: '每頁顯示' }), '50', {
+    detail: '檔案列表每頁 20 筆；批次匯入的檔案排在後面，改成每頁 50 筆（或按下方頁碼翻到第 2 頁）才看得到。',
+  });
   const msRow = table.getByRole('row').filter({ hasText: 'zzb_makesense_21' });
   await expect(msRow).toContainText('已配對');
   console.log(`[P04-02] makesense 列：${flat(await msRow.innerText())}`);

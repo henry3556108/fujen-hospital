@@ -31,15 +31,16 @@ test('P11-08 稽核紀錄與變更前後', async ({ browser }) => {
   await s.step('按「成員與權限」分頁', p.getByRole('link', { name: '成員與權限' }), 'click');
   const member = p.getByRole('form', { name: '設定專案成員' });
   for (const [role, label] of [['medical_doctor', 'Medical Doctor'], ['research_assistant', 'Research Assistant']] as const) {
-    await s.step(`按 ra01 的「編輯」`, p.getByRole('button', { name: '編輯 ra01', exact: true }), 'click');
+    await s.step(`按 ra01 的「編輯」`, p.getByRole('button', { name: '編輯 ra01', exact: true }), 'click', { detail: '右側滑出「編輯成員」面板。' });
+    await expect(member).toBeVisible();
     await selectStep(s, `「角色」改成 ${label}`, member.locator('#member-role'), role, role === 'research_assistant' ? { detail: '改回原來的角色。' } : { detail: '示範用：先改成別的角色，稍後改回。' });
-    await s.step('按「儲存變更」', member.getByRole('button', { name: '儲存變更' }), 'click');
-    const dlg = p.getByRole('dialog');
-    await expect(dlg).toContainText('變更角色');
+    await s.step('按面板下方的「儲存變更」', member.getByRole('button', { name: '儲存變更' }), 'click');
+    const dlg = p.getByRole('dialog', { name: '變更角色' });
+    await expect(dlg).toBeVisible();
     await s.step('確認視窗按「確認變更」', dlg.getByRole('button', { name: '確認變更' }), 'click');
     const ok = p.getByText(new RegExp(`已將「ra01」設定為「${FHIR_PROJECT}」的 ${label}`));
     await expect(ok).toBeVisible();
-    if (role === 'medical_doctor') await s.step(`出現「已將「ra01」設定為「${FHIR_PROJECT}」的 ${label}…」`, ok);
+    if (role === 'medical_doctor') await s.step(`面板關閉，右上角顯示「已將「ra01」設定為…」`, ok, undefined, { detail: `完整訊息：${(await ok.innerText()).trim()}` });
     else await s.step('ra01 改回 Research Assistant', p.getByRole('table', { name: '目前的專案成員' }).getByRole('row', { name: /ra01/ }), undefined, { zoom: false });
   }
   await s.step('按左側選單的「稽核與審核」', sideNav(p).getByRole('link', { name: '稽核與審核', exact: true }), 'click');
@@ -49,6 +50,8 @@ test('P11-08 稽核紀錄與變更前後', async ({ browser }) => {
   const filter = p.getByRole('form', { name: '篩選稽核紀錄' });
   const cats = (await filter.getByLabel('類別').locator('option').allInnerTexts()).map((x) => x.trim());
   console.log(`[P11-08] 類別選項：${cats.join('、')}`);
+  const projOpt = filter.getByLabel('專案', { exact: true });
+  await selectStep(s, `「專案」選 ${FHIR_PROJECT}`, projOpt, { label: FHIR_PROJECT }, { detail: '「專案」預設「全部」；選定專案只列屬於該專案的紀錄。' });
   await selectStep(s, '「類別」選 角色（role）', filter.getByLabel('類別'), 'role', { detail: `類別選項：${cats.join('、')}。` });
   await fillStep(s, '「操作者」輸入 admin01', filter.getByLabel('操作者'), 'admin01');
   const d = new Date();
@@ -59,11 +62,13 @@ test('P11-08 稽核紀錄與變更前後', async ({ browser }) => {
   await expect(row).toBeVisible();
   await s.step('清單只剩符合條件的紀錄', table, undefined, { zoom: false, detail: `對象 ${target} 是 ${FHIR_PROJECT} 的 ra01。` });
   await s.step('點一筆動作為 change 的紀錄（點整列任一處）', row, 'click');
-  const diff = p.getByRole('table', { name: '變更前後' });
+  const detailPanel = p.getByRole('dialog', { name: '操作詳情' });
+  const diff = detailPanel.getByRole('table', { name: '變更前後' });
   await expect(diff).toBeVisible();
   console.log(`[P11-08] 變更前後：${(await diff.innerText()).replace(/\s+/g, ' ')}`);
-  await s.step('右側「操作詳情」顯示變更前與變更後', diff, undefined, { detail: `內容：${(await diff.innerText()).replace(/\s+/g, ' ')}` });
-  await p.keyboard.press('Escape');
+  await s.step('右側滑出「操作詳情」，顯示變更前與變更後', diff, undefined, { detail: `內容：${(await diff.innerText()).replace(/\s+/g, ' ')}` });
+  await s.step('按面板右上角的「✕」關閉', detailPanel.getByRole('button', { name: '關閉' }), 'click', { detail: '也可以按 Esc 或點面板外的灰色區域。' });
+  await expect(detailPanel).toHaveCount(0);
 
   // 資料存取（FHIR）
   await selectStep(s, '「類別」改選 資料交換（data_exchange）', filter.getByLabel('類別'), 'data_exchange');

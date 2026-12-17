@@ -9,7 +9,7 @@ import { userPage } from '../e2e-acceptance/ops';
 import { askB, fillStep } from './acc-common-B2';
 
 // 八-8（ca01，No-code）：在 LLM Playground 選好模型、RAG 知識庫與 Prompt Template 測試一題 →「發布內部服務」→
-// 藍色提示「已帶入 LLM Playground 目前的…」→「發布內容摘要」（模型、知識庫、Prompt Template、System Prompt、參數）→
+// 右側面板藍色提示「已帶入 LLM Playground 目前的…」→「發布內容摘要」（模型、知識庫、Prompt Template、System Prompt、參數）→
 // 填服務代號、名稱、授權帳號 md01 →「發布」→「RESTful API 呼叫方式」。
 // md01（授權）與 vw01（未授權）各自在網頁右上角帳號 →「API 存取權杖」申請「服務呼叫」權杖（畫面上遮蔽）；外部工具以 curl 呼叫：
 // md01 3 次 200、vw01 1 次 403。權杖經 stdin 交給 curl，輸出遮成 ***；鏡頭外刪除兩張權杖。
@@ -43,20 +43,25 @@ test('P08-08 從 Playground 發布內部服務並以 RESTful API 呼叫', async 
   await s.step('按上方分頁「LLM Playground」', llmTabLink(p, 'LLM Playground'), 'click');
   const modes = p.getByRole('tablist', { name: 'Playground 模式' });
   const composer = p.getByRole('form', { name: '送出訊息' });
-  if ((await modes.getByRole('tab', { name: 'Free Chat', exact: true }).getAttribute('aria-selected')) !== 'true') {
-    await s.step('上方切到「Free Chat」', modes.getByRole('tab', { name: 'Free Chat', exact: true }), 'click');
-  }
-  const scope = p.getByRole('tablist', { name: 'Prompt 範圍' });
-  await s.step('左側 Prompt Template 按「公開 Prompt」', scope.getByRole('tab', { name: '公開 Prompt', exact: true }), 'click');
-  await s.step(`點選「${P_PUBLIC}」`, p.getByRole('list', { name: 'Prompt 清單' }).getByRole('button', { name: P_PUBLIC }), 'click');
-  await expect(composer).toContainText(`使用 Prompt：${P_PUBLIC}`);
-  await s.step('切到「Chat with Knowledge Base」', modes.getByRole('tab', { name: 'Chat with Knowledge Base', exact: true }), 'click', { detail: '已套用的 Prompt 保留。' });
+  await s.step('上方切到「Chat with Knowledge Base」', modes.getByRole('tab', { name: 'Chat with Knowledge Base', exact: true }), 'click', {
+    detail: '左欄上面選 RAG 知識庫，下面選 Prompt Template。',
+  });
   const kbSel = p.getByLabel('RAG 知識庫', { exact: true });
   const opt = (await kbSel.locator('option', { hasText: KB_D }).first().getAttribute('value')) ?? '';
   await selectStep(s, `左側「RAG 知識庫」選 ${KB_D}`, kbSel, opt);
+  const scope = p.getByRole('tablist', { name: 'Prompt 範圍' });
+  await s.step('左側 Prompt Template 按「公開 Prompt」', scope.getByRole('tab', { name: '公開 Prompt', exact: true }), 'click');
+  const tplBtn = p.getByRole('list', { name: 'Prompt 清單' }).getByRole('button', { name: P_PUBLIC });
+  if ((await tplBtn.getAttribute('aria-pressed')) === 'true') {
+    await s.step(`「${P_PUBLIC}」已選取（套用中）`.slice(0, 30), tplBtn);
+  } else {
+    await s.step(`點選「${P_PUBLIC}」`, tplBtn, 'click');
+  }
+  await expect(composer).toContainText(`使用 Prompt：${P_PUBLIC}`);
   const modelSel = p.getByLabel('模型', { exact: true });
-  console.log(`[P08-08] 模型：${await modelSel.locator('option:checked').innerText()}`);
-  await s.step('上方「模型」用 gemma-3-4b-it（預設）', modelSel, undefined);
+  const modelName = (await modelSel.locator('option:checked').innerText()).trim();
+  console.log(`[P08-08] 模型：${modelName}`);
+  await s.step('上方「模型」用預設模型', modelSel, undefined, { detail: `目前是「${modelName}」：管理者指定的平台預設對話模型。` });
   await expect(composer).toContainText(`使用 Prompt：${P_PUBLIC}`);
   const r = await askB(s, p, TEST_Q, '先測試一題：輸入問題後按「送出」');
   await expect(r.getByRole('list', { name: '參考來源' })).toBeVisible();
@@ -67,10 +72,12 @@ test('P08-08 從 Playground 發布內部服務並以 RESTful API 呼叫', async 
   await s.step('按右上「發布內部服務」', p.getByRole('link', { name: '發布內部服務', exact: true }), 'click', {
     detail: '把目前測試中的模型、RAG 知識庫與 Prompt Template 帶到「內部服務」；System Prompt 與文字產生設定參數發布時一起帶入。',
   });
-  const form = p.getByRole('form', { name: '發布為內部服務' });
+  const panel = p.getByRole('dialog', { name: '發布為內部服務' });
+  await expect(panel).toBeVisible();
+  const form = panel.getByRole('form', { name: '發布為內部服務' });
   const info = form.getByText('已帶入 LLM Playground 目前的模型、RAG 知識庫與 Prompt Template');
   await expect(info).toBeVisible();
-  await s.step('藍色提示「已帶入 LLM Playground 目前的…」', info);
+  await s.step('右側滑出面板，提示「已帶入…」', info, undefined, { detail: '畫面切到「內部服務」分頁，右側直接滑出「發布為內部服務」面板，藍色提示「已帶入 LLM Playground 目前的模型、RAG 知識庫與 Prompt Template」。' });
   const summary = form.getByRole('group', { name: '發布內容摘要' });
   await expect(summary).toContainText(KB_D);
   await expect(summary).toContainText(P_PUBLIC);
@@ -86,10 +93,11 @@ test('P08-08 從 Playground 發布內部服務並以 RESTful API 呼叫', async 
   const pick = form.getByRole('list', { name: '符合的帳號' }).getByRole('button', { name: /^md01/ });
   await expect(pick).toBeVisible({ timeout: 10_000 });
   await s.step('從下方清單點選 md01', pick, 'click');
-  await s.step('按「發布」', form.getByRole('button', { name: '發布', exact: true }), 'click', { detail: '整個發布過程只需填表，不需撰寫程式。' });
-  const ok = form.getByRole('status').filter({ hasText: `已發布「${NAME}」：POST ${ENDPOINT}` });
+  await s.step('按面板下方的「發布」', panel.getByRole('button', { name: '發布', exact: true }), 'click', { detail: '整個發布過程只需填表，不需撰寫程式。發布後面板自動關閉。' });
+  const ok = p.getByRole('status').filter({ hasText: `已發布「${NAME}」：POST ${ENDPOINT}` });
   await expect(ok).toBeVisible({ timeout: 60_000 });
-  await s.step('出現「已發布」與呼叫網址', ok);
+  await s.step('右上角顯示「已發布」與呼叫網址', ok);
+  await expect(panel).toHaveCount(0);
   const row = rowOf(p.getByRole('table', { name: '已發布的服務' }), NAME);
   await expect(row).toContainText(ENDPOINT);
   await row.evaluate((el) => el.scrollIntoView({ block: 'center' }));

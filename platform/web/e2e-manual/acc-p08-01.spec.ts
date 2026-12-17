@@ -50,9 +50,9 @@ test('P08-01 LLM 模型管理：預載清單、自行輸入 Hugging Face 模型�
 
     // ca01 自行輸入 Hugging Face 模型名稱
     await s.step('按右上角的「新增模型」', p.getByRole('button', { name: '新增模型', exact: true }), 'click', {
-      detail: '一般使用者（本例 ca01，Coder Assistant）就能按「新增模型」。',
+      detail: '一般使用者（本例 ca01，Coder Assistant）就能按「新增模型」；右側滑出「新增模型」面板。',
     });
-    const form = p.getByRole('form', { name: '申請新增模型' });
+    const form = p.getByRole('dialog', { name: '新增模型' }).getByRole('form', { name: '申請新增模型' });
     await expect(form).toBeVisible();
     await fillStep(s, '「Hugging Face 模型名稱」輸入組織/模型', form.getByLabel('Hugging Face 模型名稱'), DL_REPO, {
       detail: `本例輸入 ${DL_REPO}（12 億參數的小模型）。`,
@@ -74,7 +74,8 @@ test('P08-01 LLM 模型管理：預載清單、自行輸入 Hugging Face 模型�
       throw new Error(`送出申請未成功（不重試）：${msg}`);
     }
     await expect(sent).toBeVisible();
-    await s.step('顯示「已送出…的新增申請」', sent);
+    await expect(form).toHaveCount(0);
+    await s.step('右上角顯示「已送出…的新增申請」', sent, undefined, { detail: '面板自動關閉，右上角顯示「已送出「…」的新增申請。管理者核准後會出現在「可用模型」，再按「下載」；申請狀態在「下載申請」分頁。」，約 5 秒後消失。' });
     const tabs = p.getByRole('tablist', { name: 'LLM 模型管理分頁' });
     await s.step('按「下載申請」分頁', tabs.getByRole('tab', { name: '下載申請' }), 'click');
     const myTable = p.getByRole('table', { name: '新增模型申請', exact: true });
@@ -174,7 +175,7 @@ test('P08-01 LLM 模型管理：預載清單、自行輸入 Hugging Face 模型�
     console.log(`[P08-01] 刪除後：${(await row.innerText()).replace(/\s+/g, ' ')}`);
     await expect(row).toContainText('可申請', { timeout: 30_000 });
     await s.step('模型檔案已刪除，狀態回到「可申請」', row, undefined, {
-      detail: '刪除的是模型檔；模型仍留在預載模型清單，狀態回到「可申請」，之後要用可以再按「申請下載」。要讓它不再出現在清單上，由管理者「移出清單」（下一步起）。本例只刪除自己下載的測試模型，未操作預設模型 gemma-3-4b-it 與 embeddinggemma-300m。',
+      detail: '刪除的是模型檔；模型仍留在預載模型清單，狀態回到「可申請」，之後要用可以再按「申請下載」。要讓它不再出現在清單上，由管理者「移出清單」（下一步起）。本例只刪除自己下載的測試模型，未操作平台預設模型與 embeddinggemma-300m。',
     });
 
     // admin01 登錄外部模型（OpenAI 相容 API）
@@ -202,7 +203,7 @@ test('P08-01 LLM 模型管理：預載清單、自行輸入 Hugging Face 模型�
     await expect(rmDone).toBeVisible({ timeout: 30_000 });
     await expect(rowOf(table, DL_MODEL)).toHaveCount(0);
     console.log(`[P08-01] 移出：${flat(await rmDone.innerText())}`);
-    await s.step('顯示已移出，清單上不再有這個模型', rmDone, undefined, {
+    await s.step('右上角顯示已移出，清單上不再有', rmDone, undefined, {
       detail: `訊息：「${flat(await rmDone.innerText())}」。移出後要再用，按「新增模型」重新申請。`,
     });
 
@@ -212,8 +213,8 @@ test('P08-01 LLM 模型管理：預載清單、自行輸入 Hugging Face 模型�
       zoom: false,
       detail: '外部模型由管理者登錄（OpenAI 相容 API），預設不啟用；啟用後在「LLM Playground」與「內部服務」的模型清單出現。黃色警告：對話內容會送到外部服務，不在院內處理，請勿送出病人個資。',
     });
-    await s.step('按「登錄外部模型」', panel.getByRole('button', { name: '登錄外部模型', exact: true }), 'click');
-    const ext = p.getByRole('form', { name: '登錄外部模型' });
+    await s.step('按「登錄外部模型」', panel.getByRole('button', { name: '登錄外部模型', exact: true }), 'click', { detail: '右側滑出「登錄外部模型」面板。' });
+    const ext = p.getByRole('dialog', { name: '登錄外部模型' }).getByRole('form', { name: '登錄外部模型' });
     await expect(ext).toBeVisible();
     await fillStep(s, `「名稱」輸入 ${EXT_NAME}`, ext.getByLabel('名稱（平台上顯示）'), EXT_NAME, { detail: '自己練習時換成自己的名稱（只能用英文、數字與 . _ -，例如 lianxi-openai）。' });
     await fillStep(s, '「服務網址」輸入 OpenAI 相容 API 網址', ext.getByLabel('服務網址（OpenAI 相容 API）'), EXT_URL, {
@@ -225,7 +226,11 @@ test('P08-01 LLM 模型管理：預載清單、自行輸入 Hugging Face 模型�
     await s.step('「API Key」輸入外部服務的金鑰', key, undefined, { detail: '輸入時以圓點遮住；加密儲存，清單以「已設定（不顯示）」表示。本例填示範用的假字串。' });
     await fillStep(s, '「說明」填寫用途', ext.getByLabel('說明（選填）'), '招標示範：本機假服務');
     await s.step('勾選「啟用」', ext.getByRole('checkbox', { name: /^啟用/ }), 'click');
-    await s.step('按「登錄外部模型」', ext.getByRole('button', { name: '登錄外部模型', exact: true }), 'click');
+    await s.step('按面板下方的「登錄外部模型」', ext.getByRole('button', { name: '登錄外部模型', exact: true }), 'click');
+    const saved = p.getByRole('status').filter({ hasText: `已儲存外部模型「${EXT_NAME}」` });
+    await expect(saved).toBeVisible({ timeout: 30_000 });
+    await expect(ext).toHaveCount(0);
+    await s.step('右上角顯示「已儲存外部模型」', saved, undefined, { detail: '面板自動關閉，清單出現剛登錄的外部模型。' });
     const extTable = p.getByRole('table', { name: '外部模型' });
     const extRow = rowOf(extTable, EXT_NAME);
     await expect(extRow).toContainText('啟用', { timeout: 30_000 });

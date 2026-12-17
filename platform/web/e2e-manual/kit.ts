@@ -433,8 +433,10 @@ export class Scenario {
       this.inSteps = true;
     }
     this.stepNo += 1;
-    let s = `${this.stepNo}. ${caption}\n\n    ![](${img})`;
-    if (detail) s += `\n\n    ${detail}`;
+    // 續行縮排要對齊步驟文字（「100. 」比「99. 」多一格，少一格會被當成清單外的程式碼）
+    const ind = ' '.repeat(Math.max(4, `${this.stepNo}. `.length));
+    let s = `${this.stepNo}. ${caption}\n\n${ind}![](${img})`;
+    if (detail) s += `\n\n${ind}${detail}`;
     this.blocks.push(s);
   }
 

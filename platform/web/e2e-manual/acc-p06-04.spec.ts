@@ -1,5 +1,5 @@
 import { expect, test, type Locator } from '@playwright/test';
-import { C_PROJECT, MANUAL, RUN_CLS, applySetting, evidPath, flat, modelTabs, waitRun } from './acc-common-C';
+import { C_PROJECT, MANUAL, RUN_CLS, applySetting, confirmSettings, evidPath, flat, modelTabs, waitRun } from './acc-common-C';
 import { pageFetch, projectIdOf } from './acc-common-B';
 import { startScenario, type Scenario } from './kit';
 import { prep, dropSettings } from './acc-common-A2R6';
@@ -25,10 +25,10 @@ test('P06-04 資料分群、Resize、隨機種子', async ({ browser }) => {
   await dropSettings(p, C_PROJECT, [RUN_SEED], 'P06-04');
   prep(s, 'pi01', C_PROJECT, [`本節套用訓練設定「${RUN_CLS}」（影像分類：Resize 224×224、60／20／20、隨機種子 123、15 回合）。還沒有這份設定時，照六-3 第 1 次訓練的步驟（「影像範圍」用「全部影像」）建立，「設定名稱」填 ${RUN_CLS}。`]);
   const form = await applySetting(s, RUN_CLS);
-  await s.step('上方顯示「已套用訓練設定」', p.getByText(`已套用訓練設定「${RUN_CLS}」`), undefined);
+  await s.step('表單上方出現「已套用訓練設定」的說明', p.getByText(`已套用訓練設定「${RUN_CLS}」`), undefined);
   await shown(s, '「訓練集（%）」填 60', form.locator('#ts-train'), '60');
   await shown(s, '「驗證集（%）」填 20', form.locator('#ts-validation'), '20');
-  await shown(s, '「測試集（%）」填 20', form.locator('#ts-test'), '20', '三者合計必須是 100%（Data Splitting：訓練集、驗證集、測試集），上方比例條同步顯示。');
+  await shown(s, '「測試集（%）」填 20', form.locator('#ts-test'), '20', '三者合計必須是 100%（Data Splitting：訓練集、驗證集、測試集），欄位下方的比例條同步顯示。');
   await s.step('展開「進階設定：影像範圍、Label、Resize」', form.locator('summary', { hasText: '進階設定：影像範圍、Label、Resize' }), 'click');
   await shown(s, '「Resize 高（像素）」填 224', form.getByLabel('Resize 高（像素）'), '224');
   await shown(s, '「Resize 寬（像素）」填 224', form.getByLabel('Resize 寬（像素）'), '224', '影像訓練前統一縮放成 224×224 像素（Resize）。');
@@ -38,16 +38,15 @@ test('P06-04 資料分群、Resize、隨機種子', async ({ browser }) => {
   await shown(s, `「隨機種子」改成 ${SEED}`, form.locator('#ts-seed'), SEED,
     `隨機種子決定資料怎麼隨機分組與模型初始值；同一份資料、設定與種子重跑會得到相同的切分與結果，換種子則分組不同。本例由 ${seed0} 改成 ${SEED}。`);
   console.log(`[P06-04] 種子 ${await form.locator('#ts-seed').inputValue()}、Resize ${await form.getByLabel('Resize 高（像素）').inputValue()}×${await form.getByLabel('Resize 寬（像素）').inputValue()}`);
-  await p.evaluate(() => window.scrollTo(0, 0));
-  await shown(s, `「設定名稱」改成 ${RUN_SEED}`, form.getByLabel('設定名稱'), RUN_SEED);
-  const saveHint = form.locator('#ts-name-save-hint');
+  const dlg = await confirmSettings(s, form, RUN_SEED, { nameCaption: `「設定名稱」改成 ${RUN_SEED}` });
+  const saveHint = dlg.locator('#ts-name-save-hint');
   await expect(saveHint).toContainText('會另存成新的訓練設定');
   console.log(`[P06-04] 名稱提示：${flat(await saveHint.innerText())}`);
   await s.step('欄位下方提示會另存成新的訓練設定，原設定不變', saveHint, undefined, {
     detail: `名稱和套用的「${RUN_CLS}」不同，送出時另存成新的訓練設定「${RUN_SEED}」，訓練紀錄也用這個名稱；原設定不變。`,
   });
   await waitJobsIdle('P06-04');
-  await s.step('按「開始訓練」', form.getByRole('button', { name: '開始訓練', exact: true }), 'click');
+  await s.step('按面板下方的「開始訓練」', dlg.getByRole('button', { name: '開始訓練', exact: true }), 'click');
   await expect(p).toHaveURL(/\/training\/runs\/\d+$/, { timeout: 60_000 });
   const runId = /\/training\/runs\/(\d+)/.exec(p.url())![1];
   await s.wait('等待訓練完成（自動更新）', async () => {

@@ -35,7 +35,7 @@ test('P09-04 網頁功能與資料清洗的路由檢查', async ({ browser }) =>
     const r = /第 \d+ 次檢查：.*$/.exec(t)?.[0] ?? t;
     results.push(r);
     console.log(`[P09-04] ${r}`);
-    await s.step(`第 ${n} 次檢查結果`, summary, undefined, { detail: n === 1 ? `畫面文字：${r}（例如；筆數依當時服務份數與工作數而變，重點是每一類都是「N／N 符合」）` : `畫面文字：${r}` });
+    await s.step(`第 ${n} 次檢查結果`, summary, undefined, { detail: n === 1 ? `畫面文字：${r}（例如；筆數依當時服務副本數與工作數而變，重點是每一類都是「N／N 符合」）` : `畫面文字：${r}` });
   }
   await table.scrollIntoViewIfNeeded();
   const webRow = table.locator('tbody tr').filter({ hasText: '網頁功能' }).filter({ has: p.getByRole('rowheader', { name: 'web', exact: true }) }).first();
@@ -52,7 +52,7 @@ test('P09-04 網頁功能與資料清洗的路由檢查', async ({ browser }) =>
   await platRows.first().scrollIntoViewIfNeeded();
   await s.step('「平台基礎服務」：資料庫、物件儲存、身分驗證等背後的服務', platRows.first(), undefined, {
     zoom: false,
-    detail: `「網頁功能」只列使用者直接操作的服務：${[...new Set(webNames)].join('、')}；「平台基礎服務」列背後的服務：${[...new Set(platNames)].join('、')}（服務有多份時同名會出現多列，本例共 ${platNames.length} 列）。每列同樣列出應去的池、Pod 要求的池、所在節點與結果。`,
+    detail: `「網頁功能」只列使用者直接操作的服務：${[...new Set(webNames)].join('、')}；「平台基礎服務」列背後的服務：${[...new Set(platNames)].join('、')}（服務有多個副本時同名會出現多列，本例共 ${platNames.length} 列）。每列同樣列出應去的池、Pod 要求的池、所在節點與結果。`,
   });
   const jobRow = table.locator('tbody tr').filter({ hasText: '資料清洗' }).filter({ hasText: 'cpu-data' }).first();
   await jobRow.scrollIntoViewIfNeeded();

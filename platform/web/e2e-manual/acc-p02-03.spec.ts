@@ -108,15 +108,20 @@ test('P02-03 多人同時上線', async ({ browser }) => {
   await expect(table.getByRole('rowheader', { name: 'pi01', exact: true }).first()).toBeVisible();
   await expect(table.getByRole('rowheader', { name: 'md01', exact: true }).first()).toBeVisible();
   await expect(table.getByRole('rowheader', { name: 'ra01', exact: true }).first()).toBeVisible();
-  await s.step('清單列出多筆 auth.login（登入），包含 pi01、md01 與 ra01', table, undefined, {
+  await s.step('清單列出 pi01、md01、ra01 的登入紀錄', table, undefined, {
     zoom: false,
     detail: `pi01、md01、ra01 各有登入時間在排列圖的時間（${clock}）之前的紀錄，表示當時三個帳號都已登入、同一時段都在線上；時間在之後的紀錄是之後的另一次登入（例如 admin01 本身）。「來源」為連線的 IP（本機開啟時為叢集內部位址，見本節說明），「內容」為瀏覽器。`,
   });
   const md = table.getByRole('row').filter({ has: p.getByRole('rowheader', { name: 'md01', exact: true }) }).first();
   await s.step('點 md01 那一列', md, 'click');
-  const panel = p.getByRole('complementary', { name: '操作詳情' });
+  const panel = p.getByRole('dialog', { name: '操作詳情' });
   await expect(panel.getByText('瀏覽器', { exact: true }).first()).toBeVisible();
-  await s.step('右側「操作詳情」顯示時間、來源與「瀏覽器」', panel, undefined, { zoom: false });
+  await p.waitForTimeout(500);
+  await s.step('右側滑出「操作詳情」，顯示時間、操作者、瀏覽器與來源', panel, undefined, { zoom: false });
+  await s.step('按面板右上「✕」關閉', panel.getByRole('button', { name: '關閉', exact: true }), 'click', {
+    detail: '面板開著時後面的清單與篩選欄點不到，要先關閉。',
+  });
+  await expect(panel).toHaveCount(0);
   await fillStep(s, '「操作者」輸入 pi01', filter.getByLabel('操作者'), 'pi01');
   await s.step('按「查詢」', filter.getByRole('button', { name: '查詢' }), 'click');
   await p.waitForLoadState('networkidle').catch(() => undefined);

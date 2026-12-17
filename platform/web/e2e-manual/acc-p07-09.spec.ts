@@ -25,7 +25,7 @@ test('P07-09 部署後的推論紀錄', async ({ browser }) => {
   await expect(rows.first()).toBeVisible({ timeout: 30_000 });
   const before = await rows.count();
   console.log(`[P07-09] 紀錄（${before} 筆）：${flat(await box.innerText()).slice(0, 800)}`);
-  await s.step('推論紀錄列出經部署端點的每次呼叫', box, undefined, {
+  await s.step('「線上推論測試」下方打開推論紀錄，列出經部署端點的每次呼叫', box, undefined, {
     zoom: false,
     detail: '每筆列出編號、呼叫帳號、筆數、結果與時間；七-8 的線上推論測試（pi01）與 user01 的 RESTful、gRPC 程式呼叫都在這裡。',
   });
@@ -39,11 +39,10 @@ test('P07-09 部署後的推論紀錄', async ({ browser }) => {
   const newId = /#(\d+)/.exec(await reply.innerText())![1];
   console.log(`[P07-09] 新紀錄 #${newId}`);
   await s.step(`顯示「呼叫成功（推論紀錄 #${newId}）」`, reply, undefined, { detail: '編號每次推論遞增，以實際畫面為準。' });
-  await s.step('在推論紀錄按「重新整理」', box.getByRole('button', { name: '重新整理', exact: true }), 'click');
   const newRow = rows.filter({ has: p.getByRole('cell', { name: `#${newId}`, exact: true }) });
   await expect(newRow).toBeVisible({ timeout: 30_000 });
   console.log(`[P07-09] 新列：${flat(await newRow.innerText())}`);
-  await s.step(`推論紀錄多了 #${newId}`, newRow, undefined);
+  await s.step(`下方推論紀錄自動更新，多了 #${newId}`, newRow, undefined, { detail: '測試成功後推論紀錄會自動重新整理；要手動更新時按推論紀錄上的「重新整理」。' });
 
   const dl = p.waitForEvent('download');
   await s.step(`按「下載 #${newId}」`, newRow.getByRole('button', { name: `下載 #${newId}`, exact: true }), 'click', { detail: `結果檔 inference-${newId}.json 下載到電腦（內容格式同七-2）。` });
@@ -60,10 +59,11 @@ test('P07-09 部署後的推論紀錄', async ({ browser }) => {
   console.log(`[P07-09] 歷史列：${flat(await hrow.innerText())}`);
   await s.step(`#${newId} 也列在這裡，方式「程式呼叫」`, hrow, undefined, { detail: '部署後經端點的每次呼叫（含線上推論測試）都記在模型的推論服務歷史紀錄，和部署的「推論紀錄」是同一批紀錄。' });
   await s.step(`按 #${newId} 的「檢視」`, hrow.getByRole('button', { name: `檢視 #${newId}`, exact: true }), 'click');
-  const title = p.getByRole('heading', { name: new RegExp(`^預測結果 #${newId}`) });
+  const sec = p.getByRole('dialog', { name: `推論結果 #${newId}` });
+  const title = sec.getByRole('heading', { name: new RegExp(`^預測結果 #${newId}`) });
   await expect(title).toBeVisible({ timeout: 30_000 });
-  const sec = p.locator('section').filter({ has: title }).first();
+  await p.waitForTimeout(400);
   console.log(`[P07-09] 檢視：${flat(await sec.innerText()).slice(0, 300)}`);
-  await s.step(`畫面顯示 #${newId} 的推論結果`, sec, undefined, { zoom: false });
+  await s.step(`右側滑出面板，顯示 #${newId} 的推論結果`, sec, undefined, { zoom: false, detail: '看完按面板右上角「✕」關閉。' });
   await s.finish();
 });

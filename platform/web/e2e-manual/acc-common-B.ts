@@ -41,45 +41,40 @@ export const MEMBERS: [string, string][] = [
 export const flat = (s: string) => s.replace(/\s+/g, ' ').trim();
 const status = (page: Page, text: string | RegExp) => page.getByRole('status').filter({ hasText: text });
 
-/** 鏡頭外：admin01 確保專案存在（recreate 時先刪除重建；只處理 ZZ素材_ 開頭）並加入成員 */
+/** 鏡頭外：admin01 確保專案存在（recreate 時先刪除重建；只處理 ZZ素材_ 開頭）並加入成員。
+ *  2026-12-17：專案清單改成分頁、新增表單改成右側滑出面板，鏡頭外改走管理 API（與畫面上「新增專案」「專案成員」同一組 API）。 */
 export async function ensureProject(browser: Browser, name: string, members = MEMBERS, recreate = false) {
   if (!name.startsWith('ZZ素材_')) throw new Error(`只能處理 ZZ素材_ 專案：${name}`);
   const { ctx, page } = await userPage(browser, 'admin01');
   await page.goto('/admin/projects');
   await page.waitForLoadState('networkidle').catch(() => undefined);
-  const table = page.getByRole('table', { name: '專案列表' });
-  await expect(table).toBeVisible();
-  let exists = (await table.getByRole('link', { name, exact: true }).count()) > 0;
-  if (exists && recreate) {
-    await page.getByRole('button', { name: `刪除 ${name}`, exact: true }).click();
-    await page.getByRole('dialog').getByRole('button', { name: '確認刪除' }).click();
-    await expect(status(page, `已刪除專案「${name}」`)).toBeVisible();
-    exists = false;
+  const list = async () => ((await pageFetch(page, 'GET', '/api/admin/projects')).body ?? []) as { id: number; name: string }[];
+  let proj = (await list()).find((x) => x.name === name);
+  if (proj && recreate) {
+    const r = await pageFetch(page, 'DELETE', `/api/admin/projects/${proj.id}`);
+    console.log(`[B] 刪除專案 ${name}：HTTP ${r.status}`);
+    expect(r.status).toBeLessThan(300);
+    proj = undefined;
   }
-  if (!exists) {
-    const form = page.getByRole('form', { name: '新增專案' });
-    await form.getByLabel('專案名稱（必填）').fill(name);
-    await form.getByLabel('說明', { exact: true }).fill('招標逐點佐證用（合成資料）');
-    const group = form.getByLabel('GPU 群組');
-    const option = (await group.locator('option').allInnerTexts()).map((t) => t.trim()).find((t) => t.startsWith('gpu-shared'));
-    if (option) await group.selectOption({ label: option });
-    await form.getByRole('button', { name: '新增專案' }).click();
-    await expect(status(page, `已新增專案「${name}」`)).toBeVisible();
+  if (!proj) {
+    const groups = ((await pageFetch(page, 'GET', '/api/admin/gpu-groups')).body ?? []) as { name: string; pool: string }[];
+    const g = groups.find((x) => x.name.startsWith('gpu-shared')) ?? groups.find((x) => x.pool === 'gpu-shared');
+    const r = await pageFetch(page, 'POST', '/api/admin/projects', {
+      name, description: '招標逐點佐證用（合成資料）', gpu_group: g?.name ?? null, accession_numbers: [],
+    });
+    console.log(`[B] 新增專案 ${name}：HTTP ${r.status}`);
+    expect(r.status, JSON.stringify(r.body)).toBeLessThan(300);
+    proj = r.body as { id: number; name: string };
   }
-  await projectTab(page, name, PROJECT_TABS.members);
-  const list = page.getByRole('table', { name: '目前的專案成員' });
-  await expect(list).toBeVisible();
-  await page.waitForLoadState('networkidle').catch(() => undefined);
+  const users = ((await pageFetch(page, 'GET', '/api/admin/users')).body ?? []) as { id: number; username: string }[];
+  const cur = ((await pageFetch(page, 'GET', `/api/admin/projects/${proj!.id}/members`)).body ?? []) as { username: string }[];
   for (const [user, role] of members) {
-    await expect(list.getByRole('rowheader').first().or(list.getByText('這個專案還沒有成員。'))).toBeVisible();
-    if (await list.getByRole('rowheader', { name: user, exact: true }).count()) continue;
-    const f = page.getByRole('form', { name: '設定專案成員' });
-    const sel = f.getByLabel('帳號', { exact: true });
-    const label = (await sel.locator('option').allInnerTexts()).map((s) => s.trim()).find((t) => t === user || t.startsWith(`${user}（`));
-    await sel.selectOption({ label: label! });
-    await f.getByLabel('角色', { exact: true }).selectOption({ label: role });
-    await f.getByRole('button', { name: '加入專案', exact: true }).click();
-    await expect(status(page, `已將「${user}」設定為`)).toBeVisible();
+    if (cur.some((m) => m.username === user)) continue;
+    const u = users.find((x) => x.username === user);
+    if (!u) throw new Error(`找不到帳號 ${user}`);
+    const r = await pageFetch(page, 'PUT', `/api/admin/projects/${proj!.id}/members/${u.id}`, { role: role.toLowerCase().replace(/ /g, '_') });
+    console.log(`[B] ${name} 加入成員 ${user}（${role}）：HTTP ${r.status}`);
+    expect(r.status, JSON.stringify(r.body)).toBeLessThan(300);
   }
   await ctx.close();
 }

@@ -17,7 +17,8 @@ import { startScenario } from './kit';
 const AET = 'ZZSUCAI';
 const NET = 'uv run -q --no-project --with pynetdicom --with pydicom python -m pynetdicom';
 const P_PACS = 'ZZ素材_PACS';
-const PACS_MANIFEST = '/home/manager/fujen-hospital/docs/acceptance-kit/m1/data/pacs/manifest.json';
+// 模擬 PACS 內實際載入的是 60d86be 之前的 M1 資料（ACC0001／ACC0002）；repo 的 manifest 已改成 ACC0021／22，這裡用 mock-pacs 資料夾的副本比對
+const PACS_MANIFEST = '/home/manager/fujen-prod/mock-pacs/manifest.json';
 
 test('P04-04 PACS 查詢取像、DICOM 接收與 DICOMweb', async ({ browser }) => {
   test.setTimeout(20 * 60_000);
@@ -43,9 +44,9 @@ test('P04-04 PACS 查詢取像、DICOM 接收與 DICOMweb', async ({ browser }) 
   const p = s.page;
   before(s, [
     `第 1～11 步（PACS 查詢取像）：以 **ra01** 登入；頂端「目前專案」選 **${P_PACS}**（請改成自己要取像的專案）。`,
-    '第 12～28 步（DICOM 接收）：以 **admin01** 登入，進入管理後台（登入後若停在某個專案的首頁，按左側選單下方「管理後台」）。',
-    `第 29 步起（API 存取權杖與影像清單）：以 **ra01** 登入；頂端「目前專案」選 **${P_IMG}**。`,
-    `${sampleRef('四-4', '')}底下的 PENDING（待指派示範用）、DIMSE（設備送入用）、STOW（DICOMweb 存入用），全部是合成 DICOM。這批範例檔已在平台上送過，照做時「接收紀錄」會記為「已存在」（見第 27 步），不必修改檔案。`,
+    '第 12～31 步（DICOM 接收）：以 **admin01** 登入，進入管理後台（登入後若停在某個專案的首頁，按左側選單下方「管理後台」）。',
+    `第 32 步起（API 存取權杖與影像清單）：以 **ra01** 登入；頂端「目前專案」選 **${P_IMG}**。`,
+    `${sampleRef('四-4', '')}底下的 PENDING（待指派示範用）、DIMSE（設備送入用）、STOW（DICOMweb 存入用），全部是合成 DICOM。這批範例檔已在平台上送過，照做時「接收紀錄」會記為「已存在」（見第 30 步），不必修改檔案。`,
     '終端機部分在一台能連到平台主機 192.168.1.97 的電腦上做，需要 Python 3（Ubuntu 另裝 python3-venv）與 curl、jq；pynetdicom 的安裝指令見終端機步驟 1。院內 CA 憑證 ca.crt 的下載方式見四-1。',
   ]);
   s.section('說明', [
@@ -63,9 +64,9 @@ test('P04-04 PACS 查詢取像、DICOM 接收與 DICOMweb', async ({ browser }) 
   const pacs = p.getByRole('region', { name: '從影像儲傳系統取得' });
   const qf = pacs.getByRole('form', { name: '查詢 PACS' });
   await expect(qf).toBeVisible({ timeout: 30_000 });
-  await s.step('查詢條件（Modality、Accession Number…）留空', qf, undefined, {
+  await s.step('查詢條件（Modality、檢查編號…）留空', qf, undefined, {
     zoom: false,
-    detail: '可依 Modality、Accession Number、Patient ID、Patient\'s Sex、Study Description、Study Date 起迄查詢；留空查全部。',
+    detail: '可依 Modality、檢查編號（Accession）、Patient ID、Patient\'s Sex、Study Description、Study Date 起迄查詢；留空查全部。',
   });
   const t0 = Date.now();
   await s.step('按「查詢 PACS」', qf.getByRole('button', { name: '查詢 PACS' }), 'click');
@@ -142,12 +143,17 @@ test('P04-04 PACS 查詢取像、DICOM 接收與 DICOMweb', async ({ browser }) 
   if (await box.count()) {
     await s.step(`「待指派」列出研究 ${ACC_P}`, pend, undefined, { zoom: false, detail: '由未設定對應的呼叫端 AE Title（本例 ZZNOMAP）送入的影像，先放在待指派。要自己做出一筆待指派，先在終端機執行步驟 2（用 AE Title ZZNOMAP 送 PENDING 資料夾），再按「立即檢查」。' });
     await checkStep(s, `勾選「選取 ${ACC_P}」`, box.first());
-    await selectStep(s, `「指派到專案」選 ${P_IMG}`, pendingCard.getByLabel('指派到專案'), { label: P_IMG });
-    await s.step('按「指派」', pendingCard.getByRole('button', { name: '指派', exact: true }), 'click');
-    const ok = p.getByText(/^已指派 \d+ 個研究/);
+    await s.step('按「指派到專案…」', pendingCard.getByRole('button', { name: '指派到專案…' }), 'click', {
+      detail: '右側滑出「指派到專案」面板，列出勾選的研究。',
+    });
+    const asg = p.getByRole('dialog', { name: '指派到專案' });
+    await expect(asg).toBeVisible();
+    await selectStep(s, `「指派到專案」選 ${P_IMG}`, asg.getByLabel('指派到專案'), { label: P_IMG });
+    await s.step('按「指派」', asg.getByRole('button', { name: '指派', exact: true }), 'click');
+    const ok = p.locator('.ui-toast').filter({ hasText: /已指派 \d+ 個研究/ });
     await expect(ok).toBeVisible({ timeout: 60_000 });
     console.log(`[P04-04] ${flat(await ok.innerText())}`);
-    await s.step('顯示「已指派 1 個研究…」', ok, undefined);
+    await s.step('右上角顯示「已指派 1 個研究…」', ok, undefined, { detail: '面板自動關閉；提示約 5 秒後消失。' });
     assigned = true;
   } else {
     throw new Error(`待指派沒有 ${ACC_P}`);
@@ -155,7 +161,9 @@ test('P04-04 PACS 查詢取像、DICOM 接收與 DICOMweb', async ({ browser }) 
 
   // 新增對應
   const routes = p.getByRole('region', { name: '呼叫端 AE Title 對應專案' });
-  const rf = routes.getByRole('form', { name: '新增對應' });
+  await s.step('按「新增對應 ＋」', routes.getByRole('button', { name: '新增對應 ＋' }), 'click', { detail: '右側滑出「新增對應」面板。' });
+  const rf = p.getByRole('dialog', { name: '新增對應' }).getByRole('form', { name: '新增對應' });
+  await expect(rf).toBeVisible();
   await fillStep(s, `「呼叫端 AE Title」輸入 ${AET}`, rf.getByLabel('呼叫端 AE Title'), AET, {
     detail: `平台上已有 ${AET} 的對應（本手冊示範用）；自己做時換一個沒用過的 AE Title（例如 ZZTEST01），終端機步驟 3 的 -aet 也一起換。`,
   });
@@ -168,8 +176,9 @@ test('P04-04 PACS 查詢取像、DICOM 接收與 DICOMweb', async ({ browser }) 
   await selectStep(s, `「專案」選 ${P_IMG}`, rf.getByLabel('專案'), { label: P_IMG });
   await fillStep(s, '「備註」輸入 合成影像示範', rf.getByLabel('備註'), '合成影像示範');
   await s.step('按「新增對應」', rf.getByRole('button', { name: '新增對應' }), 'click');
-  const added = p.getByText(new RegExp(`已新增對應：${AET}`));
+  const added = p.locator('.ui-toast').filter({ hasText: new RegExp(`已新增對應：${AET}`) });
   await expect(added).toBeVisible({ timeout: 30_000 });
+  await s.step(`右上角顯示「已新增對應：${AET}…」`, added, undefined, { detail: '面板自動關閉，對應表多一列。' });
   await s.step(`對應表多了 ${AET} → ${P_IMG}`, routes.getByRole('table', { name: 'AE Title 對應' }).getByRole('row').filter({ hasText: AET }), undefined, {
     detail: `之後 AE Title ${AET} 送來的影像自動登記到「${P_IMG}」。`,
   });
@@ -184,10 +193,10 @@ test('P04-04 PACS 查詢取像、DICOM 接收與 DICOMweb', async ({ browser }) 
   await s.step('按「立即檢查」', status.getByRole('button', { name: /立即檢查/ }), 'click', {
     detail: `先在終端機執行步驟 3（設備以呼叫端 AE ${AET} 用 C-STORE 送入 ${ACC_D} 共 3 張），再按這個按鈕；平台也會依「自動檢查」間隔（每 15 秒）自己檢查。`,
   });
-  const synced = p.getByText(/^已檢查：|另一個檢查正在進行/);
+  const synced = p.locator('.ui-toast').filter({ hasText: /已檢查：|另一個檢查正在進行/ });
   await expect(synced).toBeVisible({ timeout: 120_000 });
   console.log(`[P04-04] ${flat(await synced.innerText())}`);
-  await s.step('顯示檢查結果', synced, undefined, {
+  await s.step('右上角顯示檢查結果', synced, undefined, {
     detail: '自動檢查每 15 秒跑一次；若平台已先自動處理，這裡會顯示 0 張，結果直接看下方「接收紀錄」。',
   });
   const recv = p.getByRole('table', { name: '接收紀錄' });
@@ -203,7 +212,7 @@ test('P04-04 PACS 查詢取像、DICOM 接收與 DICOMweb', async ({ browser }) 
   await recv.scrollIntoViewIfNeeded();
   console.log(`[P04-04] 新接收紀錄：${flat(await newRow.innerText())}`);
   await s.step('「接收紀錄」列出每張影像與處理結果', newRow, undefined, {
-    detail: `每一列有收到時間、呼叫端 AE Title、來源 IP、Accession Number、病歷號與處理結果。第一次收到的影像記「已登記到專案」；這批範例檔先前已送過，本例記「已存在」、原因「已存在，專案 ${P_IMG} 已有此影像」，不會重複新增。`,
+    detail: `每一列有收到時間、呼叫端 AE Title、來源 IP、檢查編號（Accession）、病歷號與處理結果。第一次收到的影像記「已登記到專案」；這批範例檔先前已送過，本例記「已存在」、原因「已存在，專案 ${P_IMG} 已有此影像」，不會重複新增。`,
   });
   await s.note('接收紀錄（最近 100 張）');
   console.log(`[P04-04] 接收紀錄：${flat(await recv.innerText()).slice(0, 500)}`);

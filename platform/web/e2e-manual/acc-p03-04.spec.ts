@@ -1,6 +1,7 @@
 import { expect, test } from '@playwright/test';
 import { sideNav } from '../e2e-acceptance/helpers';
-import { MANUAL, addMember, ensureProject, projectId } from './acc-common-A';
+import { MANUAL, ensureProject, projectId } from './acc-common-A';
+import { addMemberPanel as addMember } from './acc-common-G1';
 import { psql } from '../e2e-acceptance/ops';
 import { before } from './acc-common-A1R6';
 import { startScenario } from './kit';
@@ -20,7 +21,7 @@ test('P03-04 User 帳號管理專案', async ({ browser }) => {
   before(s, [
     '以 **pi01** 登入；頂端「目前專案」選 **ZZ素材_A專案設定**（pi01 是這個專案的計畫主持人）。',
     '事前準備（admin01 在管理後台做，見三-3）：新增專案 **ZZ素材_A專案設定**，在「成員與權限」加入 pi01（Principal Investigator）與 vw01（Viewer）。',
-    '第 15 步起登出，改以 **vw01** 登入；頂端「目前專案」同樣選 **ZZ素材_A專案設定**。',
+    'pi01 的操作做完後登出，改以 **vw01** 登入（最後兩步）；頂端「目前專案」同樣選 **ZZ素材_A專案設定**。',
   ]);
   // 鏡頭外準備
   await ensureProject(p, PRJ, null, '招標逐點素材：三-4 專案設定示範（組 A）');
@@ -39,7 +40,7 @@ test('P03-04 User 帳號管理專案', async ({ browser }) => {
     'User 帳號擔任專案 PI 時，在研究區左側選單「專案設定」可管理自己主持的專案：',
     '- 編修專案說明（「專案資訊」→「專案說明」→「儲存說明」）',
     '- 檢視成員、角色與功能權限（「成員與角色」表）',
-    '- 加入成員並指定角色與功能權限（「加入成員」卡）',
+    '- 加入成員並指定角色與功能權限（「成員與角色」右上「加入成員」，從右側滑出面板）',
     '- 調整成員的角色與功能權限（該列「調整」）',
     '- 移除成員（該列「移除」→「移除成員」→「移除」）',
     '',
@@ -58,20 +59,24 @@ test('P03-04 User 帳號管理專案', async ({ browser }) => {
   await fillStep(s, '在「專案說明」修改說明文字', desc, newDesc);
   await s.step('按「儲存說明」', info.getByRole('button', { name: '儲存說明' }), 'click');
   await expect(p.getByText('已儲存專案說明')).toBeVisible();
-  await s.note('畫面顯示「已儲存專案說明」');
+  await s.step('右上角顯示「已儲存專案說明」', p.getByRole('status').filter({ hasText: '已儲存專案說明' }), undefined);
 
   const members = p.getByRole('table', { name: '專案成員' });
   await s.step('「成員與角色」列出成員、角色與功能權限', members, undefined, { zoom: false });
-  const form = p.getByRole('form', { name: '設定專案成員' });
-  await fillStep(s, `「加入成員」的「帳號」輸入 ${DEMO}`, form.getByLabel('帳號', { exact: true }), DEMO);
+  await s.step('按「成員與角色」右上的「加入成員」', p.getByRole('button', { name: '加入成員', exact: true }), 'click', { detail: '從右側滑出「加入成員」面板。' });
+  const form = p.getByRole('dialog', { name: '加入成員' }).getByRole('form', { name: '設定專案成員' });
+  await fillStep(s, `「帳號」輸入 ${DEMO}`, form.getByLabel('帳號', { exact: true }), DEMO, { detail: '輸入帳號開頭時會列出符合的帳號。' });
   await selectStep(s, '「角色」選 Medical Doctor', form.getByLabel('角色', { exact: true }), { label: 'Medical Doctor' }, {
     detail: '選角色時自動帶入該角色的預設功能權限，可再勾選調整。',
   });
   await s.step('「功能權限」帶入 Medical Doctor 的預設', form.getByRole('group'), undefined, { zoom: false });
-  await s.step('按「加入成員」', form.getByRole('button', { name: '加入成員' }), 'click');
-  await expect(p.getByText(`已加入「${DEMO}」`)).toBeVisible();
+  await s.step('按面板下方「加入成員」', form.getByRole('button', { name: '加入成員' }), 'click');
+  const joined = p.getByRole('status').filter({ hasText: `已加入「${DEMO}」` });
+  await expect(joined).toBeVisible();
+  const joinedText = (await joined.innerText()).replace(/\s+/g, ' ').trim();
+  await s.step(`右上角顯示「已加入「${DEMO}」…」`, joined, undefined, { detail: `完整訊息「${joinedText}」。面板自動關閉。` });
   await expect(members.getByRole('rowheader', { name: DEMO })).toBeVisible();
-  await s.note(`${DEMO} 已加入「成員與角色」`);
+  await s.step(`${DEMO} 已加入「成員與角色」`, members, undefined, { zoom: false });
 
   await s.step(`按 ${DEMO} 那一列的「移除」`, p.getByRole('button', { name: `移除 ${DEMO}`, exact: true }), 'click', {
     detail: '「調整」可改角色與功能權限；「移除」把成員移出專案。',
@@ -79,9 +84,10 @@ test('P03-04 User 帳號管理專案', async ({ browser }) => {
   const dlg = p.getByRole('dialog', { name: '移除成員' });
   await expect(dlg).toBeVisible();
   await s.step('確認視窗「移除成員」按「移除」', dlg.getByRole('button', { name: '移除', exact: true }), 'click');
-  await expect(p.getByText(`已將「${DEMO}」移出專案`)).toBeVisible();
+  const out = p.getByRole('status').filter({ hasText: `已將「${DEMO}」移出專案` });
+  await expect(out).toBeVisible();
   await expect(members.getByRole('rowheader', { name: DEMO })).toHaveCount(0);
-  await s.note(`${DEMO} 已移出，成員恢復原狀`);
+  await s.step(`右上角顯示「已將「${DEMO}」移出專案」`, out, undefined, { detail: `${DEMO} 已不在「成員與角色」，成員恢復原狀。` });
 
   await s.switchUser('vw01', PRJ);
   await p.goto('/');
@@ -90,8 +96,8 @@ test('P03-04 User 帳號管理專案', async ({ browser }) => {
   await p.goto('/project-settings');
   await p.waitForLoadState('networkidle').catch(() => undefined);
   await expect(p.getByRole('heading', { name: '無法存取此功能' })).toBeVisible();
-  await withFrame(s, () => s.note('vw01 直接輸入網址 /project-settings：「無法存取此功能」', {
-    detail: '網址列為 https://192.168.1.97/project-settings。只有專案的計畫主持人（PI）或系統管理者可以使用「專案設定」。',
+  await withFrame(s, () => s.note('vw01 直接輸入網址：「無法存取此功能」', {
+    detail: '網址列為 https://192.168.1.97/project-settings（直接輸入「專案設定」的網址）。只有專案的計畫主持人（PI）或系統管理者可以使用「專案設定」。',
   }));
   await s.finish();
 });

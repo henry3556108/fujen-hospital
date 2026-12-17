@@ -1,3 +1,4 @@
+import { ensurePortForward } from './acc-env-G5'; // 先帶入 Grafana／Mailpit 密碼（acc-common-A、D 載入時就讀）
 import { expect, test } from '@playwright/test';
 import { sideNav } from '../e2e-acceptance/helpers';
 import { GRAFANA, PROM, ALERTMGR, bypassLocal, grafanaLogin, GRAFANA_PW } from './acc-common-A';
@@ -15,6 +16,9 @@ test('P10-04 告警機制與通知', async ({ browser }) => {
   test.setTimeout(15 * 60_000);
   expect(GRAFANA_PW, '請以環境變數 GRAFANA_PASSWORD 帶入 Grafana 密碼').not.toBe('');
   await ensureFhirZZ(browser);
+  const stopProm = await ensurePortForward('prometheus', 19090, 9090);
+  const stopAm = await ensurePortForward('alertmanager', 19093, 9093);
+  try {
   const s = await startScenario(bypassLocal(browser), { id: 'P10-04', title: '告警分類、發送規則、重複告警處理與發送管道', role: 'admin01', manual: MANUAL });
   const p = s.page;
   beforeStart(s, { user: 'admin01', admin: true, prep: ['需要專案 ZZ素材_FHIR（十一-3「開始前」建立；任何自己可用的專案都可以）。', 'Mailpit 與告警 Webhook 記錄器用帳號 ops 登入。帳密由資訊人員在平台主機查詢：帳號 `kubectl -n monitoring get secret monitoring-ui-password -o jsonpath=\'{.data.username}\' | base64 -d`，密碼把指令中的 username 換成 password。', '後半的 Prometheus、Alertmanager 畫面由資訊人員在平台主機先執行 `kubectl -n monitoring port-forward svc/prometheus 19090:9090` 與 `kubectl -n monitoring port-forward svc/alertmanager 19093:9093`（各開一個終端機，用完按 Ctrl+C）。若顯示「address already in use」，表示主機上已有轉送在執行，直接開 http://127.0.0.1:19093（或 19090）即可；或改用其他埠，例如 `kubectl -n monitoring port-forward svc/alertmanager 19094:9093` 並開 http://127.0.0.1:19094。'] });
@@ -252,4 +256,8 @@ test('P10-04 告警機制與通知', async ({ browser }) => {
   await tools.scrollIntoViewIfNeeded();
   await s.step('「監控工具」卡列出 Mailpit 與告警 Webhook 記錄器', tools, undefined, { zoom: false, detail: '各有「開啟」按鈕，在新分頁開啟。' });
   await s.finish();
+  } finally {
+    stopProm();
+    stopAm();
+  }
 });

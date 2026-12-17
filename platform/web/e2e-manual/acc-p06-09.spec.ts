@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test';
 import { SIDE, sideNav } from '../e2e-acceptance/helpers';
-import { C_PROJECT, MANUAL, RUN_CLS, evidPath, flat } from './acc-common-C';
+import { C_PROJECT, MANUAL, RUN_CLS, evidPath, flat, searchSetting } from './acc-common-C';
 import { startScenario } from './kit';
 import { prep } from './acc-common-A2R6';
 
@@ -15,6 +15,7 @@ test('P06-09 各階段程式碼與專案包', async ({ browser }) => {
   const mine = p.getByRole('checkbox', { name: '只看我建立的' });
   await mine.waitFor();
   if (await mine.isChecked()) await s.step('取消勾選「只看我建立的」', mine, 'click');
+  await searchSetting(s, RUN_CLS);
   await s.step(`按「${RUN_CLS}」的「各階段處理程式碼」`, p.getByRole('link', { name: `各階段處理程式碼「${RUN_CLS}」`, exact: true }).first(), 'click');
   const panel = p.getByRole('region', { name: `各階段處理程式碼「${RUN_CLS}」` });
   const stages = panel.getByRole('table', { name: '流程階段' });
@@ -25,15 +26,22 @@ test('P06-09 各階段程式碼與專案包', async ({ browser }) => {
     detail: '資料匯入、標註、資料清理與前處理、訓練、模型匯出與部署五個階段都是在網頁上點選設定完成（「目前由誰控制」顯示「介面設定」），不需要寫程式；平台把每個階段存成設定檔與 Python 程式。',
   });
   await s.step('在「訓練」按「檢視程式碼」', panel.getByRole('button', { name: '檢視程式碼「訓練」', exact: true }), 'click');
-  const code = panel.getByLabel('train.py', { exact: true });
+  const codeDlg = p.getByRole('dialog', { name: '訓練程式碼' });
+  await expect(codeDlg).toBeVisible();
+  await p.waitForTimeout(400);
+  const code = codeDlg.getByLabel('train.py', { exact: true });
   await expect(code).toBeVisible();
-  await s.step('顯示訓練階段的 train.py', code, undefined);
+  await s.step('右側滑出面板，顯示訓練階段的 train.py', code, undefined, { detail: '面板上方的 train.json 是這個階段的設定值，下方 train.py 是程式。' });
   const dlStage = p.waitForEvent('download', { timeout: 60_000 });
-  await s.step('按「下載 Python 與設定檔」', panel.getByRole('button', { name: /下載 Python 與設定檔/ }).first(), 'click');
+  await s.step('按面板下方的「下載 Python 與設定檔」', codeDlg.getByRole('button', { name: /下載 Python 與設定檔/ }).first(), 'click');
   const st = await dlStage;
   await st.saveAs(evidPath('06', `p06-09_F2-${st.suggestedFilename()}`));
   console.log(`[P06-09] 階段檔：${st.suggestedFilename()}`);
   await s.note('訓練階段的程式與設定檔下載到電腦', { detail: `檔名「${st.suggestedFilename()}」（設定名稱-階段.zip）。` });
+  await s.step('按面板下方的「不套用，關閉」', codeDlg.getByRole('button', { name: '不套用，關閉', exact: true }), 'click', {
+    detail: '只查看、沒有修改，不必套用。面板開著時點不到後面的按鈕，要先關掉。',
+  });
+  await expect(codeDlg).toBeHidden();
   const dl = p.waitForEvent('download', { timeout: 120_000 });
   await s.step('按「下載整個流程（專案包）」', panel.getByRole('button', { name: '下載整個流程（專案包）', exact: true }), 'click', {
     detail: '專案包是一個 zip，內含五個階段的設定與 Python 程式、README.md 與 run_all.py。',

@@ -19,11 +19,12 @@ test('P11-10 FHIR Resource 關聯圖', async ({ browser }) => {
   await s.step('按「查詢資源」', p.getByRole('button', { name: '查詢資源' }), 'click');
   const list = p.getByRole('table', { name: `病人 ${MRN} 的資源` });
   await expect(list).toBeVisible();
-  await s.step('列出這位病人的所有 FHIR 資源', list, undefined, { zoom: false });
   const tree = p.getByRole('group', { name: `病人 ${MRN} 的資源關聯` });
   await tree.scrollIntoViewIfNeeded();
-  await s.step('「病人關聯圖（Patient 中心）」顯示各類資源', tree);
-  await s.step('按「查看完整關聯圖」', p.getByRole('link', { name: /查看完整關聯圖/ }), 'click');
+  await s.step('上方「病人關聯圖（Patient 中心）」顯示各類資源', tree);
+  await list.scrollIntoViewIfNeeded();
+  await s.step('下方「FHIR 資源列表」列出這位病人的所有資源', list, undefined, { zoom: false, detail: '列表每頁 20 筆，筆數多時用列表下方的分頁切換。' });
+  await s.step('按關聯圖卡右上角「查看完整關聯圖」', p.getByRole('link', { name: /查看完整關聯圖/ }), 'click');
   await expect(p.getByRole('heading', { level: 1, name: 'FHIR Resource 關聯圖' })).toBeVisible();
   const input = p.locator('#graph-patient');
   if ((await input.inputValue()) !== MRN) await fillStep(s, `「病歷號」輸入 ${MRN}`, input, MRN);

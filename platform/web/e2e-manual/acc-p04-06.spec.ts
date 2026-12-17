@@ -16,7 +16,7 @@ const P_REV = 'ZZ素材_待審核';
 
 // 四-6：Admin「專案管理 → 新增專案」時一併設定檢查編號（Accession）清單（先示範格式錯誤，再上傳清單檔 ZZB0301–ZZB0310，附件冊 B-01-5 基線 10 筆）。
 // 鏡頭外：先刪除上次的 ZZ素材_影像清單；建立後加入成員、ra01 上傳 12 個研究（ZZB0301–ZZB0312）。
-// 鏡頭前：成員 md01 只看得到清單內的 10 個研究；「Accession Number」篩選清單外的 ZZB0311 查無結果。
+// 鏡頭前：成員 md01 只看得到清單內的 10 個研究；「檢查編號（Accession）」篩選清單外的 ZZB0311 查無結果。
 test('P04-06 新增專案時設定檢查編號（Accession）清單', async ({ browser }) => {
   test.setTimeout(15 * 60_000);
   const s = await startScenario(browser, { id: 'P04-06', title: '新增專案時設定檢查編號（Accession）清單，限制專案能存取的影像', role: 'admin01', manual: MANUAL });
@@ -24,10 +24,10 @@ test('P04-06 新增專案時設定檢查編號（Accession）清單', async ({ b
   sample('四-6', LIST);
   sample('四-6', DICOM);
   before(s, [
-    '第 1～20 步以 **admin01** 登入，進入管理後台（登入後若停在某個專案的首頁，按左側選單下方「管理後台」）。',
+    '第 1～24 步以 **admin01** 登入，進入管理後台（登入後若停在某個專案的首頁，按左側選單下方「管理後台」）。',
     `${sampleRef('四-6', 'Accession清單.txt')}（10 筆：ZZB0301～ZZB0310）；${sampleRef('四-6', 'dicom-清單10')}（12 個合成研究 ZZB0301～ZZB0312，其中 ZZB0311、ZZB0312 不在清單內）。`,
-    '第 21～27 步以 **ra01** 登入、頂端「目前專案」選 **ZZ素材_影像清單**，把 12 個研究匯入專案；第 28 步起以 **md01** 登入、「目前專案」同樣選 **ZZ素材_影像清單**。',
-    '本例專案另有 pi01（Principal Investigator）與 ra01（Research Assistant）兩位成員，加入方式與第 16～19 步相同。',
+    '第 25～31 步以 **ra01** 登入、頂端「目前專案」選 **ZZ素材_影像清單**，把 12 個研究匯入專案；第 32 步起以 **md01** 登入、「目前專案」同樣選 **ZZ素材_影像清單**。',
+    '本例專案另有 pi01（Principal Investigator）與 ra01（Research Assistant）兩位成員，加入方式與第 19～23 步相同。',
   ]);
   await p.goto('/admin');
   await p.waitForLoadState('networkidle').catch(() => undefined);
@@ -40,7 +40,8 @@ test('P04-06 新增專案時設定檢查編號（Accession）清單', async ({ b
   s.section('說明', `依附件冊 B-01-5，清單 10 筆。清單檔「Accession清單.txt」列 ZZB0301～ZZB0310，每行一個：\n\n\`\`\`\n${listText}\n\`\`\`\n\n建立專案後，專案內匯入 12 個合成研究（ZZB0301～ZZB0312），用來確認清單外的 ZZB0311、ZZB0312 專案成員看不到。`);
 
   await s.step('按左側選單的「專案管理」', sideNav(p).getByRole('link', { name: '專案管理', exact: true }), 'click');
-  const form = p.getByRole('form', { name: '新增專案' });
+  await s.step('按右上方「新增專案 ＋」', p.getByRole('button', { name: '新增專案 ＋' }), 'click', { detail: '右側滑出「新增專案」面板。' });
+  const form = p.getByRole('dialog', { name: '新增專案' }).getByRole('form', { name: '新增專案' });
   await expect(form).toBeVisible({ timeout: 30_000 });
   await fillStep(s, `「專案名稱（必填）」輸入 ${P_ALLOW}`, form.getByLabel('專案名稱（必填）'), P_ALLOW);
   await fillStep(s, '「說明」輸入 示範專案：檢查編號（Accession）清單（合成資料）', form.getByLabel('說明', { exact: true }), '示範專案：檢查編號（Accession）清單（合成資料）');
@@ -59,7 +60,7 @@ test('P04-06 新增專案時設定檢查編號（Accession）清單', async ({ b
   await expect(warn).toBeVisible();
   console.log(`[P04-06] 格式錯誤：${flat(await fs1.innerText())}`);
   await s.step('顯示「格式不符 1 筆：ZZB#0302」', warn, undefined, {
-    detail: 'Accession Number 最多 16 個字元，只能用英數字、句點、底線、連字號；不符的會列出來，修正後再新增。',
+    detail: '檢查編號（Accession）最多 16 個字元，只能用英數字、句點、底線、連字號；不符的會列出來，修正後再新增。',
   });
   await fillStep(s, '清空文字框', ta, '');
   // 上傳清單檔
@@ -73,14 +74,17 @@ test('P04-06 新增專案時設定檢查編號（Accession）清單', async ({ b
     detail: '文字框帶入檔案內容（ZZB0301～ZZB0310），可再直接修改。',
   });
   await s.step('按「新增專案」', form.getByRole('button', { name: '新增專案', exact: true }), 'click');
-  const ok = p.getByRole('status').filter({ hasText: `已新增專案「${P_ALLOW}」` });
+  const ok = p.locator('.ui-toast').filter({ hasText: `已新增專案「${P_ALLOW}」` });
   await expect(ok).toBeVisible({ timeout: 30_000 });
   console.log(`[P04-06] ${flat(await ok.innerText())}`);
   await expect(ok).toContainText('檢查編號（Accession）清單共 10 筆');
-  await s.step('顯示「…檢查編號（Accession）清單共 10 筆」', ok, undefined);
+  await s.step('右上角顯示「…清單共 10 筆」', ok, undefined, { detail: `完整訊息：「已新增專案「${P_ALLOW}」，檢查編號（Accession）清單共 10 筆」；面板自動關閉，提示約 5 秒後消失。` });
 
   // 專案的「檢查編號（Accession）清單」分頁
   const table = p.getByRole('table', { name: '專案列表' });
+  await fillStep(s, `「搜尋專案名稱或說明」輸入 ${P_ALLOW}`, p.getByRole('searchbox', { name: '搜尋專案名稱或說明' }), P_ALLOW, {
+    detail: '專案列表每頁 20 筆；專案多時用搜尋框找，比翻頁快。',
+  });
   await s.step(`在專案列表點「${P_ALLOW}」`, table.getByRole('link', { name: P_ALLOW, exact: true }), 'click');
   await expect(p).toHaveURL(/\/admin\/projects\/\d+/);
   await s.step('點「檢查編號（Accession）清單」分頁', p.locator('main').getByRole('link', { name: '檢查編號（Accession）清單', exact: true }), 'click');
@@ -93,13 +97,16 @@ test('P04-06 新增專案時設定檢查編號（Accession）清單', async ({ b
   await p.reload();
   await p.waitForLoadState('networkidle').catch(() => undefined);
   await s.step('點「成員與權限」分頁', p.locator('main').getByRole('link', { name: '成員與權限', exact: true }), 'click');
-  const mf = p.getByRole('form', { name: '設定專案成員' });
+  await s.step('按「＋ 新增成員」', p.getByRole('button', { name: '＋ 新增成員' }), 'click', { detail: '右側滑出「新增成員」面板。' });
+  const mf = p.getByRole('dialog', { name: '新增成員' }).getByRole('form', { name: '設定專案成員' });
   await expect(mf).toBeVisible({ timeout: 30_000 });
   const mopt = (await mf.getByLabel('帳號', { exact: true }).locator('option').allInnerTexts()).map((x) => x.trim()).find((x) => x === 'md01' || x.startsWith('md01（'))!;
-  await selectStep(s, '「新增成員」的「帳號」選 md01', mf.getByLabel('帳號', { exact: true }), { label: mopt });
+  await selectStep(s, '「帳號」選 md01', mf.getByLabel('帳號', { exact: true }), { label: mopt });
   await selectStep(s, '「角色」選 Medical Doctor', mf.getByLabel('角色', { exact: true }), { label: 'Medical Doctor' });
   await s.step('按「加入專案」', mf.getByRole('button', { name: '加入專案', exact: true }), 'click');
-  await expect(p.getByRole('status').filter({ hasText: '已將「md01」設定為' })).toBeVisible({ timeout: 30_000 });
+  const mok = p.locator('.ui-toast').filter({ hasText: '已將「md01」設定為' });
+  await expect(mok).toBeVisible({ timeout: 30_000 });
+  await s.step('右上角顯示「已將「md01」設定為…」', mok, undefined, { detail: '面板自動關閉。' });
   await s.step('「專案成員」出現 md01（Medical Doctor）', p.getByRole('table', { name: '目前的專案成員' }), undefined, { zoom: false });
 
   await s.switchUser('ra01', P_ALLOW);
@@ -208,7 +215,7 @@ test('P04-06 新增專案時設定檢查編號（Accession）清單', async ({ b
   await s.step('按視窗中的「通過」', dlg.getByRole('button', { name: '通過', exact: true }), 'click');
   const okA = p.getByRole('alert').or(p.getByRole('status')).filter({ hasText: '已通過 ZZB0332' });
   await expect(okA.first()).toBeVisible({ timeout: 30_000 });
-  await s.step('顯示「已通過 ZZB0332：檢查編號已加入…」', okA.first(), undefined);
+  await s.step('右上角顯示「已通過 ZZB0332…」', okA.first(), undefined, { detail: '完整訊息：「已通過 ZZB0332：檢查編號已加入本專案的檢查編號（Accession）清單，影像已出現在影像清單。」約 5 秒後消失。' });
   await s.step('ZZB0333 那一列按「駁回」', row('ZZB0333').getByRole('button', { name: '駁回', exact: true }), 'click');
   const rf = p.getByRole('form', { name: '駁回 ZZB0333' });
   await s.step('不填原因直接按「確認駁回」', rf.getByRole('button', { name: '確認駁回' }), 'click');
@@ -218,7 +225,7 @@ test('P04-06 新增專案時設定檢查編號（Accession）清單', async ({ b
   await s.step('按「確認駁回」', rf.getByRole('button', { name: '確認駁回' }), 'click');
   const okR = p.getByRole('alert').or(p.getByRole('status')).filter({ hasText: '已駁回 ZZB0333' });
   await expect(okR.first()).toBeVisible({ timeout: 30_000 });
-  await s.step('顯示「已駁回 ZZB0333：這批影像已從本專案刪除…」', okR.first(), undefined);
+  await s.step('右上角顯示「已駁回 ZZB0333…」', okR.first(), undefined, { detail: '完整訊息：「已駁回 ZZB0333：這批影像已從本專案刪除，紀錄保留在「已駁回」。」約 5 秒後消失。' });
   const grp = p.getByRole('group', { name: '審核狀態' });
   await s.step('按「全部」', grp.getByRole('button', { name: '全部', exact: true }), 'click');
   await expect(rv()).toContainText('原因：不在 IRB 核准的收案名單內');
