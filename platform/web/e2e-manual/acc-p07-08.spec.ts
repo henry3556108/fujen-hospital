@@ -113,7 +113,7 @@ test('P07-08 部署、所有帳號可用、RESTful 與 gRPC、線上推論', asy
   before(s, { user: 'pi01', project: C_PROJECT, prep: [
     '交付環境中這個模型已部署為「ZZ素材_胸部影像分類」（技術名稱 model-89）。自己練習時請改選一個尚未部署的模型，顯示名稱、權杖名稱改用自己的前綴（例如 練習_胸部影像分類、練習_推論呼叫）。技術名稱以「給資訊人員：程式呼叫方式」顯示的為準，下方指令中的 model-89 要換成它。練習完在「已部署的模型」按「停止部署」，並刪除權杖。',
     '本節中途會改用 md01、user01 登入（user01 是沒有加入任何專案的系統帳號），最後改回 pi01。',
-    '資訊人員的指令（下方「資訊人員以 RESTful 與 gRPC 呼叫」）在主機或任何能連到平台的電腦執行，需要 curl 與 Docker（gRPC 用 fullstorydev/grpcurl:v1.9.3 映像，第一次執行會自動下載）；把範例影像與第 16 步下載的 inference.proto 放在同一個資料夾，在這個資料夾執行指令。',
+    '資訊人員的指令（下方「資訊人員以 RESTful 與 gRPC 呼叫」）在主機或任何能連到平台的電腦執行，需要 curl 與 Docker（gRPC 用 fullstorydev/grpcurl:v1.9.3 映像，第一次執行會自動下載）；把範例影像與下方按「下載 inference.proto」下載的檔案放在同一個資料夾，在這個資料夾執行指令。',
   ], files: [sample('七-8', 'IM0002.dcm')] });
   await openModelR4(s, CLS_MODEL, {
     detail: `這就是七-1～七-7 用的「${DEPLOY_TITLE}」（訓練 #90 的影像分類模型）。七-1～七-7 的畫面是在這個模型部署之後拍的，清單顯示部署時設定的顯示名稱；本節從部署前開始示範，所以清單暫時只顯示模型名稱 ${CLS_MODEL}，下面設定顯示名稱並部署後，清單改顯示「${DEPLOY_TITLE}」。`,
@@ -131,10 +131,10 @@ test('P07-08 部署、所有帳號可用、RESTful 與 gRPC、線上推論', asy
   await p.keyboard.press('Escape');
   await s.step('授權帳號空白、已勾選「開放給所有帳號」', form, undefined, { zoom: false });
   await s.step('按「部署並設定權限」', form.getByRole('button', { name: '部署並設定權限' }), 'click');
-  const ok = p.getByText(`已把「${DEPLOY_TITLE}」開放給所有帳號（含之後新增的帳號）`);
+  const ok = p.getByRole('status').filter({ hasText: `已把「${DEPLOY_TITLE}」開放給所有帳號（含之後新增的帳號）` }).first();
   await expect(ok).toBeVisible();
   console.log(`[P07-08] ${flat(await ok.innerText())}`);
-  await s.step('上方顯示已開放給所有帳號', ok, undefined);
+  await s.step('右上角顯示已開放給所有帳號', ok, undefined, { detail: '提示約 10 秒後自動消失。' });
   const list = p.getByRole('table', { name: '已部署的模型' });
   const deployed = list.locator('tbody tr').filter({ has: p.getByRole('rowheader', { name: DEPLOY_TITLE, exact: true }) }).first();
   await expect(deployed).toContainText('所有帳號（含之後新增的帳號）');
@@ -144,11 +144,13 @@ test('P07-08 部署、所有帳號可用、RESTful 與 gRPC、線上推論', asy
   const edit = p.getByRole('form', { name: '修改授權帳號' });
   await s.step(`按「修改授權帳號「${DEPLOY_TITLE}」」`, deployed.getByRole('button', { name: `修改授權帳號「${DEPLOY_TITLE}」`, exact: true }), 'click');
   await expect(edit.getByRole('checkbox', { name: '開放給所有帳號' })).toBeChecked();
-  await s.step('表單中「開放給所有帳號」為已勾選', edit, undefined, {
+  await p.waitForTimeout(400);
+  await s.step('右側滑出面板，「開放給所有帳號」為已勾選', edit, undefined, {
     zoom: false,
     detail: '已部署的模型目前開放給誰，看「授權給」欄或這個表單；取消勾選後改回只有授權帳號可以呼叫。',
   });
-  await s.step('按「取消」', edit.getByRole('button', { name: '取消', exact: true }), 'click');
+  await s.step('按面板裡的「取消」關閉', edit.getByRole('button', { name: '取消', exact: true }), 'click');
+  await expect(edit).toBeHidden();
 
   // 給資訊人員：RESTful 與 gRPC
   await s.step('展開「給資訊人員：程式呼叫方式」', p.locator('summary', { hasText: '給資訊人員：程式呼叫方式' }), 'click');
@@ -188,8 +190,13 @@ test('P07-08 部署、所有帳號可用、RESTful 與 gRPC、線上推論', asy
   await s.step('按「送出線上推論測試」', call.getByRole('button', { name: /^送出線上推論測試/ }), 'click');
   const reply = call.getByText(/^呼叫成功（推論紀錄 #\d+）。/);
   await s.wait('等待呼叫結果', () => expect(reply).toBeVisible({ timeout: 120_000 }), { manual: false });
-  console.log(`[P07-08] ${flat(await reply.innerText())}；${flat(await call.getByLabel('線上推論測試的回應').innerText()).slice(0, 300)}`);
-  await s.step('顯示「呼叫成功」與回應內容', call, undefined, { zoom: false, detail: '回應的每筆結果除了 `label`、`scores`（各類別機率）外，還有 `index`（第幾個上傳的檔案，從 0 起算）與 `dicom`（從 DICOM 檔頭讀出的 Accession、病歷號、檢查日期、Modality 等），呼叫端可用來對回自己的影像；不是 DICOM 的檔案沒有 `dicom`。' });
+  await s.step('顯示「呼叫成功（推論紀錄 #…）」', reply, undefined, { detail: '影像模型的回應內容預設收合，要看時展開下方「回應內容（JSON）」。' });
+  const replySum = call.locator('summary', { hasText: '回應內容（JSON）' });
+  await s.step('展開「回應內容（JSON）」', replySum, 'click');
+  const replyPre = call.getByLabel('線上推論測試的回應');
+  await expect(replyPre).toBeVisible();
+  console.log(`[P07-08] ${flat(await reply.innerText())}；${flat(await replyPre.innerText()).slice(0, 300)}`);
+  await s.step('顯示回應內容', call, undefined, { zoom: false, detail: '回應的每筆結果除了 `label`、`scores`（各類別機率）外，還有 `index`（第幾個上傳的檔案，從 0 起算）與 `dicom`（從 DICOM 檔頭讀出的 Accession、病歷號、檢查日期、Modality 等），呼叫端可用來對回自己的影像；不是 DICOM 的檔案沒有 `dicom`。' });
 
   // 呼叫說明：取得 Token 改為網頁「API 存取權杖」
   await s.step('點「呼叫說明」', p.getByRole('navigation', { name: '模型部署分頁' }).getByRole('link', { name: '呼叫說明' }), 'click');
@@ -255,9 +262,9 @@ test('P07-08 部署、所有帳號可用、RESTful 與 gRPC、線上推論', asy
   await s.step('取消勾選「開放給所有帳號」', editAll, 'click');
   const users = edit.getByLabel(`「${DEPLOY_TITLE}」授權帳號（以逗號分隔）`);
   await users.fill('md01');
-  await p.keyboard.press('Escape');
   await s.step('「授權帳號」只填 md01', users, undefined);
-  await s.step('按「儲存授權帳號」', edit.getByRole('button', { name: '儲存授權帳號', exact: true }), 'click');
+  await s.step('按「儲存授權帳號」', edit.getByRole('button', { name: '儲存授權帳號', exact: true }), 'click', { detail: '儲存後面板關閉，右上角顯示「已更新…的授權帳號：md01。」' });
+  await expect(edit).toBeHidden();
   await expect(deployed).toContainText('md01');
   await expect(deployed).not.toContainText('所有帳號（含之後新增的帳號）');
   await s.step('「授權給」改成 md01', deployed, undefined, { zoom: false });
@@ -274,6 +281,7 @@ test('P07-08 部署、所有帳號可用、RESTful 與 gRPC、線上推論', asy
   await s.step(`再按「修改授權帳號「${DEPLOY_TITLE}」」`, deployed.getByRole('button', { name: `修改授權帳號「${DEPLOY_TITLE}」`, exact: true }), 'click');
   await s.step('勾回「開放給所有帳號」', editAll, 'click');
   await s.step('按「儲存授權帳號」', edit.getByRole('button', { name: '儲存授權帳號', exact: true }), 'click');
+  await expect(edit).toBeHidden();
   await expect(deployed).toContainText('所有帳號（含之後新增的帳號）');
   await s.step('「授權給」回到所有帳號', deployed, undefined, { zoom: false });
 

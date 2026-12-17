@@ -37,7 +37,7 @@ test('P11-04 對應規則與轉換失敗原因', async ({ browser }) => {
     user: 'admin01', admin: true,
     prep: [
       '先完成第十一節的事前準備（十一-1「開始前」①～③，含加入內建規則）與十一-3（四種資料來源 ZZ素材_病人MySQL、ZZ素材_門診CSV、ZZ素材_入院HL7、ZZ素材_檢驗JSON 已新增；示範用 MySQL 仍在執行，十一-3「開始前」的 zz-mysql-start.sh）。',
-      `含錯誤的 HL7 來源：在「資料接入與對應」的「新增來源」，「來源名稱」輸入 ${SRC.hl7Bad}、「來源類型」選「HL7 V2」、「選擇檔案」選範例檔 zz_adt_with_errors.hl7，按「新增來源」（做法同十一-3）。`,
+      `含錯誤的 HL7 來源：在「資料接入與對應」的「資料來源」按「＋ 新增來源」，在右側面板「來源名稱」輸入 ${SRC.hl7Bad}、「來源類型」選「HL7 V2」、「選擇檔案」選範例檔 zz_adt_with_errors.hl7，按面板下方的「新增來源」（做法同十一-3）。`,
       '最後一段改用 **ra01** 登入申請 API 存取權杖（權限範圍「同我在專案的角色」，因為 $validate 是 POST），在終端機把範例檔 zz_patient_valid.json、zz_patient_invalid.json 放在 `~/demo` 後執行；需要 curl 與 jq。',
     ],
     files,

@@ -2,7 +2,8 @@ import fs from 'node:fs';
 import { expect, test } from '@playwright/test';
 import { SIDE, sideNav } from '../e2e-acceptance/helpers';
 import { EVIDENCE, MANUAL, P_TAB, TAB_DS, flat } from './acc-common-B';
-import { C_PROJECT } from './acc-common-C';
+import { C_PROJECT, confirmSettings } from './acc-common-C';
+import { waitJobsIdle } from './acc-common-A2R7';
 import { startScenario } from './kit';
 import { prep } from './acc-common-A2R6';
 
@@ -19,7 +20,7 @@ test('P05-04 不寫程式執行影像與結構式資料訓練', async ({ browser
   const p = s.page;
   const out: Record<string, string> = { ds, RUN_IMG, RUN_TAB };
   prep(s, 'pi01', C_PROJECT, [
-    '影像訓練用五-6 建立的標註資料集「ZZ素材_診斷-影像編號_（建立時間）」；還沒有時先做五-6 第 1～11 步（匯入 `範例檔/五-6/診斷結果-影像編號.csv`）。',
+    '影像訓練用五-6 建立的標註資料集「ZZ素材_診斷-影像編號_（建立時間）」；還沒有時先做五-6 第 1～12 步（匯入 `範例檔/五-6/診斷結果-影像編號.csv`）。',
     `結構式訓練在後半段改以 **ra01** 登入、「目前專案」選 **${P_TAB}**，用四-5 上傳、四-9 在「資料清洗」存好前處理的資料集「${TAB_DS}」；還沒有時先做四-5、四-9。`,
     '訓練一次只送一個；送出後等狀態變成「已完成」再做下一步。',
   ]);
@@ -35,7 +36,7 @@ test('P05-04 不寫程式執行影像與結構式資料訓練', async ({ browser
   const opt = (await dsSel.locator('option').allInnerTexts()).filter((o) => o.startsWith(ds)).sort().pop();
   if (!opt) throw new Error(`找不到標註資料集 ${ds}`);
   await dsSel.selectOption({ label: opt });
-  await s.step(`「標註資料集」選「${flat(opt)}」`, dsSel, undefined, { detail: '這份資料集就是五-6 在本專案「匯入診斷結果」、用影像編號對照診斷表建立的分類標註資料集（15 個研究，normal、abnormal 兩類）。' });
+  await s.step(`「標註資料集」選「${flat(opt)}」`, dsSel, undefined, { detail: '這份資料集就是五-6 在本專案「匯入診斷結果」、用檢查編號（Accession）對照診斷表建立的分類標註資料集（15 個研究，normal、abnormal 兩類）。' });
   const card = p.getByTestId('label-dataset-summary');
   await expect(card).toBeVisible();
   console.log(`[P05-04] 資料集摘要：${flat(await card.innerText()).slice(0, 300)}`);
@@ -47,10 +48,9 @@ test('P05-04 不寫程式執行影像與結構式資料訓練', async ({ browser
   const epochs = form.getByLabel('訓練回合數', { exact: true });
   await epochs.fill('15');
   await s.step('「訓練回合數」填 15', epochs, undefined, { detail: '其餘參數用預設值。' });
-  await form.getByLabel('設定名稱').fill(RUN_IMG);
-  await p.evaluate(() => window.scrollTo(0, 0)); // 「設定名稱」在右側固定欄最上方
-  await s.step(`「設定名稱」輸入 ${RUN_IMG}`, form.getByLabel('設定名稱'), undefined);
-  await s.step('按「開始訓練」', form.getByRole('button', { name: '開始訓練', exact: true }), 'click');
+  const dlg = await confirmSettings(s, form, RUN_IMG);
+  await waitJobsIdle('P05-04');
+  await s.step('按面板裡的「開始訓練」', dlg.getByRole('button', { name: '開始訓練', exact: true }), 'click');
   await expect(p).toHaveURL(/\/training\/runs\/\d+$/, { timeout: 60_000 });
   out.img_url = p.url();
   const st = p.getByTestId('run-status');
@@ -76,13 +76,12 @@ test('P05-04 不寫程式執行影像與結構式資料訓練', async ({ browser
   console.log(`[P05-04] 帶入：${flat(await notice.innerText()).slice(0, 300)}`);
   await s.step('上方說明帶入資料清洗存的設定', notice, undefined, { detail: 'Target 欄位、Feature 欄位、缺值處理與前處理步驟沿用四-9 在「資料清洗」儲存的設定。' });
   await s.step('按「下一步：確認並送出」', p.getByRole('button', { name: '下一步：確認並送出' }), 'click');
-  const name = p.getByRole('textbox', { name: '設定名稱' });
-  await expect(name).toBeVisible({ timeout: 30_000 });
-  await s.step('「演算法」用預設值', p.getByRole('combobox', { name: '演算法' }), undefined);
-  await name.fill(RUN_TAB);
-  await p.evaluate(() => window.scrollTo(0, 0)); // 「設定名稱」在右側固定欄最上方
-  await s.step(`「設定名稱」輸入 ${RUN_TAB}`, name, undefined);
-  await s.step('按「開始訓練」', p.getByRole('button', { name: '開始訓練' }), 'click');
+  const form2 = p.getByRole('form', { name: '確認並送出' });
+  await expect(form2).toBeVisible({ timeout: 30_000 });
+  await s.step('「演算法」用預設值', form2.getByRole('combobox', { name: '演算法' }), undefined);
+  const dlg2 = await confirmSettings(s, form2, RUN_TAB);
+  await waitJobsIdle('P05-04');
+  await s.step('按面板裡的「開始訓練」', dlg2.getByRole('button', { name: '開始訓練', exact: true }), 'click');
   await expect(p).toHaveURL(/\/training\/runs\/\d+/, { timeout: 60_000 });
   out.tab_url = p.url();
   const st2 = p.getByTestId('run-status');

@@ -50,7 +50,9 @@ test('P11-13 生理監視器即時讀數轉成 FHIR Observation（vital-signs）
   });
 
   // 新增來源
-  await p.evaluate(() => window.scrollTo(0, 0));
+  const srcCard = p.locator('.ui-card').filter({ has: p.getByRole('table', { name: '來源列表' }) });
+  await srcCard.scrollIntoViewIfNeeded();
+  await s.step('在「資料來源」按「＋ 新增來源」', srcCard.getByRole('button', { name: /新增來源/ }), 'click', { detail: '右側滑出「新增來源」面板。' });
   const form = p.getByRole('form', { name: '新增來源' });
   await filled(s, `「來源名稱」輸入 ${SRC}`, form.getByLabel('來源名稱（必填）'), SRC);
   await chosen(s, '「來源類型」選「JSON」', form.getByLabel('來源類型'), 'json');
@@ -60,8 +62,10 @@ test('P11-13 生理監視器即時讀數轉成 FHIR Observation（vital-signs）
   await s.step('按「選擇檔案」，選 zz_vitals_monitor_live.json（按鈕旁顯示檔名）', form.locator('.file-picker'), undefined, {
     detail: '監視器原始讀數 2 筆（心率 82／84、血氧 98／97、呼吸 17／18），選好後檔案內容帶進「內容」欄。',
   });
-  await s.step('按「新增來源」', form.getByRole('button', { name: '新增來源' }), 'click');
-  await expect(p.getByText(`已新增來源「${SRC}」`)).toBeVisible();
+  await s.step('按面板下方的「新增來源」', form.getByRole('button', { name: '新增來源' }), 'click');
+  const toast = p.getByRole('status').filter({ hasText: `已新增來源「${SRC}」` });
+  await expect(toast).toBeVisible();
+  await s.step(`面板關閉，右上角顯示「已新增來源「${SRC}」」`, toast, undefined, { zoom: false, detail: '提示約 5 秒後自動消失；新來源出現在「資料來源」列表。' });
 
   // 執行轉換
   await p.evaluate(() => window.scrollTo(0, 0));
@@ -113,11 +117,25 @@ test('P11-13 生理監視器即時讀數轉成 FHIR Observation（vital-signs）
   await filled(s, '「病歷號」輸入 SYN-42-0001', p.locator('#fhir-patient'), 'SYN-42-0001');
   await s.step('按「查詢資源」', p.getByRole('button', { name: '查詢資源' }), 'click');
   const list = p.getByRole('table', { name: '病人 SYN-42-0001 的資源' });
-  await expect(list).toContainText('MON-SYNTH-01-13-heart_rate');
+  await expect(list).toBeVisible();
+  const graphCard = p.locator('.ui-card').filter({ has: p.getByRole('heading', { name: '病人關聯圖（Patient 中心）' }) });
+  await s.step('上方先顯示「病人關聯圖」，下方是「FHIR 資源列表」', graphCard, undefined, { zoom: false, detail: '關聯圖以病人為中心列出各類資源的筆數；逐筆資源在下方列表，每頁 20 筆。' });
+  const resCard = p.locator('.ui-card').filter({ has: list });
   const rows = list.locator('tbody tr').filter({ hasText: /MON-SYNTH-01-1[123]-/ });
+  const total = (await resCard.locator('.ui-card__title, h2, h3').first().innerText()).replace(/\s+/g, ' ');
+  console.log(`[P11-13] 資源列表：${total}`);
+  if (!(await rows.count())) {
+    await resCard.getByLabel('每頁顯示').scrollIntoViewIfNeeded();
+    await chosen(s, '列表下方「每頁顯示」改成 50 筆', resCard.getByLabel('每頁顯示'), '50');
+  }
+  // 監視器讀數排在後面：一頁 50 筆仍不在第 1 頁就翻頁
+  for (let n = 2; !(await rows.count()) && n <= 10; n++) {
+    await s.step(`翻到第 ${n} 頁（找識別碼 MON-SYNTH-01-… 的 Observation；頁數依租戶資料而定）`, resCard.getByRole('button', { name: `第 ${n} 頁`, exact: true }), 'click');
+  }
+  await expect(rows.first()).toBeVisible();
   await rows.first().scrollIntoViewIfNeeded();
   const texts = (await rows.allInnerTexts()).map((x) => x.replace(/\s+/g, ' '));
-  await s.step('列出監視器讀數轉出的 Observation', list, undefined, { zoom: false, detail: `識別碼 MON-SYNTH-01-11／12（畫面轉換）、-13（即時介面）。相關列：${texts.join('；')}` });
+  await s.step('列表中找到監視器讀數轉出的 Observation', list, undefined, { zoom: false, detail: `識別碼 MON-SYNTH-01-11／12（畫面轉換）、-13（即時介面）。相關列：${texts.join('；')}` });
   await s.finish();
 
   // 鏡頭外：Observation 完整內容（C1）

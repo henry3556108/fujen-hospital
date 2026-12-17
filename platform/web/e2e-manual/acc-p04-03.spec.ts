@@ -81,7 +81,7 @@ test('P04-03 影像與標註個別或同時匯入並配對', async ({ browser })
   const ms = table.getByRole('row').filter({ hasText: 'zzb_makesense_01' });
   await expect(ms).toContainText('已配對');
   await s.step('makesense 標註配到已匯入的 DICOM 研究', table.getByRole('row').filter({ hasText: 'makesense' }).first(), undefined, {
-    detail: '「配對對象」寫出配到的研究（Accession Number、檢查描述與張數），配對依據是 DICOM 影像的 SOP Instance UID。',
+    detail: '「配對對象」寫出配到的研究（檢查編號、檢查描述與張數），配對依據是 DICOM 影像的 SOP Instance UID。',
   });
 
   // ③ 影像與標註同時匯入
@@ -108,6 +108,9 @@ test('P04-03 影像與標註個別或同時匯入並配對', async ({ browser })
   await s.step('點「檔案與配對」分頁', p.getByRole('navigation', { name: '影像分頁' }).getByRole('link', { name: '檔案與配對' }), 'click');
   await expect(table.locator('tbody tr').first()).toBeVisible({ timeout: 30_000 });
   await p.waitForLoadState('networkidle').catch(() => undefined);
+  await selectStep(s, '「每頁顯示」改成 50 筆', p.getByRole('combobox', { name: '每頁顯示' }), '50', {
+    detail: '檔案列表每頁 20 筆；批次匯入的檔案排在後面，改成每頁 50 筆（或按下方頁碼翻到第 2 頁）才看得到。',
+  });
   const naRow = table.getByRole('row').filter({ hasText: 'zzb_na01_label' });
   await expect(naRow).toContainText('已配對');
   await naRow.scrollIntoViewIfNeeded();

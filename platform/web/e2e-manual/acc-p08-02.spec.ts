@@ -58,31 +58,42 @@ test('P08-02 Prompt Template：個人／公開／全系統公開、tag 與搜尋
   const scope = p.getByRole('tablist', { name: 'Prompt 範圍' });
   const VIS_HINT = '選項有「個人（只有自己看得到）」「公開（專案成員都看得到）」「全系統公開（所有登入的帳號都看得到）」。全系統公開的 Prompt 會出現在每個專案的清單，只有建立者與管理者可以修改或刪除。';
 
+  const openBtn = p.getByRole('button', { name: '新增 Prompt Template', exact: true });
+  const panel = p.getByRole('dialog', { name: '新增 Prompt Template' });
   const add = async (title: string, content: string, tags: string, vis: Vis, full: boolean, no: number) => {
     const fTitle = form.getByLabel('標題（必填）', { exact: true });
     const fContent = form.getByLabel(/^內容（必填/);
     const fTags = form.getByLabel('tag（以逗號分隔）', { exact: true });
     const fVis = form.getByLabel('可見範圍', { exact: true });
+    const submit = panel.getByRole('button', { name: '新增', exact: true });
+    // 上一筆的浮動提示會蓋住面板上方的欄位：先關掉再開面板
+    const closeToast = p.getByRole('button', { name: '關閉提示' });
+    if (await closeToast.isVisible().catch(() => false)) await closeToast.click().catch(() => undefined);
     if (full) {
+      await s.step('按標題下方的「新增 Prompt Template」', openBtn, 'click', no === 1 ? { detail: '右側滑出「新增 Prompt Template」面板。' } : undefined);
+      await expect(panel).toBeVisible();
       await fillStep(s, `「標題」輸入 ${title}`, fTitle, title);
       await fillStep(s, `「內容」輸入 ${content}`, fContent, content, { detail: '{input} 的位置會換成使用者的問題。' });
       await fillStep(s, `「tag」輸入 ${tags}`, fTags, tags, { detail: '對應「能針對 Prompt 設定 tag」；多個 tag 以逗號分隔。' });
       await selectStep(s, `「可見範圍」選「${VIS_LABEL[vis]}」`, fVis, vis, no === 1 ? { detail: VIS_HINT } : undefined);
-      await s.step('按「新增 Prompt Template」', form.getByRole('button', { name: '新增 Prompt Template' }), 'click');
+      await s.step('按面板下方的「新增」', submit, 'click', no === 1 ? { detail: '新增後面板自動關閉。' } : undefined);
     } else {
+      await openBtn.click();
+      await expect(panel).toBeVisible();
       await fTitle.fill(title);
       await fContent.fill(content);
       await fTags.fill(tags);
       await fVis.selectOption(vis);
-      await s.step(no > RA.length ? `pi01 填好自己的範本「${title.replace(/^ZZ素材_/, '')}」` : `第 ${no} 筆：填好「${title.replace(/^ZZ素材_/, '')}」`, form, undefined, {
+      await s.step(no > RA.length ? `pi01 填好自己的範本「${title.replace(/^ZZ素材_/, '')}」` : `第 ${no} 筆：填好「${title.replace(/^ZZ素材_/, '')}」`, panel, undefined, {
         zoom: false,
-        detail: `標題 ${title}、內容「${content}」、tag ${tags}、可見範圍「${VIS_LABEL[vis]}」；填好後按「新增 Prompt Template」。`,
+        detail: `按標題下方的「新增 Prompt Template」開啟面板，填入標題 ${title}、內容「${content}」、tag ${tags}、可見範圍「${VIS_LABEL[vis]}」；填好後按面板下方的「新增」。`,
       });
-      await form.getByRole('button', { name: '新增 Prompt Template' }).click();
+      await submit.click();
     }
-    const ok = form.getByRole('status').filter({ hasText: `已新增 Prompt Template「${title}」` });
+    const ok = p.getByRole('status').filter({ hasText: `已新增 Prompt Template「${title}」` });
     await expect(ok).toBeVisible();
-    if (full) await s.step('出現「已新增 Prompt Template」', ok);
+    await expect(panel).toHaveCount(0);
+    if (full) await s.step('右上角顯示「已新增 Prompt Template」', ok);
   };
 
   await s.step('按左側選單的「大型語言模型」', sideLink(p, '大型語言模型'), 'click');

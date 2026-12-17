@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test';
 import { SIDE, sideNav } from '../e2e-acceptance/helpers';
-import { C_DS, C_PROJECT, MANUAL, RUN_TCLS, evidPath, flat, waitRun } from './acc-common-C';
+import { C_DS, C_PROJECT, MANUAL, RUN_TCLS, evidPath, flat, searchSetting, waitRun } from './acc-common-C';
 import { pageFetch, projectIdOf } from './acc-common-B';
 import { startScenario } from './kit';
 import { C_PREP_TAB, prep } from './acc-common-A2R6';
@@ -67,27 +67,32 @@ test('P06-08 儲存前處理與訓練設定、直接訓練', async ({ browser })
   const mine = p.getByRole('checkbox', { name: '只看我建立的' });
   await mine.waitFor();
   if (await mine.isChecked()) await s.step('取消勾選「只看我建立的」', mine, 'click');
-  const table = p.getByRole('table').filter({ hasText: '設定名稱' }).first();
+  await searchSetting(s, RUN_TCLS);
+  const table = p.getByRole('table', { name: '訓練設定清單' });
   await expect(table).toContainText(RUN_TCLS);
   await s.step('清單列出存下的訓練設定', table, undefined, { zoom: false, detail: '每次送出訓練時，設定（資料、前處理、演算法與超參數）都會一併存下。' });
-  await s.step(`點設定名稱「${RUN_TCLS}」，右側打開詳細設定`, p.getByRole('button', { name: `查看「${RUN_TCLS}」的詳細設定`, exact: true }).first(), 'click');
-  const side = p.locator('aside, [role=complementary]').filter({ hasText: RUN_TCLS }).last();
+  const openDetail = p.getByRole('button', { name: `查看「${RUN_TCLS}」的詳細設定`, exact: true }).first();
+  await s.step(`點設定「${RUN_TCLS}」右邊的「›」，右側滑出詳細設定`, openDetail, 'click');
+  const side = p.getByRole('dialog', { name: RUN_TCLS });
   await expect(side).toBeVisible();
   const diff = side.getByTestId('setting-difference');
   if (await diff.count()) {
     console.log(`[P06-08] 與資料集不同：${flat(await diff.innerText())}`);
     await diff.evaluate((e) => e.scrollIntoView({ block: 'center' }));
     const diffText = flat(await diff.innerText());
-    await s.step('右側出現「注意：與資料集設定不同」並寫出差異', diff.locator('xpath=ancestor::*[contains(@class,"alert")][1]').or(diff).first(), undefined, {
+    await s.step('面板上方出現「與資料集設定不同」並寫出差異', diff.locator('xpath=ancestor::*[contains(@class,"alert")][1]').or(diff).first(), undefined, {
       detail: `本例：${diffText.replace(/[。．.]+$/, '')}（若六-7 建立設定時資料集還沒存前處理，還會寫「前處理步驟不同」）。清單上這一列也標「資料集設定已變更」。這份設定和資料集相同時不會出現提示，可直接跳到「右側列出資料版本…」那一步。`,
     });
     await s.step(`按「套用資料集設定到「${RUN_TCLS}」」`, side.getByRole('button', { name: `套用資料集設定到「${RUN_TCLS}」` }), 'click', {
       detail: '若按的是迴歸設定，而資料集的 Target 是分類用的欄位，會跳出「任務類型不符」視窗，請按藍色的「保留 Target「…」，套用其他設定」；完成後提示與「資料集設定已變更」會消失。要改預測別的欄位，請用「建立訓練任務」另建設定。',
     });
-    const okMsg = p.getByText(new RegExp(`已把資料集.*套用到「${RUN_TCLS}」`)).first();
+    const okMsg = p.getByRole('status').filter({ hasText: new RegExp(`已把資料集.*套用到「${RUN_TCLS}」`) }).first();
     await expect(okMsg).toBeVisible({ timeout: 30_000 });
     console.log(`[P06-08] 套用訊息：${flat(await okMsg.innerText())}`);
-    await s.step('上方顯示已套用資料集的 Feature 與前處理，差異提示消失', okMsg, undefined);
+    await s.step('面板自動關閉，右上角顯示已套用資料集的欄位與前處理', okMsg, undefined, { detail: '提示約 5 秒後自動消失；清單上這一列的「資料集設定已變更」也不見了。' });
+    await expect(side).toBeHidden();
+    await s.step(`再點一次「${RUN_TCLS}」右邊的「›」打開詳細設定`, openDetail, 'click');
+    await expect(side).toBeVisible();
     await expect(side.getByTestId('setting-difference')).toHaveCount(0, { timeout: 15_000 });
   } else {
     console.log('[P06-08] 訓練設定與資料集前處理相同（沒有差異提示）');
@@ -100,26 +105,34 @@ test('P06-08 儲存前處理與訓練設定、直接訓練', async ({ browser })
   await expect(split).toBeVisible();
   const splitText = flat(await split.innerText());
   await s.step(`「資料分群」顯示「${splitText}」`, split, undefined, { detail: '這份設定的驗證方式是 K 折交叉驗證：先保留測試集，其餘資料做 K 折交叉驗證。' });
+  await s.step('按面板右上角的「✕」關閉詳細設定', side.getByRole('button', { name: '關閉', exact: true }), 'click', { detail: '面板開著時點不到後面的清單，要先關掉。' });
+  await expect(side).toBeHidden();
 
   // 3. 各階段處理程式碼：前處理設定檔與資料集存的相同
   await s.step(`按「${RUN_TCLS}」的「各階段處理程式碼」`, p.getByRole('link', { name: `各階段處理程式碼「${RUN_TCLS}」`, exact: true }).first(), 'click');
   const panel = p.getByRole('region', { name: `各階段處理程式碼「${RUN_TCLS}」` });
   await expect(panel.getByRole('table', { name: '流程階段' })).toBeVisible();
   await s.step('在「資料清理與前處理」按「檢視程式碼」', panel.getByRole('button', { name: /^檢視(程式碼|設定檔)「資料清理與前處理」$/ }).first(), 'click');
-  const json = panel.locator('textarea[id$=".json"]').first();
+  const codeDlg = p.getByRole('dialog', { name: /^資料清理與前處理(程式碼|設定檔)$/ });
+  await expect(codeDlg).toBeVisible();
+  const json = codeDlg.locator('textarea[id$=".json"]').first();
   await expect(json).toBeVisible();
   const text = await json.inputValue();
   console.log(`[P06-08] 前處理設定檔：${flat(text)}`);
   expect(text).toContain('onehot');
   await json.evaluate((e) => { (e as HTMLTextAreaElement).style.height = `${e.scrollHeight + 4}px`; e.scrollIntoView({ block: 'center' }); });
-  await s.step('設定檔的前處理步驟與資料集相同', json, undefined, {
+  await s.step('右側滑出的面板裡，設定檔的前處理步驟與資料集相同', json, undefined, {
     detail: 'steps 裡 sex 的 onehot（One Hot Encoding）與上方 "missing": "impute"（缺值補值），就是在「資料清洗」存下的前處理；Target、Feature 列在右側詳細設定。',
   });
+
+  await s.step('按面板下方的「不套用，關閉」', codeDlg.getByRole('button', { name: '不套用，關閉', exact: true }), 'click', { detail: '只查看、沒有修改，不必套用。' });
+  await expect(codeDlg).toBeHidden();
 
   // 4. 直接送出
   await s.step('點「訓練設定」分頁', tabs.getByRole('link', { name: '訓練設定' }), 'click');
   await mine.waitFor();
   if (await mine.isChecked()) await mine.uncheck();
+  await searchSetting(s, RUN_TCLS);
   await waitJobsIdle('P06-08');
   await s.step(`在「${RUN_TCLS}」按「送出訓練」`, p.getByRole('button', { name: `送出訓練「${RUN_TCLS}」`, exact: true }), 'click', {
     detail: '不必重新設定，直接用存下的設定（前處理、演算法與超參數）執行自動訓練。',

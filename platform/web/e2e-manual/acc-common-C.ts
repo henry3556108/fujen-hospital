@@ -65,6 +65,7 @@ export async function applySetting(s: Scenario, name: string) {
   const mine = p.getByRole('checkbox', { name: '只看我建立的' });
   await mine.waitFor();
   if (await mine.isChecked()) await s.step('取消勾選「只看我建立的」', mine, 'click');
+  await searchSetting(s, name);
   await s.step(`在「${name}」按「套用」`, p.getByRole('link', { name: `套用「${name}」`, exact: true }).first(), 'click');
   const form = p.getByRole('form', { name: '確認並送出' });
   await expect(form).toBeVisible();
@@ -126,4 +127,36 @@ export async function downloadModel(s: Scenario, section: string, prefix: string
   await d.saveAs(file);
   console.log(`[${s.opts.id}] 下載：${file}（${fs.statSync(file).size} bytes）`);
   return file;
+}
+
+/** 鏡頭前：「訓練設定」清單每頁 20 筆，ZZ素材_ 的設定不一定在第 1 頁：在「搜尋設定」輸入名稱，清單只列符合的設定 */
+export async function searchSetting(s: Scenario, name: string, detail = '清單每頁 20 筆；輸入名稱（或名稱的一部分）可直接找到要的設定，不必翻頁。') {
+  const p = s.page;
+  const box = p.getByRole('searchbox', { name: '搜尋設定' });
+  await box.fill(name);
+  await expect(p.getByRole('table', { name: '訓練設定清單' }).locator('tbody tr').first()).toBeVisible({ timeout: 30_000 });
+  await s.step(`「搜尋設定」輸入 ${name}`, box, undefined, detail ? { detail } : {});
+}
+
+/**
+ * 鏡頭前（建立訓練任務第 3 步）：按表單最下面的「確認設定」→ 右側滑出「送出前確認」→ 填「設定名稱」。
+ * 回傳面板；呼叫端再按面板裡的「開始訓練」（dialog.getByRole('button', { name: '開始訓練', exact: true })）。
+ */
+export async function confirmSettings(s: Scenario, form: Locator, name: string, o: { nameCaption?: string; nameDetail?: string; summaryDetail?: string } = {}) {
+  const p = s.page;
+  const btn = form.getByRole('button', { name: '確認設定', exact: true });
+  await btn.scrollIntoViewIfNeeded();
+  await s.step('按表單最下面的「確認設定」', btn, 'click');
+  const dlg = p.getByRole('dialog', { name: '送出前確認' });
+  await expect(dlg).toBeVisible({ timeout: 30_000 });
+  await p.waitForTimeout(400); // 滑入動畫
+  console.log(`[${s.opts.id}] 送出前確認：${flat(await dlg.innerText()).slice(0, 600)}`);
+  await s.step('右側滑出「送出前確認」，上方列出設定摘要', dlg, undefined, {
+    zoom: false,
+    detail: o.summaryDetail ?? '摘要列出這次訓練的資料、任務與主要設定；要修改時按面板下方「返回修改」。',
+  });
+  const input = dlg.getByLabel('設定名稱', { exact: true });
+  await input.fill(name);
+  await s.step(o.nameCaption ?? `「設定名稱」輸入 ${name}`, input, undefined, o.nameDetail ? { detail: o.nameDetail } : {});
+  return dlg;
 }

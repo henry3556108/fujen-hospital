@@ -30,34 +30,38 @@ test('P04-01 DICOM 批次匯入程式', async ({ browser }) => {
   for (const g of gen) if (g.code) throw new Error(g.out);
   fs.writeFileSync(`${DATA}/病人B/損壞的檔案.dcm`, 'this is not a DICOM file\n'.repeat(4));
 
-  const s = await startScenario(browser, { id: 'P04-01', title: '下載批次匯入程式並匯入 DICOM 資料夾', role: 'ra01', manual: MANUAL, project: P_IMG });
+  // 2026-12 起批次匯入程式移到右上角帳號選單「資訊人員工具」（只給 Admin 或專案的程式開發助理）；下載由 ca01 做，匯入由 ra01 以 API 權杖執行
+  const s = await startScenario(browser, { id: 'P04-01', title: '下載批次匯入程式並匯入 DICOM 資料夾', role: 'ca01', manual: MANUAL, project: 'ZZ素材_建模' });
   const p = s.page;
   before(s, [
-    '以 **ra01** 登入；頂端「目前專案」選 **ZZ素材_影像**（請改成自己要匯入的專案；你在該專案的角色要能匯入影像，例如 Research Assistant）。',
+    '第 1～8 步（下載）：以 **ca01** 登入。「資訊人員工具」只開放給資訊人員：Admin，或在任一專案擔任程式開發助理（Coder Assistant）的帳號；其他帳號的帳號選單看不到這一項。',
+    '第 9 步起（API 存取權杖與匯入紀錄）：以 **ra01** 登入；頂端「目前專案」選 **ZZ素材_影像**（請改成自己要匯入的專案；你在該專案的角色要能匯入影像，例如 Research Assistant）。',
     `${sampleRef('四-1', '影像資料夾')}（2 個合成研究各 3 張，另有 1 個故意損壞的檔案）。`,
-    '終端機部分（第 7 步後）在要執行匯入的電腦上做：Windows 先到 python.org 安裝 Python 3.12 以上（勾選「Add python.exe to PATH」）；Ubuntu 需 Python 3.12 以上，另執行 `sudo apt install python3-venv`（已裝 uv 的電腦可省略，安裝時會顯示改用 uv）。',
+    '終端機部分在要執行匯入的電腦上做：Windows 先到 python.org 安裝 Python 3.12 以上（勾選「Add python.exe to PATH」）；Ubuntu 需 Python 3.12 以上，另執行 `sudo apt install python3-venv`（已裝 uv 的電腦可省略，安裝時會顯示改用 uv）。',
   ]);
   s.section('說明', [
-    '批次匯入程式是平台另外提供的命令列程式（Python，Windows 與 Linux 皆可執行），從「數據管理 → 醫療影像 → 匯入資料」下載。適合大量檔案或整批資料夾（含子資料夾）匯入；網頁「匯入資料」適合少量檔案。',
-    '本節以合成 DICOM（2 個研究各 3 張，另放 1 個損壞檔，UID 皆為新產生的 2.25.<UUID>）示範：下載 → 安裝 → 以「API 存取權杖」登入 → 匯入到專案 → 在「匯入紀錄」確認。',
+    '批次匯入程式是平台另外提供的命令列程式（Python，Windows 與 Linux 皆可執行），給資訊人員自動化或排程匯入用，從右上角帳號選單「資訊人員工具」下載。一般使用者在「數據管理 → 匯入資料」用網頁上傳即可（可整個資料夾、自動分批）。',
+    '本節以合成 DICOM（2 個研究各 3 張，另放 1 個損壞檔，UID 皆為新產生的 2.25.<UUID>）示範：資訊人員下載 → 安裝 → 研究助理以「API 存取權杖」登入 → 匯入到專案 → 在「匯入紀錄」確認。',
   ].join('\n\n'));
 
-  // ① 下載
-  await s.step('按左側選單的「數據管理」', sideNav(p).getByRole('link', { name: SIDE.data, exact: true }), 'click');
-  await s.step('按「匯入資料」', p.getByRole('link', { name: '匯入資料', exact: true }), 'click');
-  const box = p.getByRole('region', { name: '批次匯入程式' });
+  // ① 下載（ca01：資訊人員工具）
+  await s.step('按右上角的帳號', p.getByRole('button', { name: /ca01/ }).first(), 'click');
+  await s.step('選「資訊人員工具」', p.getByRole('link', { name: '資訊人員工具' }), 'click');
+  await expect(p.getByRole('heading', { level: 1, name: '資訊人員工具' })).toBeVisible({ timeout: 30_000 });
+  const box = p.getByRole('region', { name: '批次匯入程式', exact: true });
   await expect(box.getByRole('button', { name: /下載批次匯入程式/ })).toBeVisible({ timeout: 30_000 });
   const boxText = flat(await box.innerText());
   console.log(`[P04-01] 下載區：${boxText.slice(0, 300)}`);
   const ver = /版本 ([\d.]+)/.exec(boxText)?.[1] ?? '';
   const fname = /（(ai-platform-importer[^，]+\.zip)/.exec(boxText)?.[1] ?? 'ai-platform-importer.zip';
-  await s.step('面板最下方「批次匯入程式」', box, undefined, {
-    detail: `顯示版本 ${ver}、檔名 ${fname}、檔案大小與 SHA-256（下載後可用來核對檔案是否完整）。`,
+  await s.step('「批次匯入程式」卡片', box, undefined, {
+    zoom: false,
+    detail: `列出安裝前要準備的 Python 版本與院內 CA 憑證，顯示版本 ${ver}、檔名 ${fname}、檔案大小與 SHA-256（下載後可用來核對檔案是否完整）。`,
   });
   await s.step('按「使用說明」展開', box.locator('summary', { hasText: '使用說明' }), 'click');
   await s.step('使用說明：安裝、連線設定、登入、匯入', box.locator('details'), undefined, {
     zoom: false,
-    detail: '展開後列出安裝（Windows 按兩下 install.bat；Linux 執行 sh install.sh）、設定平台網址、登入與匯入指令，以及完整 README。',
+    detail: '列出安裝（Windows 按兩下 install.bat；Linux 執行 sh install.sh）、設定平台網址、登入與匯入指令。完整 README 在同一頁最下方「批次匯入程式使用說明（README）」。',
   });
   const dl = p.waitForEvent('download', { timeout: 120_000 });
   await s.step('按「下載批次匯入程式」', box.getByRole('button', { name: /下載批次匯入程式/ }), 'click', {
@@ -67,16 +71,20 @@ test('P04-01 DICOM 批次匯入程式', async ({ browser }) => {
   const zipName = download.suggestedFilename();
   const zip = `${PKG}/${zipName}`;
   await download.saveAs(zip);
-  // 院內 CA 憑證：同一個面板下載（批次匯入程式用 SSL_CERT_FILE 指向它）
-  const caBtn = box.getByRole('link', { name: /下載院內 CA 憑證/ }).or(box.getByRole('button', { name: /下載院內 CA 憑證/ })).first();
+  // 院內 CA 憑證：同一頁的「院內 CA 憑證」卡片（批次匯入程式用 SSL_CERT_FILE 指向它）
+  const caBox = p.getByRole('group', { name: '院內 CA 憑證' });
+  const caBtn = caBox.getByRole('link', { name: /下載院內 CA 憑證/ }).or(caBox.getByRole('button', { name: /下載院內 CA 憑證/ })).first();
   const dlCa = p.waitForEvent('download', { timeout: 60_000 });
   await s.step('按「下載院內 CA 憑證（ca.crt）」', caBtn, 'click', {
-    detail: '批次匯入程式連平台時用這個憑證驗證平台身分。下方寫有 SHA-256 指紋，下載後可在終端機核對（見終端機步驟 1）。把 ca.crt 和批次匯入程式的 zip 放在同一個資料夾。',
+    detail: '批次匯入程式連平台時用這個憑證驗證平台身分。卡片上寫有 SHA-256 指紋，下載後可在終端機核對（見終端機步驟 1）。把 ca.crt 和批次匯入程式的 zip 放在同一個資料夾。',
   });
   await (await dlCa).saveAs(`${WORK}/ca.crt`);
-  await s.step('按面板右上角「關閉」收起「匯入資料」面板', p.locator('.ui-slideover__panel').getByRole('button', { name: '關閉', exact: true }), 'click', {
-    detail: '面板開著時會蓋住右上角的帳號選單，要先關閉（也可以按鍵盤 Esc）。',
-  });
+  const readme = p.getByRole('region', { name: '批次匯入程式使用說明（README）' });
+  if (await readme.count()) {
+    await s.step('最下方「批次匯入程式使用說明（README）」', readme, undefined, {
+      zoom: false, detail: '與 zip 裡的 README.md 相同，內容包含所有指令與參數。',
+    });
+  }
 
   // 鏡頭外：解壓、安裝、版本（C1）
   const IMP_RUN = `${dockerImp(WORK, DATA)} /w/home/.local/bin/importer`;
@@ -111,6 +119,8 @@ test('P04-01 DICOM 批次匯入程式', async ({ browser }) => {
 
   // ② API 存取權杖（完整權杖不上畫面）
   const tokenName = `ZZ素材_批次匯入_${t}`;
+  await s.card('改用研究助理 ra01', ['在專案 ZZ素材_影像 申請 API 存取權杖'], () => s.switchUser('ra01', P_IMG));
+  await p.waitForLoadState('networkidle').catch(() => undefined);
   const tokenOf = await maskNewToken(p);
   await p.waitForLoadState('networkidle').catch(() => undefined);
   // 鏡頭外：刪掉先前失敗留下的同前綴權杖
@@ -118,7 +128,7 @@ test('P04-01 DICOM 批次匯入程式', async ({ browser }) => {
   for (const tk of (mine.body?.tokens ?? []) as { id: number; name: string }[]) {
     if (tk.name.startsWith('ZZ素材_批次匯入_')) console.log(`[P04-01] 刪除舊權杖 ${tk.name}：HTTP ${(await pageFetch(p, 'DELETE', `/api/api-tokens/${tk.id}`)).status}`);
   }
-  await s.step('按右上角的帳號', p.getByRole('button', { name: /ra01/ }).first(), 'click');
+  await s.step('（ra01）按右上角的帳號', p.getByRole('button', { name: /ra01/ }).first(), 'click');
   await s.step('選「API 存取權杖」', p.getByRole('link', { name: 'API 存取權杖' }), 'click');
   const form = p.getByRole('form', { name: '申請新權杖' });
   await expect(form).toBeVisible({ timeout: 30_000 });

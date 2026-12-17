@@ -42,10 +42,22 @@ test('P07-01 測試集與上傳檔案推論', async ({ browser }) => {
   console.log(`[P07-01] 全部資料：${allTitle}；${flat(await grid.innerText()).slice(0, 200)}`);
   expect(n).toBeGreaterThanOrEqual(20);
   await title.evaluate((el) => { el.scrollIntoView({ block: 'start' }); window.scrollBy(0, -90); });
+  const pages = Math.ceil(n / 24);
   await s.step(`全部資料一次預測 ${n} 筆`, p.locator('section').filter({ has: title }).first(), undefined, {
     zoom: false,
-    detail: `標題「預測結果 #編號（${n} 筆）：…」，編號每次推論遞增，本例拍攝時是「${allTitle}」；每張影像下方顯示預測類別與機率，往下捲可看到全部 ${n} 筆。`,
+    detail: `標題「預測結果 #編號（${n} 筆）：…」，編號每次推論遞增，本例拍攝時是「${allTitle}」。每張卡片的標題是「檢查編號・病歷號」，下方顯示預測類別與機率（小數一位）。結果每頁 24 張，共 ${pages} 頁。`,
   });
+  const pager = p.getByRole('navigation', { name: '影像推論結果分頁' });
+  await expect(pager).toBeVisible();
+  const firstCard = flat(await grid.getByTestId('result-title').first().innerText());
+  await s.step('按結果下方的「›」（下一頁）看第 2 頁', pager.getByRole('button', { name: '下一頁' }), 'click', {
+    detail: `也可以直接按頁碼，或把右邊「每頁顯示」改成 48 筆。本例 ${n} 筆分 ${pages} 頁。`,
+  });
+  await expect(grid.getByTestId('result-title').first()).not.toHaveText(firstCard);
+  const pageSum = flat(await pager.locator('xpath=..').locator('.ui-pagination__summary').innerText());
+  console.log(`[P07-01] 第 2 頁：${pageSum}；${flat(await grid.innerText()).slice(0, 160)}`);
+  await grid.evaluate((el) => { el.scrollIntoView({ block: 'start' }); window.scrollBy(0, -90); });
+  await s.step('顯示第 25 筆以後的結果', grid, undefined, { zoom: false, detail: `結果下方寫「${pageSum}」，標示目前看到哪幾筆。` });
 
   const up = p.getByRole('form', { name: '上傳影像推論' });
   await up.scrollIntoViewIfNeeded();

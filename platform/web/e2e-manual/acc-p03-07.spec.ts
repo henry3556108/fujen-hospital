@@ -12,9 +12,9 @@ test('P03-07 帳號密碼管理', async ({ browser }) => {
   const s = await startScenario(browser, { id: 'P03-07', title: '登入與重設密碼', role: 'admin01', manual: MANUAL });
   const p = s.page;
   before(s, [
-    '以 **admin01** 登入，進入管理後台（登入後若停在某個專案的首頁，按左側選單下方「管理後台」）。第 1～6 步在管理後台操作。',
+    '以 **admin01** 登入，進入管理後台（登入後若停在某個專案的首頁，按左側選單下方「管理後台」）。重設密碼在管理後台操作。',
     '測試帳號 **zz-sucai-a1** 已建立（三-3「開始前」）。請換成自己的測試帳號，不要拿正在使用的帳號示範。',
-    '第 7 步起登出 admin01（右上角「登出」），以 **zz-sucai-a1** 登入。',
+    '重設後登出 admin01（右上角「登出」），以 **zz-sucai-a1** 登入。',
   ]);
   await ensureUser(p, T_USER, T_INIT); // 鏡頭外（三-3 已建立時略過）
 
@@ -24,13 +24,17 @@ test('P03-07 帳號密碼管理', async ({ browser }) => {
   await s.step('admin01 按左側選單「帳號管理」', sideNav(p).getByRole('link', { name: '帳號管理', exact: true }), 'click');
   await fillStep(s, '在搜尋框輸入 zz-sucai 找到測試帳號', p.getByLabel('搜尋帳號名稱或所屬專案'), 'zz-sucai');
   await s.step(`按 ${T_USER} 的「重設密碼」`, p.getByRole('button', { name: `重設 ${T_USER} 的密碼`, exact: true }), 'click', {
-    detail: `帳號列下方展開「重設密碼：${T_USER}」。`,
+    detail: `從右側滑出帳號 ${T_USER} 的面板，面板中展開「重設密碼：${T_USER}」。`,
   });
-  const reset = p.getByRole('form', { name: `重設密碼：${T_USER}` });
+  const upanel = p.getByRole('dialog', { name: T_USER });
+  const reset = upanel.getByRole('form', { name: `重設密碼：${T_USER}` });
   await fillStep(s, '在「新密碼」輸入新的密碼', reset.getByLabel('新密碼（必填）'), T_RESET, { detail: '密碼欄以圓點遮蔽。' });
   await s.step('按「確認重設」', reset.getByRole('button', { name: '確認重設' }), 'click');
-  await expect(p.getByText(`已重設「${T_USER}」的密碼`)).toBeVisible();
-  await s.note(`上方顯示「已重設「${T_USER}」的密碼」`);
+  const done = p.getByRole('status').filter({ hasText: `已重設「${T_USER}」的密碼` });
+  await expect(done).toBeVisible();
+  await s.step(`右上角顯示「已重設「${T_USER}」的密碼」`, done, undefined);
+  await s.step('按面板右上「✕」關閉', upanel.getByRole('button', { name: '關閉', exact: true }), 'click');
+  await expect(upanel).toHaveCount(0);
 
   // 登出，登入頁
   await p.context().clearCookies();

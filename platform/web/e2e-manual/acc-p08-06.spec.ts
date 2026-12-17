@@ -33,9 +33,24 @@ test('P08-06 No-code RAG：六種文件格式', async ({ browser }) => {
 
   await s.step('按左側選單的「大型語言模型」', sideLink(p, '大型語言模型'), 'click');
   await s.step('按上方分頁「RAG 知識庫」', llmTabLink(p, 'RAG 知識庫'), 'click');
-  const create = p.getByRole('form', { name: '新增 RAG 知識庫' });
+  const panel = p.getByRole('dialog', { name: '新增 RAG 知識庫' });
+  const create = panel.getByRole('form', { name: '新增 RAG 知識庫' });
+  // 頁首按鈕在 DOM 前面（面板掛在 body 最後），first() 是頁首的「新增 RAG 知識庫」
+  await s.step('按右上角的「新增 RAG 知識庫」', p.getByRole('button', { name: '新增 RAG 知識庫', exact: true }).first(), 'click', { detail: '右側滑出「新增 RAG 知識庫」面板。' });
+  await expect(panel).toBeVisible();
   await fillStep(s, `「RAG 知識庫名稱」輸入 ${KB_D}`, create.getByLabel('RAG 知識庫名稱', { exact: true }), KB_D);
-  await s.step('按「新增 RAG 知識庫」', create.getByRole('button', { name: '新增 RAG 知識庫', exact: true }), 'click');
+  const size = await create.getByLabel('分段長度（字）', { exact: true }).inputValue();
+  const overlap = await create.getByLabel('前後重疊（字）', { exact: true }).inputValue();
+  console.log(`[P08-06] 分段設定預設：${size}／${overlap}`);
+  await s.step('分段長度與前後重疊維持預設', create.getByLabel('分段長度（字）', { exact: true }).locator('xpath=ancestor::form[1]'), undefined, {
+    zoom: false,
+    detail: `「分段長度（字）」預設 ${size}、「前後重疊（字）」預設 ${overlap}：文件會切成一段一段再建索引，中文的院內規定用預設值即可，一條規定通常不會被切成兩半。長度可設 200～2000 字，重疊要小於長度的一半。`,
+  });
+  await s.step('按面板下方的「新增 RAG 知識庫」', panel.getByRole('button', { name: '新增 RAG 知識庫', exact: true }), 'click');
+  const ok = p.getByRole('status').filter({ hasText: `已新增 RAG 知識庫「${KB_D}」` });
+  await expect(ok).toBeVisible();
+  await expect(panel).toHaveCount(0);
+  await s.step('右上角顯示「已新增 RAG 知識庫」', ok, undefined, { detail: '面板自動關閉，右上角顯示「已新增 RAG 知識庫「…」，可以開始加入文件。」，約 5 秒後消失。' });
   const kbRow = rowOf(p.getByRole('table', { name: 'RAG 知識庫' }), KB_D);
   await expect(kbRow).toBeVisible({ timeout: 30_000 });
   const upload = p.getByRole('form', { name: '加入文件' });

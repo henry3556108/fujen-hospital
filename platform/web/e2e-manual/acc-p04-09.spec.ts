@@ -114,8 +114,9 @@ test('P04-09 Target／Feature、補值、One Hot Encoding', async ({ browser }) 
   const saved = p.locator('.alert, [role=alert], [role=status]').filter({ hasText: /已儲存：Target 欄位 high_risk/ }).first();
   await expect(saved).toBeVisible({ timeout: 30_000 });
   console.log(`[P04-09] 儲存訊息：${flat(await saved.innerText())}`);
-  await saved.evaluate((e) => e.scrollIntoView({ block: 'center' }));
-  await s.step('上方顯示「已儲存：…」，列出 Target、Feature、缺值處理與步驟', saved, undefined, { zoom: false });
+  await s.step('右上角顯示「已儲存：…」', saved, undefined, {
+    zoom: false, detail: '提示列出 Target、Feature、缺值處理與前處理步驟，約 5 秒後消失；儲存的內容也顯示在下方「已儲存的前處理設定」。',
+  });
   const card = p.getByRole('region', { name: '已儲存的前處理設定' });
   await expect(card.getByTestId('saved-missing')).toHaveText('補值後使用');
   console.log(`[P04-09] 已儲存：${flat(await card.innerText()).slice(0, 400)}`);

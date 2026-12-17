@@ -22,7 +22,7 @@ test('P11-11 容器化部署與水平擴充設定', async ({ browser }) => {
   expect(o2).toContain('hapi');
   await term(s, '查看平台的容器部署（Deployment、StatefulSet）與 HPA', [{ cmd: c1, out: o1 }, { cmd: c1b, out: o1b }, { cmd: c2, out: o2 }], {
     back: '/admin',
-    detail: 'FHIR Server（hapi）、轉換排程（fhir-worker）、平台 API（api）、API Gateway（apisix）、網頁（web）與影像檢視器（ohif）各有一個 HPA：最少 1 份、最多 3 份，CPU 使用率超過 70% 時增加份數。hapi-ingest 是平台內部大批寫入（例如十一-3 的 1,200 筆轉換）專用的 FHIR 寫入服務，固定 1 份、沒有 HPA；外部系統經 API Gateway 存取的是 hapi。',
+    detail: 'FHIR Server（hapi）、轉換排程（fhir-worker）、平台 API（api）、API Gateway（apisix）、網頁（web）與影像檢視器（ohif）各有一個 HPA：最少 1 個副本（Pod）、最多 3 個副本，CPU 使用率超過 70% 時增加副本。hapi-ingest 是平台內部大批寫入（例如十一-3 的 1,200 筆轉換）專用的 FHIR 寫入服務，固定 1 個副本、沒有 HPA；外部系統經 API Gateway 存取的是 hapi。',
   });
   const c3 = 'kubectl -n ai-platform describe hpa hapi';
   const o3 = sh(c3);
@@ -33,7 +33,7 @@ test('P11-11 容器化部署與水平擴充設定', async ({ browser }) => {
   const c6 = 'kubectl -n ai-platform get svc hapi -o wide';
   await term(s, 'HPA 的 CPU 指標來源與 hapi 的 headless Service', [{ cmd: c4, out: sh(c4) }, { cmd: c5, out: head(sh(c5), 25) }, { cmd: c6, out: sh(c6) }], {
     back: '/admin',
-    detail: 'metrics-server 可用（AVAILABLE True），HPA 才取得 CPU 使用率；hapi 以 headless Service（CLUSTER-IP None）提供服務，份數增加後由 API Gateway 以 DNS 服務發現把請求分給每一份。',
+    detail: 'metrics-server 可用（AVAILABLE True），HPA 才取得 CPU 使用率；hapi 以 headless Service（CLUSTER-IP None）提供服務，副本增加後由 API Gateway 以 DNS 服務發現把請求分給每一個副本。',
   });
   await s.finish();
 });

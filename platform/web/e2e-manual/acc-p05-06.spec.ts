@@ -3,7 +3,8 @@ import { expect, test, type Page } from '@playwright/test';
 import { SIDE, sideNav } from '../e2e-acceptance/helpers';
 import { EVIDENCE, MANUAL, flat, pageFetch, projectIdOf, saveEvidence, sh, type Cmd } from './acc-common-B';
 import { userPage } from '../e2e-acceptance/ops';
-import { C_PROJECT as P_IMG } from './acc-common-C';
+import { C_PROJECT as P_IMG, confirmSettings } from './acc-common-C';
+import { waitJobsIdle } from './acc-common-A2R7';
 import { startScenario } from './kit';
 import { C_PREP_IMG, IMPORT_DIR, prep } from './acc-common-A2R6';
 
@@ -32,7 +33,7 @@ const DIAG_PID = `${C_DIR}/診斷結果-病歷號.csv`;function bundle() {
   return { resourceType: 'Bundle', type: 'transaction', entry };
 }
 
-// 五-6（ra01）：在 ZZ素材_建模（ZZC0001～ZZC0020 合成胸部影像）「匯入診斷結果」：用影像編號（Accession Number）與病歷號各匯入一次 CSV，各建一份標註資料集（只含這次匯入的標註），看類別統計；
+// 五-6（ra01）：在 ZZ素材_建模（ZZC0001～ZZC0020 合成胸部影像）「匯入診斷結果」：用檢查編號（Accession）與病歷號各匯入一次 CSV，各建一份標註資料集（只含這次匯入的標註），看類別統計；
 // 再用「從 FHIR Server 取得診斷結果」查平台 FHIR Server 建一份資料集。鏡頭外 admin01 先以 Transaction Bundle 把合成 Patient／Condition／DiagnosticReport 寫入專案的 FHIR（C1）。
 // 資料集名稱加執行時間，重跑不撞名。最後 pi01 用影像編號建立的資料集送出一次影像分類訓練並完成。
 test('P05-06 匯入診斷結果 CSV 建立標註資料集', async ({ browser }) => {
@@ -45,15 +46,15 @@ test('P05-06 匯入診斷結果 CSV 建立標註資料集', async ({ browser }) 
   const DS_FHIR = `ZZ素材_診斷-FHIR_${t}`;
   const head = (f: string) => fs.readFileSync(f, 'utf8').trim().split('\n').join('\n');
   prep(s, 'ra01', P_IMG, [
-    C_PREP_IMG,
+    C_PREP_IMG.replace('影像編號 ', '檢查編號（Accession）'),
     IMPORT_DIR('範例檔/五-6/影像DICOM', '這些研究'),
     '診斷表範例檔（隨手冊交付）：`範例檔/五-6/診斷結果-影像編號.csv`、`範例檔/五-6/診斷結果-病歷號.csv`（內容見下方說明）。',
     '「從 FHIR Server 取得診斷結果」之前，FHIR Server 要先有這些病人的診斷（見下方說明「給資訊人員」）。',
     '最後送出訓練的部分改以 **pi01** 登入（同一個專案）。',
   ]);
-  s.section('說明', `診斷表是 CSV，第一列是欄名。本節用兩份合成診斷表：\n\n「診斷結果-影像編號.csv」（15 列，影像編號對照）：\n\n\`\`\`\n${head(DIAG_ACC)}\n\`\`\`\n\n「診斷結果-病歷號.csv」（6 列，病歷號對照）：\n\n\`\`\`\n${head(DIAG_PID)}\n\`\`\`` + `\n\n從 FHIR Server 取得診斷之前，院內系統或系統管理者先以 FHIR Transaction Bundle 寫入病人（\`identifier\` 為 \`urn:ai-platform:mrn|\` 加病歷號，例如 \`urn:ai-platform:mrn|ZZC-0001\`，與專案影像的病歷號相同）與診斷。本例 15 位合成病人（病歷號 ZZC-0001～ZZC-0015）：10 筆 Condition（\`code.text\`）、5 筆 DiagnosticReport（\`conclusion\`），診斷的 \`subject\` 用 \`Patient?identifier=urn:ai-platform:mrn|ZZC-0001\` 這種寫法指到病人。寫入的回應為 HTTP 200，已存在的資料不重複建立。
+  s.section('說明', `診斷表是 CSV，第一列是欄名。本節用兩份合成診斷表：\n\n「診斷結果-影像編號.csv」（15 列，檢查編號（Accession）對照）：\n\n\`\`\`\n${head(DIAG_ACC)}\n\`\`\`\n\n「診斷結果-病歷號.csv」（6 列，病歷號對照）：\n\n\`\`\`\n${head(DIAG_PID)}\n\`\`\`` + `\n\n從 FHIR Server 取得診斷之前，院內系統或系統管理者先以 FHIR Transaction Bundle 寫入病人（\`identifier\` 為 \`urn:ai-platform:mrn|\` 加病歷號，例如 \`urn:ai-platform:mrn|ZZC-0001\`，與專案影像的病歷號相同）與診斷。本例 15 位合成病人（病歷號 ZZC-0001～ZZC-0015）：10 筆 Condition（\`code.text\`）、5 筆 DiagnosticReport（\`conclusion\`），診斷的 \`subject\` 用 \`Patient?identifier=urn:ai-platform:mrn|ZZC-0001\` 這種寫法指到病人。寫入的回應為 HTTP 200，已存在的資料不重複建立。
 
-（給資訊人員）寫入 FHIR 需要 Admin 帳號。以 admin01 登入 → 右上角帳號 →「API 存取權杖」→ 在「申請新權杖」的「專案」選 ZZ素材_建模（欄位下方會寫「專案 ID：19」，下面指令的 PID 就填這個數字；頁面上方「目前專案」卡顯示的是登入後所在的專案，admin01 預設是驗收示範專案，不要用那裡的專案 ID）→「權限範圍」選「同我在專案的角色」→ 按「產生權杖」並複製；同一頁下方可「下載院內 CA 憑證（ca.crt）」。範例檔（隨手冊交付）：\`範例檔/五-6/FHIR診斷-bundle.json\`。在放這兩個檔案的資料夾執行：
+（給資訊人員）寫入 FHIR 需要 Admin 帳號。以 admin01 登入 → 右上角帳號 →「API 存取權杖」→ 在「申請新權杖」的「專案」選 ZZ素材_建模（欄位下方會寫「專案 ID：19」，下面指令的 PID 就填這個數字；頁面上方「目前專案」卡顯示的是登入後所在的專案，admin01 預設是驗收示範專案，不要用那裡的專案 ID）→「名稱」輸入用途，例如 FHIR診斷匯入 →「權限範圍」選「同我在專案的角色」→ 按「產生權杖」並複製；同一頁下方可「下載院內 CA 憑證（ca.crt）」。範例檔（隨手冊交付）：\`範例檔/五-6/FHIR診斷-bundle.json\`。在放這兩個檔案的資料夾執行：
 
 \`\`\`bash
 export TOKEN='<貼上剛複製的權杖>'
@@ -70,9 +71,13 @@ curl -sS --cacert ca.crt -X POST -H "Authorization: Bearer $TOKEN" \\
   async function importCsv(pg: Page, file: string, key: 'accession_number' | 'patient_id', keyText: string, name: string) {
     await s.step('按左側選單的「影像標註」', sideNav(pg).getByRole('link', { name: SIDE.labeling, exact: true }), 'click');
     await s.step('點上方分頁「標註資料集」', pg.locator('main').getByRole('link', { name: '標註資料集', exact: true }), 'click');
-    const form = pg.getByRole('form', { name: '匯入診斷結果' });
+    await s.step('按「全部資料集」右上「匯入診斷結果」', pg.getByRole('button', { name: '匯入診斷結果', exact: true }), 'click', {
+      detail: '右側滑出「匯入診斷結果」面板，上方分頁「CSV 診斷表」「FHIR Server」切換來源，預設是 CSV 診斷表。',
+    });
+    const dlg = pg.getByRole('dialog', { name: '匯入診斷結果' });
+    const form = dlg.getByRole('form', { name: '匯入診斷結果' });
     await expect(form).toBeVisible({ timeout: 30_000 });
-    await s.step('「匯入診斷結果」按「選擇檔案」，選診斷表 CSV', form.getByRole('button', { name: '選擇檔案' }), { upload: file });
+    await s.step('「CSV 檔」按「選擇檔案」，選診斷表 CSV', form.getByRole('button', { name: '選擇檔案' }), { upload: file });
     const fname = file.split('/').pop()!;
     const picked = form.getByText(fname, { exact: true });
     await expect(picked).toBeVisible();
@@ -81,7 +86,7 @@ curl -sS --cacert ca.crt -X POST -H "Authorization: Bearer $TOKEN" \\
     await s.step(`「用哪一種編號對照影像」選「${keyText}」`, form.locator('#csv-key'), undefined, {
       detail: '「編號在哪一欄」「診斷在哪一欄」預設自動辨識，欄名不同時可手動指定。',
     });
-    const preview = pg.getByTestId('csv-preview');
+    const preview = dlg.getByTestId('csv-preview');
     await expect(preview).toBeVisible({ timeout: 15_000 });
     console.log(`[P05-06] ${keyText} 預覽：${flat(await preview.innerText()).slice(0, 300)}`);
     await s.step('預覽：對照到幾筆影像、各診斷幾筆', preview, undefined, { zoom: false });
@@ -90,19 +95,19 @@ curl -sS --cacert ca.crt -X POST -H "Authorization: Bearer $TOKEN" \\
     await form.locator('#csv-dataset-name').fill(name);
     await s.step(`「新資料集名稱」輸入 ${name}`, form.locator('#csv-dataset-name'), undefined);
     await s.step('按「匯入」', form.getByRole('button', { name: /^匯入/ }), 'click');
-    const result = pg.getByTestId('csv-result');
+    const result = dlg.getByTestId('csv-result');
     await expect(result).toBeVisible({ timeout: 60_000 });
     const txt = flat(await result.innerText());
     console.log(`[P05-06] ${keyText} 結果：${txt.slice(0, 400)}`);
     await s.step('匯入結果：對照到的研究與標註筆數', result, undefined, {
       zoom: false,
-      detail: '「新增」是這次新建立的分類標註；「未變動」是研究原本就有相同診斷的標註（例如之前匯入過同一份診斷表），不重複建立。兩者都會放進新資料集。',
+      detail: '結果留在面板裡。「新增」是這次新建立的分類標註；「未變動」是研究原本就有相同診斷的標註（例如之前匯入過同一份診斷表），不重複建立。兩者都會放進新資料集。',
     });
     return txt;
   }
 
   const r1 = await importCsv(p, DIAG_ACC, 'accession_number', '檢查編號（Accession）', DS_ACC);
-  await s.step('按「查看這份標註資料集」', p.getByTestId('csv-result').getByRole('link', { name: '查看這份標註資料集' }), 'click');
+  await s.step('按「查看這份標註資料集」', p.getByRole('dialog', { name: '匯入診斷結果' }).getByTestId('csv-result').getByRole('link', { name: '查看這份標註資料集' }), 'click');
   const sum = p.getByTestId('dataset-summary');
   await expect(sum).toBeVisible({ timeout: 30_000 });
   console.log(`[P05-06] 資料集摘要：${flat(await sum.innerText()).slice(0, 400)}`);
@@ -115,7 +120,7 @@ curl -sS --cacert ca.crt -X POST -H "Authorization: Bearer $TOKEN" \\
   const url1 = p.url();
 
   const r2 = await importCsv(p, DIAG_PID, 'patient_id', '病歷號', DS_PID);
-  await s.step('按「查看這份標註資料集」', p.getByTestId('csv-result').getByRole('link', { name: '查看這份標註資料集' }), 'click');
+  await s.step('按「查看這份標註資料集」', p.getByRole('dialog', { name: '匯入診斷結果' }).getByTestId('csv-result').getByRole('link', { name: '查看這份標註資料集' }), 'click');
   await expect(sum).toBeVisible({ timeout: 30_000 });
   console.log(`[P05-06] 資料集摘要（病歷號）：${flat(await sum.innerText()).slice(0, 400)}`);
   await s.step('資料集摘要：類別與各類別筆數', sum, undefined);
@@ -153,10 +158,13 @@ curl -sS --cacert ca.crt -X POST -H "Authorization: Bearer $TOKEN" \\
 
   await s.step('按左側選單的「影像標註」', sideNav(p).getByRole('link', { name: SIDE.labeling, exact: true }), 'click');
   await s.step('點上方分頁「標註資料集」', p.locator('main').getByRole('link', { name: '標註資料集', exact: true }), 'click');
-  const ff = p.getByRole('form', { name: '從 FHIR Server 取得診斷結果' });
+  await s.step('按「全部資料集」右上「匯入診斷結果」', p.getByRole('button', { name: '匯入診斷結果', exact: true }), 'click');
+  const fdlg = p.getByRole('dialog', { name: '匯入診斷結果' });
+  await s.step('面板上方點「FHIR Server」分頁', fdlg.getByRole('tab', { name: 'FHIR Server' }), 'click');
+  const ff = fdlg.getByRole('form', { name: '從 FHIR Server 取得診斷結果' });
   await expect(ff).toBeVisible({ timeout: 30_000 });
-  await ff.scrollIntoViewIfNeeded();
-  await s.step('「從 FHIR Server 取得診斷結果」', p.locator('section[aria-labelledby="fhir-import-title"]'), undefined, {
+  const fsec = fdlg.getByRole('tabpanel');
+  await s.step('FHIR Server 分頁：依病歷號查詢診斷的表單', fsec, undefined, {
     zoom: false,
     detail: '依專案內影像的病歷號查詢平台整合的 FHIR Server，取得診斷（Condition）或檢查報告結論（DiagnosticReport）。',
   });
@@ -170,15 +178,15 @@ curl -sS --cacert ca.crt -X POST -H "Authorization: Bearer $TOKEN" \\
   await ff.getByLabel('資料集名稱').fill(DS_FHIR);
   await s.step(`「資料集名稱」輸入 ${DS_FHIR}`, ff.getByLabel('資料集名稱'), undefined);
   await s.step('按「查詢並匯入」', ff.getByRole('button', { name: '查詢並匯入' }), 'click');
-  const fr = p.getByTestId('fhir-result');
-  const ferr = p.locator('section[aria-labelledby="fhir-import-title"] [role=alert]');
+  const fr = fdlg.getByTestId('fhir-result');
+  const ferr = fsec.locator('[role=alert]');
   await expect(fr.or(ferr).first()).toBeVisible({ timeout: 120_000 });
-  const r3 = flat(await p.locator('section[aria-labelledby="fhir-import-title"]').innerText());
+  const r3 = flat(await fsec.innerText());
   console.log(`[P05-06] FHIR 結果：${r3.slice(0, 600)}`);
   if (!(await fr.count())) throw new Error(`FHIR 取得失敗：${r3}`);
   if (/已標註 0 個研究/.test(r3)) throw new Error(`FHIR 沒有標註任何研究：${r3}`);
   await s.step('結果摘要：查詢幾位病人、標註幾個研究', fr.locator('.alert').first(), undefined, {
-    detail: '「共查詢」是專案內所有影像的病歷號人數；有診斷的病人其研究都會放進新資料集。研究若已有相同的分類標註，摘要記為「未變動」，仍會列入這份新資料集。',
+    detail: '「共查詢」是專案內所有影像的病歷號人數；有診斷的病人其研究都會放進新資料集。研究若已有之前從 FHIR Server 取得的相同診斷，摘要記為「未變動」，仍會列入這份新資料集；從 CSV 匯入的標註是另一筆，不影響這裡的數字。',
   });
   const miss = fr.getByRole('table', { name: '未標註的病人' });
   if (await miss.count()) {
@@ -208,7 +216,7 @@ curl -sS --cacert ca.crt -X POST -H "Authorization: Bearer $TOKEN" \\
   await dsSel.selectOption({ label: opt });
   const card = p.getByTestId('label-dataset-summary');
   await expect(card).toBeVisible();
-  await s.step(`「標註資料集」選 ${DS_ACC}`, dsSel, undefined, { detail: '就是前面用影像編號匯入診斷結果建立的資料集。' });
+  await s.step(`「標註資料集」選 ${DS_ACC}`, dsSel, undefined, { detail: '就是前面用檢查編號（Accession）匯入診斷結果建立的資料集。' });
   console.log(`[P05-06] 訓練資料集：${flat(await card.innerText()).slice(0, 300)}`);
   await s.step('右側列出筆數與各 Label 的分布', card, undefined);
   await s.step('按「下一步：確認並送出」', p.getByRole('button', { name: '下一步：確認並送出' }), 'click');
@@ -218,10 +226,9 @@ curl -sS --cacert ca.crt -X POST -H "Authorization: Bearer $TOKEN" \\
   const epochs = tform.getByLabel('訓練回合數', { exact: true });
   await epochs.fill('15');
   await s.step('「訓練回合數」填 15', epochs, undefined, { detail: '其餘參數用預設值。' });
-  await tform.getByLabel('設定名稱').fill(RUN);
-  await p.evaluate(() => window.scrollTo(0, 0)); // 「設定名稱」在右側固定欄最上方
-  await s.step(`「設定名稱」輸入 ${RUN}`, tform.getByLabel('設定名稱'), undefined);
-  await s.step('按「開始訓練」', tform.getByRole('button', { name: '開始訓練', exact: true }), 'click');
+  const cdlg = await confirmSettings(s, tform, RUN);
+  await waitJobsIdle('P05-06');
+  await s.step('按面板裡的「開始訓練」', cdlg.getByRole('button', { name: '開始訓練', exact: true }), 'click');
   await expect(p).toHaveURL(/\/training\/runs\/\d+$/, { timeout: 60_000 });
   const runUrl = p.url();
   const st = p.getByTestId('run-status');

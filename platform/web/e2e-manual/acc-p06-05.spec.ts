@@ -2,7 +2,7 @@ import { execSync } from 'node:child_process';
 import fs from 'node:fs';
 import { expect, test, type Locator } from '@playwright/test';
 import { SIDE, sideNav } from '../e2e-acceptance/helpers';
-import { C_PROJECT, MANUAL, RUN_CLS, evidPath, flat, modelTabs, waitRun } from './acc-common-C';
+import { C_PROJECT, MANUAL, RUN_CLS, confirmSettings, evidPath, flat, modelTabs, searchSetting, waitRun } from './acc-common-C';
 import { pageFetch, projectIdOf } from './acc-common-B';
 import { startScenario, type Scenario } from './kit';
 import { prep, dropSettings } from './acc-common-A2R6';
@@ -36,17 +36,25 @@ test('P06-05 影像資料增強', async ({ browser }) => {
   const mine0 = p.getByRole('checkbox', { name: '只看我建立的' });
   await mine0.waitFor();
   if (await mine0.isChecked()) await s.step('取消勾選「只看我建立的」', mine0, 'click');
-  await s.step(`點設定名稱「${RUN_CLS}」，右側打開詳細設定`, p.getByRole('button', { name: `查看「${RUN_CLS}」的詳細設定`, exact: true }).first(), 'click');
-  await s.step('右側按「複製」', p.getByRole('button', { name: `複製「${RUN_CLS}」`, exact: true }), 'click', {
+  await searchSetting(s, RUN_CLS);
+  await s.step(`點設定「${RUN_CLS}」右邊的「›」，右側滑出詳細設定`, p.getByRole('button', { name: `查看「${RUN_CLS}」的詳細設定`, exact: true }).first(), 'click');
+  const detailPanel = p.getByRole('dialog', { name: RUN_CLS });
+  await expect(detailPanel).toBeVisible();
+  await s.step('按面板下方的「複製」', detailPanel.getByRole('button', { name: `複製「${RUN_CLS}」`, exact: true }), 'click', {
     detail: '先複製一份再修改，原來的設定保持不變。',
   });
-  const copied = p.getByText(/已複製為「.+」。/).first();
+  const copied = p.getByRole('status').filter({ hasText: /已複製為「.+」。/ }).first();
   await expect(copied).toBeVisible({ timeout: 30_000 });
   const COPY = /已複製為「(.+)」。/.exec(await copied.innerText())![1];
   console.log(`[P06-05] 複本：${COPY}`);
-  await s.step(`上方顯示「已複製為「${COPY}」。」`, copied, undefined, {
-    detail: '已經有同名的複本時，會自動加上編號，例如「（複本 2）」。',
+  await s.step(`右上角顯示「已複製為「${COPY}」。」`, copied, undefined, {
+    detail: '提示約 5 秒後自動消失。已經有同名的複本時，會自動加上編號，例如「（複本 2）」。',
   });
+  await s.step('按面板右上角的「✕」關閉詳細設定', detailPanel.getByRole('button', { name: '關閉', exact: true }), 'click', {
+    detail: '複製後詳細設定面板不會自動關閉；面板開著時點不到後面的清單，要先關掉。',
+  });
+  await expect(detailPanel).toBeHidden();
+  await expect(p.getByRole('link', { name: `套用「${COPY}」`, exact: true })).toBeVisible({ timeout: 30_000 });
   await s.step(`在剛複製出來的「${COPY}」按「套用」`, p.getByRole('link', { name: `套用「${COPY}」`, exact: true }).first(), 'click');
   const form = p.getByRole('form', { name: '確認並送出' });
   await expect(form).toBeVisible();
@@ -76,16 +84,15 @@ test('P06-05 影像資料增強', async ({ browser }) => {
   }
   console.log(`[P06-05] 資料增強：${flat(await aug.innerText())}`);
   await s.step('資料增強 6 項都已設定', aug, undefined, { zoom: false, detail: '資料增強只套用在訓練集；驗證集與測試集用原始影像。' });
-  await p.evaluate(() => window.scrollTo(0, 0));
-  await shown(s, `「設定名稱」改成 ${RUN_AUG}`, form.getByLabel('設定名稱'), RUN_AUG);
-  const saveHint = form.locator('#ts-name-save-hint');
+  const dlg = await confirmSettings(s, form, RUN_AUG, { nameCaption: `「設定名稱」改成 ${RUN_AUG}` });
+  const saveHint = dlg.locator('#ts-name-save-hint');
   await expect(saveHint).toContainText('會另存成新的訓練設定');
   console.log(`[P06-05] 名稱提示：${flat(await saveHint.innerText())}`);
   await s.step('欄位下方提示會另存成新的訓練設定，原設定不變', saveHint, undefined, {
     detail: `送出時另存成新的訓練設定「${RUN_AUG}」，訓練紀錄也用這個名稱；複本「${COPY}」不變。`,
   });
   await waitJobsIdle('P06-05');
-  await s.step('按「開始訓練」', form.getByRole('button', { name: '開始訓練', exact: true }), 'click');
+  await s.step('按面板下方的「開始訓練」', dlg.getByRole('button', { name: '開始訓練', exact: true }), 'click');
   await expect(p).toHaveURL(/\/training\/runs\/\d+$/, { timeout: 60_000 });
   const runId = /\/training\/runs\/(\d+)/.exec(p.url())![1];
   await s.wait('等待訓練完成（自動更新）', async () => {
@@ -151,19 +158,22 @@ test('P06-05 影像資料增強', async ({ browser }) => {
   const mine = p.getByRole('checkbox', { name: '只看我建立的' });
   await mine.waitFor();
   if (await mine.isChecked()) await mine.uncheck();
+  await searchSetting(s, RUN_AUG);
   await s.step(`按「${RUN_AUG}」的「各階段處理程式碼」`, p.getByRole('link', { name: `各階段處理程式碼「${RUN_AUG}」`, exact: true }).first(), 'click');
   const panel = p.getByRole('region', { name: `各階段處理程式碼「${RUN_AUG}」` });
   await expect(panel.getByRole('table', { name: '流程階段' })).toBeVisible();
   const view = panel.getByRole('button', { name: /^檢視(程式碼|設定檔)「資料清理與前處理」$/ });
   await s.step('在「資料清理與前處理」按「檢視程式碼」', view.first(), 'click');
-  const json = panel.locator('textarea[id$=".json"]').first();
+  const codeDlg = p.getByRole('dialog', { name: /^資料清理與前處理(程式碼|設定檔)$/ });
+  await expect(codeDlg).toBeVisible();
+  const json = codeDlg.locator('textarea[id$=".json"]').first();
   await expect(json).toBeVisible();
   const text = await json.inputValue();
   console.log(`[P06-05] 前處理設定檔：${flat(text)}`);
   expect(text).toMatch(/"rotation_range":\s*360/);
   await json.evaluate((e) => { (e as HTMLTextAreaElement).style.height = `${e.scrollHeight + 4}px`; e.scrollIntoView({ block: 'center' }); });
-  await s.step('設定檔記錄資料增強參數（rotation_range 360）', json, undefined, {
-    detail: 'augmentation 內的 rotation_range、width_shift_range、height_shift_range、shear_range、zoom_range、horizontal_flip、vertical_flip 就是這次訓練使用的資料增強設定。',
+  await s.step('右側滑出的面板裡，設定檔記錄資料增強參數（rotation_range 360）', json, undefined, {
+    detail: '面板看完按右上角「✕」或「不套用，關閉」關閉。augmentation 內的 rotation_range、width_shift_range、height_shift_range、shear_range、zoom_range、horizontal_flip、vertical_flip 就是這次訓練使用的資料增強設定。',
   });
   await s.finish();
 });

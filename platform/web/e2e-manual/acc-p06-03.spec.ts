@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import { expect, test, type Browser, type Locator, type Page } from '@playwright/test';
 import { SIDE, sideNav, useProject } from '../e2e-acceptance/helpers';
 import { userPage } from '../e2e-acceptance/ops';
-import { C_PROJECT, MANUAL, RUN_CLS, flat, waitRun } from './acc-common-C';
+import { C_PROJECT, MANUAL, RUN_CLS, confirmSettings, flat, searchSetting, waitRun } from './acc-common-C';
 import { pageFetch, projectIdOf } from './acc-common-B';
 import { startScenario, type Scenario } from './kit';
 import { C_PREP_IMG, prep, dropSettings } from './acc-common-A2R6';
@@ -80,7 +80,7 @@ test('P06-03 影像範圍與 Label', async ({ browser }) => {
     C_PREP_IMG,
     '第 1 次用的標註資料集「診斷」收錄本專案 normal、abnormal 兩類的已確認分類標註（五-6 匯入的診斷）；還沒有診斷標註時先做五-6。',
     '還沒有「診斷」時：「影像標註」→「標註資料集」→「建立標註資料集」，名稱填 診斷、任務選影像分類、「要用的類別」填 normal, abnormal，按「建立」。',
-    `第 2 次用的標註資料集「${DS3}」：以 **ra01** 照五-6 第 1～11 步「匯入診斷結果」建立，檔案選範例檔（隨手冊交付）\`範例檔/六-3/診斷結果-三類.csv\`、「用哪一種編號對照影像」選「影像編號（Accession Number）」、「新資料集名稱」填 ${DS3}。內容如下（ZZC0016～ZZC0020 為「待複查」）：\n\n  \`\`\`\n${csv3.split('\n').map((l) => `  ${l}`).join('\n')}\n  \`\`\``,
+    `第 2 次用的標註資料集「${DS3}」：以 **ra01** 照五-6 第 1～12 步「匯入診斷結果」建立，檔案選範例檔（隨手冊交付）\`範例檔/六-3/診斷結果-三類.csv\`、「用哪一種編號對照影像」選「檢查編號（Accession）」、「新資料集名稱」填 ${DS3}。內容如下（ZZC0016～ZZC0020 為「待複查」）：\n\n  \`\`\`\n${csv3.split('\n').map((l) => `  ${l}`).join('\n')}\n  \`\`\``,
   ]);
   s.section('說明', `本節送出兩次影像分類訓練：第 1 次示範「部分影像」（只用 ${PICK} 個研究），第 2 次示範「部分 Label」（三類資料集只用其中兩類）。兩次的 Resize、資料分群、隨機種子與超參數都相同（224×224、60／20／20、123、densenet121、15 回合），差別只在影像範圍與 Label。`);
 
@@ -114,10 +114,9 @@ test('P06-03 影像範圍與 Label', async ({ browser }) => {
     await s.step('展開「進階設定：訓練回合、學習率、資料增強與其他超參數」', adv, 'click');
     await shown(s, '「隨機種子」填 123（預設 42）', form.locator('#ts-seed'), '123');
     await shown(s, '「訓練回合數」填 15（預設 20）', form.locator('#ts-hp-epochs'), '15', '其餘欄位用預設值（Resize 224×224、訓練／驗證／測試 60／20／20、骨幹網路 densenet121、批次大小 16、學習率 0.0001、不做資料增強）。');
-    await p.evaluate(() => window.scrollTo(0, 0));
-    await shown(s, `「設定名稱」輸入 ${name}`, form.getByLabel('設定名稱'), name);
+    const dlg = await confirmSettings(s, form, name);
     await waitJobsIdle('P06-03');
-    await s.step('按「開始訓練」', form.getByRole('button', { name: '開始訓練', exact: true }), 'click');
+    await s.step('按面板下方的「開始訓練」', dlg.getByRole('button', { name: '開始訓練', exact: true }), 'click');
     await expect(p).toHaveURL(/\/training\/runs\/\d+$/, { timeout: 60_000 });
     const runId = /\/training\/runs\/(\d+)/.exec(p.url())![1];
     console.log(`[P06-03] ${name} 訓練 #${runId}`);
@@ -157,7 +156,7 @@ test('P06-03 影像範圍與 Label', async ({ browser }) => {
   const box = (n: number) => studies.locator('label').filter({ hasText: `ZZC${String(n).padStart(4, '0')}` }).getByRole('checkbox');
   await box(1).check();
   await s.step('勾選第 1 個研究 ZZC0001', studies.locator('label').filter({ hasText: 'ZZC0001' }), undefined, {
-    detail: '清單只列這份標註資料集內的研究、依影像編號排序；研究多時可在上方「搜尋影像編號」輸入編號找。',
+    detail: '清單只列這份標註資料集內的研究、依檢查編號排序；研究多時可在上方「搜尋檢查編號（Accession）」輸入編號找。',
   });
   for (let n = 2; n <= PICK; n++) await box(n).check();
   await expect(box(PICK + 1)).not.toBeChecked();
@@ -192,10 +191,13 @@ test('P06-03 影像範圍與 Label', async ({ browser }) => {
   const mine = p.getByRole('checkbox', { name: '只看我建立的' });
   await mine.waitFor();
   if (await mine.isChecked()) await mine.uncheck();
-  await s.step(`點設定名稱「${RUN_LABEL}」，右側打開詳細設定`, p.getByRole('button', { name: `查看「${RUN_LABEL}」的詳細設定`, exact: true }).first(), 'click');
-  const side = p.locator('aside, [role=complementary]').filter({ hasText: 'Label' }).first();
+  await searchSetting(s, RUN_LABEL);
+  await s.step(`點設定「${RUN_LABEL}」右邊的「›」，右側滑出詳細設定`, p.getByRole('button', { name: `查看「${RUN_LABEL}」的詳細設定`, exact: true }).first(), 'click');
+  const side = p.getByRole('dialog', { name: RUN_LABEL });
   await expect(side).toContainText('normal');
   console.log(`[P06-03] 設定：${flat(await side.innerText()).slice(0, 500)}`);
   await s.step('設定內容的 Label 是 normal、abnormal', side, undefined, { detail: '存下的訓練設定記錄選用的 Label，之後套用這份設定時沿用。' });
+  await s.step('按面板右上角的「✕」關閉', side.getByRole('button', { name: '關閉', exact: true }), 'click');
+  await expect(side).toBeHidden();
   await s.finish();
 });

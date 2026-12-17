@@ -29,11 +29,13 @@ test('P11-02 API Gateway 路由與經 Gateway 呼叫 FHIR', async ({ browser }) 
   await s.step('按「fhir-rest」開啟編輯', table.getByRole('button', { name: 'fhir-rest' }), 'click');
   const form = p.getByRole('form', { name: '修改路由 fhir-rest' });
   await expect(form).toBeVisible();
-  await s.step('右側「編輯路由設定」可改啟用、方法與門檻', form, undefined, {
+  await s.step('右側滑出「編輯路由設定」：可改啟用、方法與門檻', form, undefined, {
     zoom: false,
     detail: '本例只開啟編輯畫面，未修改、未儲存（全平台設定）。',
   });
-  await p.keyboard.press('Escape');
+  const routePanel = p.getByRole('dialog', { name: '編輯路由設定' });
+  await s.step('不儲存，按面板右上角的「✕」關閉', routePanel.getByRole('button', { name: '關閉' }), 'click', { detail: '也可以按 Esc 或點面板外的灰色區域；沒有修改時直接關閉。' });
+  await expect(routePanel).toHaveCount(0);
   await s.step('按「FHIR Resource」分頁', p.getByRole('navigation', { name: 'FHIR 分頁' }).getByRole('link', { name: 'FHIR Resource', exact: true }), 'click');
   await s.step('按「Encounter」', p.getByRole('tab', { name: 'Encounter', exact: true }), 'click');
   await expect(p.getByRole('table', { name: 'Encounter 列表' })).toBeVisible();

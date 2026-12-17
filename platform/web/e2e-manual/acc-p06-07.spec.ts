@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test';
 import { SIDE, sideNav } from '../e2e-acceptance/helpers';
 import { pageFetch, projectIdOf } from './acc-common-B';
-import { C_DS, C_PROJECT, MANUAL, RUN_TCLS, RUN_TREG, flat, waitRun } from './acc-common-C';
+import { C_DS, C_PROJECT, MANUAL, RUN_TCLS, RUN_TREG, confirmSettings, flat, waitRun } from './acc-common-C';
 import { startScenario, type Scenario } from './kit';
 import { C_PREP_TAB, prep, dropSettings } from './acc-common-A2R6';
 import { waitJobsIdle } from './acc-common-A2R7';
@@ -25,9 +25,10 @@ async function train(s: Scenario, kind: '結構式資料分類' | '結構式資�
   const pre: string[] = [];
   for (const c of await feats.getByRole('checkbox').all()) if (await c.isChecked()) pre.push(flat(await c.locator('xpath=..').innerText()));
   console.log(`[P06-07] ${kind} 預先勾選的 Feature：${pre.join('、')}`);
+  const skipTo = (s as unknown as { stepNo: number }).stepNo + 3; // 「全部取消」之後的第一個「勾選」
   await s.step(`「Feature 欄位」已預先勾選 ${pre.map((x) => x.split('（')[0]).join('、')}`, feats, undefined, {
     zoom: false,
-    detail: `選好資料集後，會先帶入資料集在「資料清洗」存下的 Feature；本節要用的 Feature 不同，先按「全部取消」再勾選。資料集還沒在「資料清洗」存過設定時不會預先勾選，直接做第 ${kind === '結構式資料分類' ? 10 : 29} 步。`,
+    detail: `選好資料集後，會先帶入資料集在「資料清洗」存下的 Feature；本節要用的 Feature 不同，先按「全部取消」再勾選。資料集還沒在「資料清洗」存過設定時不會預先勾選，直接做第 ${skipTo} 步。`,
   });
   const none = form.getByRole('button', { name: '全部取消', exact: true });
   await none.scrollIntoViewIfNeeded();
@@ -45,10 +46,9 @@ async function train(s: Scenario, kind: '結構式資料分類' | '結構式資�
   await s.step(`「演算法」選「${algo}」`, sel, { select: { label: opts.find((o) => o.startsWith(algo))! } }, {
     detail: `${kind}可選的演算法：${opts.join('、')}。`,
   });
-  await p.evaluate(() => window.scrollTo(0, 0)); // 「設定名稱」在右側固定欄最上方
-  await s.step(`「設定名稱」輸入 ${name}`, form.getByLabel('設定名稱'), { fill: name });
+  const dlg = await confirmSettings(s, form, name);
   await waitJobsIdle('P06-07');
-  await s.step('按「開始訓練」', form.getByRole('button', { name: '開始訓練', exact: true }), 'click');
+  await s.step('按面板下方的「開始訓練」', dlg.getByRole('button', { name: '開始訓練', exact: true }), 'click');
   await expect(p).toHaveURL(/\/training\/runs\/\d+$/, { timeout: 60_000 });
   const runId = /\/training\/runs\/(\d+)/.exec(p.url())![1];
   await s.wait('等待訓練完成', async () => {

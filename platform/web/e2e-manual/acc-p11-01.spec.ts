@@ -21,8 +21,8 @@ test('P11-01 FHIR Resource 分頁與經 Gateway 查詢 FHIR R4', async ({ browse
   before(s, {
     user: 'admin01', admin: true,
     prep: [
-      '**第十一節的事前準備**（十一-1～十一-13 共用，做一次即可）：① admin01 在管理後台「專案管理」新增專案 **ZZ素材_FHIR**（「GPU 群組」不綁定）；② 在這個專案的「成員與權限」加入 **ra01**，角色選 Research Assistant；③ 在「HL7 FHIR 醫療資料交換 → 資料接入與對應」的「對應規則」卡，「內建規則」依序選 sql-patient、csv-encounter、hl7v2-adt、json-lab-observation、monitor-vitals，每選一個按一次「加入」；④ 先做完十一-3、十一-4 的轉換——本節列出的病人與就診資料就是那兩節轉進來的（範例檔隨手冊交付，見十一-3「開始前」）。',
-      `本節第 8 步起改用 **ra01** 登入（ZZ素材_FHIR 的成員），申請 API 存取權杖後在終端機查詢；終端機指令可在平台主機或院內任何能連到 https://192.168.1.97 的電腦執行，需要 curl 與 jq。專案編號：在「API 存取權杖」頁的「專案」欄選 ZZ素材_FHIR 後，欄位下方顯示「專案 ID：${pid}」。頁面上方「目前專案」卡顯示的是頂端「目前專案」所選專案的編號與 DICOMweb／FHIR 網址；先在頂端「目前專案」切到 ZZ素材_FHIR，卡片才會顯示 ${pid}。`,
+      '**第十一節的事前準備**（十一-1～十一-13 共用，做一次即可）：① admin01 在管理後台「專案管理」按「新增專案 ＋」，在右側面板新增專案 **ZZ素材_FHIR**（「GPU 群組」不綁定）；② 在這個專案的「成員與權限」按「＋ 新增成員」，在右側面板加入 **ra01**，角色選 Research Assistant；③ 在「HL7 FHIR 醫療資料交換 → 資料接入與對應」的「對應規則」卡，「內建規則」依序選 sql-patient、csv-encounter、hl7v2-adt、json-lab-observation、monitor-vitals，每選一個按一次「加入」；④ 先做完十一-3、十一-4 的轉換——本節列出的病人與就診資料就是那兩節轉進來的（範例檔隨手冊交付，見十一-3「開始前」）。',
+      `本節第 9 步起改用 **ra01** 登入（ZZ素材_FHIR 的成員），申請 API 存取權杖後在終端機查詢；終端機指令可在平台主機或院內任何能連到 https://192.168.1.97 的電腦執行，需要 curl 與 jq。專案編號：在「API 存取權杖」頁的「專案」欄選 ZZ素材_FHIR 後，欄位下方顯示「專案 ID：${pid}」。頁面上方「目前專案」卡顯示的是頂端「目前專案」所選專案的編號與 DICOMweb／FHIR 網址；先在頂端「目前專案」切到 ZZ素材_FHIR，卡片才會顯示 ${pid}。`,
     ],
   });
   await maskRawTokens(s.ctx);
@@ -33,6 +33,11 @@ test('P11-01 FHIR Resource 分頁與經 Gateway 查詢 FHIR R4', async ({ browse
   const stats = p.getByRole('list', { name: '資源筆數' });
   await expect(stats).not.toContainText('…');
   await s.step('上方列出各類 FHIR 資源的筆數', stats, undefined, { detail: `租戶 ${FHIR_PROJECT}（專案 ${pid}）。筆數依租戶已轉入的資料而定；資料來自十一-3、十一-4 的轉換，新租戶要先做完那兩節。` });
+  const exportCard = p.locator('.ui-card').filter({ has: p.getByRole('heading', { name: '匯出成研究資料集' }) });
+  await expect(exportCard).toBeVisible();
+  await s.step('「匯出成研究資料集」卡（本節不操作）', exportCard, undefined, {
+    detail: '按卡片右上角「匯出成結構式資料集」，可把本專案 FHIR 的病人、檢驗結果與就診整理成一位病人一列的表，建成「數據管理 → 結構式資料」的資料集，之後照一般資料集探索與建模。本節只查看，不匯出。',
+  });
   await s.step('按「Patient」', p.getByRole('tab', { name: 'Patient', exact: true }), 'click');
   await expect(p.getByRole('table', { name: 'Patient 列表' }).locator('tbody tr').first()).not.toContainText('載入中');
   await s.step('「FHIR 資源列表」列出資源編號、識別碼與摘要', p.getByRole('table', { name: 'Patient 列表' }), undefined, { zoom: false });

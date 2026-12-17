@@ -34,15 +34,16 @@ test('P11-05 排程任務自動轉換', async ({ browser }) => {
   await openFhir(s, p, '排程任務');
   await expect(p.getByRole('heading', { level: 1, name: 'FHIR 排程任務' })).toBeVisible();
   const sch = p.getByRole('form', { name: '新增排程' });
-  if (!(await sch.isVisible())) await s.step('按「新增排程」', p.getByRole('button', { name: /新增排程/ }).first(), 'click');
+  await s.step('按「＋ 新增排程」', p.getByRole('button', { name: /^＋\s*新增排程/ }), 'click', { detail: '右側滑出「新增排程」面板。' });
+  await expect(sch).toBeVisible();
   await fillStep(s, `「排程名稱」輸入 ${NAME}`, sch.getByLabel('排程名稱（必填）'), NAME);
   await selectStep(s, `「來源」選 ${SRC.csv}`, sch.locator('#sch-source'), { label: SRC.csv });
   await selectStep(s, '「對應規則」選 csv-encounter', sch.locator('#sch-mapping'), { label: 'csv-encounter' });
   await fillStep(s, '「間隔」輸入 1（每 1 分鐘）', sch.locator('#sch-interval'), '1', { detail: '間隔可設 1～10080 分鐘。' });
-  await s.step('按「新增排程」', sch.getByRole('button', { name: '新增排程' }), 'click');
+  await s.step('按面板下方的「新增排程」', sch.getByRole('button', { name: '新增排程' }), 'click');
   await expect(p.getByText(`已新增排程「${NAME}」`)).toBeVisible();
   const row = p.getByRole('table', { name: '排程列表' }).getByRole('row', { name: new RegExp(NAME) });
-  await s.step('排程清單顯示「下次執行」時間', row);
+  await s.step('面板關閉，排程清單顯示「下次執行」時間', row, undefined, { detail: `右上角顯示「已新增排程「${NAME}」」。` });
   await s.wait('到時間自動執行，「最近結果」顯示成功', async () => {
     await expect(async () => {
       await p.reload();
@@ -59,9 +60,11 @@ test('P11-05 排程任務自動轉換', async ({ browser }) => {
   await s.step('「執行紀錄」有排程自動執行的轉換（觸發：排程）', auto, undefined, { detail: `畫面文字：${(await auto.innerText()).replace(/\s+/g, ' ')}` });
   await s.step('回到「排程任務」分頁', p.getByRole('navigation', { name: 'FHIR 分頁' }).getByRole('link', { name: '排程任務', exact: true }), 'click');
   await s.step('關閉「啟用」開關停用排程', row.getByRole('switch', { name: new RegExp(`啟用 ${NAME}`) }), 'click');
-  await expect(p.getByText(`已停用排程「${NAME}」`)).toBeVisible();
+  const offToast = p.getByRole('status').filter({ hasText: `已停用排程「${NAME}」` });
+  await expect(offToast).toBeVisible();
+  await s.step(`右上角顯示「已停用排程「${NAME}」」`, offToast, undefined, { zoom: false });
   await s.step(`按「刪除 ${NAME}」`, p.getByRole('button', { name: `刪除 ${NAME}`, exact: true }), 'click');
-  const dlg = p.getByRole('dialog');
+  const dlg = p.getByRole('dialog').filter({ has: p.getByRole('button', { name: /刪除/ }) });
   await s.step('在確認視窗按刪除', dlg.getByRole('button').filter({ hasText: /刪除/ }).last(), 'click');
   await expect(row).toHaveCount(0);
   await s.note('排程已刪除');

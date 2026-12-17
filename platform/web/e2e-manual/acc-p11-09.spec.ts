@@ -44,14 +44,16 @@ test('P11-09 流量監測、告警與通知', async ({ browser }) => {
     // 調低門檻
     await openFhir(s, p, 'API Gateway 路由');
     const routes = p.getByRole('table', { name: 'API Gateway 路由' });
-    await s.step('按路由「fhir-rest」', routes.getByRole('button', { name: 'fhir-rest', exact: true }), 'click');
+    await s.step('按路由「fhir-rest」', routes.getByRole('button', { name: 'fhir-rest', exact: true }), 'click', { detail: '右側滑出「編輯路由設定」面板。' });
     const form = p.getByRole('form', { name: '修改路由 fhir-rest' });
     const th = form.getByLabel('每人每分鐘門檻（流量告警，次／分鐘）');
     await expect(th).toHaveValue(String(original));
     await s.step(`「每人每分鐘門檻」原值 ${original}`, th, undefined, { detail: `示範前先記下原值 ${original}，示範後改回。` });
     await filled(s, `示範時暫時改成 ${LOW}`, th, String(LOW));
-    await s.step('按「儲存路由設定」', form.getByRole('button', { name: '儲存路由設定' }), 'click', { detail: '畫面提示「變更會立即生效，影響全平台所有專案與使用中的服務」。' });
-    await expect(p.getByText('已儲存路由「fhir-rest」')).toBeVisible();
+    await s.step('按面板下方的「儲存路由設定」', form.getByRole('button', { name: '儲存路由設定' }), 'click', { detail: '面板提示「變更會立即生效，影響全平台所有專案與使用中的服務」。' });
+    const saved1 = p.getByRole('status').filter({ hasText: '已儲存路由「fhir-rest」' });
+    await expect(saved1).toBeVisible();
+    await s.step('面板關閉，右上角顯示「已儲存路由「fhir-rest」…」', saved1, undefined, { zoom: false, detail: `完整訊息：${(await saved1.innerText()).trim()}` });
 
     // 1 分鐘內查詢 FHIR 超過門檻：ra01 的唯讀 API 存取權杖（鏡頭外申請，只在記憶體；畫面與檔案以 $TOKEN 表示）
     const shownUrl = `https://192.168.1.97/fhir/projects/${pid}/Patient?_count=1`;
@@ -99,19 +101,20 @@ test('P11-09 流量監測、告警與通知', async ({ browser }) => {
     await s.step('「告警紀錄」最新一筆，通知「已寄出」', first, undefined, {
       detail: `每筆列出時間、使用者、60 秒請求數、門檻與通知。告警於第 ${LOW + 1} 次超過門檻時觸發，故記 ${LOW + 1}；同一使用者在同一專案每分鐘只通知一次，之後的請求不再產生新告警。`,
     });
-    await s.step('按這筆右側的箭頭看詳情', first.getByRole('button', { name: /的告警詳情$/ }), 'click');
-    const panel = p.getByRole('complementary').filter({ hasText: '流量告警詳情' });
+    await s.step('按這筆右側的箭頭看詳情', first.getByRole('button', { name: /的告警詳情$/ }), 'click', { detail: '右側滑出「流量告警詳情」面板。' });
+    const panel = p.getByRole('dialog', { name: '流量告警詳情' });
     await expect(panel).toContainText('已寄出');
     const detailText = (await panel.innerText()).replace(/\s+/g, ' ');
     console.log(`[P11-09] 詳情：${detailText}`);
     await s.step('「流量告警詳情」的「通知狀態」為「已寄出」', panel, undefined, { detail: `畫面文字：${detailText.slice(0, 200).replace(/。$/, '')}。告警於第 ${LOW + 1} 次超過門檻時觸發，故詳情記 ${LOW + 1}；同一分鐘只通知一次。` });
-    await p.keyboard.press('Escape');
+    await s.step('按面板右上角的「✕」關閉', panel.getByRole('button', { name: '關閉' }), 'click');
+    await expect(panel).toHaveCount(0);
 
     // 門檻改回原值
     await s.step('按「API Gateway 路由」分頁', p.getByRole('navigation', { name: 'FHIR 分頁' }).getByRole('link', { name: 'API Gateway 路由', exact: true }), 'click');
-    await s.step('按路由「fhir-rest」', routes.getByRole('button', { name: 'fhir-rest', exact: true }), 'click');
+    await s.step('按路由「fhir-rest」', routes.getByRole('button', { name: 'fhir-rest', exact: true }), 'click', { detail: '右側滑出「編輯路由設定」面板。' });
     await filled(s, `「每人每分鐘門檻」改回原值 ${original}`, th, String(original));
-    await s.step('按「儲存路由設定」', form.getByRole('button', { name: '儲存路由設定' }), 'click');
+    await s.step('按面板下方的「儲存路由設定」', form.getByRole('button', { name: '儲存路由設定' }), 'click', { detail: '面板關閉，右上角顯示「已儲存路由「fhir-rest」…」。' });
     await expect(p.getByText('已儲存路由「fhir-rest」')).toBeVisible();
     await expect(routes.locator('tbody tr').filter({ hasText: 'fhir-rest' })).toContainText(String(original));
     await s.step(`路由清單「告警門檻」回到 ${original}`, routes.locator('tbody tr').filter({ hasText: 'fhir-rest' }));

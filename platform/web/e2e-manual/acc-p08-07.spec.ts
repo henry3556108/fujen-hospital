@@ -7,7 +7,7 @@ import { KB_D, LLM_MEMBERS, LLM_PROJECT, MANUAL, ensureZZProject, withApi } from
 import { askB } from './acc-common-B2';
 
 // 八-7 Prompt Engineering＋RAG 混合：同一則對話同時套用 Prompt Template（要求固定的開頭與結尾格式）與 RAG 知識庫（參考來源）。
-// 先示範只用知識庫（不套範本），再同時套用，比較兩次回覆。前提：P08-06 的知識庫。
+// 先示範只用知識庫（不套範本），再在同一個模式的左欄直接套用範本、開新對話後比較兩次回覆。前提：P08-06 的知識庫。
 const TPL = 'ZZ素材_條列回答（個人）';
 const TPL_TEXT = '請先寫「【院內規定摘要】」，再用條列方式回答，最後一行寫「（以上依院內文件整理）」。問題：{input}';
 const Q = '第一停車場的位置和收費是什麼？';
@@ -47,15 +47,13 @@ test('P08-07 Prompt Template 與 RAG 知識庫同時使用', async ({ browser })
   console.log(`[P08-07] 只用 RAG：${(await r1.innerText()).replace(/\s+/g, ' ').slice(0, 240)}`);
   await s.step('只用知識庫：回覆附參考來源', r1, undefined, { detail: `回覆：「${(await r1.innerText()).replace(/\s+/g, ' ').split('參考來源')[0].replace(/^模型[:：]\s*/, '').trim()}」` });
 
-  // RAG＋範本：範本在 Free Chat 模式的左欄選，切回 Chat with Knowledge Base 後保留
-  await s.step('切到「Free Chat」選範本', modes.getByRole('tab', { name: 'Free Chat', exact: true }), 'click');
+  // RAG＋範本：Chat with Knowledge Base 左欄下面就有 Prompt Template，直接套用（不必切到 Free Chat）
   const scope = p.getByRole('tablist', { name: 'Prompt 範圍' });
-  await s.step('左側 Prompt Template 按「個人 Prompt」', scope.getByRole('tab', { name: '個人 Prompt', exact: true }), 'click');
-  await s.step(`點選「${TPL}」套用`.slice(0, 30), p.getByRole('list', { name: 'Prompt 清單' }).getByRole('button', { name: TPL }), 'click');
-  await expect(composer).toContainText(`使用 Prompt：${TPL}`);
-  await s.step('切回「Chat with Knowledge Base」', modes.getByRole('tab', { name: 'Chat with Knowledge Base', exact: true }), 'click', {
-    detail: '切換模式會開始新的對話；已套用的 Prompt 保留。',
+  await s.step('左側 Prompt Template 按「個人 Prompt」', scope.getByRole('tab', { name: '個人 Prompt', exact: true }), 'click', {
+    detail: '「Chat with Knowledge Base」左欄上面選知識庫、下面選 Prompt Template，不必切回 Free Chat。',
   });
+  await s.step(`點選「${TPL}」套用`.slice(0, 30), p.getByRole('list', { name: 'Prompt 清單' }).getByRole('button', { name: TPL }), 'click');
+  await s.step('按「開新對話」', composer.getByRole('button', { name: '開新對話', exact: true }), 'click', { detail: '用新的對話比較套用範本前後的差別；知識庫與範本的選擇都保留。' });
   if ((await kbSel.inputValue()) !== opt) await selectStep(s, `「RAG 知識庫」選 ${KB_D}`, kbSel, opt);
   await expect(composer).toContainText(`使用 Prompt：${TPL}`);
   await s.step('同時選了知識庫並顯示「使用 Prompt」', composer.getByText(`使用 Prompt：${TPL}`));

@@ -14,12 +14,17 @@ test('P09-06 專案指定 GPU 群組', async ({ browser }) => {
   await p.goto('/admin');
   await p.waitForLoadState('networkidle').catch(() => undefined);
   await s.step('按左側選單「專案管理」', sideNav(p).getByRole('link', { name: '專案管理', exact: true }), 'click');
+  await s.step('按右上角「新增專案 ＋」', p.getByRole('button', { name: '新增專案 ＋' }), 'click', { detail: '從右側滑出「新增專案」面板。' });
   const form = p.getByRole('form', { name: '新增專案' });
+  await expect(form).toBeVisible();
   const g = form.getByLabel('GPU 群組');
   const opts = (await g.locator('option').allInnerTexts()).map((x) => x.trim());
+  await g.evaluate((el) => el.scrollIntoView({ block: 'center' }));
   await expandSelect(g);
   await s.step('新增專案時在「GPU 群組」選擇群組', g, undefined, { detail: `選項：${opts.join('、')}。本步只展開選單，未新增專案。` });
   await collapseSelect(g);
+  await s.step('按「取消」關閉面板', form.getByRole('button', { name: '取消', exact: true }), 'click');
+  await expect(form).toBeHidden();
   const projects = p.getByRole('table', { name: '專案列表' });
   await s.step('「專案列表」的「GPU 群組」欄顯示每個專案綁定的群組', projects, undefined, { zoom: false, settle: 2500 });
   await s.step(`點專案名稱「${PRJ_SHARED}」`, projects.getByRole('link', { name: PRJ_SHARED, exact: true }), 'click');

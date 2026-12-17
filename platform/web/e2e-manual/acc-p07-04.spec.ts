@@ -27,7 +27,7 @@ test('P07-04 自動顯示分類與物件偵測結果', async ({ browser }) => {
   const card = grid.getByTestId('image-result').first();
   console.log(`[P07-04] 分類：${flat(await card.innerText())}`);
   await s.step('影像下方自動顯示「分類：類別（機率）」', card, undefined, {
-    detail: '卡片最上方是序號與影像的 Accession Number／病歷號（不是 DICOM 時顯示檔名），下一行是檔名；「分類：」後面是模型判斷的類別與機率（顯示到小數一位，非常接近 100% 時寫「> 99.9%」，接近 0 時寫「< 0.1%」），再下一行列出每個類別各自的機率。多張影像檔名相同也會各自列出。',
+    detail: '卡片最上方是序號與「檢查編號・病歷號」（不是 DICOM 時顯示檔名），下一行是檔名；「分類：」後面是模型判斷的類別與機率（顯示到小數一位，非常接近 100% 時寫「> 99.9%」，接近 0 時寫「< 0.1%」），再下一行列出每個類別各自的機率。多張影像檔名相同也會各自列出。',
   });
   // 物件偵測
   await openModelB(s, DET_MODEL);

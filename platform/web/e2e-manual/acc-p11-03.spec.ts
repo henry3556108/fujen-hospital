@@ -88,7 +88,7 @@ test('P11-03 資料接入與交換：SQL（MySQL）、CSV、HL7 V2、JSON、對�
   before(s, {
     user: 'admin01', admin: true,
     prep: [
-      '先完成第十一節的事前準備（見十一-1「開始前」①～③：租戶專案 ZZ素材_FHIR、成員 ra01、加入內建規則）。第一部分第 32～34 步示範從「內建規則」加入 sql-patient；已照十一-1 ③ 加入時，按「加入」會顯示「資料衝突：對應規則名稱 sql-patient 已存在」，表示已在列表中，直接做下一步。',
+      '先完成第十一節的事前準備（見十一-1「開始前」①～③：租戶專案 ZZ素材_FHIR、成員 ra01、加入內建規則）。第一部分第 37～39 步示範從「內建規則」加入 sql-patient；已照十一-1 ③ 加入時，按「加入」會顯示「資料衝突：對應規則名稱 sql-patient 已存在」，表示已在列表中，直接做下一步。',
       '**示範用 MySQL（給資訊人員，在平台主機執行）**：把範例檔資料夾 `範例檔/十一-3/` 複製到平台主機，在該資料夾執行 `bash zz-mysql-start.sh`（需要 Docker；約 10～60 秒）。腳本以 Docker 起 MySQL 8.4，只綁 192.168.1.97:13306、資料放記憶體，建立資料庫 his、表 patients（20 筆合成病人，內容見 his_patients.sql）與只有 SELECT 權限的帳號 zzreader，最後顯示一次 zzreader 的密碼——第一部分「密碼」欄填這個密碼。示範完（含十一-4）執行 `docker rm -f zz-mysql` 刪除。',
       '**模擬院方介面引擎（第四部分）**：平台原始碼 `platform/tools/mllp-send/mllp_send.py`（範例檔也附一份，只用 Python 3 標準函式庫），放到平台主機的 `~/demo` 資料夾。',
       '**整合用權杖的呼叫（第五部分）**：在 `~/demo` 放範例檔 `adt.hl7`，指令見本節最後「給資訊人員：終端機指令」。',
@@ -105,7 +105,11 @@ test('P11-03 資料接入與交換：SQL（MySQL）、CSV、HL7 V2、JSON、對�
   await openFhir(s, p, '資料接入與對應');
   const form = p.getByRole('form', { name: '新增來源' });
   const kind = form.getByLabel('來源類型');
-  await form.scrollIntoViewIfNeeded();
+  const srcCard = p.locator('.ui-card').filter({ has: p.getByRole('table', { name: '來源列表' }) });
+  const openAdd = srcCard.getByRole('button', { name: /新增來源/ });
+  await openAdd.scrollIntoViewIfNeeded();
+  await s.step('在「資料來源」按「＋ 新增來源」', openAdd, 'click', { detail: '右側滑出「新增來源」面板；每新增一個來源都要先按一次。' });
+  await expect(form).toBeVisible();
   const labels = (await kind.locator('option').allInnerTexts()).map((x) => x.trim());
   await kind.evaluate((el) => el.setAttribute('size', String((el as HTMLSelectElement).options.length)));
   await s.step('「來源類型」的選項', kind, undefined, { detail: `選項：${labels.join('、')}。` });
@@ -129,9 +133,10 @@ test('P11-03 資料接入與交換：SQL（MySQL）、CSV、HL7 V2、JSON、對�
   await expect(pwField).toHaveAttribute('type', 'password');
   await s.step('「密碼」輸入唯讀帳號的密碼（以圓點顯示）', pwField, undefined, { detail: '欄位下方提示「存入後不會再顯示，列表與稽核都只顯示 ****。」' });
   await filled(s, '「查詢」輸入 SELECT 查詢', form.getByLabel('查詢（只能是 SELECT）'), SQL_Q, `查詢內容：${SQL_Q}`);
-  await s.step('按「新增來源」', submit, 'click');
-  await expect(p.getByText(`已新增來源「${SRC_SQL}」`)).toBeVisible();
-  await s.step('出現「已新增來源」', p.getByText(`已新增來源「${SRC_SQL}」`));
+  await s.step('按面板下方的「新增來源」', submit, 'click');
+  const sqlToast = p.getByRole('status').filter({ hasText: `已新增來源「${SRC_SQL}」` });
+  await expect(sqlToast).toBeVisible();
+  await s.step(`面板關閉，右上角顯示「已新增來源「${SRC_SQL}」」`, sqlToast, undefined, { zoom: false, detail: '提示約 5 秒後自動消失。' });
   const sqlRow = p.getByRole('table', { name: '來源列表' }).locator('tbody tr').filter({ hasText: SRC_SQL });
   await sqlRow.scrollIntoViewIfNeeded();
   await expect(sqlRow).toContainText('（密碼：****）');
@@ -145,6 +150,9 @@ test('P11-03 資料接入與交換：SQL（MySQL）、CSV、HL7 V2、JSON、對�
     [SRC.json, 'json', 'JSON', 'zz_labs.json'],
     [SRC_BIG, 'csv', 'CSV', 'zz_encounters_1200.csv'],
   ] as const) {
+    await openAdd.scrollIntoViewIfNeeded();
+    await s.step('按「＋ 新增來源」', openAdd, 'click');
+    await expect(form).toBeVisible();
     await filled(s, `「來源名稱」輸入 ${n}`, name, n);
     await chosen(s, `「來源類型」選「${label}」`, kind, k);
     await form.locator('#src-file').setInputFiles(`${FHIR_DATA}/${file}`);
@@ -153,7 +161,7 @@ test('P11-03 資料接入與交換：SQL（MySQL）、CSV、HL7 V2、JSON、對�
     await s.step(`按「選擇檔案」，選 ${file}（按鈕旁顯示檔名）`, form.locator('.file-picker'), undefined, {
       detail: file === 'zz_encounters_1200.csv' ? '1,200 筆合成門診紀錄（第三部分示範吞吐量用）。選好後檔案內容帶進「內容」欄。' : '選好後檔案內容帶進「內容」欄；也可以直接貼上內容。',
     });
-    await s.step('「內容」帶入檔案後，按「新增來源」', submit, 'click');
+    await s.step('「內容」帶入檔案後，按面板下方的「新增來源」', submit, 'click', { detail: `面板關閉，右上角顯示「已新增來源「${n}」」。` });
     await expect(p.getByText(`已新增來源「${n}」`)).toBeVisible();
   }
   const table = p.getByRole('table', { name: '來源列表' });
@@ -170,10 +178,11 @@ test('P11-03 資料接入與交換：SQL（MySQL）、CSV、HL7 V2、JSON、對�
       await bi.scrollIntoViewIfNeeded();
       const lab = (await bi.locator('option').filter({ hasText: /^sql-patient（/ }).first().innerText()).trim();
       await chosen(s, '「對應規則」卡的「內建規則」選 sql-patient', bi, { label: lab }, `選項文字「${lab}」。新的租戶專案沒有任何對應規則，要先從「內建規則」加入（十一-1 ③）；本節用到的 csv-encounter、hl7v2-adt、json-lab-observation 也用同樣方式各加入一次（本租戶已加入）。`);
-      await s.step('按「加入」', rc.getByRole('button', { name: '加入', exact: true }), 'click', { detail: '已照十一-1 ③ 加入過時，畫面顯示「資料衝突：對應規則名稱 sql-patient 已存在」，表示已在列表中，跳過第 34 步，直接做第 35 步「「來源」選 ZZ素材_病人MySQL」。' });
+      const n0 = (s as unknown as { stepNo: number }).stepNo;
+      await s.step('按「加入」', rc.getByRole('button', { name: '加入', exact: true }), 'click', { detail: `已照十一-1 ③ 加入過時，畫面顯示「資料衝突：對應規則名稱 sql-patient 已存在」，表示已在列表中，跳過第 ${n0 + 2} 步，直接做第 ${n0 + 3} 步「「來源」選 ZZ素材_病人MySQL」。` });
       const ok = p.getByText('已加入對應規則「sql-patient」');
       await expect(ok).toBeVisible();
-      await s.step('出現「已加入對應規則「sql-patient」」', ok);
+      await s.step('右上角顯示「已加入對應規則「sql-patient」」', ok);
     }
   }
 
@@ -217,9 +226,9 @@ test('P11-03 資料接入與交換：SQL（MySQL）、CSV、HL7 V2、JSON、對�
   await expect(p.getByText(`已新增對應規則「${RULE}」`)).toBeVisible();
   const ruleRow = rules.locator('tbody tr').filter({ hasText: RULE });
   await expect(ruleRow).toBeVisible();
-  await s.step('規則列表多一筆「自訂」規則', ruleRow, undefined, { detail: `畫面提示「已新增對應規則「${RULE}」」。` });
+  await s.step('面板關閉，規則列表多一筆「自訂」規則', ruleRow, undefined, { detail: `右上角顯示「已新增對應規則「${RULE}」」。` });
 
-  await s.step('按這一列的「編輯」', ruleRow.getByRole('button', { name: `編輯 ${RULE}` }), 'click');
+  await s.step('按這一列的「編輯」，右側滑出編輯面板', ruleRow.getByRole('button', { name: `編輯 ${RULE}` }), 'click');
   const edit = p.getByRole('form', { name: `編輯對應規則「${RULE}」` });
   await expect(edit).toBeVisible();
   await filled(s, '在規則內容加上「名」欄位', edit.getByLabel('規則內容（JSON）'), JSON.stringify(RULE_V2, null, 2),
@@ -228,7 +237,7 @@ test('P11-03 資料接入與交換：SQL（MySQL）、CSV、HL7 V2、JSON、對�
   await expect(edit.getByRole('list', { name: '檢查結果' })).toContainText('規則格式正確');
   await s.step('按「儲存規則」', edit.getByRole('button', { name: '儲存規則' }), 'click');
   await expect(p.getByText(`已儲存對應規則「${RULE}」`)).toBeVisible();
-  await s.step('出現「已儲存對應規則」', p.getByText(`已儲存對應規則「${RULE}」`));
+  await s.step('面板關閉，右上角顯示「已儲存對應規則」', p.getByText(`已儲存對應規則「${RULE}」`));
 
   await s.step('按這一列的「刪除」', ruleRow.getByRole('button', { name: `刪除 ${RULE}` }), 'click');
   const dlg = p.getByRole('dialog');
@@ -236,7 +245,7 @@ test('P11-03 資料接入與交換：SQL（MySQL）、CSV、HL7 V2、JSON、對�
   await s.step('確認視窗按「確認刪除」', dlg.getByRole('button', { name: '確認刪除' }), 'click', { detail: '過去的執行紀錄會保留；仍有排程使用時無法刪除。' });
   await expect(p.getByText(`已刪除對應規則「${RULE}」`)).toBeVisible();
   await expect(ruleRow).toHaveCount(0);
-  await s.step('出現「已刪除對應規則」', p.getByText(`已刪除對應規則「${RULE}」`));
+  await s.step('右上角顯示「已刪除對應規則」', p.getByText(`已刪除對應規則「${RULE}」`));
   await rules.scrollIntoViewIfNeeded();
   await s.step(`規則列表不再有 ${RULE}`, rules, undefined, { zoom: false });
 
@@ -244,7 +253,7 @@ test('P11-03 資料接入與交換：SQL（MySQL）、CSV、HL7 V2、JSON、對�
   await s.step('內建規則 hl7v2-adt 按「檢視」', adtRow.getByRole('button', { name: '檢視 hl7v2-adt' }), 'click');
   const view = p.getByRole('form', { name: '檢視內建規則「hl7v2-adt」' });
   await expect(view).toBeVisible();
-  await s.step('內建規則唯讀，顯示完整規則內容', view, undefined, { zoom: false, detail: '畫面提示「內建規則唯讀。要修改請按下方「複製為自訂規則」。」' });
+  await s.step('右側滑出面板：內建規則唯讀，顯示完整規則內容', view, undefined, { zoom: false, detail: '畫面提示「內建規則唯讀。要修改請按下方「複製為自訂規則」。」' });
   await s.step('按「複製為自訂規則」', view.getByRole('button', { name: '複製為自訂規則' }), 'click');
   const copy = p.getByRole('form', { name: '新增自訂規則' });
   await expect(copy.getByLabel('規則名稱（必填）')).toHaveValue(/hl7v2-adt-自訂/);
@@ -252,7 +261,7 @@ test('P11-03 資料接入與交換：SQL（MySQL）、CSV、HL7 V2、JSON、對�
   await s.step('按「儲存規則」', copy.getByRole('button', { name: '儲存規則' }), 'click');
   await expect(p.getByText(`已新增對應規則「${RULE_COPY}」`)).toBeVisible();
   await rules.scrollIntoViewIfNeeded();
-  await s.step('規則列表：內建規則與自訂複本', rules, undefined, { zoom: false });
+  await s.step('面板關閉，規則列表：內建規則與自訂複本', rules, undefined, { zoom: false });
 
   // 內建規則從專案「移除」（內建規則本身不刪），再從「內建規則」選單加回。選沒有排程使用的 json-lab-observation。
   const BI = 'json-lab-observation';
@@ -268,7 +277,7 @@ test('P11-03 資料接入與交換：SQL（MySQL）、CSV、HL7 V2、JSON、對�
   const rmOk = p.getByText(`已從專案移除內建規則「${BI}」`);
   await expect(rmOk).toBeVisible();
   await expect(biRow).toHaveCount(0);
-  await s.step(`出現「已從專案移除內建規則「${BI}」」`, rmOk);
+  await s.step(`右上角顯示「已從專案移除內建規則「${BI}」」`, rmOk);
   const biSel = rulesCard.locator('#builtin-mapping');
   await biSel.scrollIntoViewIfNeeded();
   const biLabel = (await biSel.locator('option').filter({ hasText: new RegExp(`^${BI}（`) }).first().innerText()).trim();
@@ -276,7 +285,7 @@ test('P11-03 資料接入與交換：SQL（MySQL）、CSV、HL7 V2、JSON、對�
   await s.step('按「加入」', rulesCard.getByRole('button', { name: '加入', exact: true }), 'click');
   await expect(p.getByText(`已加入對應規則「${BI}」`)).toBeVisible();
   await expect(biRow).toBeVisible();
-  await s.step(`出現「已加入對應規則「${BI}」」，內建規則回到列表`, biRow, undefined, { detail: '移除後可隨時從「內建規則」選單加回；過去的執行紀錄不受影響。' });
+  await s.step(`內建規則回到列表`, biRow, undefined, { detail: `右上角顯示「已加入對應規則「${BI}」」。移除後可隨時從「內建規則」選單加回；過去的執行紀錄不受影響。` });
 
   // ---------------------------------------------------------------- 三、吞吐量
   s.section('三、上千筆資料的交換：處理筆數、耗時與吞吐量', '1,200 筆門診紀錄引用病人 SYN-42-0001～0020，要先把這 20 位病人轉進 FHIR（來源 ZZ素材_入院HL7、規則 hl7v2-adt）；已轉過的病人以識別碼更新，不會重複。');
@@ -350,21 +359,26 @@ test('P11-03 資料接入與交換：SQL（MySQL）、CSV、HL7 V2、JSON、對�
   });
   const routesTable = p.getByRole('table', { name: 'MLLP 來源對應' });
   await routesTable.scrollIntoViewIfNeeded();
+  const n1 = (s as unknown as { stepNo: number }).stepNo;
   await s.step(`新增前先看「來源對應」列表有沒有 ${srcIp}／SIM_HIS／SIM_HOSP 這一組`, routesTable, undefined, {
     zoom: false,
-    detail: `同一組「來源 IP＋MSH-3＋MSH-4」只能有一筆對應（停用的也算），重複新增會顯示「資料驗證失敗：相同來源與傳送端的對應已存在」；對應建立後不能改專案。依列表判斷：① 沒有這一組（本例）→ 照下面步驟新增。② 有這一組，「專案」欄是你要用的租戶（本例 ${FHIR_PROJECT}）→ 不必新增，按該列「啟用」後跳到第 93 步「主機執行 mllp_send.py，平台回 AA 已寫入」。③ 有這一組，但「專案」欄是別的專案 → 不要按「啟用」（啟用後訊息會寫進那個專案），改用自訂傳送端：在 ~/demo 執行 python3 -c "import mllp_send as m; [open(f'my_{k}.hl7', 'w').write(v.replace('|SIM_HIS|', '|MY_HIS|')) for k, v in m.samples().items()]" 產生 MSH-3 為 MY_HIS 的 my_adt.hl7、my_oru.hl7（MY_HIS 換成沒人用過的代號），下面「傳送端應用程式（MSH-3）」改填同一個代號，之後送出的指令改成 python3 mllp_send.py 192.168.1.97 30575 my_adt.hl7 my_oru.hl7（停用後再送一次用 my_adt.hl7）。`,
+    detail: `同一組「來源 IP＋MSH-3＋MSH-4」只能有一筆對應（停用的也算），重複新增會顯示「資料驗證失敗：相同來源與傳送端的對應已存在」；對應建立後不能改專案。依列表判斷：① 沒有這一組（本例）→ 照下面步驟新增。② 有這一組，「專案」欄是你要用的租戶（本例 ${FHIR_PROJECT}）→ 不必新增，按該列「啟用」後跳到第 ${n1 + 10} 步「主機執行 mllp_send.py，平台回 AA 已寫入」。③ 有這一組，但「專案」欄是別的專案 → 不要按「啟用」（啟用後訊息會寫進那個專案），改用自訂傳送端：在 ~/demo 執行 python3 -c "import mllp_send as m; [open(f'my_{k}.hl7', 'w').write(v.replace('|SIM_HIS|', '|MY_HIS|')) for k, v in m.samples().items()]" 產生 MSH-3 為 MY_HIS 的 my_adt.hl7、my_oru.hl7（MY_HIS 換成沒人用過的代號），下面「傳送端應用程式（MSH-3）」改填同一個代號，之後送出的指令改成 python3 mllp_send.py 192.168.1.97 30575 my_adt.hl7 my_oru.hl7（停用後再送一次用 my_adt.hl7）。`,
   });
   const rf = p.getByRole('form', { name: '新增 MLLP 對應' });
-  await rf.scrollIntoViewIfNeeded();
+  await s.step('「來源對應」卡按「新增對應 ＋」', p.getByRole('button', { name: /^新增對應\s*＋/ }), 'click', { detail: '右側滑出「新增 MLLP 對應」面板。' });
+  await expect(rf).toBeVisible();
   await filled(s, `「名稱」輸入 ${ROUTE}`, rf.getByLabel('名稱', { exact: true }), ROUTE, '名稱不能和已有的對應重複。');
   await filled(s, `「來源 IP 或網段」輸入 ${srcIp}`, rf.getByLabel('來源 IP 或網段'), srcIp);
   await filled(s, '「傳送端應用程式（MSH-3）」輸入 SIM_HIS', rf.getByLabel('傳送端應用程式（MSH-3）'), 'SIM_HIS');
   await filled(s, '「傳送端機構（MSH-4，選填）」輸入 SIM_HOSP', rf.getByLabel(/傳送端機構（MSH-4/), 'SIM_HOSP');
   await chosen(s, `「專案」選 ${FHIR_PROJECT}`, rf.getByLabel('專案', { exact: true }), { label: FHIR_PROJECT });
-  await s.step('按「新增對應」', rf.getByRole('button', { name: '新增對應' }), 'click');
+  await s.step('按面板下方的「新增對應」', rf.getByRole('button', { name: '新增對應' }), 'click');
   const routeRow = p.getByRole('table', { name: 'MLLP 來源對應' }).locator('tbody tr').filter({ hasText: ROUTE });
   await expect(routeRow).toContainText('啟用');
-  await s.step('「來源對應」多一筆，狀態「啟用」', routeRow);
+  const routeToast = p.getByRole('status').filter({ hasText: '已新增對應：' });
+  await expect(routeToast).toBeVisible();
+  const routeMsg = (await routeToast.innerText()).replace(/\s+/g, ' ').trim();
+  await s.step('面板關閉，「來源對應」多一筆，狀態「啟用」', routeRow, undefined, { detail: `右上角顯示「${routeMsg}」。` });
   const routeUrl = p.url();
 
   const send1 = run('python3', ['mllp_send.py', '192.168.1.97', '30575', '--sample', 'adt', '--sample', 'oru'], { cwd: MLLP_DIR });
@@ -376,7 +390,7 @@ test('P11-03 資料接入與交換：SQL（MySQL）、CSV、HL7 V2、JSON、對�
 
   await s.step('按這一列的「停用」', routeRow.getByRole('button', { name: '停用' }), 'click');
   await expect(routeRow).toContainText('停用');
-  await s.step('狀態變成「停用」', routeRow, undefined, { detail: '畫面提示「之後這個來源送來的訊息回 AR 拒收」。' });
+  await s.step('狀態變成「停用」', routeRow, undefined, { detail: `右上角顯示「已停用「${ROUTE}」：之後這個來源送來的訊息回 AR 拒收。」` });
   const send2 = run('python3', ['mllp_send.py', '192.168.1.97', '30575', '--sample', 'adt'], { cwd: MLLP_DIR });
   console.log(`[P11-03] MLLP 送出（停用）：${send2.trim()}`);
   expect(send2).toContain('AR');
@@ -415,7 +429,8 @@ test('P11-03 資料接入與交換：SQL（MySQL）、CSV、HL7 V2、JSON、對�
   await s.step('按左側選單的「院方介接」', sideNav(p).getByRole('link', { name: '院方介接', exact: true }), 'click');
   await s.step('按「整合用權杖」分頁', p.getByRole('navigation', { name: '院方介接分頁' }).getByRole('link', { name: '整合用權杖' }), 'click');
   const tf = p.getByRole('form', { name: '建立整合用權杖' });
-  await tf.scrollIntoViewIfNeeded();
+  await s.step('按「建立整合用權杖 ＋」', p.getByRole('button', { name: /^建立整合用權杖\s*＋/ }), 'click', { detail: '右側滑出「建立整合用權杖」面板。' });
+  await expect(tf).toBeVisible();
   await filled(s, `「名稱（必填）」輸入 ${ITOK}`, tf.getByLabel('名稱（必填）'), ITOK);
   await chosen(s, `「專案」選 ${FHIR_PROJECT}`, tf.getByLabel('專案'), { label: FHIR_PROJECT });
   const chans = tf.getByRole('group', { name: /可用端點/ });
@@ -431,16 +446,18 @@ test('P11-03 資料接入與交換：SQL（MySQL）、CSV、HL7 V2、JSON、對�
   });
   // 權杖原文從建立 API 的回應取得（畫面上已由 maskTokens 遮住，截圖與錄影都看不到原文）
   const resp = p.waitForResponse((r) => r.request().method() === 'POST' && /\/api\/admin\/integration-tokens$/.test(r.url()));
-  await s.step('按「建立權杖」', tf.getByRole('button', { name: '建立權杖' }), 'click');
+  await s.step('按面板下方的「建立權杖」', tf.getByRole('button', { name: '建立權杖' }), 'click');
   const raw = String(((await (await resp).json()) as { token: string }).token);
   expect(raw.startsWith('fji_')).toBe(true);
   const created = p.locator('section[aria-label="新的整合用權杖"]');
   await expect(created).toBeVisible();
   await expect(created).not.toContainText(raw);
-  await s.step('顯示權杖原文（本圖已遮住）與使用方式', created, undefined, {
+  await s.step('面板顯示權杖原文（本圖已遮住）與使用方式', created, undefined, {
     zoom: false,
-    detail: '畫面提示「這是唯一一次顯示完整權杖，請立即複製並交給院方設定在介面引擎；離開後無法再查看，遺失只能撤銷後重新建立。」本手冊截圖與錄影以 fji_**** 遮住權杖。',
+    detail: '面板標題改成「新的整合用權杖」，提示「這是唯一一次顯示完整權杖，請立即複製並交給院方設定在介面引擎；離開後無法再查看，遺失只能撤銷後重新建立。」本手冊截圖與錄影以 fji_**** 遮住權杖。這時點面板外的遮罩不會關閉面板。',
   });
+  await s.step('複製權杖後，按「我已複製，關閉」', created.getByRole('button', { name: '我已複製，關閉' }), 'click', { detail: '面板關閉，回到整合用權杖列表。' });
+  await expect(created).toHaveCount(0);
   const tokUrl = p.url();
 
   // 終端機（~/demo，放範例檔 adt.hl7）：整合用權杖以環境變數 ITOKEN 帶入，指令文字與手冊相同；輸出遮住權杖
@@ -482,7 +499,7 @@ test('P11-03 資料接入與交換：SQL（MySQL）、CSV、HL7 V2、JSON、對�
   await s.step('確認視窗按「確認撤銷」', p.getByRole('dialog').getByRole('button', { name: '確認撤銷' }), 'click');
   await expect(p.getByText(`已撤銷「${ITOK}」`)).toBeVisible();
   await expect(irow).toContainText('已撤銷');
-  await s.step('狀態變成「已撤銷」', irow, undefined, { detail: '畫面提示「之後用這張權杖送來的資料一律拒收。」' });
+  await s.step('狀態變成「已撤銷」', irow, undefined, { detail: `右上角顯示「已撤銷「${ITOK}」。之後用這張權杖送來的資料一律拒收。」` });
   const o5 = runT(cmdOk.replace(/; jq .*$/, '; cat resp.json; echo'));
   const cmd5 = cmdOk.replace(/; jq .*$/, '; cat resp.json; echo');
   console.log(`[P11-03] 撤銷後：${o5.replace(/\s+/g, ' ')}`);
@@ -522,9 +539,11 @@ test('P11-03 資料接入與交換：SQL（MySQL）、CSV、HL7 V2、JSON、對�
   console.log(`[P11-03] 稽核（權杖操作者）：${(await audit.locator('tbody tr').allInnerTexts()).slice(0, 5).map((x) => x.replace(/\s+/g, ' ')).join(' ／ ')}`);
   await s.step('列出這張權杖的送入（fhir.hl7v2.receive）與被拒紀錄', audit, undefined, { zoom: false });
   await s.step('點送入成功的那一筆', okRow, 'click');
-  const detailPanel = p.getByRole('complementary').filter({ hasText: '操作詳情' }).first();
+  const detailPanel = p.getByRole('dialog', { name: '操作詳情' });
   await expect(detailPanel).toContainText('fhir.hl7v2.receive');
-  await s.step('「操作詳情」：操作者、對象與寫入結果', detailPanel, undefined, { zoom: false, detail: `畫面文字：${(await detailPanel.innerText()).replace(/\s+/g, ' ').slice(0, 300)}` });
+  await s.step('右側滑出「操作詳情」：操作者、對象與寫入結果', detailPanel, undefined, { zoom: false, detail: `畫面文字：${(await detailPanel.innerText()).replace(/\s+/g, ' ').slice(0, 300)}` });
+  await s.step('按面板右上角的「✕」關閉', detailPanel.getByRole('button', { name: '關閉' }), 'click');
+  await expect(detailPanel).toHaveCount(0);
   await s.finish();
   dropRepeatedStepHeads(path.join(ROOT, '手冊/md/片段', MANUAL, 'P11-03.md'));
 });
