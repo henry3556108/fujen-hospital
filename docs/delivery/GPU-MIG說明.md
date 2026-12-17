@@ -40,7 +40,7 @@ GPU 0: NVIDIA RTX PRO 6000 Blackwell Workstation Edition (UUID: GPU-1fbbcd09-…
 
 - 同冊第 8 頁 A-03 第 3 點（GPU 使用模式：獨占單一 GPU 訓練 1 次、共享排程 3 件工作）與第 10 頁 C-01 第 4 點（佇列「依序或依時間片共享方式分配 GPU 資源」）以獨占＋時間片為驗收方式。區塊模式下，「依序」＝獨占池依號碼牌排隊、「時間片共享」＝共享池多件工作同時在同一區塊執行（GPU 運算單元仍由驅動以時間片輪流使用）。
 - 全冊搜尋不到「MIG」字樣（修訂版已移除 MIG 條文）。
-- 實作（2026-12-15 起，規格 `docs/specs/gpu-ticket-vram.md`）：平台以「**區塊**」為單位分配 GPU。每個區塊＝所在實體卡＋大小（MiB）＋池（獨占／共享）；單卡與三卡用同一套邏輯，只是區塊設定不同。工作送出時宣告 VRAM，平台在每個池各自發號碼牌、嚴格照號碼放行（Kueue ClusterQueue `gpu-exclusive`／`gpu-shared`，`StrictFIFO`）。區塊在平台「運算資源」→「共享排程設定」調整。多台伺服器的設定見 `docs/delivery/正式環境新增節點.md`。
+- 實作（2026-12-15 起，規格 `docs/specs/gpu-ticket-vram.md`）：平台以「**區塊**」為單位分配 GPU。每個區塊＝所在實體卡＋大小（MiB）＋池（獨占／共享）；單卡與三卡用同一套邏輯，只是區塊設定不同。工作送出時宣告 VRAM，平台在每個池各自發號碼牌、嚴格照號碼放行（Kueue ClusterQueue `gpu-exclusive`／`gpu-shared`，`StrictFIFO`）。區塊在平台「GPU／CPU 伺服器管理」→「GPU 容量與區塊」調整。多台伺服器的設定見 `docs/delivery/正式環境新增節點.md`。
 
 > 工作計畫書對應段落與頁碼：本文件未取得工作計畫書檔案，待專案經理補上。
 
@@ -99,5 +99,5 @@ GPU 0: NVIDIA RTX PRO 6000 Blackwell Workstation Edition (UUID: GPU-1fbbcd09-…
 6. **device plugin**：MIG 與 time-slicing 擇一（區塊模式下平台訓練工作不經 device plugin，只有常駐服務使用）。`nvdp-config` 改為 `version: v1` 加 `flags: {migStrategy: single}`（所有實例同大小，仍回報 `nvidia.com/gpu`）或 `mixed`（回報 `nvidia.com/mig-<g>g.<mem>gb` 等資源）；
    注意平台的區塊仍以實體卡記帳，啟用 MIG 後要改程式讓區塊對應 MIG 實例。
 7. **Kueue**：區塊模式的 ClusterQueue 用平台自訂資源（`platform/gpu-block`、`platform/vram-mib`、`platform/gpu-shared`），不是 `nvidia.com/gpu`；改用 MIG 時要讓平台以 MIG 實例 UUID 當作區塊所在的「卡」（需改程式 `platform/api/app/scheduling/kube.py`、`placement.py`）。
-8. **平台區塊與群組**：在「運算資源」→「共享排程設定」把區塊改成對應 MIG 實例；「GPU 群組」的 GPU 數量改成區塊數。
+8. **平台區塊與群組**：在「GPU／CPU 伺服器管理」→「GPU 容量與區塊」把區塊改成對應 MIG 實例；「GPU 群組」的 GPU 數量改成區塊數。
 9. **退回**：停用工作 → `sudo nvidia-smi mig -dci && sudo nvidia-smi mig -dgi` → `sudo nvidia-smi -i 0 -mig 0` → 重設 GPU → 恢復 time-slicing 的 `nvdp-config`、區塊設定與 Ollama／MONAI Label 副本數。
