@@ -112,7 +112,7 @@ export function FlowChart({
         const kind = NODE_KIND[n.type] ?? { label: n.type, icon: 'cube' as IconName };
         const status = statuses?.get(n.id);
         const desc = describe?.(n) ?? '';
-        const kindText = `${kind.label}${desc ? `：${desc}` : ''}`;
+        const kindText = `${kind.label}${desc ? `：${desc}` : ''}${n.type === 'condition' ? `（${branchText(n)}）` : ''}`;
         const cls = `llm-flow__node llm-flow__node--${n.type} ${status === 'failed' ? 'llm-flow__node--failed' : ''}`;
         const body = (
           <>
@@ -120,15 +120,8 @@ export function FlowChart({
               <Icon name={kind.icon} />
             </span>
             <span className="llm-flow__title">{n.id}</span>
-            <span className="visually-hidden">{kindText}</span>
-            {n.type === 'condition' && (
-              <span className="llm-flow__branch" title={branchText(n)}>
-                <span aria-hidden="true">
-                  ✓ {String(n.then ?? '—')} ✗ {String(n.else ?? '—')}
-                </span>
-                <span className="visually-hidden">{branchText(n)}</span>
-              </span>
-            )}
+            <span className="visually-hidden">{`${kind.label}${desc ? `：${desc}` : ''}`}</span>
+            {n.type === 'condition' && <span className="visually-hidden">{branchText(n)}</span>}
             {status && (
               <span className={`llm-flow__status llm-flow__status--${nodeStatus(status).tone}`} title={nodeStatus(status).label}>
                 <span className="visually-hidden">{nodeStatus(status).label}</span>
@@ -233,6 +226,7 @@ function finalAnswer(run: WorkflowRun, def: Definition): string | null {
 
 function RunSummary({ run, def, sectionRef }: { run: WorkflowRun; def: Definition; sectionRef?: Ref<HTMLElement> }) {
   const answer = finalAnswer(run, def);
+  const [full, setFull] = useState(false);
   return (
     <section ref={sectionRef} tabIndex={-1} className="llm-run" aria-label="上次執行結果">
       <div className="llm-run__head">
@@ -271,10 +265,18 @@ function RunSummary({ run, def, sectionRef }: { run: WorkflowRun; def: Definitio
       </details>
       {answer !== null && (
         <div className="llm-run__answer">
-          <h4>最終回答</h4>
-          <p className="llm-pre">{answer}</p>
+          <div className="llm-field-head">
+            <h4>最終回答</h4>
+            <button type="button" className="btn btn--ghost btn--small" onClick={() => setFull(true)}>
+              <Icon name="external" /> 看完整回答
+            </button>
+          </div>
+          <p className="llm-pre llm-run__clamp">{answer}</p>
         </div>
       )}
+      <SlideOver open={full && answer !== null} title={`執行 #${run.id} 最終回答`} width="40rem" onClose={() => setFull(false)}>
+        <p className="llm-pre">{answer}</p>
+      </SlideOver>
     </section>
   );
 }

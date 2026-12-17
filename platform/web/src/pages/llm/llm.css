@@ -726,7 +726,7 @@ textarea.input {
   align-items: center;
   gap: var(--space-2);
   width: 100%;
-  min-height: 2.25rem;
+  min-height: 2rem;
   padding: var(--space-1) var(--space-2);
   border: 1px solid transparent;
   border-radius: var(--radius-sm);
@@ -775,15 +775,6 @@ button.llm-flow__node:focus-visible {
   min-width: 0;
   overflow: hidden;
   font-weight: 600;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.llm-flow__branch {
-  flex: none;
-  max-width: 45%;
-  overflow: hidden;
-  color: var(--color-text-muted);
-  font-size: var(--font-size-caption);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -883,6 +874,14 @@ button.llm-flow__node:focus-visible {
   gap: var(--space-2);
   margin: 0;
   font-size: inherit;
+}
+
+/* 執行結果：最終回答只顯示前幾行，完整內容在滑出面板 */
+.llm-run__clamp {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 6;
 }
 
 /* 執行結果 */
