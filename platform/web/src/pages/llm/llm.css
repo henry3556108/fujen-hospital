@@ -827,8 +827,10 @@ button.llm-flow__node:focus-visible {
 .llm-wf__jsonfield {
   height: 100%;
 }
-.llm-wf__json {
-  min-height: calc(100vh - 16rem);
+/* .input 的 min-height 在 app.css（較晚載入），這裡要加權重才蓋得過 */
+.input.llm-wf__json {
+  min-height: max(20rem, calc(100vh - 16rem));
+  resize: vertical;
 }
 .llm-hint {
   position: relative;
