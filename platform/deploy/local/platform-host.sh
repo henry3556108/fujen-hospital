@@ -349,6 +349,9 @@ update_keycloak_clients() {  # 依 realm 檔的預設網址，加上目前 IP �
   # 改了 master 的網址，剛才登入的 token 簽發者跟著變：重新登入一次再改 client
   docker_cmd "${kc[@]}" config credentials --server http://localhost:8080 --realm master \
     --user "$KC_ADMIN_USER" --password "$KC_ADMIN_PASSWORD" >/dev/null
+  # 登入頁只提供繁體中文（realm 檔只在第一次建立時匯入；升級的舊 realm 在這裡補上，不再出現英文版與語言切換）
+  docker_cmd "${kc[@]}" update realms/ai-platform -s internationalizationEnabled=true \
+    -s 'supportedLocales=["zh-Hant"]' -s defaultLocale=zh-Hant >/dev/null
   for pair in "ai-platform-web:9443" "ai-platform-ohif:9444"; do
     local client="${pair%%:*}" port="${pair##*:}"
     local id

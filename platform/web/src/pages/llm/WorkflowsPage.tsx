@@ -86,44 +86,137 @@ function parse(text: string): Definition | null {
   }
 }
 
-/** 節點流程圖預覽（方塊＋箭頭，唯讀；設計稿 B15） */
-export function FlowChart({ def, statuses, describe }: { def: Definition; statuses?: Map<string, string>; describe?: (n: WorkflowNode) => string }) {
+/** 條件節點的分支（符合／不符合）文字 */
+const branchText = (n: WorkflowNode) => `符合 → ${String(n.then ?? '—')}；不符合 → ${String(n.else ?? '—')}`;
+
+/**
+ * 節點流程圖預覽（唯讀；設計稿 B15）。每個節點一行：圖示、名稱、執行狀態點；
+ * 種類與資料來源放在提示文字（滑鼠停留）與螢幕閱讀器文字，給 onSelect 時整行可點開看細節。
+ */
+export function FlowChart({
+  def,
+  statuses,
+  describe,
+  onSelect,
+}: {
+  def: Definition;
+  statuses?: Map<string, string>;
+  describe?: (n: WorkflowNode) => string;
+  onSelect?: (n: WorkflowNode) => void;
+}) {
   const order = flowOrder(def);
   if (order.length === 0) return <p className="text-muted">定義裡還沒有節點。</p>;
   return (
     <ol className="llm-flow" aria-label="節點流程圖">
-      {order.map((n, i) => {
+      {order.map((n) => {
         const kind = NODE_KIND[n.type] ?? { label: n.type, icon: 'cube' as IconName };
         const status = statuses?.get(n.id);
+        const desc = describe?.(n) ?? '';
+        const kindText = `${kind.label}${desc ? `：${desc}` : ''}`;
+        const cls = `llm-flow__node llm-flow__node--${n.type} ${status === 'failed' ? 'llm-flow__node--failed' : ''}`;
+        const body = (
+          <>
+            <span className="llm-flow__icon" aria-hidden="true">
+              <Icon name={kind.icon} />
+            </span>
+            <span className="llm-flow__title">{n.id}</span>
+            <span className="visually-hidden">{kindText}</span>
+            {n.type === 'condition' && (
+              <span className="llm-flow__branch" title={branchText(n)}>
+                <span aria-hidden="true">
+                  ✓ {String(n.then ?? '—')} ✗ {String(n.else ?? '—')}
+                </span>
+                <span className="visually-hidden">{branchText(n)}</span>
+              </span>
+            )}
+            {status && (
+              <span className={`llm-flow__status llm-flow__status--${nodeStatus(status).tone}`} title={nodeStatus(status).label}>
+                <span className="visually-hidden">{nodeStatus(status).label}</span>
+              </span>
+            )}
+          </>
+        );
         return (
           <li key={n.id} className="llm-flow__step">
-            {i > 0 && <span className="llm-flow__arrow" aria-hidden="true" />}
-            <div className={`llm-flow__node llm-flow__node--${n.type} ${status === 'failed' ? 'llm-flow__node--failed' : ''}`}>
-              <span className="llm-flow__icon" aria-hidden="true">
-                <Icon name={kind.icon} />
-              </span>
-              <span className="llm-flow__text">
-                <span className="llm-flow__title">{n.id}</span>
-                <span className="llm-flow__kind">
-                  {kind.label}
-                  {describe?.(n) ? `：${describe(n)}` : ''}
-                </span>
-                {n.type === 'condition' && (
-                  <span className="llm-flow__branch">
-                    符合 → {String(n.then ?? '—')}；不符合 → {String(n.else ?? '—')}
-                  </span>
-                )}
-              </span>
-              {status && <Badge tone={nodeStatus(status).tone}>{nodeStatus(status).label}</Badge>}
-            </div>
+            {onSelect ? (
+              <button type="button" className={cls} title={`${kindText}（點一下看細節）`} onClick={() => onSelect(n)}>
+                {body}
+              </button>
+            ) : (
+              <div className={cls} title={kindText}>
+                {body}
+              </div>
+            )}
           </li>
         );
       })}
       <li className="llm-flow__step">
-        <span className="llm-flow__arrow" aria-hidden="true" />
         <span className="llm-flow__end">結束</span>
       </li>
     </ol>
+  );
+}
+
+/** 節點定義裡要給人看的內容（Prompt、範本、判斷條件），其餘放在「節點定義 JSON」 */
+function nodeText(n: WorkflowNode): { label: string; value: string }[] {
+  const out: { label: string; value: string }[] = [];
+  if (typeof n.prompt === 'string') out.push({ label: 'Prompt', value: n.prompt });
+  if (typeof n.template === 'string') out.push({ label: '文字範本', value: n.template });
+  if (typeof n.query === 'string') out.push({ label: '查詢', value: n.query });
+  if (n.type === 'condition') {
+    const cond = [n.key, n.operator, n.value].filter((x) => x !== undefined && x !== null).map(String).join(' ');
+    if (cond) out.push({ label: '判斷條件', value: cond });
+    out.push({ label: '分支', value: branchText(n) });
+  }
+  if (typeof n.output === 'string') out.push({ label: '輸出欄位', value: n.output });
+  return out;
+}
+
+/** 點節點後的滑出面板：種類、資料來源、Prompt；有執行紀錄時加上這次的狀態與輸出 */
+function NodeDetail({ node, describe, run }: { node: WorkflowNode; describe: (n: WorkflowNode) => string; run: WorkflowRun | null }) {
+  const kind = NODE_KIND[node.type] ?? { label: node.type, icon: 'cube' as IconName };
+  const rec = [...(run?.nodes ?? [])].reverse().find((r) => r.node === node.id);
+  const source = describe(node);
+  return (
+    <div className="stack">
+      <dl className="llm-node-facts">
+        <div className="llm-node-facts__row">
+          <dt>種類</dt>
+          <dd>{kind.label}</dd>
+        </div>
+        {source && (
+          <div className="llm-node-facts__row">
+            <dt>資料來源</dt>
+            <dd>{source}</dd>
+          </div>
+        )}
+        {nodeText(node).map((t) => (
+          <div key={t.label} className="llm-node-facts__row">
+            <dt>{t.label}</dt>
+            <dd className="llm-pre">{t.value}</dd>
+          </div>
+        ))}
+      </dl>
+      {rec ? (
+        <section className="stack" aria-label="上次執行">
+          <h3 className="llm-node-facts__head">
+            上次執行 <Badge tone={nodeStatus(rec.status).tone}>{nodeStatus(rec.status).label}</Badge>
+          </h3>
+          {rec.error && <Alert tone="error">{rec.error}</Alert>}
+          {rec.context_source && <p className="text-muted">脈絡來源：{rec.context_source}</p>}
+          <details className="llm-node-result__more">
+            <summary>節點輸出</summary>
+            <CodeBlock title="節點輸出" language="json" code={JSON.stringify(rec.state_out ?? {}, null, 2)} />
+          </details>
+        </section>
+      ) : (
+        <p className="text-muted">這個節點還沒有執行紀錄。</p>
+      )}
+      <details className="llm-node-result__more">
+        <summary>節點定義 JSON</summary>
+        <CodeBlock title="節點定義" language="json" code={JSON.stringify(node, null, 2)} />
+      </details>
+    </div>
   );
 }
 
@@ -160,7 +253,9 @@ function RunSummary({ run, def, sectionRef }: { run: WorkflowRun; def: Definitio
         </p>
       )}
       {run.status === 'failed' && run.error && <Alert tone="error">{run.error}</Alert>}
-      <ol className="llm-run__nodes" aria-label="執行紀錄">
+      <details className="llm-node-result__more">
+        <summary>各節點狀態（{(run.nodes ?? []).length}）</summary>
+        <ol className="llm-run__nodes" aria-label="執行紀錄">
         {(run.nodes ?? []).map((n) => (
           <li key={n.seq} className={`llm-run__node llm-run__node--${n.status}`}>
             <Icon name={n.status === 'succeeded' ? 'success' : n.status === 'failed' ? 'error' : 'info'} />
@@ -172,7 +267,8 @@ function RunSummary({ run, def, sectionRef }: { run: WorkflowRun; def: Definitio
             </span>
           </li>
         ))}
-      </ol>
+        </ol>
+      </details>
       {answer !== null && (
         <div className="llm-run__answer">
           <h4>最終回答</h4>
@@ -247,7 +343,9 @@ export function WorkflowsPage() {
   const [stalled, setStalled] = useState<number | null>(null);
   const busy = posting || (run?.status === 'running' && stalled !== run.id);
   const [removing, setRemoving] = useState<Workflow | null>(null);
-  const [showDef, setShowDef] = useState(false);
+  // 編輯 JSON 定義的滑出面板、點節點看細節的滑出面板
+  const [editingDef, setEditingDef] = useState(false);
+  const [nodeOpen, setNodeOpen] = useState<WorkflowNode | null>(null);
   // 按「執行流程」後把結果捲進畫面（結果就在按鈕下方）
   const summaryRef = useRef<HTMLElement>(null);
   const [justRan, setJustRan] = useState(false);
@@ -430,7 +528,7 @@ export function WorkflowsPage() {
                 <li key={w.id}>
                   <button type="button" className="llm-wf__item" aria-pressed={w.id === currentId} onClick={() => setSelectedId(w.id)}>
                     <span className="llm-wf__name">{w.name}</span>
-                    <span className="llm-wf__desc">{w.description || `${w.definition.nodes.length} 個節點`}</span>
+                    <span className="llm-wf__desc" title={w.description || undefined}>{w.description || `${w.definition.nodes.length} 個節點`}</span>
                   </button>
                 </li>
               ))}
@@ -439,26 +537,22 @@ export function WorkflowsPage() {
         </Card>
 
         <Card title="流程預覽" className="llm-wf__preview">
+          {sources.length > 0 && (
+            <p className="llm-wf__sources" title="資料來源">
+              <Icon name="database" />
+              <span className="visually-hidden">資料來源：</span>
+              {sources.join('、')}
+            </p>
+          )}
           {previewDef ? (
-            <FlowChart def={previewDef} statuses={draftDef && current && form.definition !== JSON.stringify(current.definition, null, 2) ? undefined : statuses} describe={describe} />
+            <FlowChart
+              def={previewDef}
+              statuses={draftDef && current && form.definition !== JSON.stringify(current.definition, null, 2) ? undefined : statuses}
+              describe={describe}
+              onSelect={setNodeOpen}
+            />
           ) : (
             <Alert tone="warning">定義不是合法的 JSON，無法預覽。</Alert>
-          )}
-          {(sources.length > 0 || form.description) && (
-            <dl className="llm-wf__facts">
-              {sources.length > 0 && (
-                <>
-                  <dt>資料來源</dt>
-                  <dd>{sources.join('、')}</dd>
-                </>
-              )}
-              {form.description && (
-                <>
-                  <dt>流程用途</dt>
-                  <dd>{form.description}</dd>
-                </>
-              )}
-            </dl>
           )}
         </Card>
 
@@ -486,11 +580,15 @@ export function WorkflowsPage() {
                   <input id="wf-desc" className="input" value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} />
                 </div>
                 <div className="field">
-                  <label htmlFor="wf-def">定義（JSON：state、nodes、edges；節點種類 template、retrieve、wiki、llm、condition）</label>
-                  <textarea id="wf-def" className="input llm-mono" rows={14} spellCheck={false} aria-describedby="wf-def-hint" value={form.definition} onChange={(e) => setForm({ ...form, definition: e.target.value })} />
-                  <p id="wf-def-hint" className="field__hint">
-                    llm 節點的取樣參數寫在節點裡：temperature（0～2，預設 0）、seed（預設 42）、max_tokens（預設 2048）；不使用 Playground 的文字產生設定參數與 System Prompt，結果不受執行者個人設定影響。
-                  </p>
+                  <span className="llm-wf__label">流程定義</span>
+                  <div className="llm-wf__defrow">
+                    <span className={draftDef ? 'text-muted' : 'llm-wf__bad'}>
+                      {draftDef ? `${Array.isArray(draftDef.nodes) ? draftDef.nodes.length : 0} 個節點` : '定義不是合法的 JSON'}
+                    </span>
+                    <button type="button" className="btn btn--secondary btn--small" onClick={() => setEditingDef(true)}>
+                      <Icon name="pen" /> 編輯 JSON 定義
+                    </button>
+                  </div>
                 </div>
                 <div className="row-actions">
                   <button type="submit" className="btn btn--primary">
@@ -528,9 +626,6 @@ export function WorkflowsPage() {
                     <button type="button" className="btn btn--primary" disabled={busy} onClick={() => void start()}>
                       <Icon name="play" /> {busy ? '執行中…' : '執行流程'}
                     </button>
-                    <button type="button" className="btn btn--secondary" onClick={() => setShowDef(true)}>
-                      <Icon name="doc" /> 檢視定義 JSON
-                    </button>
                     {posting && (
                       <span role="status" className="text-muted">
                         送出中…
@@ -550,8 +645,36 @@ export function WorkflowsPage() {
         </Card>
       </div>
 
-      <SlideOver open={showDef && !!current} title={`${current?.name ?? ''} 定義 JSON`} onClose={() => setShowDef(false)}>
-        {current && <CodeBlock title="定義" language="json" code={JSON.stringify(current.definition, null, 2)} />}
+      <SlideOver
+        open={editingDef}
+        title={`${form.name || '新流程'}：編輯 JSON 定義`}
+        width="44rem"
+        onClose={() => setEditingDef(false)}
+        footer={
+          <button type="button" className="btn btn--primary" onClick={() => setEditingDef(false)}>
+            完成
+          </button>
+        }
+      >
+        <div className="field llm-wf__jsonfield">
+          <div className="llm-field-head">
+            <label htmlFor="wf-def">定義（JSON）</label>
+            <details className="llm-hint">
+              <summary aria-label="參數說明" title="參數說明">
+                <Icon name="info" />
+              </summary>
+              <p id="wf-def-hint" className="field__hint">
+                state、nodes、edges；節點種類 template、retrieve、wiki、llm、condition。llm 節點的取樣參數寫在節點裡：temperature（0～2，預設 0）、seed（預設 42）、max_tokens（預設 2048）；不使用 Playground 的文字產生設定參數與 System Prompt，結果不受執行者個人設定影響。
+              </p>
+            </details>
+          </div>
+          <textarea id="wf-def" className="input llm-mono llm-wf__json" spellCheck={false} value={form.definition} onChange={(e) => setForm({ ...form, definition: e.target.value })} />
+          {!draftDef && <p className="llm-wf__bad">定義不是合法的 JSON，流程預覽會停在上一次正確的內容。</p>}
+          <p className="field__hint">修改會先套用到流程預覽；按「完成」後，記得在「流程設定」按「{current ? '儲存流程' : '新增工作流'}」。</p>
+        </div>
+      </SlideOver>
+      <SlideOver open={!!nodeOpen} title={nodeOpen ? `節點 ${nodeOpen.id}` : ''} onClose={() => setNodeOpen(null)}>
+        {nodeOpen && <NodeDetail node={nodeOpen} describe={describe} run={run} />}
       </SlideOver>
       {removing && (
         <ConfirmDialog title="刪除流程" confirmLabel="刪除流程" onConfirm={() => void remove()} onCancel={() => setRemoving(null)}>

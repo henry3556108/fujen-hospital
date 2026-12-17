@@ -97,9 +97,11 @@ test('E5 工作流程與團隊文件', async ({ browser }) => {
   const wf = p.getByRole('form', { name: '新增工作流' });
   await s.step(`「名稱」輸入 ${FLOW}`, wf.getByLabel('名稱', { exact: true }), { fill: FLOW });
   await s.step('「流程用途」簡單說明', wf.getByLabel('流程用途（選填）', { exact: true }), { fill: '依 RAG 知識庫與報到 SOP 回答' });
-  await s.step('「定義」貼上流程的 JSON', wf.getByLabel(/^定義（JSON/), { fill: def }, {
+  await s.step('按「編輯 JSON 定義」', wf.getByRole('button', { name: /編輯 JSON 定義/ }), 'click');
+  await s.step('「定義」貼上流程的 JSON', p.getByLabel(/^定義（JSON/), { fill: def }, {
     detail: `節點種類有 template（套用文字範本）、retrieve（查 RAG 知識庫）、wiki（讀 Wiki 知識庫）、llm（產生回答）、condition（條件判斷）。本例三個節點：docs 查「${KB}」、sop 讀「${PAGE}」、answer 交給語言模型產生回答。`,
   });
+  await s.step('按「完成」關閉面板', p.getByRole('button', { name: '完成', exact: true }), 'click');
   const chart = p.getByRole('list', { name: '節點流程圖' });
   await expect(chart).toContainText('讀 Wiki 知識庫');
   await s.step('中間「流程預覽」顯示節點、順序與資料來源', p.locator('.llm-wf__preview'), undefined, { zoom: false });
@@ -135,7 +137,7 @@ test('E5 工作流程與團隊文件', async ({ browser }) => {
       '- 按「執行流程」出現「輸入不是合法的 JSON」：執行輸入要是 JSON，例如 {"question": "…"}。',
       '- 「以這頁提問」按不下去：要先儲存這一頁才能提問。',
       '- 想還原舊版本：舊版本只能查看，不能比較或還原；請複製舊內容後重新儲存。',
-      '- 要看定義或刪除流程：在「執行輸入」按「檢視定義 JSON」；「流程設定」有「刪除流程」。',
+      '- 要看定義或刪除流程：在「流程設定」按「編輯 JSON 定義」；「流程設定」有「刪除流程」。',
     ].join('\n'),
   );
   await s.finish();

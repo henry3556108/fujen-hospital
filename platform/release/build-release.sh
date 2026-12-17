@@ -141,6 +141,8 @@ if [ -n "${DEMO_DATA:-}" ]; then
   fi
   # LLM 演示文件（模擬病歷、研究文件、Wiki、工作流）：DEMO_LLM_DOCS 指定
   [ -n "${DEMO_LLM_DOCS:-}" ] && [ -d "$DEMO_LLM_DOCS" ] && cp -r "$DEMO_LLM_DOCS" "$D/LLM文件"
+  # 備份檔、編輯器暫存檔不給客戶
+  find "$D" -type f \( -name '*.bak*' -o -name '*~' -o -name '.*.swp' \) -print -delete
 fi
 
 (cd "$DEST" && find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS)
