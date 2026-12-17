@@ -111,6 +111,11 @@ def apisix_routes() -> str:
     text = replace(text, "ngx.req.set_header('Authorization', 'Basic Z2F0ZXdheTpvcnRoYW5jLWd3LWRldg==')",
                    "ngx.req.set_header('Authorization', '${{ORTHANC_GATEWAY_AUTH}}')", count=1)
     text = replace(text, "（compose.labeling.yaml 才會開）", "（Kubernetes：apisix Service 的 9081 埠）")
+    # 單機區網把 Keycloak 放在 9443 底下（keycloak-lan）；Kubernetes 的 Keycloak 由 Ingress 對外，不經 APISIX
+    start = text.index("  # ---- 登入服務（Keycloak）走區網 HTTPS 9443")
+    end = text.index("  # ---- 網頁前端", start)
+    assert "id: keycloak-lan" in text[start:end]
+    text = text[:start] + text[end:]
     return HEADER.format(src="apisix/apisix.yaml") + text
 
 
