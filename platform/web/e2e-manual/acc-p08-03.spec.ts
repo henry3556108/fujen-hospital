@@ -21,7 +21,7 @@ test('P08-03 LLM Playground：Free Chat 與 Chat with Knowledge Base', async ({ 
   const p = s.page;
   before(s, { user: 'ra01', project: LLM_PROJECT, prep: [
     `要套用的範本「${P_PERSONAL}」「${P_PUBLIC}」在八-2 建立；尚未建立時先做八-2。`,
-    `要用的知識庫「${KB_D}」在八-6 建立（6 份文件見八-6 的範例檔）；尚未建立時先做八-6 第 1～9 步。`,
+    `要用的知識庫「${KB_D}」在八-6 建立（6 份文件見八-6 的範例檔）；尚未建立時先做八-6 第 1～11 步。`,
   ] });
 
   await s.step('按左側選單的「大型語言模型」', sideLink(p, '大型語言模型'), 'click');

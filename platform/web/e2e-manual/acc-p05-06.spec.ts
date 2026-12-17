@@ -54,7 +54,7 @@ test('P05-06 匯入診斷結果 CSV 建立標註資料集', async ({ browser }) 
   ]);
   s.section('說明', `診斷表是 CSV，第一列是欄名。本節用兩份合成診斷表：\n\n「診斷結果-影像編號.csv」（15 列，檢查編號（Accession）對照）：\n\n\`\`\`\n${head(DIAG_ACC)}\n\`\`\`\n\n「診斷結果-病歷號.csv」（6 列，病歷號對照）：\n\n\`\`\`\n${head(DIAG_PID)}\n\`\`\`` + `\n\n從 FHIR Server 取得診斷之前，院內系統或系統管理者先以 FHIR Transaction Bundle 寫入病人（\`identifier\` 為 \`urn:ai-platform:mrn|\` 加病歷號，例如 \`urn:ai-platform:mrn|ZZC-0001\`，與專案影像的病歷號相同）與診斷。本例 15 位合成病人（病歷號 ZZC-0001～ZZC-0015）：10 筆 Condition（\`code.text\`）、5 筆 DiagnosticReport（\`conclusion\`），診斷的 \`subject\` 用 \`Patient?identifier=urn:ai-platform:mrn|ZZC-0001\` 這種寫法指到病人。寫入的回應為 HTTP 200，已存在的資料不重複建立。
 
-（給資訊人員）寫入 FHIR 需要 Admin 帳號。以 admin01 登入 → 右上角帳號 →「API 存取權杖」→ 在「申請新權杖」的「專案」選 ZZ素材_建模（欄位下方會寫「專案 ID：19」，下面指令的 PID 就填這個數字；頁面上方「目前專案」卡顯示的是登入後所在的專案，admin01 預設是驗收示範專案，不要用那裡的專案 ID）→「權限範圍」選「同我在專案的角色」→ 按「產生權杖」並複製；同一頁下方可「下載院內 CA 憑證（ca.crt）」。範例檔（隨手冊交付）：\`範例檔/五-6/FHIR診斷-bundle.json\`。在放這兩個檔案的資料夾執行：
+（給資訊人員）寫入 FHIR 需要 Admin 帳號。以 admin01 登入 → 右上角帳號 →「API 存取權杖」→ 在「申請新權杖」的「專案」選 ZZ素材_建模（欄位下方會寫「專案 ID：19」，下面指令的 PID 就填這個數字；頁面上方「目前專案」卡顯示的是登入後所在的專案，admin01 預設是驗收示範專案，不要用那裡的專案 ID）→「名稱」輸入用途，例如 FHIR診斷匯入 →「權限範圍」選「同我在專案的角色」→ 按「產生權杖」並複製；同一頁下方可「下載院內 CA 憑證（ca.crt）」。範例檔（隨手冊交付）：\`範例檔/五-6/FHIR診斷-bundle.json\`。在放這兩個檔案的資料夾執行：
 
 \`\`\`bash
 export TOKEN='<貼上剛複製的權杖>'
@@ -164,7 +164,7 @@ curl -sS --cacert ca.crt -X POST -H "Authorization: Bearer $TOKEN" \\
   const ff = fdlg.getByRole('form', { name: '從 FHIR Server 取得診斷結果' });
   await expect(ff).toBeVisible({ timeout: 30_000 });
   const fsec = fdlg.getByRole('tabpanel');
-  await s.step('「從 FHIR Server 取得診斷結果」表單', fsec, undefined, {
+  await s.step('FHIR Server 分頁：依病歷號查詢診斷的表單', fsec, undefined, {
     zoom: false,
     detail: '依專案內影像的病歷號查詢平台整合的 FHIR Server，取得診斷（Condition）或檢查報告結論（DiagnosticReport）。',
   });
@@ -186,7 +186,7 @@ curl -sS --cacert ca.crt -X POST -H "Authorization: Bearer $TOKEN" \\
   if (!(await fr.count())) throw new Error(`FHIR 取得失敗：${r3}`);
   if (/已標註 0 個研究/.test(r3)) throw new Error(`FHIR 沒有標註任何研究：${r3}`);
   await s.step('結果摘要：查詢幾位病人、標註幾個研究', fr.locator('.alert').first(), undefined, {
-    detail: '「共查詢」是專案內所有影像的病歷號人數；有診斷的病人其研究都會放進新資料集。研究若已有相同的分類標註，摘要記為「未變動」，仍會列入這份新資料集。',
+    detail: '「共查詢」是專案內所有影像的病歷號人數；有診斷的病人其研究都會放進新資料集。研究若已有之前從 FHIR Server 取得的相同診斷，摘要記為「未變動」，仍會列入這份新資料集；從 CSV 匯入的標註是另一筆，不影響這裡的數字。',
   });
   const miss = fr.getByRole('table', { name: '未標註的病人' });
   if (await miss.count()) {

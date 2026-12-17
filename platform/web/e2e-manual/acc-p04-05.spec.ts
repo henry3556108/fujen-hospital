@@ -74,7 +74,7 @@ test('P04-05 上傳 CSV 結構式資料', async ({ browser }) => {
   await s.step('按「下一步：上傳檔案並確認欄位」', form.getByRole('button', { name: /^下一步：上傳檔案並確認欄位/ }), 'click');
   await expect(form.getByRole('button', { name: '下一組' })).toBeVisible({ timeout: 120_000 });
   await form.locator('#batch-id').selectOption({ label: '病歷號' });
-  await s.step('第 1 組：「識別欄」選「病歷號」', form.locator('#batch-id'), undefined, {
+  await s.step('在合併的那一組（檢驗_2026，3 個檔案；如果第 1 組是「基本資料.csv」，先按「下一組」）：「識別欄」選「病歷號」', form.locator('#batch-id'), undefined, {
     detail: '選了識別欄，平台會檢查同一個值是否出現在不同檔案（只提醒、不刪除）。每組都有「欄位確認」表，和單檔上傳一樣可改型態、勾必填。',
   });
   await s.step('按「重新預檢」', form.getByRole('button', { name: '重新預檢' }), 'click');
@@ -84,7 +84,7 @@ test('P04-05 上傳 CSV 結構式資料', async ({ browser }) => {
   await s.step('識別欄「病歷號」的跨檔重複提醒', form.getByRole('status').filter({ hasText: /在不同檔案重複出現/ }).or(form.getByText(/沒有跨檔重複的值/)).first(), undefined, {
     detail: '同一位病人在不同月份都有檢驗是正常的，所以只提醒、不刪除；如果是同一批資料重複匯出，請先修正檔案再上傳。',
   });
-  await s.step('按「下一組」', form.getByRole('button', { name: '下一組' }), 'click');
+  await s.step('按「下一組」或「上一組」確認另一組', form.getByRole('button', { name: '下一組' }), 'click');
   const create = form.getByRole('button', { name: /^建立 \d+ 個資料集$/ });
   await expect(create).toBeVisible({ timeout: 120_000 });
   await s.step(`按「${flat(await create.innerText())}」`, create, 'click');

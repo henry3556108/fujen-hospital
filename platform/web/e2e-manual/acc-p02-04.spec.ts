@@ -33,7 +33,7 @@ test('P02-04 獨占與共享 GPU', async ({ browser }) => {
   before(s, [
     '以 **admin01** 登入，進入管理後台（登入後若停在某個專案的首頁，按左側選單下方「管理後台」）。',
     '事前準備：兩個示範專案，**ZZ素材_A獨占** 的 GPU 群組為 gpu-exclusive、**ZZ素材_A共享** 的 GPU 群組為 gpu-shared（「專案管理」→「新增專案」時在「GPU 群組」選，操作見三-3）。',
-    '「測試工作」會實際占用 GPU 區塊（本例每件 90 秒）；若有訓練正在使用同一個池，測試工作會依號碼牌排在後面。',
+    '「測試工作」會實際占用 GPU 區塊（本例每件 180 秒）；若有訓練正在使用同一個池，測試工作會依號碼牌排在後面。',
   ]);
   await ensureProject(p, PRJ_EXCL, 'gpu-exclusive', '示範專案：獨占 GPU');
   await ensureProject(p, PRJ_SHARED, 'gpu-shared', '示範專案：共享 GPU');
@@ -67,7 +67,7 @@ test('P02-04 獨占與共享 GPU', async ({ browser }) => {
   });
 
   await s.step('按「測試工作」分頁', tabs.getByRole('link', { name: '測試工作' }), 'click', {
-    detail: '「測試工作」送出只占用 GPU 區塊、不做計算的示範工作，執行指定秒數後結束。送出後畫面顯示號碼牌（#N）。',
+    detail: '「測試工作」送出只占用 GPU 區塊、不做計算的示範工作，執行指定秒數後結束。送出後畫面顯示號碼牌（#N）。「目前第 N 位」依送出當下仍在等候的件數而定，前一件已開始執行時顯示第 1 位。',
   });
   const picker = p.locator('#jobs-project');
   const jform = p.getByRole('form', { name: '送出工作' });

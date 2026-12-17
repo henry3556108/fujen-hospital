@@ -130,7 +130,7 @@ test('P11-13 生理監視器即時讀數轉成 FHIR Observation（vital-signs）
   }
   // 監視器讀數排在後面：一頁 50 筆仍不在第 1 頁就翻頁
   for (let n = 2; !(await rows.count()) && n <= 10; n++) {
-    await s.step(`翻到第 ${n} 頁`, resCard.getByRole('button', { name: `第 ${n} 頁`, exact: true }), 'click');
+    await s.step(`翻到第 ${n} 頁（找識別碼 MON-SYNTH-01-… 的 Observation；頁數依租戶資料而定）`, resCard.getByRole('button', { name: `第 ${n} 頁`, exact: true }), 'click');
   }
   await expect(rows.first()).toBeVisible();
   await rows.first().scrollIntoViewIfNeeded();

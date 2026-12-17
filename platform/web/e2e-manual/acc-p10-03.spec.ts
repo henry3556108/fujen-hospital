@@ -14,7 +14,7 @@ test('P10-03 Grafana 自訂儀表板', async ({ browser }) => {
   expect(GRAFANA_PW, '請以環境變數 GRAFANA_PASSWORD 帶入 Grafana 密碼').not.toBe('');
   const s = await startScenario(browser, { id: 'P10-03', title: 'Grafana 建立自訂儀表板', role: 'admin01', manual: MANUAL, login: false });
   const p = s.page;
-  s.section('開始前', ['- 以 Grafana 管理帳號登入 Grafana：依十-2 第 1、5～8 步從平台「系統監控」開啟 Grafana 並登入（帳密取得方式見十-2「開始前」）。', '- 本節建立的儀表板名稱用 ZZ素材_A測試儀表板；示範後刪除：在 Grafana「Dashboards」只勾選 ZZ素材_A測試儀表板那一列（不要勾「平台」資料夾），按「Delete」，在確認框輸入 Delete 後按「Delete」。'].join('\n'));
+  s.section('開始前', ['- 以 Grafana 管理帳號登入 Grafana：依十-2 第 1、5～9 步從平台「系統監控」開啟 Grafana 並登入（帳密取得方式見十-2「開始前」）。', '- 本節建立的儀表板名稱用 ZZ素材_A測試儀表板；示範後刪除：在 Grafana「Dashboards」只勾選 ZZ素材_A測試儀表板那一列（不要勾「平台」資料夾），按「Delete」，在確認框輸入 Delete 後按「Delete」。'].join('\n'));
   // 鏡頭外：登入 Grafana、清掉上一輪的測試儀表板
   await p.goto(`${GRAFANA}/login`);
   await p.locator('input[name="user"]').fill('admin');

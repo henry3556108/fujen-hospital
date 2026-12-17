@@ -212,7 +212,7 @@ test('P04-04 PACS 查詢取像、DICOM 接收與 DICOMweb', async ({ browser }) 
   await recv.scrollIntoViewIfNeeded();
   console.log(`[P04-04] 新接收紀錄：${flat(await newRow.innerText())}`);
   await s.step('「接收紀錄」列出每張影像與處理結果', newRow, undefined, {
-    detail: `每一列有收到時間、呼叫端 AE Title、來源 IP、檢查編號（Accession）、病歷號與處理結果。第一次收到的影像記「已登記到專案」；這批範例檔先前已送過，本例記「已存在」、原因「已存在，專案 ${P_IMG} 已有此影像」，不會重複新增。`,
+    detail: `每一列有收到時間、呼叫端 AE Title、來源 IP、檢查編號（Accession）、病歷號與處理結果。第一次收到的影像記「已登記到專案」；這批範例檔先前已送過，本例記「已存在」、原因「已存在，專案 ${P_IMG} 已有此影像」，不會重複新增。若影像已在別的專案登記過、這次對應到另一個專案，狀態會是「已登記到專案」，原因則寫「已存在：已登記到專案 <專案>」。`,
   });
   await s.note('接收紀錄（最近 100 張）');
   console.log(`[P04-04] 接收紀錄：${flat(await recv.innerText()).slice(0, 500)}`);

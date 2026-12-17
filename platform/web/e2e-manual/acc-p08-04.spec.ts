@@ -78,7 +78,7 @@ test('P08-04 LLM 載入設定：量化與運算資源', async ({ browser }) => {
     console.log(`[P08-04] 預設模型卡：${defText}`);
     await s.step('（管理者）「預設模型」卡指定各頁預設模型', defCard, undefined, {
       zoom: false,
-      detail: `管理者在這裡指定 LLM Playground、Prompt Template 與內部服務沒有選模型時預設使用的模型，只能選已載入的模型；本例目前各頁面預設是 ${defNow}，本節不修改。`,
+      detail: `管理者在這裡指定 LLM Playground、Prompt Template 與內部服務沒有選模型時預設使用的模型，只能選已載入的模型；本例目前各頁面預設是 ${defNow.replace(/（[^）]*$/, "")}（由 admin01 設定），本節不修改。`,
     });
     const inst = p.getByRole('table', { name: '已下載的模型' });
     await expect(rowOf(inst, LOAD_MODEL)).toBeVisible();
@@ -164,7 +164,7 @@ test('P08-04 LLM 載入設定：量化與運算資源', async ({ browser }) => {
     await expect(toast('已卸載')).toBeVisible({ timeout: 120_000 });
     await s.step('右上角顯示「已卸載」', toast('已卸載'));
     await expect(row).toContainText('已下載');
-    await s.step('狀態回到「已下載」', row);
+    await s.step('狀態回到「已下載」', row, undefined, { detail: '卸載後，平台預設模型會在下一次對話時重新載入，第一次回覆會比較慢（Ollama 同時最多放 2 個模型，載入示範模型時會暫時把預設模型移出記憶體）。' });
     await s.finish();
   } finally {
     // 先把被擠掉的常駐模型載回（不需要登入），再改回示範模型的載入設定
