@@ -7,6 +7,7 @@ import { useSearchParams } from 'react-router-dom';
 import { TryPredict } from '../deployment/TryPredict';
 import { useResource } from '../../api/useResource';
 import { Alert, ApiErrorAlert } from '../../components/Alert';
+import { FailureExplain } from '../../components/FailureExplain';
 import { ModelName } from './ModelName';
 import { chancePhrase, classText, percent, positiveChance, positiveLabel, positiveNote, sameLabel } from './positive';
 import {
@@ -297,7 +298,7 @@ export function ModelPanel({ inference, model, part }: { inference: InferenceApi
                     <td>#{h.id}</td>
                     <td>{modeName(h)}</td>
                     <td>{h.count}</td>
-                    <td>{h.status === 'failed' ? `失敗：${h.message}` : STATUS_NAMES[h.status]}</td>
+                    <td>{h.status === 'failed' ? `失敗：${h.failure && h.failure.code !== 'other' && h.failure.code !== 'program' ? `${h.failure.title}（${h.message}）` : h.message}` : STATUS_NAMES[h.status]}</td>
                     <td>{h.user}</td>
                     <td>{formatTime(h.created_at)}</td>
                     <td className="inference-actions">
@@ -382,7 +383,12 @@ function ResultView({
       ) : null}
       {record.status === 'cancelled' ? <Alert tone="info">{record.message || '這次推論已取消'}</Alert> : null}
       {!pending && record.status !== 'cancelled' && !result ? (
-        <Alert tone="error">{record.message || '這次推論沒有結果'}</Alert>
+        <Alert tone="error" title={record.failure ? `推論失敗：${record.failure.title}` : undefined}>
+          <span className="stack">
+            {record.failure ? <FailureExplain failure={{ ...record.failure, title: '' }} testId="inference-failure" /> : null}
+            <span>{record.failure ? `錯誤訊息：${record.message}` : record.message || '這次推論沒有結果'}</span>
+          </span>
+        </Alert>
       ) : null}
       {result && 'columns' in result ? <TableResult result={result} model={model} /> : null}
       {result && 'results' in result && result.blocked?.length ? (

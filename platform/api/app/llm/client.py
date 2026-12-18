@@ -29,14 +29,16 @@ class LlmError(Exception):
 class LlmTimeout(LlmError):
     status_code, code, retry = 504, "llm_timeout", True
 
-    def __init__(self, message: str = "模型回應逾時，請重試"):
+    def __init__(self, message: str = ("模型回應逾時，請重試。可能原因：模型剛載入到 GPU（第一次比較慢）、"
+                                         "同時有其他人在使用，或問題與參考資料太長。可以稍等再試，或縮短問題、減少參考資料。")):
         super().__init__(message)
 
 
 class LlmUnavailable(LlmError):
     status_code, code, retry = 503, "llm_unavailable", True
 
-    def __init__(self, message: str = "模型服務中斷，請稍後重試"):
+    def __init__(self, message: str = ("模型服務中斷，請稍後重試。可能原因：模型服務正在重新啟動，或 GPU 暫時被其他工作占滿。"
+                                         "一直發生時請管理員到「LLM › 模型管理」確認模型已載入。")):
         super().__init__(message)
 
 

@@ -50,6 +50,8 @@ export interface Job {
 export interface JobFailure {
   code: string;
   title: string;
+  /** 為什麼會這樣（白話；2026-12-18） */
+  reason?: string;
   next_step: string;
   demo: boolean;
   acknowledged_at: string | null;

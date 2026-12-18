@@ -456,7 +456,7 @@ function DeploymentRecords({ api, deployment, refresh, onDownload, onClose }: {
                   <td>#{r.id}</td>
                   <td>{r.user}</td>
                   <td>{r.count}</td>
-                  <td>{r.status === 'failed' ? `失敗：${r.message}` : STATUS_NAMES[r.status]}</td>
+                  <td>{r.status === 'failed' ? `失敗：${r.failure && r.failure.code !== 'other' && r.failure.code !== 'program' ? `${r.failure.title}（${r.message}）` : r.message}` : STATUS_NAMES[r.status]}</td>
                   <td>{formatTime(r.created_at)}</td>
                   <td className="row-actions">
                     {r.has_result ? (

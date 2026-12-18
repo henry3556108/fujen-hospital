@@ -126,3 +126,16 @@ describe('測試工作頁的失敗列', () => {
     expect(await screen.findByText(/已重新送出工作 7（第 3 次送出）/)).toBeInTheDocument();
   });
 });
+
+describe('常見錯誤的白話說明', () => {
+  it('批次推論失敗時，顯示原因類別、為什麼、下一步與原始錯誤訊息', async () => {
+    const { FailureExplain } = await import('../../src/components/FailureExplain');
+    const { render } = await import('@testing-library/react');
+    render(<FailureExplain failure={{ code: 'missing_values', title: '資料有缺值或無限大的數字', reason: '選來訓練的欄位裡有空白',
+      next_step: '到「資料清洗」加上補值' }} />);
+    const box = screen.getByTestId('failure-explain');
+    expect(box).toHaveTextContent('資料有缺值或無限大的數字');
+    expect(box).toHaveTextContent('為什麼：選來訓練的欄位裡有空白');
+    expect(box).toHaveTextContent('下一步：到「資料清洗」加上補值');
+  });
+});

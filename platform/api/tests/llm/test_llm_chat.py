@@ -48,7 +48,7 @@ def test_tc_b07_03_timeout_returns_retry_hint_and_no_half_conversation(client, l
     llm.client.fail = "timeout"
     answer = client.post(f"{base}/chat", headers=coder, json={"mode": "free", "message": "hi"})
     assert answer.status_code == 504
-    assert answer.json()["detail"] == {"code": "llm_timeout", "message": "模型回應逾時，請重試", "retry": True}
+    assert answer.json()["detail"] == {"code": "llm_timeout", "message": "模型回應逾時，請重試。可能原因：模型剛載入到 GPU（第一次比較慢）、同時有其他人在使用，或問題與參考資料太長。可以稍等再試，或縮短問題、減少參考資料。", "retry": True}
     session.expire_all()
     assert session.scalars(select(ChatSession)).all() == [] and session.scalars(select(ChatMessage)).all() == []
     assert [c.status for c in session.scalars(select(LlmCallRecord))] == ["timeout"]

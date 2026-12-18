@@ -264,16 +264,18 @@ def _attempt_of(run: TrainingRun) -> int:
 
 
 def _failure_of(run: TrainingRun) -> dict | None:
-    """失敗的訓練：排程工作的失敗類別（failures.py），讓畫面顯示白話原因與下一步；沒有失敗時 None。"""
+    """失敗的訓練：原因類別、為什麼、下一步（failures.py），讓畫面說明白話原因；沒有失敗時 None。
+    訓練回報的訊息（最後一個例外）比工作本身的訊息完整，用它找出具體原因（例如目標欄位只有一種類別）。"""
     if run.status != JobStatus.FAILED.value:
         return None
     session = object_session(run)
     job = session.get(Job, run.job_id) if session is not None and run.job_id else None
     if job is not None and job.status == JobStatus.FAILED.value:
-        return failures.info(job)
-    c = failures.CATEGORIES["program" if run.message else "other"]
-    return {"code": c.code, "title": c.title, "next_step": c.next_step, "demo": False,
-            "acknowledged_at": None, "acknowledged_by": None}
+        out = failures.info(job, detail=run.message)
+        if out is not None and not out["demo"]:
+            return out
+    return failures.describe(failures.classify_text(run.message)) | {"acknowledged_at": None,
+                                                                     "acknowledged_by": None}
 
 
 def _gpu_of(run: TrainingRun) -> dict | None:
@@ -1666,7 +1668,9 @@ def record_out(row: InferenceRecord) -> dict[str, Any]:
             "count": row.count, "input": row.input, "message": row.message, "result_format": row.result_format,
             "has_result": bool(row.result_key), "created_at": _iso(row.created_at),
             "job_id": batch.job_id if batch else None, "started_at": _iso(batch.started_at) if batch else None,
-            "finished_at": _iso(batch.finished_at) if batch else None}
+            "finished_at": _iso(batch.finished_at) if batch else None,
+            # 失敗的推論：原因類別、為什麼、下一步（failures.py；2026-12-18）
+            "failure": failures.describe(failures.classify_text(row.message)) if row.status == "failed" else None}
 
 
 def list_records(session: Session, model: TrainedModel) -> list[InferenceRecord]:

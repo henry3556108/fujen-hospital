@@ -101,10 +101,12 @@ describe('訓練失敗的下一步（2026-12-18）', () => {
     unmount();
     const run = trainingMock().runs[0] as unknown as Record<string, unknown>;
     run.attempt = 2;
-    run.failure = { code: 'image', title: '訓練映像不在叢集', next_step: '請管理員重新啟動平台', demo: false };
+    run.failure = { code: 'image', title: '訓練映像不在叢集', reason: '節點上找不到訓練映像', next_step: '請管理員重新啟動平台', demo: false };
     await renderApp(`/training/runs/${run.id as number}`, 'pi01');
     const next = await screen.findByTestId('run-failure-next');
-    expect(next).toHaveTextContent('訓練映像不在叢集：請管理員重新啟動平台');
+    expect(next).toHaveTextContent('訓練映像不在叢集');
+    expect(next).toHaveTextContent('為什麼：節點上找不到訓練映像');
+    expect(next).toHaveTextContent('下一步：請管理員重新啟動平台');
     expect(screen.getByText(/平台不會自動重試/)).toBeInTheDocument();
     expect(screen.getByText(/第 2 次送出/)).toBeInTheDocument();
   });

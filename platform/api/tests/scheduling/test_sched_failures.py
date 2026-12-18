@@ -240,3 +240,62 @@ def test_training_run_stuck_on_image_fails_with_next_step(app, client, backend, 
         assert len([m for m in sent if "工作已失敗" in str(m)]) == 1       # 只通知一次
     finally:
         notify.set_sender(None)
+
+
+# ---------- 常見錯誤的白話說明（訊息取自 2026-12-18 實際執行 sklearn／pandas 與訓練範本的錯誤） ----------
+
+import pytest  # noqa: E402
+
+REAL_ERRORS = [
+    ("ValueError: This solver needs samples of at least 2 classes in the data, but the data contains only one class: "
+     "np.int64(0)", "one_class"),
+    ("驗證集的目標欄位只有一種類別，無法訓練分類模型", "one_class"),
+    ("ValueError: Cannot have number of splits n_splits=5 greater than the number of samples: n_samples=2.",
+     "too_few_rows"),
+    ("ValueError: With n_samples=1, test_size=0.2 and train_size=None, the resulting train set will be empty.",
+     "too_few_rows"),
+    ("可用於交叉驗證的資料只有 4 筆，無法做 5 折交叉驗證", "too_few_rows"),
+    ("ValueError: Input X contains NaN. LogisticRegression does not accept missing values encoded as NaN natively.",
+     "missing_values"),
+    ("ValueError: could not convert string to float: '男'", "text_feature"),
+    ("ValueError: Unknown label type: continuous. Maybe you are trying to fit a classifier", "continuous_target"),
+    ("目標欄位「sex」不是數值，無法訓練迴歸模型", "target_not_numeric"),
+    ("ValueError: Found unknown categories ['c'] in column 0 during transform", "unknown_category"),
+    ("KeyError: \"None of [Index(['b'], dtype='str')] are in the [columns]\"", "column_missing"),
+    ("ValueError: The feature names should match those that were passed during fit.", "column_missing"),
+    ("前處理後找不到目標欄位「death」", "column_missing"),
+    ("ParserError: Error tokenizing data. C error: Expected 2 fields in line 3, saw 3", "file_format"),
+    ("影像分類至少需要 2 種 Label", "no_labels"),
+    ("ModuleNotFoundError: No module named 'xgboost'", "missing_package"),
+    ("SyntaxError: invalid syntax (train.py, line 12)", "code_error"),
+    ("OSError: [Errno 28] No space left on device", "disk_full"),
+    ("RuntimeError: Found no NVIDIA driver on your system.", "gpu_unavailable"),
+    ("requests.exceptions.HTTPError: 401 Client Error: Unauthorized for url", "token_expired"),
+    ("requests.exceptions.ConnectionError: Max retries exceeded with url: /api/jobs/io", "network"),
+    ("訓練程式結束，但沒有寫出模型（model.h5 或 model.pkl）與 model_card.json", "no_model_output"),
+    ("VRAM_OOM：訓練時 GPU 記憶體不足（上限 4096 MiB）", "oom"),
+    ("訓練程式發生錯誤，請展開技術細節或檢視訓練輸出\n---\n訓練程式以 1 結束：\nTraceback ...", "program"),
+]
+
+
+@pytest.mark.parametrize("message,code", REAL_ERRORS)
+def test_common_errors_are_explained(message, code):
+    assert failures.classify_text(message) == code
+    d = failures.describe(code)
+    assert d["title"] and d["next_step"]
+    if code not in ("program",):
+        assert d["reason"] or code == "oom"
+
+
+def test_every_category_has_title_and_next_step():
+    for c in failures.CATEGORIES.values():
+        assert c.title and c.next_step, c.code
+
+
+def test_job_failure_uses_the_detailed_training_message():
+    job = _job(message="工作執行失敗：容器以錯誤結束（容器結束碼 1）")
+    assert failures.info(job)["code"] == "program"
+    detailed = failures.info(job, detail="交叉驗證的訓練集的目標欄位只有一種類別，無法訓練分類模型")
+    assert detailed["code"] == "one_class" and "折數" in detailed["next_step"]
+    # 平台已判定的原因（例如映像）不被訓練訊息蓋掉
+    assert failures.info(_job(failure_code="image", message="x"), detail="只有一種類別")["code"] == "image"

@@ -11,6 +11,7 @@ export function FailureNote({ job }: { job: Job }) {
         {f.demo ? <StatusBadge tone="neutral">示範用</StatusBadge> : null} {f.title}
         {f.acknowledged_at ? <span className="text-muted">（已處理：{f.acknowledged_by}）</span> : null}
       </span>
+      {f.reason ? <span className="sch-failure__next">為什麼：{f.reason}</span> : null}
       <span className="sch-failure__next">下一步：{f.next_step}</span>
     </span>
   );

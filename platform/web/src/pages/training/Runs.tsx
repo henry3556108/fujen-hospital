@@ -14,6 +14,7 @@ import { JOB_STATUS_LABELS, mibToGb, vramSourceLabel, type Job } from '../schedu
 import type { RunStatus, TrainingApi, TrainingKind, TrainingRun, TrainingSetting } from './api';
 import { augmentationText, resizeText, splitByText } from './settingForm';
 import { splitFailure, verdict } from './metrics';
+import { FailureExplain } from '../../components/FailureExplain';
 import { ModelExport, useHasPermission } from './ModelExport';
 import { ResultView } from './ResultView';
 import { RunSteps, STATUS_TEXT } from './RunSteps';
@@ -318,6 +319,7 @@ export function Runs({ api, extra }: { api: TrainingApi; extra?: ReactNode }) {
                       {pos ? <span className="text-muted" data-testid="queue-position">（第 {pos} 位）</span> : null}
                       {failure ? (
                         <span className="field__hint" data-testid="run-failure">
+                          {r.failure && r.failure.code !== 'program' && r.failure.code !== 'other' ? `${r.failure.title}：` : ''}
                           {failure.reason}
                         </span>
                       ) : null}
@@ -485,12 +487,10 @@ export function RunDetail({ api, run, settings, onChanged, onSelect, onSettingSa
       {failure ? (
         <Alert tone="error" title="訓練失敗">
           <span className="stack">
-            {run.failure && !['program', 'other', 'oom'].includes(run.failure.code) ? (
-              <span data-testid="run-failure-next">
-                <strong>{run.failure.title}</strong>：{run.failure.next_step}
-              </span>
+            {run.failure && !(run.failure.code === 'oom' && vramJob) ? (
+              <FailureExplain failure={run.failure} testId="run-failure-next" />
             ) : null}
-            <span>{failure.reason}</span>
+            <span>錯誤訊息：{failure.reason}</span>
             <span className="text-muted">平台不會自動重試；修正後按上方「依原版本重跑」手動重新送出。</span>
             {vramJob ? (
               <span data-testid="run-vram-suggestion">

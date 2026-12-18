@@ -361,7 +361,7 @@ export const CHAT_TIMEOUT_MS = 28_000;
 
 export class ChatTimeout extends ApiError {
   constructor() {
-    super(504, '模型回應逾時，請重試', [], 'llm_timeout');
+    super(504, '模型回應逾時，請重試。可能原因：模型剛載入到 GPU（第一次比較慢）、同時有其他人在使用，或問題與參考資料太長。可以稍等再試，或縮短問題、減少參考資料。', [], 'llm_timeout');
   }
 }
 

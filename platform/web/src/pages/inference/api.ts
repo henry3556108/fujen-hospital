@@ -116,6 +116,8 @@ export interface InferenceRecord {
   /** 批次推論在完成前是輸入筆數，完成後是結果筆數 */
   count: number;
   message: string;
+  /** 失敗才有：原因類別、為什麼、下一步（2026-12-18） */
+  failure?: { code: string; title: string; reason?: string; next_step: string } | null;
   result_format: 'csv' | 'json' | '';
   has_result: boolean;
   created_at: string;

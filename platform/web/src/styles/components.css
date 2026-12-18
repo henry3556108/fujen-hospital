@@ -1,0 +1,4 @@
+
+/* 失敗的白話說明（FailureExplain） */
+.failure-explain { display: flex; flex-direction: column; gap: 2px; }
+.failure-explain__title { font-weight: 600; }
