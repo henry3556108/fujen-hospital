@@ -80,7 +80,7 @@ export function FailuresPage() {
                 <li key={g.code}>
                   <button
                     type="button"
-                    className={`btn btn--small ${code === g.code ? 'btn--primary' : 'btn--secondary'}`}
+                    className="btn btn--small btn--secondary"
                     aria-pressed={code === g.code}
                     onClick={() => {
                       setView('open');
@@ -105,7 +105,7 @@ export function FailuresPage() {
           <button
             key={v.key}
             type="button"
-            className={`btn btn--small ${view === v.key ? 'btn--primary' : 'btn--secondary'}`}
+            className="btn btn--small btn--secondary"
             aria-pressed={view === v.key}
             onClick={() => {
               setView(v.key);
