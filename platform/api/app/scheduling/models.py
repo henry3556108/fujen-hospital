@@ -1,6 +1,6 @@
 from datetime import datetime
 
-from sqlalchemy import JSON, DateTime, Float, ForeignKey, Integer, String
+from sqlalchemy import JSON, Boolean, DateTime, Float, ForeignKey, Integer, String
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.models import Base, utcnow
@@ -44,6 +44,13 @@ class Job(Base):
     peak_vram_mib: Mapped[int | None] = mapped_column(Integer, default=None)    # 執行期間觀察到的最高用量
     gpu_blocks: Mapped[str] = mapped_column(String(64), default="")            # 放行後的區塊代號，逗號分隔
     estimate_key: Mapped[dict | None] = mapped_column(JSON, default=None)       # {template, backbone, image_size, batch_size}
+    # 失敗處理（2026-12-18）：示範用的測試工作、平台主動判定的失敗原因代碼、管理員「標為已處理」、手動重新送出的次數
+    demo: Mapped[bool] = mapped_column(Boolean, default=False)                  # 「測試工作」送出的假工作
+    failure_code: Mapped[str] = mapped_column(String(32), default="")           # 平台主動判定失敗時的原因代碼（failures.py）
+    acknowledged_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
+    acknowledged_by: Mapped[str | None] = mapped_column(String(64), default=None)
+    resubmit_of: Mapped[int | None] = mapped_column(Integer, default=None)      # 由哪一件失敗工作手動重新送出
+    attempt: Mapped[int] = mapped_column(Integer, default=1)                     # 第幾次送出（1＝第一次）
 
 
 class JobHold(Base):

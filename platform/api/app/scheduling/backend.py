@@ -67,6 +67,9 @@ class BackendJob:
     finished_at: datetime | None = None
     # 還在佇列裡等待（尚未被排程放行）；放行後到容器起來之前 state 仍是 queued，但這裡是 False
     waiting: bool = False
+    # 卡住的工作（kube.stuck_problem／never_fits）：原因代碼與訊息；有值時平台直接標失敗、刪除 Job
+    problem_code: str = ""
+    problem: str = ""
 
 
 class NotWaiting(Exception):

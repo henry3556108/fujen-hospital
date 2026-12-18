@@ -7,6 +7,7 @@ import { GpuCapacityPage } from './GpuCapacityPage';
 import { GpuDashboardPage } from './GpuDashboardPage';
 import { GpuGroupsPage } from './GpuGroupsPage';
 import { JobResourcesPage } from './JobResourcesPage';
+import { FailuresPage } from './FailuresPage';
 import { JobsPage } from './JobsPage';
 import { QueueOrderPage } from './QueueOrderPage';
 import '../../styles/pages.css';
@@ -22,6 +23,7 @@ const TABS = [
   { to: '/admin/compute/nodes', label: '節點' },
   { to: '/admin/compute/resources', label: '工作資源設定' },
   { to: '/admin/compute/jobs', label: '測試工作' },
+  { to: '/admin/compute/failures', label: '失敗工作' },
 ];
 
 /**
@@ -68,6 +70,8 @@ export function computeRoutes() {
       <Route path="resources" element={<JobResourcesPage />} />
       {/* 原「專案工作」：送出示範工作看排程（研究者的訓練紀錄不再列出這些工作） */}
       <Route path="jobs" element={<JobsPage />} />
+      {/* 全平台失敗工作：依原因分組、標為已處理（2026-12-18） */}
+      <Route path="failures" element={<FailuresPage />} />
       <Route path="*" element={<NotFoundPage />} />
     </>
   );

@@ -6,6 +6,7 @@ from app.imaging.models import ImagingStudy
 from app.models import LabelGroup, LabelGroupMember, Membership, Project, User, utcnow
 from app.permissions import AccountType
 from app.scheduling.models import GpuGroup, Job
+from app.scheduling.service import failure_summary
 from app.scheduling.states import JobStatus
 from app.tabular_api.models import TabularDataset
 
@@ -39,7 +40,9 @@ def summary(session: Session) -> dict:
         "tabular_datasets": _count(session, TabularDataset),
         "imaging_studies": _count(session, ImagingStudy),
         "gpu_groups": _count(session, GpuGroup),
-        "jobs": {"total": sum(by_status.values()), "by_status": by_status},
+        "jobs": {"total": sum(by_status.values()), "by_status": by_status,
+                 # 失敗工作的處理狀態（by_status 仍是原始筆數）：未處理的真失敗依原因分組，示範用另計
+                 "failures": failure_summary(session)},
         "per_project": [
             {"id": p.id, "name": p.name, "gpu_group": p.gpu_group, "members": members.get(p.id, 0),
              "labeling_groups": groups.get(p.id, 0), "tabular_datasets": datasets.get(p.id, 0),

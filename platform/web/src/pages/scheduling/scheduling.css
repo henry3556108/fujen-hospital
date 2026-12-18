@@ -455,3 +455,9 @@
 .sch-jobs .gpu-wait {
   white-space: normal;
 }
+
+/* 失敗工作（2026-12-18）：白話原因與下一步 */
+.sch-failure { display: flex; flex-direction: column; gap: 2px; margin-bottom: 4px; }
+.sch-failure__title { font-weight: 600; }
+.sch-failure__next { color: var(--color-text-muted); }
+.sch-failure-groups { display: flex; flex-wrap: wrap; gap: 8px; list-style: none; padding: 0; margin: 8px 0 0; }

@@ -10,6 +10,7 @@ import { formatTime } from '../../components/format';
 import { StatusBadge } from '../../components/StatusBadge';
 import { InfoList, SlideOver, Toast, usePaged } from '../../components/ui';
 import { EMPTY_GPU_REQUEST, GpuRequestFields, gpuRequestBody, SubmitErrorAlert, VramSuggestion, type GpuRequest } from './gpu';
+import { FailureNote, attemptText } from './failure';
 import {
   blocksText,
   isActive,
@@ -102,9 +103,33 @@ export function JobsPage() {
         fail: false,
         gpu_count: job.gpu_count || 1,
         vram_mib: vramMib,
+        resubmit_of: job.id,
       });
       setDetailId(null);
       setNotice(`已用建議值 ${mibToGb(vramMib)} 重新送出：${submittedText(out)}`);
+      reload();
+    } catch (err) {
+      setResubmitError(err);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  /** 失敗的工作手動重新送出（平台不會自動重試）：同種類、同 GPU 區塊與 VRAM；執行秒數與記憶體用表單目前的值。 */
+  async function resubmitSame(job: Job) {
+    setBusy(true);
+    setResubmitError(null);
+    setNotice(null);
+    try {
+      const out = await api.post<Job>(`/api/projects/${pid}/jobs`, {
+        kind: job.kind,
+        duration_seconds: Number(duration),
+        memory_mb: Number(memory),
+        fail: false,
+        ...(job.kind === 'training' && job.gpu_count ? { gpu_count: job.gpu_count, vram_mib: job.vram_mib || undefined } : {}),
+        resubmit_of: job.id,
+      });
+      setNotice(`已重新送出工作 ${job.id}（第 ${out.attempt ?? 2} 次送出）：${submittedText(out)}`);
       reload();
     } catch (err) {
       setResubmitError(err);
@@ -294,7 +319,9 @@ export function JobsPage() {
                   <td>{formatTime(j.started_at)}</td>
                   <td>{formatTime(j.finished_at)}</td>
                   <td className="sch-jobs__msg">
+                    <FailureNote job={j} />
                     {j.message || (j.status === 'queued' && j.wait_reason ? '' : '—')}
+                    {attemptText(j) ? <span className="text-muted">（{attemptText(j)}）</span> : null}
                     {j.status === 'queued' && j.wait_reason ? <span className="gpu-wait">等待原因：{j.wait_reason}</span> : null}
                     <VramSuggestion job={j} busy={busy} onResubmit={(mib) => void resubmit(j, mib)} />
                   </td>
@@ -361,6 +388,18 @@ export function JobsPage() {
                           取消
                         </button>
                       </>
+                    ) : null}
+                    {j.status === 'failed' && !j.suggested_vram_mib ? (
+                      <button
+                        type="button"
+                        className="btn btn--secondary btn--small"
+                        aria-label={`重新送出工作 ${j.id}`}
+                        title="平台不會自動重試；確認原因後再手動重新送出"
+                        disabled={busy}
+                        onClick={() => void resubmitSame(j)}
+                      >
+                        重新送出
+                      </button>
                     ) : null}
                     </div>
                   </td>

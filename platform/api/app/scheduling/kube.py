@@ -25,6 +25,7 @@ import time
 from collections import defaultdict
 from collections.abc import Callable
 from dataclasses import dataclass, replace
+from datetime import datetime, timezone
 
 from app.scheduling.backend import (LABEL_GPU_PHYSICAL, LABEL_GPU_PRODUCT, LABEL_GPU_SOURCE, LABEL_POOL, Allocation, BackendJob, GpuCard, JobSpec, NodeInfo,
                                     NotWaiting, PartialReorder, Placement, slot_position)
@@ -351,6 +352,70 @@ def oom_killed(pods) -> bool:
     return False
 
 
+# 卡住的工作（2026-12-18）：Kueue 已放行、容器卻一直起不來，或需求永遠放不進佇列。原本這些工作會一直顯示
+# 「排隊中」、kubelet 不停重拉映像，看起來像無限重試。超過下列時間就由平台標為失敗、刪除 Job（service.sync_job）。
+# 只看錯誤狀態；ContainerCreating（第一次拉大型 GPU 映像可能超過 5 分鐘）不算卡住。時間以 Pod 建立時間計，
+# 不靠記憶體裡的計時，API 多副本或重新啟動都一樣。
+STUCK_WAIT_SECONDS = {
+    "ErrImageNeverPull": 60,          # 映像不在節點上、又設定不拉：不會自己好
+    "InvalidImageName": 60,
+    "ErrImagePull": 300,
+    "ImagePullBackOff": 300,
+    "CreateContainerConfigError": 300,
+    "CreateContainerError": 300,
+}
+STUCK_CODES = {"ErrImageNeverPull": "image", "InvalidImageName": "image", "ErrImagePull": "image",
+               "ImagePullBackOff": "image", "CreateContainerConfigError": "container_config",
+               "CreateContainerError": "container_config"}
+UNSCHEDULABLE_SECONDS = 600
+
+
+def _age_seconds(pod, now: datetime) -> float:
+    created = pod.metadata.creation_timestamp if pod.metadata else None
+    if created is None:
+        return 0.0
+    if created.tzinfo is None:
+        created = created.replace(tzinfo=timezone.utc)
+    return (now - created).total_seconds()
+
+
+def stuck_problem(pods, now: datetime | None = None) -> tuple[str, str] | None:
+    """已放行的工作卡在無法啟動：回傳（原因代碼, 給使用者的訊息）；沒有卡住回 None。"""
+    now = now or datetime.now(timezone.utc)
+    for pod in pods or []:
+        age = _age_seconds(pod, now)
+        statuses = (pod.status.container_statuses or []) if pod.status else []
+        for cs in statuses:
+            waiting = getattr(cs.state, "waiting", None) if cs.state is not None else None
+            reason = getattr(waiting, "reason", None) if waiting is not None else None
+            if reason in STUCK_WAIT_SECONDS and age >= STUCK_WAIT_SECONDS[reason]:
+                detail = (getattr(waiting, "message", None) or "").strip().replace("\n", " ")
+                if len(detail) > 200:
+                    detail = detail[:200] + "…"
+                image = getattr(cs, "image", "") or ""
+                what = "工作映像拉不到" if STUCK_CODES[reason] == "image" else "容器設定錯誤"
+                text = (f"{what}，容器已 {int(age // 60)} 分鐘無法啟動，平台已停止重試（{reason}"
+                        + (f"，映像 {image}" if image else "") + (f"：{detail}" if detail else "") + "）")
+                return STUCK_CODES[reason], text
+        for cond in (pod.status.conditions or []) if pod.status else []:
+            if (cond.type == "PodScheduled" and cond.status == "False" and cond.reason == "Unschedulable"
+                    and age >= UNSCHEDULABLE_SECONDS):
+                detail = (cond.message or "").strip()[:200]
+                return "unschedulable", (f"叢集沒有可以執行這件工作的節點，已等待 {int(age // 60)} 分鐘，平台已停止等待"
+                                         + (f"（{detail}）" if detail else ""))
+    return None
+
+
+def never_fits(workloads: list[dict]) -> tuple[str, str] | None:
+    """Kueue 判定需求超過佇列的最大容量（request > maximum capacity）：永遠排不進去。"""
+    for wl in workloads or []:
+        for cond in ((wl.get("status") or {}).get("conditions") or []):
+            message = cond.get("message") or ""
+            if cond.get("type") == "QuotaReserved" and cond.get("status") == "False" and "maximum capacity" in message:
+                return "capacity", f"需求超過佇列上限，永遠排不進去，平台已停止排隊（{message[:240]}）"
+    return None
+
+
 def _qty(value) -> int:
     try:
         return int(str(value))
@@ -560,8 +625,25 @@ class KubernetesJobBackend:
             message = f"{message}（{detail}）"
         node = next((p.spec.node_name for p in pods if p.spec and p.spec.node_name), None)
         started, finished = job_times(job, pods)
+        problem = None
+        if state == JobStatus.QUEUED:
+            problem = self._never_fits(job) if job.spec.suspend else stuck_problem(pods)
         return BackendJob(state=state, node=node, message=message, started_at=started, finished_at=finished,
-                          waiting=is_waiting(job))
+                          waiting=is_waiting(job), problem_code=problem[0] if problem else "",
+                          problem=problem[1] if problem else "")
+
+    def _never_fits(self, job) -> tuple[str, str] | None:
+        """佇列裡等待的工作：讀 Kueue Workload（以 job-uid 標籤找），需求超過佇列最大容量時回報。讀不到時不判斷。"""
+        uid = job.metadata.uid if job.metadata else None
+        if not uid:
+            return None
+        try:
+            body = self.custom.list_namespaced_custom_object(
+                KUEUE_GROUP, KUEUE_VERSION, self.namespace, "workloads",
+                label_selector=f"kueue.x-k8s.io/job-uid={uid}")
+        except Exception:  # noqa: BLE001  沒有 Kueue 或暫時讀不到：下一輪再看
+            return None
+        return never_fits(body.get("items") or [])
 
     def cancel(self, name: str) -> None:
         from kubernetes.client.exceptions import ApiException

@@ -190,7 +190,17 @@ export const handlers = [
       tabular_datasets: sum(datasets),
       imaging_studies: sum(studies),
       gpu_groups: mockGpuGroupCount(),
-      jobs: { total: jobs.length, by_status: byStatus },
+      jobs: {
+        total: jobs.length,
+        by_status: byStatus,
+        failures: {
+          total: byStatus.failed ?? 0,
+          unacknowledged: byStatus.failed ?? 0,
+          demo_unacknowledged: 0,
+          acknowledged: 0,
+          by_reason: byStatus.failed ? [{ code: 'other', title: '工作失敗', count: byStatus.failed }] : [],
+        },
+      },
       per_project: db.projects.map((p) => ({
         id: p.id,
         name: p.name,

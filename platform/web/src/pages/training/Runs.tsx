@@ -428,6 +428,7 @@ export function RunDetail({ api, run, settings, onChanged, onSelect, onSettingSa
       <p data-testid="run-status" aria-live="polite">
         目前狀態：{STATUS_TEXT[run.status] ?? run.status}
         {position ? `（排在第 ${position} 位）` : ''}
+        {run.attempt && run.attempt > 1 ? `（第 ${run.attempt} 次送出）` : ''}
       </p>
       {/* 操作列放在狀態下面（不用捲到頁尾），錯誤緊跟在按鈕下面 */}
       <div className="row-actions" data-testid="run-actions">
@@ -484,7 +485,13 @@ export function RunDetail({ api, run, settings, onChanged, onSelect, onSettingSa
       {failure ? (
         <Alert tone="error" title="訓練失敗">
           <span className="stack">
+            {run.failure && !['program', 'other', 'oom'].includes(run.failure.code) ? (
+              <span data-testid="run-failure-next">
+                <strong>{run.failure.title}</strong>：{run.failure.next_step}
+              </span>
+            ) : null}
             <span>{failure.reason}</span>
+            <span className="text-muted">平台不會自動重試；修正後按上方「依原版本重跑」手動重新送出。</span>
             {vramJob ? (
               <span data-testid="run-vram-suggestion">
                 GPU 記憶體不足：這次每張宣告 {mibToGb(run.gpu!.vram_mib)}。按「用建議值重新送出」會以建議值重跑同一個資料版本與設定。

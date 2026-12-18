@@ -119,6 +119,12 @@ ADDED_COLUMNS = (
     ("jobs", "vram_source", "VARCHAR(16) NOT NULL DEFAULT ''"),
     ("jobs", "peak_vram_mib", "INTEGER"),
     ("jobs", "gpu_blocks", "VARCHAR(64) NOT NULL DEFAULT ''"),
+    ("jobs", "demo", "BOOLEAN NOT NULL DEFAULT false"),
+    ("jobs", "failure_code", "VARCHAR(32) NOT NULL DEFAULT ''"),
+    ("jobs", "acknowledged_at", "TIMESTAMP WITH TIME ZONE"),
+    ("jobs", "acknowledged_by", "VARCHAR(64)"),
+    ("jobs", "resubmit_of", "INTEGER"),
+    ("jobs", "attempt", "INTEGER NOT NULL DEFAULT 1"),
     ("jobs", "estimate_key", "JSON"),
 )
 

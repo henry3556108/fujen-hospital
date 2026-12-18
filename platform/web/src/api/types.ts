@@ -126,7 +126,18 @@ export interface AdminDashboard {
   tabular_datasets: number;
   imaging_studies: number;
   gpu_groups: number;
-  jobs: { total: number; by_status: Record<string, number> };
+  jobs: {
+    total: number;
+    by_status: Record<string, number>;
+    /** 失敗工作的處理狀態（2026-12-18；舊版 API 沒有） */
+    failures?: {
+      total: number;
+      unacknowledged: number;
+      demo_unacknowledged: number;
+      acknowledged: number;
+      by_reason: { code: string; title: string; count: number }[];
+    };
+  };
   per_project: {
     id: number;
     name: string;

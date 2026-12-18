@@ -23,7 +23,7 @@ from app.audit import AuditCategory, record
 from app.deps import ProjectContext
 from app.models import Membership, Project, User, utcnow
 from app.permissions import AccountType, Permission
-from app.scheduling import estimate as vram, service as scheduling
+from app.scheduling import estimate as vram, failures, service as scheduling
 from app.scheduling.backend import JobBackend, Workload
 from app.scheduling.models import Job
 from app.scheduling.states import TERMINAL, JobStatus
@@ -242,11 +242,38 @@ def run_out(run: TrainingRun, version: DatasetVersion | None = None, model: Trai
            "finished_at": _iso(run.finished_at), "custom_source": run.source_key is not None,
            # 送出時由匯入檔控制的環節（例如 ["preprocess", "train"]）；沒有時是空清單
            "imported_stages": sorted(run.imported.stages) if run.imported is not None else [],
-           "label_dataset": _label_dataset_of(run), "test_count": run.test_count, "gpu": _gpu_of(run)}
+           "label_dataset": _label_dataset_of(run), "test_count": run.test_count, "gpu": _gpu_of(run),
+           "attempt": _attempt_of(run), "failure": _failure_of(run)}
     if version is not None:
         out["dataset_version"] = snapshot.version_out(version)
     out["model_id"] = model.id if model is not None else None
     return out
+
+
+def _attempt_of(run: TrainingRun) -> int:
+    """第幾次送出：沿「依原版本重跑」的 parent_run_id 往回數（平台不會自動重試，每次都是使用者手動送出）。"""
+    session = object_session(run)
+    n, parent, seen = 1, run.parent_run_id, {run.id}
+    while session is not None and parent and parent not in seen and n < 100:
+        seen.add(parent)
+        prev = session.get(TrainingRun, parent)
+        if prev is None:
+            break
+        n, parent = n + 1, prev.parent_run_id
+    return n
+
+
+def _failure_of(run: TrainingRun) -> dict | None:
+    """失敗的訓練：排程工作的失敗類別（failures.py），讓畫面顯示白話原因與下一步；沒有失敗時 None。"""
+    if run.status != JobStatus.FAILED.value:
+        return None
+    session = object_session(run)
+    job = session.get(Job, run.job_id) if session is not None and run.job_id else None
+    if job is not None and job.status == JobStatus.FAILED.value:
+        return failures.info(job)
+    c = failures.CATEGORIES["program" if run.message else "other"]
+    return {"code": c.code, "title": c.title, "next_step": c.next_step, "demo": False,
+            "acknowledged_at": None, "acknowledged_by": None}
 
 
 def _gpu_of(run: TrainingRun) -> dict | None:

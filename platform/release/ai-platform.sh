@@ -9,6 +9,7 @@
 #   ./ai-platform.sh host [IP]        變更平台 IP（不給 IP 就自動偵測）
 #   ./ai-platform.sh demo-reject [代碼|off]  示範用自動標注服務模擬「資料格式不允許」（測試錯誤說明）
 #   ./ai-platform.sh load-trainer     重新把訓練映像載入叢集（安裝時這一步失敗才需要）
+#   ./ai-platform.sh smoke            跑一次短訓練，確認訓練映像、佇列、節點都正常（安裝最後也會跑）
 #   ./ai-platform.sh shortcuts        重建桌面圖示「AI 平台入口」與 AI平台入口.html（install、start、host 會自動做）
 #
 # 點兩下開啟：桌面「AI 平台入口」或安裝包根目錄的「開啟平台.sh」（沒在執行就先啟動，再開網址總覽頁）。
@@ -209,6 +210,79 @@ trainer_failed_banner() {
   printf '!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!\n' >&2
 }
 
+# 安裝最後的短訓練：用訓練映像經 Kueue 的 cpu-data 佇列跑一次小型邏輯迴歸（約 30 秒），
+# 確認「映像在節點上、Kueue 會放行、容器跑得起來」三件事都成立，才算安裝成功。結束後一律刪除測試 Job。
+SMOKE_CTX=${SMOKE_CTX:-kind-ai-platform}
+SMOKE_TIMEOUT=${SMOKE_TIMEOUT:-300}
+trainer_smoke() {
+  say "安裝檢查：跑一次短訓練（約 30 秒）"
+  local k=(kubectl --context "$SMOKE_CTX" -n platform-jobs) name="install-smoke-$(date +%s)" i phase="" reason=""
+  "${k[@]}" create -f - >/dev/null <<YAML || { echo "  建立測試訓練失敗" >&2; return 1; }
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: $name
+  labels: {kueue.x-k8s.io/queue-name: cpu-data, platform/pool: cpu-data, platform/install-smoke: "true"}
+spec:
+  suspend: true
+  backoffLimit: 0
+  activeDeadlineSeconds: $SMOKE_TIMEOUT
+  ttlSecondsAfterFinished: 600
+  template:
+    metadata: {labels: {platform/pool: cpu-data}}
+    spec:
+      restartPolicy: Never
+      automountServiceAccountToken: false
+      nodeSelector: {platform/pool: cpu-data}
+      securityContext: {runAsNonRoot: true, runAsUser: 10001, runAsGroup: 10001}
+      containers:
+      - name: job
+        image: platform-trainer:dev
+        imagePullPolicy: Never
+        command: ["python", "-c", "from sklearn.datasets import make_classification as m; from sklearn.linear_model import LogisticRegression as L; X, y = m(n_samples=200, random_state=0); print('install-smoke accuracy', round(L(max_iter=500).fit(X, y).score(X, y), 3))"]
+        resources: {requests: {cpu: 100m, memory: 256Mi}, limits: {memory: 1Gi}}
+        securityContext: {allowPrivilegeEscalation: false, capabilities: {drop: [ALL]}}
+YAML
+  for ((i = 0; i < SMOKE_TIMEOUT / 3; i++)); do
+    phase=$("${k[@]}" get pods -l job-name="$name" -o jsonpath='{.items[0].status.phase}' 2>/dev/null || true)
+    reason=$("${k[@]}" get pods -l job-name="$name" -o jsonpath='{.items[0].status.containerStatuses[0].state.waiting.reason}' 2>/dev/null || true)
+    case "$phase:$reason" in
+      Succeeded:*) break ;;
+      Failed:*) break ;;
+      *:ErrImageNeverPull | *:ImagePullBackOff | *:ErrImagePull | *:CreateContainerConfigError) break ;;
+    esac
+    sleep 3
+  done
+  if [ "$phase" = Succeeded ]; then
+    echo "  $("${k[@]}" logs job/"$name" 2>/dev/null | tail -1)"
+    "${k[@]}" delete job "$name" --wait=false >/dev/null 2>&1 || true
+    echo "  短訓練通過。"
+    return 0
+  fi
+  {
+    echo "  短訓練沒有通過（狀態：${phase:-還沒排進去}${reason:+，$reason}）。"
+    case "$reason" in
+      ErrImageNeverPull | ImagePullBackOff | ErrImagePull) echo "  原因：訓練映像不在叢集節點上。請執行 ./ai-platform.sh load-trainer 後再執行一次安裝。" ;;
+      "") [ -z "$phase" ] && echo "  原因：工作在 ${SMOKE_TIMEOUT} 秒內沒有被佇列放行（Kueue 或節點沒有就緒）。" ;;
+    esac
+    "${k[@]}" logs job/"$name" --tail=20 2>/dev/null | sed 's/^/  | /' || true
+  } >&2
+  "${k[@]}" delete job "$name" --wait=false >/dev/null 2>&1 || true
+  return 1
+}
+
+smoke_failed_banner() {
+  printf '\n!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!\n' >&2
+  printf '!! 安裝最後的短訓練沒有通過：平台其他功能可用，但模型訓練可能無法執行。\n' >&2
+  printf '!! 請把上面的訊息截圖給平台管理者；處理後再執行一次「安裝.sh」或 ./ai-platform.sh smoke。\n' >&2
+  printf '!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!\n' >&2
+}
+
+cmd_smoke() {
+  need_docker
+  trainer_smoke || { smoke_failed_banner; exit 1; }
+}
+
 cmd_load_trainer() {
   need_docker
   [ -f "$STATE" ] || die "還沒安裝：請先執行 ./ai-platform.sh install"
@@ -325,6 +399,8 @@ cmd_install() {
   cmd_status
   [ "$trainer_ok" = 1 ] || { trainer_failed_banner; exit 1; }
   [ "$gpu_ok" = 1 ] || { gpu_failed_banner; exit 1; }
+  trainer_smoke || { smoke_failed_banner; exit 1; }
+  say "安裝成功"
 }
 
 cmd_start() {
@@ -381,6 +457,8 @@ cmd_start() {
   cmd_status
   [ "$trainer_ok" = 1 ] || { trainer_failed_banner; exit 1; }
   [ "$gpu_ok" = 1 ] || { gpu_failed_banner; exit 1; }
+  # 升級時也跑一次短訓練；平常啟動不跑（省時間）
+  if [ "$upgrade" = 1 ]; then trainer_smoke || { smoke_failed_banner; exit 1; }; say "升級成功"; fi
 }
 
 # 真實 GPU 模式：compose up 之前（GPU 節點、.env、等 Ollama 與 MONAI 映像）
@@ -451,6 +529,7 @@ cmd_demo_reject() {
 case "${1:-}" in
   prepare|install-docker) cmd_prepare ;;
   load-trainer) cmd_load_trainer ;;
+  smoke) cmd_smoke ;;
   install) cmd_install ;;
   start) cmd_start ;;
   stop) cmd_stop ;;
@@ -459,5 +538,5 @@ case "${1:-}" in
   demo-reject) shift; cmd_demo_reject "$@" ;;
   shortcuts) make_shortcuts ;;
   is-running) command -v docker >/dev/null && docker info >/dev/null 2>&1 && [ -f "$STATE" ] && running ;;   # 開啟平台.sh 用
-  *) sed -n '2,15p' "$0" | sed 's/^# \{0,1\}//'; exit 1 ;;
+  *) sed -n '2,16p' "$0" | sed 's/^# \{0,1\}//'; exit 1 ;;
 esac

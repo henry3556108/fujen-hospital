@@ -11,7 +11,7 @@ describe('B17 總覽', () => {
     expect(screen.getByRole('link', { name: /帳號總數\s*8/ })).toHaveAttribute('href', '/admin/users');
     expect(screen.getByRole('link', { name: /執行中工作/ })).toHaveAttribute('href', '/admin/compute/gpu');
     const pending = screen.getByRole('list', { name: '待處理事項' });
-    expect(within(pending).getByRole('link', { name: '失敗工作（0 件）' })).toHaveAttribute('href', '/admin/compute/jobs');
+    expect(within(pending).getByRole('link', { name: '失敗工作（0 件）' })).toHaveAttribute('href', '/admin/compute/failures');
     const status = screen.getByRole('region', { name: '系統狀態' });
     expect(within(status).getByRole('link', { name: '查看全部 ›' })).toHaveAttribute('href', '/admin/monitoring');
     expect(await within(status).findByText(/運作正常|未就緒|尚未登記節點/)).toBeInTheDocument();

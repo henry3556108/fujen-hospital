@@ -14,7 +14,7 @@ from collections.abc import Callable
 
 from dataclasses import dataclass, replace
 
-from app.scheduling import capacity_settings, estimate as vram, notify, resources, tickets
+from app.scheduling import capacity_settings, estimate as vram, failures, notify, resources, tickets
 from app.scheduling.backend import BackendJob, JobBackend, JobSpec, NotWaiting, PartialReorder, Workload
 from app.scheduling.capacity import EXCLUSIVE, SHARED, Layout
 from app.scheduling.models import GpuCapacitySettings, GpuGroup, Job, JobHold, NodeSetting, SharedSchedulingSettings
@@ -478,7 +478,8 @@ def preview_capacity(session: Session, backend: JobBackend | None, changes: dict
 
 
 def fail_job(session: Session, backend: JobBackend | None, job: Job, *, message: str, actor: str,
-             action: str = "job.fail", source_ip: str | None = None, detail: dict | None = None) -> bool:
+             action: str = "job.fail", source_ip: str | None = None, detail: dict | None = None,
+             code: str = "") -> bool:
     """平台主動讓排隊中或執行中的工作失敗：從叢集刪除、狀態改 failed、寫原因與稽核。不 commit、不通知。"""
     if JobStatus(job.status) not in (JobStatus.QUEUED, JobStatus.RUNNING):
         return False
@@ -489,6 +490,9 @@ def fail_job(session: Session, backend: JobBackend | None, job: Job, *, message:
             log.warning("讓工作 %s 失敗時刪除叢集 Job %s 失敗", job.id, job.k8s_name, exc_info=True)
     _apply(job, JobStatus.FAILED)
     job.message = message[:512]
+    code = code or (detail or {}).get("code") or ""
+    if code in failures.CATEGORIES:
+        job.failure_code = code
     record(session, actor=actor, category=_category(job.kind), action=action, target=f"job:{job.id}",
            result="failure", source_ip=source_ip,
            detail={"project_id": job.project_id, "k8s_name": job.k8s_name, "message": job.message, **(detail or {})})
@@ -592,12 +596,15 @@ def job_out(job: Job, wait: dict | None = None) -> dict:
     return {
         "id": job.id, "project_id": job.project_id, "user": job.user, "kind": job.kind,
         "gpu_group": job.gpu_group, "queue": job.queue, "status": job.status, "k8s_name": job.k8s_name,
-        "message": user_message(job.message), "created_at": job.created_at, "started_at": job.started_at,
+        "message": failures.plain_message(user_message(job.message)), "created_at": job.created_at,
+        "started_at": job.started_at,
         "finished_at": job.finished_at,
         "ticket_no": job.ticket_no, "gpu_count": job.gpu_count or 0, "vram_mib": job.vram_mib or 0,
         "vram_source": job.vram_source or "", "peak_vram_mib": job.peak_vram_mib, "gpu_blocks": job.gpu_blocks or "",
         "position": mine["position"] if mine else None, "wait_reason": mine["wait_reason"] if mine else None,
         "suggested_vram_mib": suggested_vram(job),
+        "failure": failures.info(job), "demo": failures.is_demo(job), "attempt": job.attempt or 1,
+        "resubmit_of": job.resubmit_of,
     }
 
 
@@ -742,15 +749,29 @@ def check_submission(session: Session, backend: JobBackend | None, *, project: P
     return req
 
 
+DEFAULT_MAX_RUNTIME_MINUTES = 24 * 60
+
+
+def max_runtime_seconds(env=None) -> int | None:
+    """獨佔池與 CPU 工作的最長執行時間（秒）；JOB_MAX_RUNTIME_MINUTES≤0 時不限（None）。"""
+    env = os.environ if env is None else env
+    try:
+        minutes = int(env.get("JOB_MAX_RUNTIME_MINUTES", DEFAULT_MAX_RUNTIME_MINUTES))
+    except (TypeError, ValueError):
+        minutes = DEFAULT_MAX_RUNTIME_MINUTES
+    return minutes * 60 if minutes > 0 else None
+
+
 def submit_job(session: Session, backend: JobBackend, *, project: Project, actor: str, kind: str,
                duration_seconds: int = 30, fail: bool = False, memory_mb: int = 16, source_ip: str | None,
                workload: Workload | None = None, on_created: Callable[[Job], None] | None = None,
                gpu_count: int | None = None, vram_mib: int | None = None, estimate: dict | None = None,
-               vram_override_mib: int | None = None) -> Job:
+               vram_override_mib: int | None = None, resubmit_of: int | None = None) -> Job:
     """workload 有值時送出真實工作（映像＋指令），否則是假工作。
     on_created 在 Job 取得 id 之後、送進排程系統之前呼叫，讓呼叫端在同一個交易內建立關聯。
     GPU 工作：gpu_count／vram_mib 選填（沒給依 9.6 的順序決定），estimate＝estimate_key（歷史與對照表用），
-    vram_override_mib＝訓練設定的管理員覆寫值。超過池上限丟 CapacityRejected（422），不建立 Job、不取號。"""
+    vram_override_mib＝訓練設定的管理員覆寫值。超過池上限丟 CapacityRejected（422），不建立 Job、不取號。
+    resubmit_of：手動「重新送出」時原來那件失敗工作的編號（同專案才算），記第幾次送出。"""
     settings = ensure_defaults(session)
     cap = capacity_settings.ensure_settings(session)
     uses_gpu = JOB_KINDS[kind]
@@ -761,7 +782,11 @@ def submit_job(session: Session, backend: JobBackend, *, project: Project, actor
     req = check_submission(session, backend, project=project, actor=actor, kind=kind, source_ip=source_ip,
                            gpu_count=gpu_count, vram_mib=vram_mib, estimate=estimate,
                            vram_override_mib=vram_override_mib)
-    job = Job(project_id=project.id, user=actor, kind=kind, gpu_group=group.name if group else None, queue=pool)
+    job = Job(project_id=project.id, user=actor, kind=kind, gpu_group=group.name if group else None, queue=pool,
+              demo=workload is None)
+    previous = session.get(Job, resubmit_of) if resubmit_of else None
+    if previous is not None and previous.project_id == project.id:
+        job.resubmit_of, job.attempt = previous.id, (previous.attempt or 1) + 1
     if req is not None:
         job.gpu_count, job.vram_mib, job.vram_source, job.estimate_key = (req.gpu_count, req.vram_mib, req.source,
                                                                           req.key)
@@ -770,8 +795,9 @@ def submit_job(session: Session, backend: JobBackend, *, project: Project, actor
     session.add(job)
     session.flush()
     job.k8s_name = f"job-{job.id}-{secrets.token_hex(3)}"
-    # 共享池是大家輪流用的卡，加上執行時限；獨占池的長時間訓練不設限
-    timeout = cap.job_timeout_minutes * 60 if group and group.mode == "shared" else None
+    # 最長執行時間（activeDeadlineSeconds；Kueue 暫停期間不計時）：共享池用「GPU 容量與區塊」的執行時限，
+    # 獨佔池與 CPU 工作用 JOB_MAX_RUNTIME_MINUTES（預設 24 小時，0＝不限），避免卡住的工作永遠占著位置
+    timeout = cap.job_timeout_minutes * 60 if group and group.mode == "shared" else max_runtime_seconds()
     gpu = {"gpu_count": job.gpu_count, "vram_mib": job.vram_mib} if req is not None else {}
     if workload is None:
         # 假工作（測試工作分頁）：資料清洗套用工作資源設定的 CPU 與記憶體上限，可在 Pod 上驗證設定生效
@@ -862,6 +888,9 @@ def sync_job(backend: JobBackend, job: Job) -> None:
         target, message = JobStatus.FAILED, MISSING_MESSAGE
     else:
         target, message = observed.state, observed.message
+        if observed.problem_code and current in (JobStatus.QUEUED, JobStatus.RUNNING):
+            _fail_stuck(backend, job, observed)
+            return
     try:
         steps = path_to(current, target)
     except InvalidTransition:
@@ -872,6 +901,21 @@ def sync_job(backend: JobBackend, job: Job) -> None:
         _apply(job, step, observed)
     if message and not _has_oom_report(job):
         job.message = message
+
+
+def _fail_stuck(backend: JobBackend, job: Job, observed: BackendJob) -> None:
+    """卡住的工作（拉不到映像、需求永遠放不下、沒有節點可放）：刪除叢集 Job（kubelet 不再重拉）、標為失敗、
+    寫原因代碼與稽核、通知送出者。不 commit（呼叫端 commit）。"""
+    session = object_session(job)
+    log.warning("工作 %s（%s）卡住（%s），標為失敗：%s", job.id, job.k8s_name, observed.problem_code, observed.problem)
+    if session is None:
+        _apply(job, JobStatus.FAILED)
+        job.message, job.failure_code = observed.problem[:512], observed.problem_code
+        return
+    if fail_job(session, backend, job, message=observed.problem, actor="system", action="job.stuck",
+                detail={"code": observed.problem_code}, code=observed.problem_code):
+        title = failures.CATEGORIES.get(observed.problem_code, failures.CATEGORIES["other"]).title
+        notify_failed(job, f"工作已失敗：{title}", job.message, observed.problem_code)
 
 
 def _has_oom_report(job: Job) -> bool:
@@ -1212,3 +1256,49 @@ def reorder_queue(session: Session, backend: JobBackend, *, queue: str, job_ids:
            source_ip=source_ip, detail=detail | {"moved": [j.id for j in moving]})
     session.commit()
     return list(job_ids)
+
+
+# ---------- 失敗工作：清單、分組摘要、標為已處理（2026-12-18） ----------
+
+def failed_jobs(session: Session) -> list[Job]:
+    return list(session.scalars(select(Job).where(Job.status == JobStatus.FAILED.value).order_by(Job.id.desc())))
+
+
+def failure_summary(session: Session) -> dict:
+    """Dashboard 用：未處理的真失敗（不含示範用）依原因分組；示範用失敗另計。by_status 仍是原始筆數（TC-A03-10）。"""
+    jobs = failed_jobs(session)
+    open_real = [j for j in jobs if j.acknowledged_at is None and not failures.is_demo(j)]
+    groups: dict[str, int] = {}
+    for j in open_real:
+        code = failures.classify(j)
+        groups[code] = groups.get(code, 0) + 1
+    return {
+        "total": len(jobs),
+        "unacknowledged": len(open_real),
+        "demo_unacknowledged": sum(1 for j in jobs if j.acknowledged_at is None and failures.is_demo(j)),
+        "acknowledged": sum(1 for j in jobs if j.acknowledged_at is not None),
+        "by_reason": [{"code": code, "title": failures.CATEGORIES[code].title, "count": n}
+                      for code, n in sorted(groups.items(), key=lambda kv: (-kv[1], kv[0]))],
+    }
+
+
+def failure_list(session: Session) -> list[dict]:
+    names = {p.id: p.name for p in session.scalars(select(Project))}
+    return [job_out(j) | {"project_name": names.get(j.project_id, f"#{j.project_id}")} for j in failed_jobs(session)]
+
+
+def acknowledge_failures(session: Session, *, job_ids: list[int], actor: str, source_ip: str | None) -> int:
+    """把失敗工作標為已處理（只改處理狀態，不改失敗紀錄本身）。回傳這次新標記的筆數。"""
+    ids = sorted(set(job_ids))
+    rows = list(session.scalars(select(Job).where(Job.id.in_(ids), Job.status == JobStatus.FAILED.value,
+                                                  Job.acknowledged_at.is_(None)))) if ids else []
+    if not rows:
+        return 0
+    now = utcnow()
+    for job in rows:
+        job.acknowledged_at, job.acknowledged_by = now, actor
+    record(session, actor=actor, category=AuditCategory.PROJECT, action="job.acknowledge",
+           target=f"jobs:{len(rows)}", source_ip=source_ip,
+           detail={"job_ids": [j.id for j in rows], "codes": sorted({failures.classify(j) for j in rows})})
+    session.commit()
+    return len(rows)

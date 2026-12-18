@@ -177,6 +177,10 @@ export interface TrainingRun {
   test_count?: number | null;
   /** GPU 號碼牌與 VRAM（docs/specs/gpu-ticket-vram.md 9.4）；還沒送進佇列或舊版 API 沒有 */
   gpu?: TrainingRunGpu | null;
+  /** 第幾次送出（沿「依原版本重跑」往回數；2026-12-18） */
+  attempt?: number;
+  /** 失敗才有：排程工作的失敗類別、白話標題與下一步（2026-12-18） */
+  failure?: { code: string; title: string; next_step: string; demo: boolean } | null;
 }
 
 /** 訓練工作的 GPU 需求與結果（API run_out 的 gpu） */

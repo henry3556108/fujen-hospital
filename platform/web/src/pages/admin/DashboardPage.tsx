@@ -208,15 +208,24 @@ export function DashboardPage() {
     pendingProposals !== null ? `新增模型 ${pendingProposals} 件` : '',
   ].filter(Boolean).join('、');
   const byStatus = d?.jobs.by_status ?? {};
+  // 失敗工作：只算未處理的真失敗（示範用另計、看過的可標為已處理）；舊版 API 沒有 failures 時用原始筆數
+  const fails = d?.jobs.failures;
+  const failedOpen = fails ? fails.unacknowledged : (byStatus.failed ?? 0);
+  const failSub = fails
+    ? [
+        fails.by_reason.map((g) => `${g.title} ${g.count} 件`).join('、') || '沒有要處理的失敗',
+        fails.demo_unacknowledged ? `示範用 ${fails.demo_unacknowledged} 件另計` : '',
+      ].filter(Boolean).join('；')
+    : `運算 ${byStatus.failed ?? 0} 件`;
   const items: PendingItem[] = [
     ...(pendingDownloads !== null
       ? [{ label: '模型下載待審', sub: pendingSub, value: pendingDownloads, to: '/admin/approvals', icon: 'doc' as const, tone: 'error' as const }]
       : []),
-    { label: '失敗工作', sub: `運算 ${byStatus.failed ?? 0} 件`, value: byStatus.failed ?? 0, to: '/admin/compute/jobs', icon: 'warning', tone: 'error' },
+    { label: '失敗工作', sub: failSub, value: failedOpen, to: '/admin/compute/failures', icon: 'warning', tone: 'error' },
     { label: '執行中的工作', sub: '看 GPU 正在跑哪個專案', value: byStatus.running ?? 0, to: '/admin/compute/gpu', icon: 'gear', tone: 'info' },
     { label: '等待中的工作', sub: '調整佇列排程', value: byStatus.queued ?? 0, to: '/admin/compute/queues', icon: 'clock', tone: 'warning' },
   ];
-  const pendingTotal = (pendingDownloads ?? 0) + (byStatus.failed ?? 0);
+  const pendingTotal = (pendingDownloads ?? 0) + failedOpen;
 
   return (
     <div className="adm-page">
@@ -249,7 +258,7 @@ export function DashboardPage() {
               value={pendingTotal}
               icon="warning"
               tone={pendingTotal > 0 ? 'warning' : 'neutral'}
-              to={pendingDownloads ? '/admin/approvals' : '/admin/compute/jobs'}
+              to={pendingDownloads ? '/admin/approvals' : '/admin/compute/failures'}
             />
           </div>
 

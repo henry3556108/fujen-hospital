@@ -61,6 +61,8 @@ class JobIn(BaseModel):
     # GPU 工作（選填）：區塊數（獨佔池）與每塊 VRAM（MiB）；沒給依預估（docs/specs/gpu-ticket-vram.md 9.6）
     gpu_count: int | None = Field(default=None, ge=1, le=64)
     vram_mib: int | None = Field(default=None, ge=vram.MIN_VRAM_MIB, le=vram.MAX_VRAM_MIB)
+    # 手動「重新送出」：原來那件失敗工作的編號（記第幾次送出；平台不會自動重試）
+    resubmit_of: int | None = Field(default=None, ge=1)
 
 
 def _with_waits(session: Session, backend: JobBackend, jobs: list) -> list[dict]:
@@ -197,6 +199,24 @@ def put_queue_order(queue: str, body: QueueOrderIn, request: Request, admin: Use
         order = service.reorder_queue(session, backend, queue=queue, job_ids=body.job_ids, actor=admin.username,
                                       source_ip=client_ip(request))
     return {"queue": queue, "job_ids": order}
+
+
+class AcknowledgeIn(BaseModel):
+    job_ids: list[int] = Field(min_length=1, max_length=1000)
+
+
+@router.get("/api/admin/jobs/failures")
+def list_failures(admin: User = Depends(require_admin), session: Session = Depends(sched_session)) -> dict:
+    """全平台的失敗工作：依原因分組的摘要與清單（含已處理）。只讀，不改失敗紀錄。"""
+    return {"summary": service.failure_summary(session), "items": service.failure_list(session)}
+
+
+@router.post("/api/admin/jobs/failures/acknowledge")
+def acknowledge_failures(body: AcknowledgeIn, request: Request, admin: User = Depends(require_admin),
+                         session: Session = Depends(sched_session)) -> dict:
+    """把看過的失敗工作標為已處理（寫稽核 job.acknowledge）。只改處理狀態，失敗紀錄本身保留。"""
+    n = service.acknowledge_failures(session, job_ids=body.job_ids, actor=admin.username, source_ip=client_ip(request))
+    return {"acknowledged": n, "summary": service.failure_summary(session)}
 
 
 @router.post("/api/admin/jobs/{job_id}/hold")

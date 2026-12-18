@@ -35,6 +35,35 @@ export interface Job {
   wait_reason?: string | null;
   /** 記憶體不足失敗才有：建議的每塊 VRAM（MiB） */
   suggested_vram_mib?: number | null;
+  // ---- 失敗處理（2026-12-18；舊版 API 沒有） ----
+  /** 失敗才有：原因類別、白話標題、下一步、是否示範用、是否已標為已處理 */
+  failure?: JobFailure | null;
+  /** 「測試工作」送出的示範用工作 */
+  demo?: boolean;
+  /** 第幾次送出（手動「重新送出」才會 >1；平台不會自動重試） */
+  attempt?: number;
+  resubmit_of?: number | null;
+  /** 全平台失敗清單才有：專案名稱 */
+  project_name?: string;
+}
+
+export interface JobFailure {
+  code: string;
+  title: string;
+  next_step: string;
+  demo: boolean;
+  acknowledged_at: string | null;
+  acknowledged_by: string | null;
+}
+
+export interface FailureSummary {
+  total: number;
+  /** 未處理的真失敗（不含示範用） */
+  unacknowledged: number;
+  /** 未處理的示範用失敗 */
+  demo_unacknowledged: number;
+  acknowledged: number;
+  by_reason: { code: string; title: string; count: number }[];
 }
 
 /** VRAM 需求來源（9.6 的順序：Admin 覆寫 → 使用者指定 → 歷史 → 對照表 → 範本預設） */
