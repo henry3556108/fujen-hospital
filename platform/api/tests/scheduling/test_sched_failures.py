@@ -199,3 +199,44 @@ def test_resubmit_counts_attempts(client, backend, session, make_project, member
     cross = client.post(f"/api/projects/{other.id}/jobs", headers=ra2,
                         json={"kind": "training", "resubmit_of": third["id"]}).json()
     assert cross["attempt"] == 1 and cross["resubmit_of"] is None     # 別的專案的工作不算
+
+
+# ---------- 訓練卡在拉映像：背景同步就會把訓練標失敗，訓練詳情帶下一步，只通知一次 ----------
+
+def test_training_run_stuck_on_image_fails_with_next_step(app, client, backend, session, make_project, member,
+                                                          monkeypatch):
+    from app.scheduling import notify
+    from app.training.models import DatasetVersion, TrainingRun
+    from app.training.service import run_out
+    sent = []
+    notify.set_sender(sent.extend)
+    try:
+        p = make_project("P-train-stuck", "gpu-exclusive")
+        ra = member(p, "ra01")
+        job_id = client.post(f"/api/projects/{p.id}/jobs", headers=ra, json={"kind": "training"}).json()["id"]
+        session.get(Job, job_id).demo = False             # 當成訓練送出的真實工作（測試工作端點會標示範用）
+        version = DatasetVersion(project_id=p.id, kind="tabular_classification", content_hash="h" * 16,
+                                 manifest_key="k", item_count=1, source={}, created_by="ra01")
+        session.add(version)
+        session.flush()
+        run = TrainingRun(project_id=p.id, dataset_version_id=version.id, job_id=job_id, name="r",
+                          kind="tabular_classification", executor="fake", config={}, seed=1, created_by="ra01",
+                          status="queued")
+        session.add(run)
+        session.commit()
+        monkeypatch.setattr(backend, "cancel", lambda n: None)
+        monkeypatch.setattr(backend, "get", lambda n: BackendJob(
+            state=JobStatus.QUEUED, problem_code="image",
+            problem="工作映像拉不到，容器已 1 分鐘無法啟動，平台已停止重試（ErrImageNeverPull）"))
+        # 背景同步一輪（與 reconcile 的迴圈順序相同：先工作、再訓練），沒有人打開頁面
+        reconcile.sync_active_jobs(session, backend)
+        reconcile.sync_active_runs(session, app.state, backend)
+        session.expire_all()
+        run = session.get(TrainingRun, run.id)
+        assert run.status == "failed" and "映像拉不到" in run.message
+        out = run_out(run)
+        assert out["failure"]["code"] == "image" and "load-trainer" in out["failure"]["next_step"]
+        assert out["attempt"] == 1
+        assert len([m for m in sent if "工作已失敗" in str(m)]) == 1       # 只通知一次
+    finally:
+        notify.set_sender(None)

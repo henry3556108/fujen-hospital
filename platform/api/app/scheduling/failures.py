@@ -30,7 +30,7 @@ CATEGORIES: dict[str, Category] = {c.code: c for c in (
     Category("unschedulable", "叢集沒有可以執行這件工作的節點",
              "請管理員到「節點」確認節點是否就緒、用途標籤是否正確，修正後再重新送出。"),
     Category("timeout", "超過最長執行時間",
-             "縮短工作（減少訓練回合或資料量），或請管理員調整最長執行時間後，再重新送出。"),
+             "縮短工作（減少訓練回合或資料量）後再重新送出；或請管理員調整時限（共享池在「GPU 容量與區塊」的執行時限，獨佔池與 CPU 工作是平台設定 JOB_MAX_RUNTIME_MINUTES，預設 24 小時）。"),
     Category("oom", "記憶體不足",
              "用畫面上的建議值重新送出，或縮小 batch size、影像大小。"),
     Category("missing", "工作在叢集中消失",

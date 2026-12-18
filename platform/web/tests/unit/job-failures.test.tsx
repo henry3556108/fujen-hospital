@@ -104,3 +104,25 @@ describe('Dashboard 失敗工作', () => {
     expect(pending).toHaveTextContent('訓練程式出錯 1 件；示範用 13 件另計');
   });
 });
+
+describe('測試工作頁的失敗列', () => {
+  it('顯示原因、下一步與第幾次送出；「重新送出」帶 resubmit_of', async () => {
+    const failed = job(7, failure('image', '訓練映像不在叢集'), { attempt: 2, gpu_count: 1, vram_mib: 2048 });
+    server.use(http.get('*/api/projects/:pid/jobs', () => HttpResponse.json([failed])));
+    const bodies: unknown[] = [];
+    server.use(http.post('*/api/projects/:pid/jobs', async ({ request }) => {
+      bodies.push(await request.json());
+      return HttpResponse.json({ ...failed, id: 8, status: 'queued', attempt: 3, failure: null, ticket_no: 3 }, { status: 201 });
+    }));
+    const { user } = await renderApp('/admin/compute/jobs', 'admin01');
+    const table = await screen.findByRole('table', { name: '工作列表' });
+    const note = await within(table).findByTestId('job-failure-7');
+    expect(note).toHaveTextContent('訓練映像不在叢集');
+    expect(note).toHaveTextContent('下一步：訓練映像不在叢集的下一步');
+    expect(table).toHaveTextContent('第 2 次送出');
+    await user.click(within(table).getByRole('button', { name: '重新送出工作 7' }));
+    await waitFor(() => expect(bodies).toHaveLength(1));
+    expect(bodies[0]).toMatchObject({ kind: 'training', resubmit_of: 7, gpu_count: 1, vram_mib: 2048, fail: false });
+    expect(await screen.findByText(/已重新送出工作 7（第 3 次送出）/)).toBeInTheDocument();
+  });
+});

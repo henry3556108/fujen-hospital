@@ -92,3 +92,20 @@ describe('訓練：記憶體不足的建議值', () => {
     expect(screen.queryByRole('button', { name: /用建議值/ })).toBeNull();
   });
 });
+
+describe('訓練失敗的下一步（2026-12-18）', () => {
+  it('卡在映像的失敗顯示類別與下一步、第幾次送出，並說明平台不會自動重試', async () => {
+    addSetting('映像失敗');
+    const { user, unmount } = await renderApp('/training/settings', 'pi01');
+    await submitAndFail(user, '映像失敗');
+    unmount();
+    const run = trainingMock().runs[0] as unknown as Record<string, unknown>;
+    run.attempt = 2;
+    run.failure = { code: 'image', title: '訓練映像不在叢集', next_step: '請管理員重新啟動平台', demo: false };
+    await renderApp(`/training/runs/${run.id as number}`, 'pi01');
+    const next = await screen.findByTestId('run-failure-next');
+    expect(next).toHaveTextContent('訓練映像不在叢集：請管理員重新啟動平台');
+    expect(screen.getByText(/平台不會自動重試/)).toBeInTheDocument();
+    expect(screen.getByText(/第 2 次送出/)).toBeInTheDocument();
+  });
+});
