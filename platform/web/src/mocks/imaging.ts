@@ -1,6 +1,6 @@
 // 模擬 platform/api 的影像 API（app/imaging）。上傳的 DICOM 會真的解析標頭（Explicit VR Little Endian）。
 import { http, HttpResponse } from 'msw';
-import type { AccessionReview, ImagingFile, ImportFileResult, ImportJob, ImportKind, PacsAnswer, PairedStudy, ReviewStatus, Scope, ScopeFilters, Study } from '../pages/imaging/types';
+import type { AccessionReview, DeleteImpact, DeleteTarget, ImagingFile, ImportFileResult, ImportJob, ImportKind, PacsAnswer, PairedStudy, ReviewStatus, Scope, ScopeFilters, Study } from '../pages/imaging/types';
 import { endpointOfName, skipReason, type PreflightFile, type PreflightResponse } from '../pages/imaging/importPlan';
 import { mockDb } from './handlers';
 import { API, authUser, detail, isoNow, json, jsonBody, moduleState, requireProject, validation } from './support';
@@ -494,6 +494,29 @@ function pacsFind(s: State, query: Record<string, string>): PacsAnswer[] {
 
 const BASE = `${API}/projects/:pid/imaging`;
 
+function deleteSelection(s: State, pid: number, t: DeleteTarget): { rows: StoredInstance[]; impact: DeleteImpact } | Response {
+  const study = studiesOf(s, pid).find((x) => x.study_instance_uid === t.study_instance_uid);
+  if (!study) return detail(404, '找不到研究，或不在本專案的檢查編號（Accession）清單內');
+  const inStudy = s.instances.filter((x) => x.projectId === pid && x.study === t.study_instance_uid);
+  let rows = t.series_instance_uid ? inStudy.filter((x) => x.series === t.series_instance_uid) : inStudy;
+  if (t.series_instance_uid && !rows.length) return detail(404, `研究裡找不到序列 ${t.series_instance_uid}`);
+  if (t.sop_instance_uids) rows = rows.filter((x) => t.sop_instance_uids!.includes(x.sop));
+  const seriesIds = [...new Set(inStudy.map((x) => x.series))];
+  const emptied = seriesIds.filter((se) => inStudy.filter((x) => x.series === se).every((x) => rows.includes(x)));
+  return {
+    rows,
+    impact: {
+      level: t.sop_instance_uids ? 'instances' : t.series_instance_uid ? 'series' : 'study',
+      study: { study_instance_uid: study.study_instance_uid, accession_number: study.accession_number ?? '', patient_id: study.patient_id ?? '',
+        study_date: study.study_date ?? '', study_description: study.study_description ?? '' },
+      series_instance_uid: t.series_instance_uid ?? null,
+      counts: { studies: rows.length === inStudy.length ? 1 : 0, series: emptied.length, instances: rows.length },
+      annotations: { total: 0, by_status: {} }, label_datasets: [], training_runs: [], preparing_runs: [], autolabel_pending: 0,
+      requires_acknowledgement: false, blocked: false, blocked_reason: '',
+    },
+  };
+}
+
 const MOCK_IMPORTER = { version: '0.1.0', filename: 'ai-platform-importer-0.1.0.zip', sha256: '0'.repeat(64) };
 const MOCK_IMPORTER_ZIP = new Uint8Array([0x50, 0x4b, 0x05, 0x06, ...new Array<number>(18).fill(0)]);
 const DATE = /^(\d{8})$|^(\d{8})?-(\d{8})?$/;
@@ -892,6 +915,52 @@ export const imagingHandlers = [
     if (!scope) return detail(404, `找不到資料範圍 ${params.sid}`);
     s.scopes = s.scopes!.filter((x) => x !== scope);
     return new Response(null, { status: 204 });
+  }),
+
+  // 刪除已匯入的影像（platform/api/app/imaging/deletion.py）：mock 沒有標註與訓練引用，只算筆數
+  http.post(`${BASE}/delete/impact`, async ({ request, params }) => {
+    const ctx = requireProject(request, params.pid, 'labeling');
+    if (ctx instanceof Response) return ctx;
+    const body = (await jsonBody(request)) as unknown as DeleteTarget;
+    const found = deleteSelection(state(), ctx.project.id, body);
+    return found instanceof Response ? found : json(found.impact);
+  }),
+
+  http.post(`${BASE}/delete`, async ({ request, params }) => {
+    const ctx = requireProject(request, params.pid, 'labeling');
+    if (ctx instanceof Response) return ctx;
+    const body = (await jsonBody(request)) as unknown as DeleteTarget;
+    const s = state();
+    const found = deleteSelection(s, ctx.project.id, body);
+    if (found instanceof Response) return found;
+    s.instances = s.instances.filter((x) => !found.rows.includes(x));
+    return json({ ...found.impact, annotations_deleted: 0, autolabel_cancelled: 0, makesense_unpaired: 0, pending_reviews_removed: 0,
+      node: { deleted: found.rows.length, failed: 0, deferred: 0, kept_shared: 0 } });
+  }),
+
+  http.get(`${BASE}/studies/:uid/series/:series/instances`, ({ request, params }) => {
+    const ctx = requireProject(request, params.pid, 'labeling');
+    if (ctx instanceof Response) return ctx;
+    const q = new URL(request.url).searchParams;
+    const offset = Number(q.get('offset') ?? 0);
+    const limit = Number(q.get('limit') ?? 100);
+    const rows = state().instances.filter((x) => x.projectId === ctx.project.id && x.study === params.uid && x.series === params.series);
+    if (!rows.length) return detail(404, `研究裡找不到序列 ${String(params.series)}`);
+    return json({ total: rows.length, offset, limit,
+      items: rows.slice(offset, offset + limit).map((r, n) => ({ sop_instance_uid: r.sop, source_path: r.sourcePath, position: offset + n + 1 })) });
+  }),
+
+  http.delete(`${BASE}/files/:fid`, ({ request, params }) => {
+    const ctx = requireProject(request, params.pid, 'labeling');
+    if (ctx instanceof Response) return ctx;
+    const s = state();
+    const f = s.files.find((x) => x.projectId === ctx.project.id && x.id === Number(params.fid));
+    if (!f) return detail(404, `找不到檔案 ${String(params.fid)}`);
+    s.files = s.files.filter((x) => x !== f);
+    for (const label of s.files.filter((x) => x.pairedFileId === f.id)) {
+      Object.assign(label, { pairedFileId: null, pairing: 'unpaired', pairing_note: '對應的影像已刪除' });
+    }
+    return json({ id: f.id, filename: f.filename, unpaired_labels: 0, object_deleted: true });
   }),
 
   http.get(`${BASE}/studies/:uid`, ({ request, params }) => {

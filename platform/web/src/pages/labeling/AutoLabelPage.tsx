@@ -4,7 +4,7 @@ import { Link } from 'react-router-dom';
 import { useResource } from '../../api/useResource';
 import { Alert, ApiErrorAlert } from '../../components/Alert';
 import { ApiError } from '../../api/client';
-import { RejectionText } from './rejection';
+import { RejectionText, seriesProblem } from './rejection';
 import { Badge, Card, PageHeader, SlideOver, usePaged } from '../../components/ui';
 import { useLabelingApi, type LabelingApi } from './api';
 import type { InstanceInfo, SeriesInfo } from './dicomweb';
@@ -63,6 +63,12 @@ function AutoLabel({ labeling }: { labeling: LabelingApi }) {
   const study = studyUid || summary.data?.studies[0]?.study_instance_uid || '';
   const images = seriesList.find((x) => x.info.seriesInstanceUid === seriesUid)?.images ?? [];
   const chosenModel = model || models.data?.[0]?.name || '';
+  const requirements = models.data?.find((m) => m.name === chosenModel)?.requirements;
+  const currentSeries = seriesList.find((x) => x.info.seriesInstanceUid === seriesUid);
+  // 送出前檢查：3D 模型不收單張／切面不足／類型不符的序列，直接說明原因、不讓送出（API 也會再擋一次）
+  const problem = currentSeries
+    ? seriesProblem(requirements, { modality: currentSeries.info.modality ?? '', images: currentSeries.images.length })
+    : null;
 
   useEffect(() => {
     if (!study) return;
@@ -222,6 +228,7 @@ function AutoLabel({ labeling }: { labeling: LabelingApi }) {
               {seriesList.map(({ info, images: list }) => (
                 <option key={info.seriesInstanceUid} value={info.seriesInstanceUid}>
                   {[info.modality, info.description].filter(Boolean).join(' ') || info.seriesInstanceUid}（{list.length} 張）
+                  {seriesProblem(requirements, { modality: info.modality ?? '', images: list.length }) ? '（不適用）' : ''}
                 </option>
               ))}
             </select>
@@ -255,7 +262,12 @@ function AutoLabel({ labeling }: { labeling: LabelingApi }) {
             </fieldset>
           </div>
         ) : null}
-        <button type="submit" className="btn btn--primary" disabled={busy || !chosenModel || !sop}>
+        {problem ? (
+          <Alert tone="warning" title="這個序列不能送出自動影像標注">
+            <RejectionText text={problem.text} />
+          </Alert>
+        ) : null}
+        <button type="submit" className="btn btn--primary" disabled={busy || !chosenModel || !sop || problem !== null}>
           {busy ? '標註中…' : '送出自動影像標注'}
         </button>
       </form>

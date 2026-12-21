@@ -8,7 +8,7 @@ import { formatTime } from '../../components/format';
 import type { LabelingApi } from './api';
 import type { InstanceInfo, SeriesInfo } from './dicomweb';
 import { formatDate } from './parts';
-import { MIN_SLICES, RejectionText, groupRejections, seriesWarnings } from './rejection';
+import { RejectionText, groupRejections, seriesProblem } from './rejection';
 import {
   BATCH_ITEM_LABELS,
   BATCH_STATUS_LABELS,
@@ -139,6 +139,7 @@ export function AutoLabelBatchForm({
   const [error, setError] = useState<unknown>(null);
   const [loadError, setLoadError] = useState<unknown>(null);
   const chosenModel = model || models[0]?.name || '';
+  const requirements = models.find((m) => m.name === chosenModel)?.requirements;
 
   // 載入選到的研究的序列與影像（快取）
   useEffect(() => {
@@ -181,11 +182,26 @@ export function AutoLabelBatchForm({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [single, series[single]?.length]);
 
+  // 送出前檢查：3D 模型不收單張、切面不足、類型不符的序列；這些研究不送出，列出原因（API 也會再擋一次）
+  const excluded = useMemo(() => {
+    const out: { uid: string; name: string; code: string; short: string; text: string }[] = [];
+    for (const uid of chosen) {
+      const s = pickedSeries(uid);
+      if (!s) continue;
+      const p = seriesProblem(requirements, { modality: s.info.modality ?? '', images: s.images.length });
+      const study = studies.find((x) => x.study_instance_uid === uid);
+      if (p) out.push({ uid, name: study ? studyName(study) : uid, code: p.code, short: p.short, text: p.text });
+    }
+    return out;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [chosen, series, seriesUid, studies, requirements]);
+  const excludedUids = useMemo(() => new Set(excluded.map((x) => x.uid)), [excluded]);
+
   const items = useMemo(() => {
     const out: { study_instance_uid: string; sop_instance_uid: string; label: string }[] = [];
     for (const uid of chosen) {
       const s = pickedSeries(uid);
-      if (!s) continue;
+      if (!s || excludedUids.has(uid)) continue;
       const name = studyName(studies.find((x) => x.study_instance_uid === uid) ?? ({ study_instance_uid: uid } as StudySummary));
       s.images.forEach((img, n) => {
         const no = n + 1;
@@ -195,21 +211,12 @@ export function AutoLabelBatchForm({
     }
     return out;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [chosen, series, seriesUid, whole, from, to, studies]);
+  }, [chosen, series, seriesUid, whole, from, to, studies, excludedUids]);
 
   /** 要處理的序列數：同一序列只跑一次推論，預估時間主要看它 */
   const itemSeries = useMemo(() => new Set(chosen.filter((uid) => items.some((i) => i.study_instance_uid === uid))).size, [chosen, items]);
   const loading = chosen.some((uid) => !series[uid]);
-  // 送出前提醒：目前的模型是 3D CT 模型，切面太少或不是 CT 的序列會被服務拒絕（不擋送出）
-  const warnings = loading
-    ? []
-    : seriesWarnings(
-        chosen.flatMap((uid) => {
-          const s = pickedSeries(uid);
-          const study = studies.find((x) => x.study_instance_uid === uid);
-          return s ? [{ name: study ? studyName(study) : uid, modality: s.info.modality, images: s.images.length }] : [];
-        }),
-      );
+  const warnings = loading ? [] : excluded;
   const maxImages = single ? pickedSeries(single)?.images.length ?? 0 : 0;
   const rangeBad = !whole && (from < 1 || to < from);
   const tooMany = items.length > MAX_BATCH;
@@ -364,13 +371,20 @@ export function AutoLabelBatchForm({
         </Alert>
       ) : null}
       {warnings.length ? (
-        <Alert tone="warning" title="這些序列可能無法自動影像標注">
-          目前的自動影像標注模型是 3D CT 模型，需要把同一序列的連續切面（至少 {MIN_SLICES} 張）組成立體影像；下列序列送出後很可能被略過，建議改選切面數 ≥ {MIN_SLICES} 的 CT 序列：
-          <ul className="alert__list" aria-label="可能無法自動影像標注的序列">
+        <Alert tone="warning" title={`${warnings.length} 個研究不適用自動影像標注，不會送出`}>
+          {[...new Map(warnings.map((w) => [w.code, w.text])).values()].map((text) => (
+            <p key={text}>
+              <RejectionText text={text} />
+            </p>
+          ))}
+          <ul className="alert__list" aria-label="不適用自動影像標注的序列">
             {warnings.map((w) => (
-              <li key={w}>{w}</li>
+              <li key={w.uid}>
+                {w.name}：{w.short}
+              </li>
             ))}
           </ul>
+          {items.length === 0 ? <p>選到的研究都不適用，請改選有多張切面的 CT 研究，或改用人工標註。</p> : null}
         </Alert>
       ) : null}
       <p data-testid="batch-estimate" className="lb-batch-estimate">

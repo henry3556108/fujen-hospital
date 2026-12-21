@@ -138,7 +138,7 @@ def test_tc_b03_05_service_offline_clear_error_and_nothing_stored(client, lab, a
     for _ in range(3):
         r = _submit(client, lab, "mem_segmentation", 2, 1)
         assert r.status_code == 503
-        assert r.json()["detail"] == "自動影像標注服務目前無法連線，請稍後再試"
+        assert r.json()["detail"].startswith("自動影像標注服務目前無法連線（連不到服務）")
     assert client.get(f"{lab.base}/autolabel/models", headers=lab.doctor).status_code == 503
     assert _counts(session) == before
     failures = session.scalars(select(AuditLog).where(AuditLog.action == "autolabel.submit",
@@ -156,11 +156,15 @@ def test_tc_b03_05_http_service_down_timeout_and_5xx(client, lab, app, session, 
     def slow(request):
         raise httpx.ReadTimeout("timed out", request=request)
 
-    for handler in (boom, slow, lambda request: httpx.Response(503, json={"detail": "down"})):
+    # 只有真的連不到服務才說「無法連線」；逾時、後端連不到各有說明（2026-12-21）
+    for handler, status, text in (
+            (boom, 503, "無法連線"),
+            (slow, 503, "無法連線"),   # 模型清單（/info/）就逾時：服務沒有回應
+            (lambda request: httpx.Response(503, json={"detail": "down"}), 503, "連不到後端")):
         app.state.autolabel = HttpAutolabel("http://autolabel", client=httpx.Client(
             base_url="http://autolabel", transport=httpx.MockTransport(handler)))
         r = _submit(client, lab, "fake_segmentation")
-        assert r.status_code == 503 and "無法連線" in r.json()["detail"]
+        assert r.status_code == status and text in r.json()["detail"], r.json()
     assert _counts(session) == (0, 0)
 
 

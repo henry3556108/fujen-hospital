@@ -330,6 +330,17 @@ def submit_autolabel(body: AutolabelIn, request: Request, ctx: ProjectContext = 
             "replaced_annotation_ids": getattr(annotation, "replaced_ids", [])}
 
 
+@router.get("/autolabel/eligibility")
+def autolabel_eligibility(model: str = Query(min_length=1, max_length=128, pattern=r"^[A-Za-z0-9_.-]+$"),
+                          study_instance_uid: str = Query(pattern=_UID, max_length=64),
+                          ctx: ProjectContext = Depends(can_read),
+                          client: AutolabelClient = Depends(get_autolabel)) -> dict:
+    """送出前檢查：這個研究的每個序列能不能送給這個模型（3D 模型要多切面的 CT 序列），不能時附說明。"""
+    with _errors():
+        return service.eligibility(ctx.session, client, project_id=ctx.project.id, model=model,
+                                   study_uid=study_instance_uid)
+
+
 @router.get("/autolabel/drafts")
 def autolabel_drafts(sop_instance_uid: str = Query(pattern=_UID, max_length=64),
                      model: str = Query(min_length=1, max_length=128, pattern=r"^[A-Za-z0-9_.-]+$"),

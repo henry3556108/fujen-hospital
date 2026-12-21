@@ -1,0 +1,13 @@
+[
+  {
+    "name": "gemma-3-27b-it-qat-q4_0-gguf",
+    "source": "huggingface.co",
+    "repo": "google/gemma-3-27b-it-qat-q4_0-gguf",
+    "revision": "17cf0f6ad611f1a57a1640daa57eb427d6e67ed6",
+    "sha256": "9bb6d0a7e71271ed5f7f073f1d59431db93f01dca768b7de6502c166ac7176e9",
+    "files": [],
+    "license": "gemma",
+    "requires_token": true,
+    "note": "對話模型（Google Gemma 3 27B Instruct，QAT 4-bit Q4_0，約 18 GB），與測試機的預設對話模型相同；Hugging Face 受限模型：要先同意 Gemma 授權條款並提供 Token"
+  }
+]

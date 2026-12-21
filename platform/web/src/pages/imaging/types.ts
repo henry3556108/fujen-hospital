@@ -226,3 +226,44 @@ export interface AccessionReviewList {
   can_review: boolean;
   items: AccessionReview[];
 }
+
+/** 刪除影像的對象：整個研究、一個序列，或指定的影像（API POST /imaging/delete、/imaging/delete/impact） */
+export interface DeleteTarget {
+  study_instance_uid: string;
+  series_instance_uid?: string;
+  sop_instance_uids?: string[];
+}
+
+/** 刪除前的影響範圍 */
+export interface DeleteImpact {
+  level: 'study' | 'series' | 'instances';
+  study: { study_instance_uid: string; accession_number: string; patient_id: string; study_date: string; study_description: string };
+  series_instance_uid: string | null;
+  counts: { studies: number; series: number; instances: number };
+  annotations: { total: number; by_status: Record<string, number> };
+  label_datasets: { id: number; name: string; versions: number[] }[];
+  training_runs: { id: number; name: string; status: string }[];
+  preparing_runs: { id: number; name: string }[];
+  /** 訓練引用檢查只做了一部分（資料版本太多）；舊版 API 沒有這個欄位 */
+  training_check?: { partial: boolean; unchecked_versions: number };
+  autolabel_pending: number;
+  requires_acknowledgement: boolean;
+  blocked: boolean;
+  blocked_reason: string;
+}
+
+export interface DeleteResult extends DeleteImpact {
+  annotations_deleted: number;
+  autolabel_cancelled: number;
+  makesense_unpaired: number;
+  pending_reviews_removed: number;
+  /** deferred：時間上限內沒輪到、留待之後清理的張數（不是失敗；舊版 API 沒有這個欄位） */
+  node: { deleted: number; failed: number; deferred?: number; kept_shared: number };
+}
+
+export interface SeriesInstances {
+  total: number;
+  offset: number;
+  limit: number;
+  items: { sop_instance_uid: string; source_path: string; position: number }[];
+}

@@ -4,6 +4,7 @@ AI 模型開發管理軟體平台 — 安裝說明
 適用：Ubuntu 24.04 桌面版，記憶體 32 GB 以上，安裝時需要網路。
   - 有 NVIDIA 顯示卡（真實 GPU 模式）：磁碟可用 150 GB 以上；會另外從網路下載約 25 GB
     （GPU 訓練映像的基底、MONAI Label、Ollama、LLM 模型），下載時間視網路速度約 20～60 分鐘
+    LLM 模型不在安裝包裡，見「八、LLM 模型」（27B 對話模型另需約 18 GB 與 Hugging Face Token）
   - 沒有 NVIDIA 顯示卡（示範模式）：磁碟可用 40 GB 以上；GPU、自動影像標注、LLM 都是模擬的
 
 GPU 環境（安裝程式自動處理，版本固定）
@@ -25,8 +26,8 @@ GPU 環境（安裝程式自動處理，版本固定）
      - 接著自動安裝平台，請不要關閉視窗。有 GPU 時會同時從網路平行下載 GPU 服務的映像與模型。
      - 中途網路斷線或失敗：畫面會明確顯示失敗的項目；處理後再點兩下「安裝.sh」會從中斷處繼續。
   4. 完成後會自動用瀏覽器開啟「網址總覽頁」，桌面也會出現「AI 平台入口」圖示。
-     - 這台主機的瀏覽器會自動信任平台根憑證。院內其他電腦：在網址總覽頁下載「平台根憑證」匯入一次就不會再跳警告
-       （沒匯入時第一次按「進階」→「繼續前往」一次即可）。
+     - 這台主機會自動信任平台根憑證（Firefox、Chrome；系統憑證庫會詢問一次登入密碼）。
+       院內其他電腦：見「七、院內其他電腦不再出現憑證警告」。
 
 二、之後每天使用
   點兩下桌面的「AI 平台入口」：
@@ -44,6 +45,11 @@ GPU 環境（安裝程式自動處理，版本固定）
   ./ai-platform.sh status     服務狀態、網址與 GPU 模式（真實 GPU／示範版）
   ./ai-platform.sh stop       停止服務（資料保留）
   ./ai-platform.sh host       這台電腦的 IP 變了時重新設定
+  ./ai-platform.sh trust      這台主機重新信任平台根憑證（例如安裝時略過了系統憑證庫）
+  ./ai-platform.sh models     LLM 模型狀態；下載與離線匯入見「八、LLM 模型」
+  ./ai-platform.sh migrate import <匯出檔.tar|資料夾>
+                              匯入舊平台（k3s）匯出的資料；步驟見 migrate/遷移步驟.md。
+                              匯入後執行 ./ai-platform.sh models pull（沒有網路時 models import）讓 LLM 模型在這台就緒
 
 五、演示資料
   demo-data/ 底下有肝癌 TACE 研究的 CT 影像、專家標註、臨床資料表與 LLM 演示文件，
@@ -56,3 +62,60 @@ GPU 環境（安裝程式自動處理，版本固定）
   切換前若還有訓練在模擬 GPU 上執行，會停下來請你等工作結束。
   原本自訂過的「GPU 容量與區塊」設定是對模擬 GPU 做的，切換時會改回依實際卡數的預設值。
   切換是單向的：要回到示範版，請用備份的資料庫重新安裝（由平台管理者處理）。
+
+七、院內其他電腦不再出現憑證警告（每台電腦做一次）
+  平台用自己的根憑證（平台主機上建立，10 年，升級、重新安裝、IP 變更都沿用）簽發 https://<IP>:9443、:9444 的憑證，
+  登入服務也走 9443。每台電腦信任這張根憑證一次，Chrome、Edge、Firefox 就不會再出現「不安全／憑證無效」。
+  1. 用瀏覽器開 https://<平台IP>:9443/services.html（或平台主機上複製出來的「AI平台入口.html」）。
+     第一次會出現憑證警告：按「進階」→「繼續前往」（Firefox：「接受風險並繼續」）。
+  2. 按最上方的按鈕下載「信任平台」程式：
+     - Windows：install-ca-windows.cmd，下載後點兩下。不需要系統管理員。
+       瀏覽器說檔案可能有害 → 選「保留」；「Windows 已保護您的電腦」→「其他資訊」→「仍要執行」；
+       匯入時跳出「安全性警告」→ 視窗裡的「指紋」是 SHA-1，程式畫面與網址總覽頁都有列出，相同才按「是」。
+       （用「以系統管理員身分執行」會裝給這台電腦的所有使用者，不會跳安全性警告。）
+     - Ubuntu／Mac：install-ca.sh，下載後開終端機執行 bash ~/下載/install-ca.sh（Mac：bash ~/Downloads/install-ca.sh）。
+       不要加 sudo；需要時會詢問登入密碼（Ubuntu 的系統憑證庫、Mac 的鑰匙圈）。
+  3. 做完把瀏覽器全部關掉再開。
+  程式做的事：向平台主機下載根憑證（https 9443，不行再用 http 9082），核對程式裡寫死的 SHA-256 指紋，相符才匯入；
+  Windows 放進「受信任的根憑證授權單位」並讓 Firefox 採用 Windows 的憑證，Ubuntu 放進系統憑證庫與 Firefox、Chrome 的憑證資料庫；
+  同一台平台主機以前的根憑證（重新安裝平台時換過）會一併移除——以根憑證裡的平台主機代碼（依 /etc/machine-id 產生）辨識，
+  同名的其他主機（例如測試機與正式機都叫 MAIES）不會互刪；最後實際連一次平台確認。
+  注意：程式本身也是從平台下載的，指紋核對能確認下載的根憑證與產生程式時相同，但不能證明程式不是冒充的。
+  有疑慮時，請把網址總覽頁上的指紋與平台主機上執行 ./ai-platform.sh status 顯示的「根憑證指紋」比對
+  （SHA-256 與 SHA-1 都有列；Windows 的確認視窗只顯示 SHA-1）。
+  院內電腦很多時，可請資訊室用群組原則（GPO）派送 https://<平台IP>:9443/ai-platform-ca.crt 到「受信任的根憑證授權單位」。
+  平台 IP 變更後：根憑證不變，已信任的電腦不用重做；平台主機會用同一張根憑證重新簽發新 IP 的伺服器憑證。
+
+八、LLM 模型（不在安裝包裡）
+  平台用三個模型，名稱與測試機相同：
+    gemma-3-4b-it                 對話（安裝後的預設），4-bit 與 8-bit 兩種量化共約 6.6 GB，公開
+    embeddinggemma-300m           知識庫（RAG）的向量模型，約 0.33 GB，公開，必要
+    gemma-3-27b-it-qat-q4_0-gguf  較強的對話模型（測試機的預設），約 18 GB，Hugging Face 受限模型
+  真實 GPU 模式安裝時會自動下載前兩個並登錄、載入；27B 只有在主機上找得到 Hugging Face Token 時一起下載。
+  安裝結束與 ./ai-platform.sh status 會列出每個模型「已下載／已登錄／已載入」。
+  1. 有網路：./ai-platform.sh models pull
+     三個模型平行下載，顯示進度；中斷（斷線、關機）後再執行一次會從中斷處繼續。下載完核對內容 hash，
+     與清單登記的版本相同才登錄到平台（平台「LLM 模型管理」可看到、可載入）。
+     27B 是 Google 的受限模型，第一次要：
+       a. 用 Hugging Face 帳號登入 https://huggingface.co/google/gemma-3-27b-it-qat-q4_0-gguf ，同意 Gemma 授權條款
+       b. 在 https://huggingface.co/settings/tokens 建立 Read 權限的 Token（hf_ 開頭）
+       c. ./ai-platform.sh models pull，詢問時貼上 Token（畫面不顯示）。
+          不方便互動時：在指令前加一個空白再輸入「 HF_TOKEN=hf_… ./ai-platform.sh models pull」（不留在指令紀錄）。
+          不建議用 --token 參數：會留在終端機的指令紀錄並出現在程序清單。
+     Token 只用在下載，不會存檔。需要連 huggingface.co 與 cas-bridge.xethub.hf.co（Hugging Face 的檔案伺服器）。
+  2. 沒有網路（離線）：在已經有模型的電腦匯出，帶過來匯入。
+     - 已裝好平台的主機（安裝包）：./ai-platform.sh models export /media/隨身碟/llm-models.tar
+     - 測試機（k3s）：kubectl --context default -n ai-platform exec deploy/api -- tar -C /data/objects/llm-models -cf - \
+         gemma-3-27b-it-qat-q4_0-gguf gemma-3-4b-it embeddinggemma-300m > /media/隨身碟/llm-models.tar
+     - 或在任何可上網的 Ubuntu 電腦解開安裝包，執行 ./ai-platform.sh models pull 再 models export（不必安裝平台）
+     目標主機：./ai-platform.sh models import /media/隨身碟/llm-models.tar（核對 hash 後登錄，約 25 GB）
+  3. 27B 下載後只登錄、不自動載入：預設的 Ollama 常駐保留（8 GB）放不下（平台估計至少約 21 GB，
+     實測含 8K 對話長度約用 28 GB；共享區塊給訓練工作的空間會相對變小）。
+     要使用：管理後台「GPU 容量與區塊」把 Ollama 常駐保留調到約 28 GB →「LLM 模型管理」載入 gemma-3-27b-it-qat-q4_0-gguf（4bit、GPU）
+     → 要當預設對話模型就在「LLM 模型管理」選為預設模型。
+  模型下載暫存在 ~/.local/state/ai-platform/llm-models（升級沿用），登錄時平台會再複製一份；
+  登錄完成後可執行 ./ai-platform.sh models clean 刪掉暫存那一份（約 25 GB）。
+  資料遷移（migrate import）後：模型的登錄紀錄來自舊平台，但這台的 Ollama 還沒有模型（沒帶模型權重時平台資料區也沒有）。
+  執行 ./ai-platform.sh models pull（沒有網路時 models import）——已登錄的模型會用核對過的檔案補上並載入；可重複執行。
+  模型檔已經在這台（例如之前下載過）時，只要 ./ai-platform.sh models register。
+  舊平台設為預設的 27B 若這台的 Ollama 常駐保留放不下，會提示調整方式、暫時改用 gemma-3-4b-it，不算失敗。

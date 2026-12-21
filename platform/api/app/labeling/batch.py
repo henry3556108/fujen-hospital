@@ -11,9 +11,9 @@
 import logging
 import os
 import threading
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
-from sqlalchemy import func, select, text, update
+from sqlalchemy import func, or_, select, text, update
 from sqlalchemy.orm import Session
 
 from app import audit
@@ -30,7 +30,11 @@ log = logging.getLogger(__name__)
 MAX_ITEMS = 5000   # 約 25～50 位病人的 CT 序列；背景逐張處理
 ACTIVE = ("queued", "running")
 # 這些原因代表「這張影像不適用」而不是故障：記為略過
-SKIP_REASONS = {"empty", "rejected"}
+SKIP_REASONS = {"empty", "rejected", "ineligible"}
+# 推論逾時／仍在進行：轉接服務會在背景算完並快取，等一下再送同一張通常就成功，所以自動重試一次。
+# 重試不在處理鎖內等待：排回待處理並記最早重送時間（not_before），其間先處理其他影像，取消批次也照常生效
+RETRY_REASONS = {"timeout", "in_progress"}
+RETRY_DELAY_SECONDS = 30.0
 LOCK_KEY = 0x41555442          # 'AUTB'：pg_try_advisory_lock 的鍵
 POLL_SECONDS = 5.0
 
@@ -64,27 +68,45 @@ def create_batch(session: Session, client: AutolabelClient, *, project_id: int, 
     if len(items) > MAX_ITEMS:
         raise InvalidPayload(f"一次最多 {MAX_ITEMS} 張，這次選了 {len(items)} 張；請縮小範圍或分批送出")
     seen: set[str] = set()
+    series_of: list[str | None] = []
     for it in items:
         sop = it["sop_instance_uid"]
         if sop in seen:
             raise InvalidPayload(f"影像 {sop} 重複選了兩次")
         seen.add(sop)
         # 專案邊界：研究要在本專案且可存取（Accession 清單），影像要屬於該研究；不符一律 404，不透露其他專案的資料
-        service.resolve_target(session, project_id, it["study_instance_uid"], None, sop)
-    models = {m["name"] for m in service.autolabel_models(client)}
+        _, series_uid, _ = service.resolve_target(session, project_id, it["study_instance_uid"], None, sop)
+        series_of.append(series_uid)
+    models = {m["name"]: m for m in service.autolabel_models(client)}
     if model not in models:
         raise service.AutolabelFailed(404, f"自動影像標注服務沒有模型 {model}", "unknown_model")
+    # 送出前檢查：不適用的序列（單張、切面不足、非 CT）不送給服務，建立時就記為「略過」並寫明原因，其他照常處理
+    req = models[model]["requirements"]
+    checked: dict[str, tuple[str, str] | None] = {}
+    for study_uid in dict.fromkeys(it["study_instance_uid"] for it in items):
+        checked |= service.series_eligibility(service.study_series(session, project_id, study_uid), req)
     batch = AutolabelBatch(project_id=project_id, model=model, replace=replace, scope=scope[:500],
                            total=len(items), created_by=actor, source_ip=source_ip)
     session.add(batch)
     session.flush()
-    for n, it in enumerate(items, start=1):
-        session.add(AutolabelBatchItem(batch_id=batch.id, project_id=project_id, position=n,
-                                       study_instance_uid=it["study_instance_uid"],
-                                       sop_instance_uid=it["sop_instance_uid"], label=(it.get("label") or "")[:128]))
+    now = utcnow()
+    skipped = 0
+    for n, (it, series_uid) in enumerate(zip(items, series_of), start=1):
+        blocked = checked.get(series_uid or "")
+        row = AutolabelBatchItem(batch_id=batch.id, project_id=project_id, position=n,
+                                 study_instance_uid=it["study_instance_uid"],
+                                 sop_instance_uid=it["sop_instance_uid"], label=(it.get("label") or "")[:128])
+        if blocked:
+            row.status, row.reason, row.finished_at = "skipped", blocked[1][:500], now
+            skipped += 1
+        session.add(row)
+    batch.skipped = skipped
     audit.record(session, actor=actor, category=AuditCategory.DATASET, action="autolabel.batch_create",
                  target=f"project:{project_id}/autolabel-batch:{batch.id}", source_ip=source_ip,
-                 detail={"model": model, "total": len(items), "replace": replace, "scope": batch.scope})
+                 detail={"model": model, "total": len(items), "replace": replace, "scope": batch.scope,
+                         **({"skipped_ineligible": skipped} if skipped else {})})
+    session.flush()
+    _finish_if_done(session, batch)      # 全部不適用：直接完成
     session.commit()
     return batch
 
@@ -169,7 +191,8 @@ def _finish_if_done(session: Session, b: AutolabelBatch) -> None:
 def _claim(session: Session) -> AutolabelBatchItem | None:
     """下一張待處理影像（最早的批次先做），標成處理中。"""
     q = (select(AutolabelBatchItem).join(AutolabelBatch, AutolabelBatch.id == AutolabelBatchItem.batch_id)
-         .where(AutolabelBatch.status.in_(ACTIVE), AutolabelBatchItem.status == "pending")
+         .where(AutolabelBatch.status.in_(ACTIVE), AutolabelBatchItem.status == "pending",
+                or_(AutolabelBatchItem.not_before.is_(None), AutolabelBatchItem.not_before <= utcnow()))
          .order_by(AutolabelBatch.id, AutolabelBatchItem.position).limit(1).with_for_update(skip_locked=True))
     item = session.scalars(q).first()
     if item is None:
@@ -184,24 +207,42 @@ def _claim(session: Session) -> AutolabelBatchItem | None:
     return item
 
 
+def _retry_delay(state) -> float:
+    return float(getattr(state, "autolabel_retry_delay", RETRY_DELAY_SECONDS))
+
+
 def _process(state, client: AutolabelClient, item_id: int) -> None:
     with state.sessionmaker() as session:
         item = session.get(AutolabelBatchItem, item_id)
         b = session.get(AutolabelBatch, item.batch_id)
+        retried = (item.attempts or 0) > 0
         status, reason, run_id, annotation_id, duration = "failed", "", None, None, 0
         try:
             run, annotation = service.submit_autolabel(
-                session, client, project_id=b.project_id, actor=b.created_by, source_ip=b.source_ip, model=b.model,
-                study_uid=item.study_instance_uid, sop_uid=item.sop_instance_uid, replace=b.replace)
+                session, client, project_id=b.project_id, actor=b.created_by, source_ip=b.source_ip,
+                model=b.model, study_uid=item.study_instance_uid, sop_uid=item.sop_instance_uid,
+                replace=b.replace)
             status, run_id, annotation_id, duration = "succeeded", run.id, annotation.id, run.duration_ms
             replaced = getattr(annotation, "replaced_ids", [])
             if replaced:
                 reason = "取代舊草稿 #" + "、#".join(str(x) for x in replaced)
+            if retried:
+                reason = ("逾時後自動重試成功" + ("；" + reason if reason else ""))
         except service.AutolabelFailed as exc:
-            status = "skipped" if exc.reason in SKIP_REASONS else "failed"
-            reason = exc.message
+            if exc.reason in RETRY_REASONS and not retried:
+                status = "retry"
+                reason = exc.message
+            else:
+                status = "skipped" if exc.reason in SKIP_REASONS else "failed"
+                reason = ("已自動重試一次仍未完成。" if retried else "") + exc.message
+        except service.ImageDeleted:
+            status, reason = "skipped", service.IMAGE_DELETED
         except NotFound as exc:
-            reason = f"影像已不在本專案或無法存取：{exc}"
+            session.rollback()
+            if not service.image_exists(session, b.project_id, item.study_instance_uid, item.sop_instance_uid):
+                status, reason = "skipped", service.IMAGE_DELETED     # 處理前影像已被刪除
+            else:
+                reason = f"影像已不在本專案或無法存取：{exc}"
         except Exception as exc:  # noqa: BLE001  單張失敗不影響其他張
             session.rollback()
             log.warning("批次自動影像標注 #%s 第 %s 張失敗：%s", b.id, item.position, exc, exc_info=True)
@@ -209,10 +250,29 @@ def _process(state, client: AutolabelClient, item_id: int) -> None:
     with state.sessionmaker() as session:
         item = session.get(AutolabelBatchItem, item_id)
         b = session.get(AutolabelBatch, item.batch_id)
+        item.attempts = (item.attempts or 0) + 1
+        if status == "retry" and b.status not in ACTIVE:     # 處理期間批次被取消：不再重試
+            status, reason = "cancelled", "批次已取消（逾時未重試）"
+        if status == "retry":
+            if item.status == "running":
+                delay = _retry_delay(state)
+                item.status, item.started_at = "pending", None
+                item.not_before = utcnow() + timedelta(seconds=delay)
+                item.reason = f"逾時，約 {int(delay)} 秒後自動重試一次：{reason}"[:500]
+            b.updated_at = utcnow()
+            session.commit()
+            return
+        if item.status != "running":          # 處理期間項目被改成已取消或略過（例如影像被刪除）：已計數，不再改
+            session.commit()
+            return
         item.status, item.reason, item.run_id, item.annotation_id = status, reason[:500], run_id, annotation_id
         item.duration_ms, item.finished_at = duration, utcnow()
-        setattr(b, status, getattr(b, status) + 1)
-        b.updated_at = utcnow()
+        # 計數用 SQL 運算累加：刪除影像時（imaging/deletion.py）也會同時累加同一批的略過張數
+        values = {"updated_at": utcnow()}
+        if status != "cancelled":
+            values[status] = getattr(AutolabelBatch, status) + 1
+        session.execute(update(AutolabelBatch).where(AutolabelBatch.id == b.id).values(**values))
+        session.refresh(b)
         _finish_if_done(session, b)
         session.commit()
 

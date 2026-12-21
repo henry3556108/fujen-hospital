@@ -129,3 +129,6 @@ class AutolabelBatchItem(Base):
     duration_ms: Mapped[int] = mapped_column(default=0)
     started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # 逾時自動重試：已送出幾次、最早何時可以再送（排回待處理，不在處理鎖內等待）。既有資料庫由 db_init.add_columns 補欄位
+    attempts: Mapped[int] = mapped_column(default=0, server_default="0")
+    not_before: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)

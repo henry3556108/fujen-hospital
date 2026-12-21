@@ -6,7 +6,7 @@
 #
 # | 埠   | 內容 |
 # |------|------|
-# | 9443 | 網頁（Gateway，與 /api 同源）＋ /services.html 網址總覽＋登入服務 Keycloak（/realms/ai-platform/、/resources/） |
+# | 9443 | 網頁（Gateway，與 /api 同源）＋ /services.html 網址總覽＋ /trust/ 信任根憑證的安裝程式＋登入服務 Keycloak（/realms/ai-platform/、/resources/） |
 # | 9444 | OHIF 檢視器（Gateway，與 /dicomweb 同源） |
 #
 # 憑證由平台根憑證（本機 CA）簽發；Keycloak 不再自己開 HTTPS（舊版的 8443 已移除），區網只要信任 9443／9444。
@@ -32,3 +32,6 @@ services:
       - ./generated/services.html:/usr/share/nginx/html/services.html:ro
       # 平台根憑證（公開憑證，不含私鑰）：區網電腦下載後匯入一次
       - ./generated/tls/ai-platform-ca.crt:/usr/share/nginx/html/ai-platform-ca.crt:ro
+      # 一鍵信任根憑證的安裝程式（Windows .cmd、Ubuntu／Mac .sh，寫死平台 IP 與根憑證指紋）：/trust/
+      # 掛整個目錄（不是單檔），platform-host.sh 重新產生檔案後不必重啟網頁容器。http 9082 也提供，給還不信任 9443 的電腦下載
+      - ./generated/trust:/usr/share/nginx/html/trust:ro

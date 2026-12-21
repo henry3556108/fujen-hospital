@@ -1,0 +1,254 @@
+#!/usr/bin/env bash
+# AI 平台：讓這台電腦信任平台根憑證（Ubuntu／Debian 桌面、macOS）。
+# 由平台主機的 platform-host.sh 產生：平台主機 @@IP@@，根憑證 SHA-256 指紋寫死在下面（EXPECTED_FP）。
+#
+# 用法（請用一般使用者執行，不要加 sudo；需要時會詢問密碼）：
+#   bash install-ca.sh
+#
+# 會做的事：
+#   1. 向平台主機下載根憑證（第一次連線時這台電腦還不信任平台，所以下載時不檢查伺服器憑證），
+#      下載後核對 SHA-256 指紋；與這支程式裡寫死的指紋不同就停止，不會匯入。
+#   2. Linux：放進系統憑證庫（/usr/local/share/ca-certificates，需要 sudo）＋ Firefox、Chrome／Chromium 的憑證資料庫（不需要 sudo）
+#      macOS：加入登入鑰匙圈並設為信任（會跳出密碼視窗）；Firefox 設定為採用系統信任的憑證
+#   3. 同一台平台主機舊的根憑證（重新安裝平台時產生的）一併移除；其他平台主機的根憑證不動。
+#   4. 用新的根憑證實際連一次 https://@@IP@@:9443 確認。
+#
+# 進階選項（平台主機本機使用）：
+#   --ca-file 檔案            不下載，改用本機的根憑證檔（仍核對指紋）
+#   --system-store ask|auto|skip   系統憑證庫：ask＝需要時詢問密碼（預設）、auto＝只在不需要密碼時處理、skip＝不處理
+#   --no-verify               不做最後的連線確認
+set -euo pipefail
+
+SERVER='@@IP@@'
+EXPECTED_FP='@@FP@@'          # 平台根憑證 SHA-256 指紋（大寫、冒號分隔）
+PLATFORM_ID='@@HOSTTAG@@'     # 平台主機代碼（根憑證 OU 裡的 mid-機器代碼）：辨識「同一台平台主機」以前的根憑證
+NICK_PREFIX='AI Platform Local CA'
+HTTPS_PORT=9443
+HTTP_PORT=9082                # 平台的 http 埠（只用來下載公開的根憑證，內容以指紋核對）
+
+ca_file=""; system_store=ask; verify=1
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --ca-file) ca_file=${2:?}; shift 2 ;;
+    --system-store) system_store=${2:?}; shift 2 ;;
+    --no-verify) verify=0; shift ;;
+    *) echo "不認得的選項：$1" >&2; exit 2 ;;
+  esac
+done
+[ -t 0 ] || [ "$system_store" != ask ] || system_store=auto   # 沒有終端機可輸入密碼
+
+say() { printf '%s\n' "$*"; }
+warn() { printf '  ！ %s\n' "$*"; }
+die() { printf '\n錯誤：%s\n' "$*" >&2; exit 1; }
+
+[ "$(id -u)" -ne 0 ] || die "請用一般使用者執行（不要加 sudo）：bash $0
+   瀏覽器的憑證是存在每個使用者自己的設定裡；需要系統權限的步驟會另外詢問密碼。"
+
+TMP=$(mktemp -d); trap 'rm -rf "$TMP"' EXIT
+CA="$TMP/ai-platform-ca.crt"
+
+fp_of() {  # PEM 憑證的 SHA-256 指紋（大寫、冒號分隔）；不是憑證時輸出空字串
+  { openssl x509 -in "$1" -noout -fingerprint -sha256 2>/dev/null || true; } | cut -d= -f2 | tr 'a-f' 'A-F'
+}
+ou_of() {  # 憑證的 OU
+  { openssl x509 -in "$1" -noout -subject -nameopt RFC2253 2>/dev/null || true; } | sed -n 's/.*OU=\([^,]*\).*/\1/p'
+}
+
+fetch() {  # fetch 網址 輸出檔：curl、wget、python3 擇一（Ubuntu 桌面預設沒有 curl）
+  local url=$1 out=$2
+  if command -v curl >/dev/null; then curl -fsSk --connect-timeout 8 -m 30 -o "$out" "$url" 2>&1 | sed 's/^/    /'; return "${PIPESTATUS[0]}"; fi
+  if command -v wget >/dev/null; then wget -q --no-check-certificate -T 30 -O "$out" "$url"; return; fi
+  command -v python3 >/dev/null || { warn "沒有 curl、wget、python3 可以下載"; return 1; }
+  python3 - "$url" "$out" <<'PY'
+import ssl, sys, urllib.request
+ctx = ssl.create_default_context(); ctx.check_hostname = False; ctx.verify_mode = ssl.CERT_NONE
+try:
+    data = urllib.request.urlopen(sys.argv[1], timeout=30, context=ctx).read()
+except Exception as exc:  # noqa: BLE001
+    print(f'    {exc}'); sys.exit(1)
+open(sys.argv[2], 'wb').write(data)
+PY
+}
+
+command -v openssl >/dev/null || die "這台電腦沒有 openssl（Ubuntu：sudo apt install openssl）"
+
+say "== AI 平台：讓這台電腦信任平台根憑證（平台主機 $SERVER）"
+if [ -n "$ca_file" ]; then
+  [ -r "$ca_file" ] || die "讀不到根憑證檔：$ca_file"
+  cp "$ca_file" "$CA"
+  [ -n "$(fp_of "$CA")" ] || die "$ca_file 不是 PEM 格式的憑證"
+else
+  got=""
+  for url in "https://$SERVER:$HTTPS_PORT/ai-platform-ca.crt" "http://$SERVER:$HTTP_PORT/ai-platform-ca.crt"; do
+    say "  下載 $url"
+    if fetch "$url" "$CA" && [ "$(fp_of "$CA")" = "$EXPECTED_FP" ]; then got=1; break; fi
+    if [ -s "$CA" ]; then warn "下載到的檔案指紋不符（$(fp_of "$CA" || echo 不是憑證)），改試下一個網址"; fi
+    rm -f "$CA"
+  done
+  [ -n "$got" ] || die "無法從平台主機 $SERVER 取得指紋相符的根憑證。
+   - 請確認這台電腦與平台主機在同一個網路、平台已啟動。
+   - 平台若重新安裝過（根憑證換了），請到 https://$SERVER:$HTTPS_PORT/services.html 重新下載這支程式。
+   - 指紋不符也可能是有人冒充平台主機：請通知資訊室，不要繼續。"
+fi
+fp=$(fp_of "$CA")
+[ "$fp" = "$EXPECTED_FP" ] || die "根憑證指紋不符（取得 $fp，應為 $EXPECTED_FP），停止匯入"
+say "  指紋相符：$fp"
+short=$(printf '%s' "$fp" | tr -d : | cut -c1-12)
+NICK="$NICK_PREFIX $short"
+ff_running() { pgrep -u "$(id -u)" -x 'firefox|firefox-bin|firefox-esr|GeckoMain' >/dev/null 2>&1; }
+
+# 這台平台主機（PLATFORM_ID）以前的根憑證：OU 含同一個平台主機代碼、指紋不同。
+# 舊版建立的根憑證沒有代碼，PLATFORM_ID 是整個 OU，只會比對到自己（不會誤刪同名主機的根憑證）
+is_stale() {  # is_stale PEM檔
+  local ou
+  ou=$(ou_of "$1")
+  [ -n "$PLATFORM_ID" ] && [[ "$ou" == *"$PLATFORM_ID"* ]] && [ "$(fp_of "$1")" != "$fp" ]
+}
+
+# Firefox 對平台網址記住的「例外」（cert_override.txt）：根憑證信任後用不到，留著可能讓人誤判。Firefox 關閉時才改。
+clean_ff_overrides() {  # clean_ff_overrides 設定檔目錄…
+  local p f
+  ff_running && return 0
+  for p in "$@"; do
+    f="$p/cert_override.txt"
+    [ -f "$f" ] && grep -qE "^$(printf '%s' "$SERVER" | sed 's/\./\\./g'):(9443|9444)[:[:space:]]" "$f" || continue
+    cp "$f" "$f.ai-platform.bak"
+    grep -vE "^$(printf '%s' "$SERVER" | sed 's/\./\\./g'):(9443|9444)[:[:space:]]" "$f.ai-platform.bak" > "$f" || true
+    say "  已清除 Firefox 對 $SERVER 的舊憑證例外（$(basename "$p")；備份 cert_override.txt.ai-platform.bak）"
+  done
+}
+
+# ------------------------------------------------------------------ Linux
+linux_system_store() {
+  local dir=/usr/local/share/ca-certificates dest
+  dest="$dir/ai-platform-$(printf '%s' "$PLATFORM_ID" | tr -c 'A-Za-z0-9-' '-').crt"   # 每台平台主機一個固定檔名：新的根憑證直接取代舊的
+  if [ "$system_store" = skip ]; then return 0; fi
+  if ! command -v update-ca-certificates >/dev/null; then warn "沒有 update-ca-certificates，略過系統憑證庫"; return 0; fi
+  if [ -f "$dest" ] && cmp -s "$CA" "$dest"; then say "  系統憑證庫：已信任"; return 0; fi
+  local sudo=(sudo)
+  if ! sudo -n true 2>/dev/null; then
+    if [ "$system_store" = auto ]; then
+      warn "系統憑證庫需要 sudo，這次略過（瀏覽器不受影響）。要處理：bash $0"
+      return 0
+    fi
+    say "  系統憑證庫（curl、Python 等程式使用）需要系統管理權限，請輸入這台電腦的登入密碼："
+  fi
+  if "${sudo[@]}" install -m 644 "$CA" "$dest" && "${sudo[@]}" update-ca-certificates >/dev/null 2>&1; then
+    say "  系統憑證庫：已加入（$dest）"
+  else
+    warn "系統憑證庫沒有加入（沒有 sudo 權限？）。瀏覽器不受影響。"
+  fi
+}
+
+nss_dbs() {  # 這個使用者的 NSS 憑證資料庫：Firefox 各設定檔（含 snap 版）、Chrome／Chromium
+  local r
+  for r in "$HOME/.mozilla/firefox" "$HOME/.config/mozilla/firefox" \
+           "$HOME/snap/firefox/common/.mozilla/firefox" "$HOME/snap/firefox/common/.config/mozilla/firefox"; do
+    [ -d "$r" ] && find "$r" -mindepth 2 -maxdepth 2 -name cert9.db -printf '%h\n' 2>/dev/null
+  done
+  for r in "$HOME/.pki/nssdb" "$HOME/snap/chromium/current/.pki/nssdb"; do
+    [ -f "$r/cert9.db" ] && printf '%s\n' "$r"
+  done
+  return 0
+}
+
+linux_nss() {
+  if ! command -v certutil >/dev/null; then
+    if command -v apt-get >/dev/null && [ "$system_store" = ask ]; then
+      say "  瀏覽器憑證工具 certutil 還沒安裝，現在安裝 libnss3-tools（請輸入這台電腦的登入密碼）："
+      sudo apt-get install -y libnss3-tools >/dev/null || true
+    fi
+    command -v certutil >/dev/null || {
+      warn "沒有 certutil：Firefox、Chrome 還不會信任平台。請執行 sudo apt install libnss3-tools 後再執行一次 bash $0"
+      return 0; }
+  fi
+  # Firefox 從沒開過時還沒有設定檔：Firefox 沒在執行時用無視窗模式建立一次
+  local ff; ff=$(command -v firefox || true)
+  if [ -n "$ff" ] && ! nss_dbs | grep mozilla >/dev/null && ! ff_running; then
+    timeout 90 "$ff" --headless --screenshot /dev/null about:blank >/dev/null 2>&1 || true
+  fi
+  mkdir -p "$HOME/.pki/nssdb"
+  [ -f "$HOME/.pki/nssdb/cert9.db" ] || certutil -N --empty-password -d "sql:$HOME/.pki/nssdb" 2>/dev/null || true
+  local db n=0 added_ff=0 nick old ff_profiles=()
+  while IFS= read -r db; do
+    [ -n "$db" ] || continue
+    case "$db" in *mozilla/firefox/*) ff_profiles+=("$db") ;; esac
+    # 同一台平台主機的舊根憑證：移除
+    while IFS= read -r nick; do
+      [ -n "$nick" ] && [ "$nick" != "$NICK" ] || continue
+      old="$TMP/old.pem"
+      certutil -L -d "sql:$db" -n "$nick" -a > "$old" 2>/dev/null || continue
+      if is_stale "$old"; then
+        certutil -D -d "sql:$db" -n "$nick" 2>/dev/null && say "  已移除舊的平台根憑證「$nick」（$db）"
+      fi
+    done < <(certutil -L -d "sql:$db" 2>/dev/null | sed -n "s/^\($NICK_PREFIX .*[^[:space:]]\)[[:space:]]\{1,\}[A-Za-z]*,[A-Za-z]*,[A-Za-z]*[[:space:]]*$/\1/p")
+    if certutil -L -d "sql:$db" -n "$NICK" >/dev/null 2>&1; then n=$((n+1)); continue; fi
+    if certutil -A -d "sql:$db" -n "$NICK" -t "C,," -i "$CA" 2>/dev/null; then
+      n=$((n+1)); case "$db" in *mozilla/firefox/*) added_ff=1 ;; esac
+    fi
+  done < <(nss_dbs)
+  say "  瀏覽器：已信任（$n 個憑證資料庫：Firefox 各設定檔、Chrome／Chromium）"
+  [ "${#ff_profiles[@]}" -eq 0 ] || clean_ff_overrides "${ff_profiles[@]}"
+  if [ "$added_ff" = 1 ] && ff_running; then
+    warn "Firefox 正在執行：請把 Firefox 全部關閉再重新開啟，才會套用（否則仍會看到憑證警告）。"
+  fi
+  if [ -z "$(command -v firefox || true)" ] && ! nss_dbs | grep mozilla >/dev/null && [ -d "$HOME/snap/firefox" ]; then
+    warn "Firefox 還沒有設定檔：請開一次 Firefox 再關閉，然後再執行一次 bash $0"
+  fi
+}
+
+# ------------------------------------------------------------------ macOS
+mac_trust() {
+  local kc="$HOME/Library/Keychains/login.keychain-db" sha
+  sha=$(printf '%s' "$fp" | tr -d :)
+  # 同一台平台主機以前的根憑證：移除（其他平台主機的不動）
+  local pems old n=0 h
+  pems="$TMP/kc.pem"
+  security find-certificate -a -c "$NICK_PREFIX" -p "$kc" > "$pems" 2>/dev/null || true
+  awk -v d="$TMP" '/BEGIN CERTIFICATE/{n++} n{print > (d "/kc-" n ".pem")}' "$pems"
+  for old in "$TMP"/kc-*.pem; do
+    [ -f "$old" ] && is_stale "$old" || continue
+    h=$(openssl x509 -in "$old" -noout -fingerprint -sha1 | cut -d= -f2 | tr -d :)
+    security delete-certificate -Z "$h" "$kc" >/dev/null 2>&1 && { n=$((n+1)); say "  已移除這台平台主機以前的根憑證（$h）"; }
+  done
+  if security find-certificate -a -Z -c "$NICK_PREFIX" "$kc" 2>/dev/null | grep -i "SHA-256 hash: $sha" >/dev/null; then
+    say "  鑰匙圈：已有平台根憑證"
+  else
+    say "  加入登入鑰匙圈並設為信任（會跳出視窗要求輸入這台 Mac 的登入密碼）"
+    security add-trusted-cert -r trustRoot -k "$kc" "$CA" || die "加入鑰匙圈失敗（取消了密碼視窗？）"
+    say "  鑰匙圈：已信任（Safari、Chrome、Edge 使用）"
+  fi
+  # Firefox：採用系統信任的憑證（enterprise roots）
+  local p profiles=()
+  for p in "$HOME/Library/Application Support/Firefox/Profiles"/*/; do
+    [ -d "$p" ] || continue
+    profiles+=("${p%/}")
+    grep -qs 'security.enterprise_roots.enabled", true' "$p/user.js" \
+      || printf '\nuser_pref("security.enterprise_roots.enabled", true);\n' >> "$p/user.js"
+  done
+  if [ "${#profiles[@]}" -gt 0 ]; then
+    say "  Firefox：已設定採用系統信任的憑證（${#profiles[@]} 個設定檔；請重新開啟 Firefox）"
+    clean_ff_overrides "${profiles[@]}"
+  fi
+}
+
+# ------------------------------------------------------------------ 確認
+verify_server() {  # 用這張根憑證連平台：伺服器憑證要由它簽發、含這個 IP
+  local url="https://$SERVER:$HTTPS_PORT/services.html" ok=1
+  if command -v curl >/dev/null; then curl -fsS --cacert "$CA" -o /dev/null -m 15 "$url" 2>"$TMP/verify.err" || ok=0
+  elif command -v python3 >/dev/null; then
+    python3 - "$CA" "$url" 2>"$TMP/verify.err" <<'PY' || ok=0
+import ssl, sys, urllib.request
+urllib.request.urlopen(sys.argv[2], timeout=15, context=ssl.create_default_context(cafile=sys.argv[1])).read(1)
+PY
+  else return 0; fi
+  if [ "$ok" = 1 ]; then say "  連線確認：https://$SERVER:$HTTPS_PORT 的憑證由這張根憑證簽發，瀏覽器不會再出現警告"
+  else warn "連線確認沒有通過（$(tail -n 1 "$TMP/verify.err")）：平台沒在執行，或平台 IP 已變更（請到平台主機執行 ./ai-platform.sh host）"; fi
+}
+
+case "$(uname -s)" in
+  Darwin) mac_trust ;;
+  *) linux_system_store; linux_nss ;;
+esac
+[ "$verify" = 0 ] || verify_server
+say "== 完成。請關閉所有瀏覽器視窗再重新開啟：https://$SERVER:$HTTPS_PORT"

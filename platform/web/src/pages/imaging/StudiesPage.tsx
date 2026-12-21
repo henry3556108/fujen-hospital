@@ -1,13 +1,14 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
-import { Link, useNavigate, useSearchParams } from 'react-router-dom';
+import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { withQuery } from '../../api/client';
 import { useResource } from '../../api/useResource';
 import { useSession } from '../../auth/SessionContext';
 import { Alert, ApiErrorAlert } from '../../components/Alert';
 import { formatDicomDate } from '../../components/format';
 import { Icon } from '../../components/Icon';
-import { Badge, DicomThumb, Pagination, SlideOver, type BadgeTone } from '../../components/ui';
+import { Badge, DicomThumb, Pagination, SlideOver, Toast, type BadgeTone } from '../../components/ui';
 import { useProjectAccess } from '../data/access';
+import { DeleteImagingDialog, deletedText } from './DeleteImagingDialog';
 import { ImagingNav } from './ImagingNav';
 import { AddDataPanel, sourceOf } from './ImportPage';
 import { confirmLeave } from './importPlan';
@@ -178,6 +179,19 @@ export function StudiesPage({ adding = false }: { adding?: boolean }) {
   const [filtersOpen, setFiltersOpen] = useState(true);
   const [savingScope, setSavingScope] = useState(false);
   const [pickedFiles, setPickedFiles] = useState(false);
+  // 刪除檢查：確認視窗＋完成後浮動提示（研究明細刪除後回到清單時，提示由網址狀態帶過來）
+  const location = useLocation();
+  const [deleting, setDeleting] = useState<Study | null>(null);
+  const [deletedNotice, setDeletedNotice] = useState<string | null>(
+    (location.state as { deleted?: string } | null)?.deleted ?? null,
+  );
+  useEffect(() => {
+    // 提示只顯示一次：清掉網址狀態，重新整理不會再出現
+    if ((location.state as { deleted?: string } | null)?.deleted) {
+      navigate(`${location.pathname}${location.search}`, { replace: true, state: null });
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   /** 網址上除了匯入資料來源以外的查詢字串（篩選、範圍、頁碼） */
   function listQuery(): string {
@@ -449,6 +463,16 @@ export function StudiesPage({ adding = false }: { adding?: boolean }) {
                             開始標註
                           </Link>
                         )}
+                        {can('labeling') && (
+                          <button
+                            type="button"
+                            className="btn btn--ghost btn--small"
+                            aria-label={`刪除 ${name}`}
+                            onClick={() => setDeleting(s)}
+                          >
+                            刪除
+                          </button>
+                        )}
                       </span>
                     </td>
                   </tr>
@@ -476,6 +500,21 @@ export function StudiesPage({ adding = false }: { adding?: boolean }) {
           />
         )}
       </div>
+
+      {deleting && (
+        <DeleteImagingDialog
+          target={{ study_instance_uid: deleting.study_instance_uid }}
+          name={`檢查 ${deleting.accession_number || deleting.study_instance_uid}`}
+          onCancel={() => setDeleting(null)}
+          onDone={(r) => {
+            setDeletedNotice(deletedText(`檢查 ${deleting.accession_number || deleting.study_instance_uid}`, r));
+            setDeleting(null);
+            studies.reload();
+            labels.reload();
+          }}
+        />
+      )}
+      <Toast message={deletedNotice} onClose={() => setDeletedNotice(null)} />
 
       {/* 已選檔還沒上傳：面板的「還沒儲存」確認；上傳中：沿用上傳中的離開確認（confirmLeave） */}
       <SlideOver

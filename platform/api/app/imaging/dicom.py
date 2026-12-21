@@ -25,6 +25,7 @@ class DicomInfo:
     sop_class_uid: str = ""
 
 
+DICOMDIR_SOP_CLASS = "1.2.840.10008.1.3.10"   # Media Storage Directory Storage（光碟目錄檔）
 _REQUIRED = ("SOPInstanceUID", "StudyInstanceUID", "SeriesInstanceUID")
 
 
@@ -50,6 +51,10 @@ def parse_dicom(data: bytes) -> DicomInfo:
         raise InvalidDicom("不是 DICOM 檔案（缺少 DICM 檔頭或格式錯誤）") from exc
     except Exception as exc:  # pydicom 對壞檔可能丟出各種例外
         raise InvalidDicom(f"DICOM 無法解析：{type(exc).__name__}") from exc
+
+    media_class = str(getattr(getattr(ds, "file_meta", None), "MediaStorageSOPClassUID", "") or "")
+    if media_class == DICOMDIR_SOP_CLASS:
+        raise InvalidDicom("這是 DICOMDIR（光碟的目錄檔），不是影像；不需要上傳")
 
     missing = [n for n in _REQUIRED if not _text(ds, n)]
     if missing:

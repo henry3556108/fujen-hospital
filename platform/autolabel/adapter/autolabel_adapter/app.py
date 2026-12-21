@@ -4,8 +4,8 @@
   404  模型不存在、影像不存在
   422  影像所屬序列無法組成 3D 體積（例如單張 X 光、缺片）。本文 {"detail": 中文說明, "code": 原因代碼}，
        代碼見 volume.VolumeError 與規格 §1；平台依代碼顯示白話說明（不允許什麼、為什麼、怎麼辦）
-  502  MONAI Label 的輸出不合規格（大小、座標、標籤值不符）
-  503  MONAI Label 或 DICOM 節點連不到；或這個序列的推論還沒在等候時間內完成（再送一次會用到快取）
+  502  MONAI Label 的輸出不合規格（大小、座標、標籤值不符）；影像像素資料無法解碼
+  503  MONAI Label 或 DICOM 節點連不到或回錯誤（DICOM 節點無法轉碼時說明帶「轉碼」）；或這個序列的推論還沒在等候時間內完成（再送一次會用到快取）
 """
 from __future__ import annotations
 
@@ -26,7 +26,7 @@ from fastapi.responses import JSONResponse
 from autolabel_adapter import __version__, spec
 from autolabel_adapter.dicomweb import DicomwebClient, DicomwebUnavailable, NotFound
 from autolabel_adapter.monai import MonaiLabel, MonaiUnavailable
-from autolabel_adapter.volume import LabelError, VolumeError, build_volume, labels_from_nifti
+from autolabel_adapter.volume import DecodeError, LabelError, VolumeError, build_volume, labels_from_nifti
 
 log = logging.getLogger("autolabel_adapter")
 
@@ -175,7 +175,8 @@ def create_app(settings: Settings | None = None, *, monai: MonaiLabel | None = N
     @app.get("/info/")
     def info() -> dict:
         monai_info, models = monai_models(fresh=True)
-        return spec.info_response(monai_info, models)
+        return spec.info_response(monai_info, models, min_slices=settings.min_slices,
+                                  modalities=settings.modalities)
 
     @app.post("/infer/{model}")
     def infer(model: str, image: str = Query(..., min_length=1)) -> dict:
@@ -193,7 +194,7 @@ def create_app(settings: Settings | None = None, *, monai: MonaiLabel | None = N
             raise HTTPException(503, str(exc)) from exc
         except FutureTimeout:
             raise HTTPException(503, "這個序列的推論還在進行中，請稍後再送一次") from None
-        except LabelError as exc:
+        except (LabelError, DecodeError) as exc:
             raise HTTPException(502, str(exc)) from exc
         if image not in result.index:
             raise VolumeError(f"影像 {image} 不在組成體積的切面中（例如定位片）", "not_in_volume")

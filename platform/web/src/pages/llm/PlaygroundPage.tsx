@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
+import { useMemo, useRef, useState, type FormEvent } from 'react';
 import { Link } from 'react-router-dom';
 import { useResource } from '../../api/useResource';
 import { useUnsavedChanges } from '../../components/unsaved';
@@ -9,6 +9,7 @@ import { LlmHeader } from './LlmLayout';
 import { DocumentList, DocumentUpload, FileBadge, fmtDateTime } from './parts';
 import { renderMarkdown } from './markdown';
 import { useLlm } from './useLlm';
+import { useStickToBottom } from './useStickToBottom';
 
 type Mode = 'free' | 'kb';
 
@@ -309,12 +310,10 @@ export function PlaygroundPage() {
   const [pending, setPending] = useState<string | null>(null);
   const [failed, setFailed] = useState<{ message: string; error: unknown } | null>(null);
   const nextKey = useRef(1);
-  const logEnd = useRef<HTMLDivElement | null>(null);
   const prompt = useMemo(() => (prompts.data ?? []).find((p) => p.id === promptId) ?? null, [prompts.data, promptId]);
 
-  useEffect(() => {
-    logEnd.current?.scrollIntoView?.({ block: 'nearest' });
-  }, [turns, pending, failed]);
+  // 送出時一定捲到最新一則；回答進來時，使用者若已往上捲去看舊訊息就不拉回底部
+  const log = useStickToBottom<HTMLOListElement>(`${turns.length}|${pending ?? ''}|${failed ? 'failed' : ''}`);
 
   function newConversation(nextMode: Mode, nextKb: number | null) {
     setMode(nextMode);
@@ -328,6 +327,7 @@ export function PlaygroundPage() {
     if (!llm || !message.trim() || pending !== null) return;
     setFailed(null);
     setPending(message);
+    log.follow();
     const asked = new Date();
     const started = performance.now();
     try {
@@ -445,7 +445,7 @@ export function PlaygroundPage() {
                 {mode === 'kb' ? '先在左側選擇 RAG 知識庫（可以再選一個 Prompt Template 套用），再輸入想查證的內容。回答會附上參考來源。' : '輸入問題，或從左側選一個 Prompt Template 套用。'}
               </p>
             )}
-            <ol className="chat-log" aria-label="對話內容" aria-live="polite">
+            <ol ref={log.listRef} onScroll={log.onScroll} className="chat-log" aria-label="對話內容" aria-live="polite">
               {turns.map((t) => (
                 <li key={t.key} className={`chat-log__turn chat-log__turn--${t.role}`} data-role={t.role}>
                   <span className="chat-log__avatar" aria-hidden="true">
@@ -485,7 +485,7 @@ export function PlaygroundPage() {
                 </li>
               )}
             </ol>
-            <div ref={logEnd} />
+            <div ref={log.endRef} />
 
             {failed && (
               <div className="stack llm-chat__failed" data-testid="chat-failed">

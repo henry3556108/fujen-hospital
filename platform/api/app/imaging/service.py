@@ -161,9 +161,21 @@ def list_jobs(session: Session, project_id: int) -> list[ImportJob]:
 
 # ---------- DICOM ----------
 
-def _index(session: Session, project_id: int, info: DicomInfo, *, source_path: str, orthanc_id: str) -> None:
+_STUDY_FIELDS = (("patient_sex", "Patient's Sex"), ("study_date", "Study Date"))
+
+
+def _index(session: Session, project_id: int, info: DicomInfo, *, source_path: str, orthanc_id: str) -> str:
+    """登記影像；回傳提醒（研究已存在、但這張的性別或檢查日期與研究不同時說明沿用哪個值），沒有則空字串。
+    病歷號與檢查編號不同的在這之前就被 _study_conflict 拒收了。"""
+    note = ""
     study = session.scalar(select(ImagingStudy).where(ImagingStudy.project_id == project_id,
                                                       ImagingStudy.study_instance_uid == info.study_instance_uid))
+    if study is not None:
+        diffs = [f"{label} {getattr(info, attr).strip() or '（空白）'}（研究為 {(getattr(study, attr) or '').strip() or '（空白）'}）"
+                 for attr, label in _STUDY_FIELDS
+                 if getattr(info, attr).strip() != (getattr(study, attr) or "").strip()]
+        if diffs:
+            note = "注意：這張的 " + "、".join(diffs) + " 與同一研究先匯入的影像不同，研究沿用先匯入的值"
     if study is None:
         study = ImagingStudy(project_id=project_id, study_instance_uid=info.study_instance_uid,
                              accession_number=info.accession_number, patient_id=info.patient_id,
@@ -181,6 +193,7 @@ def _index(session: Session, project_id: int, info: DicomInfo, *, source_path: s
     session.add(ImagingInstance(project_id=project_id, series_id=series.id, sop_instance_uid=info.sop_instance_uid,
                                 source_path=source_path, orthanc_id=orthanc_id))
     session.flush()
+    return note
 
 
 def _find_instance(session: Session, project_id: int, sop_uid: str) -> ImagingInstance | None:
@@ -256,12 +269,13 @@ def _import_one_dicom(session: Session, orthanc: OrthancClient, project_id: int,
             orthanc_id = orthanc.store(data)
         except OrthancError as exc:
             return ImportFileResult(filename=name, status="failed", reason=str(exc))
-    _index(session, project_id, info, source_path=name, orthanc_id=orthanc_id)
+    note = _index(session, project_id, info, source_path=name, orthanc_id=orthanc_id)
     if outside:     # 清單外：照存，列入待審核區（計畫主持人或 Admin 通過後才看得到）
         reviews.ensure_pending(session, project_id=project_id, accession=accession, actor=actor,
                                source_ip=source_ip)
-        return ImportFileResult(filename=name, status="pending", reason=reviews.pending_reason(accession))
-    return ImportFileResult(filename=name, status="imported")
+        return ImportFileResult(filename=name, status="pending",
+                                reason=(reviews.pending_reason(accession) + ("；" + note if note else ""))[:512])
+    return ImportFileResult(filename=name, status="imported", reason=note[:512])
 
 
 def import_dicom(session: Session, orthanc: OrthancClient, *, project_id: int, actor: str,

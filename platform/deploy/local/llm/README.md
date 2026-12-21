@@ -9,6 +9,10 @@
 | gemma-3-4b-it | ggml-org/gemma-3-4b-it-GGUF（Google Gemma 3 4B Instruct） | 對話；4-bit（Q4_K_M）與 8-bit（Q8_0） | Gemma Terms of Use |
 | embeddinggemma-300m | ggml-org/embeddinggemma-300M-GGUF（Google EmbeddingGemma 300M） | 知識庫向量（多語言、768 維）；8-bit（Q8_0） | Gemma Terms of Use |
 
+`models-optional.json`：gemma-3-27b-it-qat-q4_0-gguf（google/gemma-3-27b-it-qat-q4_0-gguf，QAT Q4_0，約 18 GB，受限模型要 Token），
+與測試機登錄的 commit、hash 相同。安裝包的 `./ai-platform.sh models pull` 在主機上平行下載（可續傳）三個模型到
+`LLM_PRELOAD_HOST_DIR`，再以 `LLM_MODEL_SOURCE=none` 執行 model_setup 從離線預載登錄（不需要 Token），見 `platform/release/models.sh`。
+
 向量模型選多語言的 EmbeddingGemma：以合成的 6 份中文文件測試，10 題檢索全中；英文為主的 nomic-embed-text-v1.5 只中 8 題。
 查詢與文件會依模型加上任務前綴（`app/llm/knowledge.py` 的 `EMBED_PREFIXES`）。
 

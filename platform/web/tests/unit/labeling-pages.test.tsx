@@ -9,7 +9,7 @@ import { createTrainingJob, trainingSetting } from '../../src/pages/labeling/api
 import { nextPendingStudy } from '../../src/pages/labeling/pending';
 import { hotkeyId } from '../../src/pages/labeling/useHotkeys';
 import type { Annotation } from '../../src/pages/labeling/types';
-import { MOCK_STUDIES, MOCK_STUDY_COUNT, labelingMock, mockFhirDiagnoses } from '../../src/mocks/labeling';
+import { MOCK_MODELS, MOCK_STUDIES, MOCK_STUDY_COUNT, labelingMock, mockFhirDiagnoses } from '../../src/mocks/labeling';
 import { renderApp } from '../render';
 import { renderArea } from './area-render';
 
@@ -703,14 +703,20 @@ describe('auto labeling', () => {
       cancelled_by: null,
       items: [item(1, reason('not_ct', '影像不是 CT')), item(2, reason('not_ct', '影像不是 CT')), item(3, '自動影像標注在這張影像沒有偵測到任何類別')],
     }];
+    // 3D 模型（requirements.volume）：mock 的序列只有 3 張，送出前就排除並說明原因
+    server.use(
+      http.get('*/api/projects/:pid/labels/autolabel/models', () =>
+        HttpResponse.json(MOCK_MODELS.map((m) => ({ ...m, requirements: { volume: true, min_slices: 8, modalities: ['CT'] } }))),
+      ),
+    );
     const { user } = await renderArea('/labeling/auto', 'md01');
     await screen.findByRole('heading', { level: 1, name: '影像標註' });
     await user.click(screen.getByRole('radio', { name: /批次/ }));
-    // 送出前提醒：mock 的序列只有 3 張（不擋送出）
     const form = await screen.findByRole('form', { name: '批次自動影像標注' });
-    const warnings = await within(form).findByRole('list', { name: '可能無法自動影像標注的序列' });
+    const warnings = await within(form).findByRole('list', { name: '不適用自動影像標注的序列' });
     expect(warnings).toHaveTextContent('只有 3 張切面（至少要 8 張）');
-    expect(within(form).getByRole('button', { name: /送出批次/ })).not.toBeDisabled();
+    expect(within(form).getByText(/選到的研究都不適用/)).toBeInTheDocument();
+    expect(within(form).getByRole('button', { name: /送出批次/ })).toBeDisabled();
 
     const records = await screen.findByRole('table', { name: '批次自動影像標注紀錄' });
     await user.click(within(records).getByRole('button', { name: '查看批次 #1 的結果' }));
@@ -720,6 +726,21 @@ describe('auto labeling', () => {
     const items = await within(panel).findByRole('table', { name: '批次 #1 每張結果' });
     expect(within(items).getAllByText('為什麼？怎麼辦？')).toHaveLength(2);
     expect(within(items).getByRole('row', { name: /第 3 張.*沒有偵測到任何類別/ })).toBeInTheDocument();
+  });
+
+  it('a single 2D image cannot be sent to a 3D model: the reason is shown up front and 送出 is disabled', async () => {
+    server.use(
+      http.get('*/api/projects/:pid/labels/autolabel/models', () =>
+        HttpResponse.json(MOCK_MODELS.map((m) => ({ ...m, requirements: { volume: true, min_slices: 8, modalities: ['CT'] } }))),
+      ),
+    );
+    await renderArea('/labeling/auto', 'md01');
+    await waitFor(() => expect(screen.getByLabelText('影像')).not.toBeDisabled());
+    const alert = (await screen.findByText(/這個序列不能送出自動影像標注/)).closest('.alert') as HTMLElement;
+    expect(alert).toHaveTextContent('組不成 3D 立體影像');
+    expect(alert).toHaveTextContent('怎麼辦：請改選切面數 ≥ 8 張的 CT 序列');
+    expect(screen.getByRole('button', { name: '送出自動影像標注' })).toBeDisabled();
+    expect(within(screen.getByLabelText('序列')).getAllByRole('option')[0]).toHaveTextContent('（不適用）');
   });
 
   it('rejection helpers: parse, group by code, and pre-check series', async () => {

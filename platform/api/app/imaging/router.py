@@ -11,7 +11,7 @@ from pydantic import BaseModel
 
 from app import integration_tokens, scanning
 from app.deps import ProjectContext, client_ip, require_project_permission
-from app.imaging import dicomweb, preflight, reviews, scopes, service, viewer
+from app.imaging import deletion, dicomweb, preflight, reviews, scopes, service, viewer
 from app.imaging.orthanc import OrthancClient
 from app.permissions import AccountType, Permission
 
@@ -116,7 +116,8 @@ async def import_preflight(request: Request, ctx: ProjectContext = Depends(can_i
             for i, f in enumerate(files):
                 size = sizes[i] if i < len(sizes) and isinstance(sizes[i], int) else None
                 items.append((f.filename or "", f.file.read(preflight.MAX_HEAD_BYTES), size))
-            return preflight.preflight(ctx.session, ctx.project.id, items)
+            return preflight.preflight(ctx.session, ctx.project.id, items,
+                                       orthanc=getattr(request.app.state, "orthanc", None))
         return await run_in_threadpool(work)
     finally:
         await form.close()
@@ -283,6 +284,50 @@ def pacs_retrieve(body: RetrieveBody, request: Request, ctx: ProjectContext = De
     job = service.pacs_retrieve(ctx.session, orthanc, project_id=ctx.project.id, actor=ctx.user.username,
                                 study_uid=body.study_instance_uid, source_ip=client_ip(request))
     return service.job_to_dict(job)
+
+
+# ---------- 刪除已匯入的影像（研究／序列／單張）與檔案；規則見 deletion.py ----------
+
+class DeleteTarget(BaseModel):
+    study_instance_uid: str
+    series_instance_uid: str | None = None
+    sop_instance_uids: list[str] | None = None     # 指定單張；不給＝整個序列（有 series）或整個研究
+    acknowledge: bool = False                      # 已看過引用（標註、資料集、訓練）並確認刪除
+
+
+def _target(body: DeleteTarget) -> dict:
+    return dict(study_uid=body.study_instance_uid, series_uid=body.series_instance_uid,
+                sop_uids=body.sop_instance_uids)
+
+
+@router.post("/delete/impact")
+def delete_impact(body: DeleteTarget, request: Request, ctx: ProjectContext = Depends(can_import)) -> dict:
+    """刪除前的影響範圍（不改任何資料）：會刪幾個研究／序列／影像、引用到的標註、標註資料集、訓練。"""
+    sel = deletion.select_target(ctx.session, ctx.project.id, ctx.user, **_target(body))
+    return deletion.impact(ctx.session, getattr(request.app.state, "store", None), ctx.project.id, sel)
+
+
+@router.post("/delete")
+def delete_imaging(body: DeleteTarget, request: Request, ctx: ProjectContext = Depends(can_import)) -> dict:
+    """刪除影像。有引用時沒帶 acknowledge=true 回 409（detail.impact 是影響範圍）；訓練準備資料中也回 409。"""
+    return deletion.delete_imaging(ctx.session, getattr(request.app.state, "orthanc", None),
+                                   getattr(request.app.state, "store", None), project_id=ctx.project.id,
+                                   user=ctx.user, acknowledge=body.acknowledge, source_ip=client_ip(request),
+                                   **_target(body))
+
+
+@router.get("/studies/{study_uid}/series/{series_uid}/instances")
+def list_series_instances(study_uid: str, series_uid: str, offset: int = Query(0, ge=0),
+                          limit: int = Query(100, ge=1, le=500), ctx: ProjectContext = Depends(can_import)) -> dict:
+    """序列裡的影像清單（刪除單張用，需上傳權限）。"""
+    return deletion.list_instances(ctx.session, ctx.project.id, ctx.user, study_uid=study_uid, series_uid=series_uid,
+                                   offset=offset, limit=limit)
+
+
+@router.delete("/files/{file_id}")
+def delete_file(file_id: int, request: Request, ctx: ProjectContext = Depends(can_import)) -> dict:
+    return deletion.delete_file(ctx.session, request.app.state.store, project_id=ctx.project.id, user=ctx.user,
+                                file_id=file_id, source_ip=client_ip(request))
 
 
 @router.get("/studies/{study_uid}")

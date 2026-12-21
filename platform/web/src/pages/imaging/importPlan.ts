@@ -2,7 +2,25 @@
 // 預檢由 API 讀每個檔案的開頭（POST /imaging/import/preflight）；跨段的彙總在這裡算。
 
 export type PreflightKind = 'dicom' | 'nifti' | 'itk' | 'makesense' | 'skip';
-export type PreflightStatus = 'new' | 'duplicate' | 'pending_review' | 'invalid_accession' | 'skip' | 'unreadable' | 'need_more';
+/** invalid：內容不是這個格式（例如 .dcm 其實是 JPEG），不上傳；conflict：與平台既有研究的病歷號／檢查編號不同，上傳會被拒收，不上傳 */
+export type PreflightStatus =
+  | 'new'
+  | 'duplicate'
+  | 'pending_review'
+  | 'invalid_accession'
+  | 'skip'
+  | 'unreadable'
+  | 'need_more'
+  | 'invalid'
+  | 'conflict';
+
+/** 本專案已有的研究的欄位（預檢回傳 existing_studies），用來比對本批是否一致 */
+export interface ExistingStudy {
+  patient_id: string;
+  patient_sex: string;
+  accession_number: string;
+  study_date: string;
+}
 
 export interface PreflightFile {
   name: string;
@@ -11,6 +29,7 @@ export interface PreflightFile {
   status: PreflightStatus;
   reason?: string;
   patient_id?: string;
+  patient_sex?: string;
   accession_number?: string;
   study_instance_uid?: string;
   series_instance_uid?: string;
@@ -24,11 +43,20 @@ export interface PreflightFile {
   file_names?: string[] | null;
   matched_in_project?: string[];
   image_in_project?: boolean;
+  /** 網頁合併：這張的研究在本專案已有時，既有研究的欄位 */
+  existing_study?: ExistingStudy;
 }
 
 export interface PreflightResponse {
   files: PreflightFile[];
   accession_list: boolean;
+  existing_studies?: Record<string, ExistingStudy>;
+}
+
+/** 把回應的 existing_studies 併到每個檔案（預檢分段送，跨段比對時要用） */
+export function withExisting(res: PreflightResponse, f: PreflightFile): PreflightFile {
+  const st = f.study_instance_uid ? res.existing_studies?.[f.study_instance_uid] : undefined;
+  return st ? { ...f, existing_study: st } : f;
 }
 
 /** 檔案在使用者電腦上的相對路徑；選資料夾時保留資料夾結構（makesense 標註靠路徑配對）。 */
@@ -47,6 +75,7 @@ export const BATCH_LIMITS = { files: 50, bytes: 50 * 1024 * 1024 };
 const OTHER_FORMAT = /\.(nii|nii\.gz|mha|nrrd|json)$/i;
 const DICOM_EXT = ['', '.dcm', '.dicom', '.ima'];
 const JUNK = new Set(['thumbs.db', 'desktop.ini', '.ds_store']);
+const DICOMDIR_REASON = 'DICOMDIR 是光碟的目錄檔（列出光碟裡有哪些影像），不是影像，略過';
 
 /** NIfTI／ITK／makesense 走 /files，其餘（.dcm、沒有副檔名…）走 /dicom */
 export function endpointOfName(name: string): 'dicom' | 'files' {
@@ -64,6 +93,7 @@ export function skipReason(path: string): string | null {
   const lower = base.toLowerCase();
   if (parts.some((p) => p.startsWith('.'))) return '隱藏檔或隱藏資料夾，略過';
   if (JUNK.has(lower)) return '系統產生的檔案，略過';
+  if (lower === 'dicomdir') return DICOMDIR_REASON;
   if (OTHER_FORMAT.test(lower)) return null;
   const ext = /\.[^./]+$/.exec(lower)?.[0] ?? '';
   if (DICOM_EXT.includes(ext)) return null;
@@ -99,13 +129,34 @@ export interface PatientNode {
   studies: StudyNode[];
 }
 
+/** 同一個檢查（Study Instance UID）裡欄位不一致：哪個欄位、各值出現在哪些檔案 */
+export interface StudyConflict {
+  studyUid: string;
+  field: ConflictField;
+  label: string;
+  values: { value: string; files: string[]; existing: boolean }[];
+  /** 病歷號、檢查編號不同時，與先匯入值不同的影像會被拒收；性別、檢查日期不同時研究沿用先匯入的值 */
+  rejects: boolean;
+}
+export type ConflictField = 'patient_id' | 'patient_sex' | 'accession_number' | 'study_date';
+export const CONFLICT_FIELDS: { field: ConflictField; label: string; rejects: boolean }[] = [
+  { field: 'patient_id', label: '病歷號（Patient ID）', rejects: true },
+  { field: 'patient_sex', label: "性別（Patient's Sex）", rejects: false },
+  { field: 'accession_number', label: '檢查編號（Accession Number）', rejects: true },
+  { field: 'study_date', label: '檢查日期（Study Date）', rejects: false },
+];
+
 export interface Plan {
   /** 會送出的檔案（依送出順序：DICOM 先、標註檔後） */
   send: Item[];
   /** 不送出的檔案與原因 */
   skipped: { item: Item; reason: string }[];
   dicom: { patients: number; studies: number; series: number; images: number };
-  counts: { new: number; duplicate: number; pending: number; invalid: number; unreadable: number; skip: number };
+  counts: { new: number; duplicate: number; pending: number; invalid: number; unreadable: number; skip: number; notDicom: number; conflict: number };
+  /** 內容與副檔名不符、或會被拒收的檔案（不上傳，在確認畫面列出原因） */
+  rejected: { item: Item; reason: string }[];
+  /** 同一個檢查裡欄位不一致（要使用者確認後才能上傳） */
+  conflicts: StudyConflict[];
   pendingAccessions: string[];
   labels: { nifti: number; itk: number; makesense: number };
   warnings: string[];
@@ -121,7 +172,8 @@ export function buildPlan(items: Item[], results: Map<string, PreflightFile>, in
   const skipped: Plan['skipped'] = [];
   const sendDicom: Item[] = [];
   const sendOther: Item[] = [];
-  const counts = { new: 0, duplicate: 0, pending: 0, invalid: 0, unreadable: 0, skip: 0 };
+  const counts = { new: 0, duplicate: 0, pending: 0, invalid: 0, unreadable: 0, skip: 0, notDicom: 0, conflict: 0 };
+  const rejected: Plan['rejected'] = [];
   const seenSop = new Map<string, string>();
   const pending = new Set<string>();
   const labels = { nifti: 0, itk: 0, makesense: 0 };
@@ -147,6 +199,14 @@ export function buildPlan(items: Item[], results: Map<string, PreflightFile>, in
     if (local || !r || r.status === 'skip') {
       counts.skip++;
       skipped.push({ item: it, reason: local ?? r?.reason ?? '略過' });
+      continue;
+    }
+    if (r.status === 'invalid' || r.status === 'conflict') {
+      if (r.status === 'invalid') counts.notDicom++;
+      else counts.conflict++;
+      const reason = r.reason ?? '內容與副檔名不符，不會上傳';
+      rejected.push({ item: it, reason });
+      skipped.push({ item: it, reason });
       continue;
     }
     if (r.kind === 'dicom' && r.sop_instance_uid) {
@@ -239,7 +299,43 @@ export function buildPlan(items: Item[], results: Map<string, PreflightFile>, in
     warnings,
     tree,
     duplicatesSent,
+    rejected,
+    conflicts: findConflicts(items, results),
   };
+}
+
+/**
+ * 同一個 Study Instance UID 裡，病歷號、性別、檢查編號、檢查日期不一致的地方（本批各檔案＋本專案既有的研究）。
+ * 匯入時研究欄位取自先匯入的那張；病歷號、檢查編號不同的影像會被拒收（避免取得其他研究的影像）。
+ */
+export function findConflicts(items: Item[], results: Map<string, PreflightFile>): StudyConflict[] {
+  const byStudy = new Map<string, { path: string; r: PreflightFile }[]>();
+  for (const it of items) {
+    const r = results.get(it.key);
+    if (!r || r.kind !== 'dicom' || !r.study_instance_uid) continue;
+    // 只比對會上傳的檔案：略過、讀不到、內容不符（invalid）、與既有研究衝突（conflict，已列在不上傳清單）、
+    // 已在專案（duplicate，預設不送）的都不算
+    if (['skip', 'unreadable', 'invalid', 'need_more', 'conflict', 'duplicate'].includes(r.status)) continue;
+    const list = byStudy.get(r.study_instance_uid) ?? [];
+    list.push({ path: it.path, r });
+    byStudy.set(r.study_instance_uid, list);
+  }
+  const out: StudyConflict[] = [];
+  for (const [studyUid, list] of byStudy) {
+    const existing = list.find((x) => x.r.existing_study)?.r.existing_study;
+    for (const { field, label, rejects } of CONFLICT_FIELDS) {
+      const values = new Map<string, { value: string; files: string[]; existing: boolean }>();
+      if (existing) values.set((existing[field] ?? '').trim(), { value: (existing[field] ?? '').trim(), files: [], existing: true });
+      for (const { path, r } of list) {
+        const v = (r[field] ?? '').trim();
+        const entry = values.get(v) ?? { value: v, files: [], existing: false };
+        entry.files.push(path);
+        values.set(v, entry);
+      }
+      if (values.size > 1) out.push({ studyUid, field, label, values: [...values.values()], rejects });
+    }
+  }
+  return out;
 }
 
 function normalize(p: string): string {

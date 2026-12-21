@@ -56,6 +56,31 @@ def test_tc_b07_01_offline_preload_missing_is_a_clear_error(client, llm, source,
                        json={"token": TOKEN}).status_code == 200
 
 
+def test_gated_model_from_offline_preload_needs_no_token_when_source_not_configured(client, llm, source, preload,
+                                                                                     whitelist, install, admin, coder,
+                                                                                     base, session):
+    """安裝包的 models register／import：LLM_MODEL_SOURCE=none（沒有線上來源）時只從離線預載登錄，Token 不會送出也不要求；
+    有設定來源時照舊要 Token（test_gated_model_requires_valid_token）。"""
+    folder = preload.root / "gated"
+    folder.mkdir()
+    for name, data in source.repos["org/gated"].files.items():
+        (folder / name).write_bytes(data)
+    (folder / "manifest.json").write_text(json.dumps({"repo": "org/gated", "commit": "b" * 40}))
+    llm.sources = {}
+    done = install("gated")
+    assert (done["status"], done["mode"], done["hash"]) == ("completed", "offline", source.repos["org/gated"].sha256)
+    assert source.fetches == []
+    record = session.scalar(select(ModelDownload).where(ModelDownload.name == "gated"))
+    assert record.token_usage["used"] is False
+    # 預載內容被改過：一樣拒絕
+    (folder / "config.json").write_bytes(b'{"model_type": "tampered"}')
+    client.delete(f"{base}/models/gated", headers=coder)
+    download_id = client.post(f"{base}/models/downloads", headers=coder, json={"name": "gated"}).json()["id"]
+    client.post(f"/api/admin/llm/downloads/{download_id}/approve", headers=admin)
+    response = client.post(f"{base}/models/downloads/{download_id}/execute", headers=coder, json={"token": None})
+    assert response.status_code == 409 and "hash" in response.text
+
+
 def test_download_needs_approval_before_execute(client, llm, whitelist, coder, base):
     download_id = client.post(f"{base}/models/downloads", headers=coder, json={"name": "small"}).json()["id"]
     response = client.post(f"{base}/models/downloads/{download_id}/execute", headers=coder, json={})

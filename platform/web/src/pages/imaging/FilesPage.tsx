@@ -1,9 +1,12 @@
+import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useResource } from '../../api/useResource';
 import { useSession } from '../../auth/SessionContext';
 import { ApiErrorAlert } from '../../components/Alert';
+import { ConfirmDialog } from '../../components/ConfirmDialog';
 import { StatusBadge, type BadgeTone } from '../../components/StatusBadge';
-import { usePaged } from '../../components/ui';
+import { Toast, usePaged } from '../../components/ui';
+import { useProjectAccess } from '../data/access';
 import { FORMAT_LABELS, PAIRING_LABELS, type ImagingFile } from './types';
 import { ImagingNav } from './ImagingNav';
 
@@ -39,6 +42,29 @@ export function FilesPage() {
   const files = useResource(() => api.get<ImagingFile[]>(`/api/projects/${project!.id}/imaging/files`), [project!.id]);
   const { rows, pager } = usePaged(files.data, { label: '檔案列表分頁' });
   const unpaired = (files.data ?? []).filter((f) => f.pairing === 'unpaired').length;
+  const { can } = useProjectAccess();
+  const [deleting, setDeleting] = useState<ImagingFile | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<unknown>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  // 配對到這個影像的標註（刪除後會改回未配對）
+  const pairedLabels = deleting ? (files.data ?? []).filter((f) => f.role === 'label' && f.paired_image === deleting.filename) : [];
+
+  async function confirmDelete() {
+    if (!deleting) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await api.delete(`/api/projects/${project!.id}/imaging/files/${deleting.id}`);
+      setNotice(`已刪除檔案「${deleting.filename}」`);
+      setDeleting(null);
+      files.reload();
+    } catch (e) {
+      setError(e);
+    } finally {
+      setBusy(false);
+    }
+  }
 
   return (
     <>
@@ -70,6 +96,7 @@ export function FilesPage() {
               <th scope="col">配對對象</th>
               <th scope="col">說明</th>
               <th scope="col">檢視</th>
+              {can('labeling') && <th scope="col">操作</th>}
             </tr>
           </thead>
           <tbody>
@@ -96,17 +123,53 @@ export function FilesPage() {
                     '—'
                   )}
                 </td>
+                {can('labeling') && (
+                  <td>
+                    <button
+                      type="button"
+                      className="btn btn--ghost btn--small"
+                      aria-label={`刪除 ${f.filename}`}
+                      onClick={() => {
+                        setError(null);
+                        setDeleting(f);
+                      }}
+                    >
+                      刪除
+                    </button>
+                  </td>
+                )}
               </tr>
             ))}
             {files.data?.length === 0 && (
               <tr>
-                <td colSpan={9}>這個專案還沒有 NIfTI、ITK 或 makesense 檔案</td>
+                <td colSpan={can('labeling') ? 10 : 9}>這個專案還沒有 NIfTI、ITK 或 makesense 檔案</td>
               </tr>
             )}
           </tbody>
         </table>
       </div>
       {pager}
+      {deleting && (
+        <ConfirmDialog
+          title="刪除檔案"
+          confirmLabel="確認刪除"
+          busy={busy}
+          busyLabel="刪除中…"
+          onConfirm={() => void confirmDelete()}
+          onCancel={() => setDeleting(null)}
+        >
+          <p>
+            確定要刪除{deleting.role === 'image' ? '影像' : '標註'}檔「<strong>{deleting.filename}</strong>」嗎？檔案會從平台移除，
+            <strong>此動作無法復原</strong>；之後可以重新上傳。
+          </p>
+          {pairedLabels.length > 0 && (
+            <p>配對到這個影像的 {pairedLabels.length} 個標註檔會改回「未配對」，重新上傳影像後會再自動配對。</p>
+          )}
+          <p className="text-muted">已用這個檔案訓練過的紀錄不受影響（訓練時已另存一份資料）。</p>
+          <ApiErrorAlert error={error} />
+        </ConfirmDialog>
+      )}
+      <Toast message={notice} onClose={() => setNotice(null)} />
     </>
   );
 }

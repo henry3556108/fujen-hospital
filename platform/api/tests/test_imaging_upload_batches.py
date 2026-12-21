@@ -48,7 +48,7 @@ def test_preflight_classifies_files_and_stores_nothing(client, session, orthanc,
     assert f["ms/boxes.json"]["matched_in_project"] == []
     for junk in ("notes/說明.txt", "Thumbs.db", ".DS_Store", ".git/config", "raw/IM_NOEXT"):
         assert f[junk]["status"] == "skip", junk
-    assert f["bad/broken.dcm"]["status"] == "unreadable"
+    assert f["bad/broken.dcm"]["status"] == "invalid" and "純文字" in f["bad/broken.dcm"]["reason"]
     # 只讀不存
     assert session.scalar(select(func.count()).select_from(ImagingInstance)) == 0
     assert session.scalar(select(func.count()).select_from(ImportJob)) == 0

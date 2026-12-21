@@ -16,6 +16,8 @@ INFO_FIELDS: list[Field] = [
 MODEL_FIELDS: list[Field] = [
     ("type", "string", True), ("labels", "array<string>", True),
     ("dimension", "integer", True), ("description", "string", False),
+    # 選用：模型要整個序列組成立體影像時 input="volume"，並帶最少切面數與允許的 Modality（平台送出前檢查用）
+    ("input", "string", False), ("min_slices", "integer", False), ("modalities", "array<string>", False),
 ]
 SEGMENTATION_FIELDS: list[Field] = [
     ("model", "string", True), ("image", "string", True), ("shape", "array<integer>", True),

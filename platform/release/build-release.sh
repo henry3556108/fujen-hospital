@@ -103,6 +103,9 @@ cp -r "$P/deploy/kind" "$DEST/deploy/kind"; rm -f "$DEST/deploy/kind/README.md"
 # GPU 模組與客戶端建置用的檔案（基底映像與權重在客戶端從網路下載）
 mkdir -p "$DEST/lib" "$DEST/gpu/trainer" "$DEST/gpu/monailabel"
 cp "$HERE/gpu/gpu.sh" "$DEST/lib/gpu.sh"
+cp "$HERE/models.sh" "$HERE/llm_models.py" "$DEST/lib/"   # LLM 模型下載、離線匯出／匯入（./ai-platform.sh models）
+# 資料遷移工具（./ai-platform.sh migrate import；保留執行權限）
+cp -a "$HERE/migrate" "$DEST/migrate"; rm -rf "$DEST/migrate/__pycache__"
 python3 "$HERE/gpu/usage_agent_manifest.py" "$P/deploy/production-monitoring/gpu-usage-agent.yaml" > "$DEST/lib/gpu-usage-agent.yaml"
 cp "$HERE/gpu/Dockerfile.trainer-gpu" "$P/training/constraints-gpu.txt" "$P/training/requirements-gpu.txt" "$PAYLOAD" "$DEST/gpu/trainer/"
 cp "$P/autolabel/Dockerfile.monailabel" "$DEST/gpu/monailabel/"; cp -r "$P/autolabel/monailabel" "$DEST/gpu/monailabel/monailabel"

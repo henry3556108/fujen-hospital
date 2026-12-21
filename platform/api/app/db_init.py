@@ -126,6 +126,9 @@ ADDED_COLUMNS = (
     ("jobs", "resubmit_of", "INTEGER"),
     ("jobs", "attempt", "INTEGER NOT NULL DEFAULT 1"),
     ("jobs", "estimate_key", "JSON"),
+    # 批次自動影像標注逾時自動重試：送出次數與最早重送時間；既有項目為 0／NULL
+    ("label_autolabel_batch_items", "attempts", "INTEGER NOT NULL DEFAULT 0"),
+    ("label_autolabel_batch_items", "not_before", "TIMESTAMP WITH TIME ZONE"),
 )
 
 

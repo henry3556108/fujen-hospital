@@ -24,7 +24,7 @@ services:
       KC_DB_URL: jdbc:postgresql://postgres:5432/keycloak
       KC_DB_USERNAME: platform
       KC_DB_PASSWORD: platform-dev
-      # 對外網址（token 的 issuer）。區網使用時由 platform-host.sh 寫進 .env（https://<IP>:8443）
+      # 對外網址（token 的 issuer）。區網使用時由 platform-host.sh 寫進 .env（https://<IP>:9443，經 Gateway）
       KC_HOSTNAME: ${KC_PUBLIC_URL:-http://localhost:8080}
       KC_HOSTNAME_BACKCHANNEL_DYNAMIC: "true"
       KC_HEALTH_ENABLED: "true"

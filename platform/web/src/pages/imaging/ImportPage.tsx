@@ -22,6 +22,7 @@ import {
   setUploading,
   skipReason,
   sourcePath,
+  withExisting,
   type Item,
   type Plan,
   type PreflightFile,
@@ -72,6 +73,9 @@ function UploadForm({ onDirty }: { onDirty?: (dirty: boolean) => void }) {
   const [checking, setChecking] = useState<{ done: number; total: number } | null>(null);
   const [checkError, setCheckError] = useState<unknown>(null);
   const [includeDuplicates, setIncludeDuplicates] = useState(false);
+  // 同一檢查欄位不一致：使用者確認後才能上傳；換了檔案要重新確認
+  const [ackConflicts, setAckConflicts] = useState(false);
+  useEffect(() => setAckConflicts(false), [items]);
   const [phase, setPhase] = useState<Phase>('select');
   const [progress, setProgress] = useState<Progress | null>(null);
   const [jobs, setJobs] = useState<Partial<Record<'dicom' | 'files', ImportJob>>>({});
@@ -139,7 +143,7 @@ function UploadForm({ onDirty }: { onDirty?: (dirty: boolean) => void }) {
           form.append('sizes', JSON.stringify(part.map((it) => it.file.size)));
           const res = await api.postForm<PreflightResponse>(`${base}/import/preflight`, form);
           if (run.current !== id) return;
-          part.forEach((it, i) => found.set(it.key, res.files[i]));
+          part.forEach((it, i) => found.set(it.key, withExisting(res, res.files[i])));
           setChecking({ done: Math.min(at + part.length, remote.length) + (todo.length - remote.length), total: todo.length });
         }
         // 檔頭超過 64 KB 的檔案：多送一些重讀（最多 4 MB）
@@ -152,7 +156,7 @@ function UploadForm({ onDirty }: { onDirty?: (dirty: boolean) => void }) {
           const res = await api.postForm<PreflightResponse>(`${base}/import/preflight`, form);
           if (run.current !== id) return;
           part.forEach((it, i) => {
-            const f = res.files[i];
+            const f = withExisting(res, res.files[i]);
             found.set(it.key, f.status === 'need_more' ? { ...f, status: 'unreadable', reason: '預檢讀不完檔頭；仍會上傳，結果以匯入紀錄為準' } : f);
           });
         }
@@ -377,9 +381,22 @@ function UploadForm({ onDirty }: { onDirty?: (dirty: boolean) => void }) {
               </div>
             </Alert>
           )}
-          {plan && <PlanSummary plan={plan} includeDuplicates={includeDuplicates} onIncludeDuplicates={setIncludeDuplicates} />}
+          {plan && (
+            <PlanSummary
+              plan={plan}
+              includeDuplicates={includeDuplicates}
+              onIncludeDuplicates={setIncludeDuplicates}
+              ackConflicts={ackConflicts}
+              onAckConflicts={setAckConflicts}
+            />
+          )}
           <div className="row-actions">
-            <button type="button" className="btn btn--primary" disabled={!plan || plan.send.length === 0} onClick={() => void start()}>
+            <button
+              type="button"
+              className="btn btn--primary"
+              disabled={!plan || plan.send.length === 0 || (plan.conflicts.length > 0 && !ackConflicts)}
+              onClick={() => void start()}
+            >
               <Icon name="upload" />{' '}
               {plan ? `開始上傳（${plan.send.length} 個檔案，分 ${batches.length} 批）` : items.length ? '預檢中…' : '開始上傳'}
             </button>
@@ -466,7 +483,19 @@ function UploadForm({ onDirty }: { onDirty?: (dirty: boolean) => void }) {
 }
 
 /** 預檢結果（確認畫面）：總覽＋可展開的病人→檢查→序列明細 */
-function PlanSummary({ plan, includeDuplicates, onIncludeDuplicates }: { plan: Plan; includeDuplicates: boolean; onIncludeDuplicates: (v: boolean) => void }) {
+function PlanSummary({
+  plan,
+  includeDuplicates,
+  onIncludeDuplicates,
+  ackConflicts,
+  onAckConflicts,
+}: {
+  plan: Plan;
+  includeDuplicates: boolean;
+  onIncludeDuplicates: (v: boolean) => void;
+  ackConflicts: boolean;
+  onAckConflicts: (v: boolean) => void;
+}) {
   const { dicom, counts, labels } = plan;
   const labelTotal = labels.nifti + labels.itk + labels.makesense;
   const { rows: patients, pager: treePager } = usePaged(plan.tree, { label: '預檢明細分頁' });
@@ -499,7 +528,15 @@ function PlanSummary({ plan, includeDuplicates, onIncludeDuplicates }: { plan: P
           </li>
         )}
         {counts.skip > 0 && <li>略過 {counts.skip} 個不是影像的檔案（不上傳、不算失敗）</li>}
+        {counts.notDicom > 0 && (
+          <li className="rd-preflight__warn">{counts.notDicom} 個檔案的內容與副檔名不符（例如 .dcm 其實是 JPEG），不會上傳，其他檔案照常上傳</li>
+        )}
+        {counts.conflict > 0 && (
+          <li className="rd-preflight__warn">{counts.conflict} 張的病歷號或檢查編號與平台上同一檢查的既有影像不同，上傳會被拒收，不會上傳</li>
+        )}
       </ul>
+      {plan.rejected.length > 0 && <RejectedFiles rejected={plan.rejected} />}
+      {plan.conflicts.length > 0 && <ConflictList conflicts={plan.conflicts} ack={ackConflicts} onAck={onAckConflicts} />}
       {plan.warnings.length > 0 && (
         <Alert tone="warning" title="配對提醒">
           <ul>
@@ -546,6 +583,60 @@ function PlanSummary({ plan, includeDuplicates, onIncludeDuplicates }: { plan: P
         </details>
       )}
     </section>
+  );
+}
+
+/** 不會上傳的問題檔（內容與副檔名不符、會被拒收）：上傳前就列出原因 */
+function RejectedFiles({ rejected }: { rejected: Plan['rejected'] }) {
+  const { rows, pager } = usePaged(rejected, { label: '不會上傳的檔案分頁', pageSize: 20, pageSizeOptions: [20, 50, 100] });
+  return (
+    <Alert tone="warning" title={`${rejected.length} 個檔案不會上傳`}>
+      <ul aria-label="不會上傳的檔案">
+        {rows.map(({ item, reason }) => (
+          <li key={item.key}>
+            <span className="mono">{item.path}</span>：{reason}
+          </li>
+        ))}
+      </ul>
+      {pager}
+    </Alert>
+  );
+}
+
+/** 同一檢查裡欄位不一致：列出檢查、欄位、各值與檔案；要勾選確認才能上傳 */
+function ConflictList({ conflicts, ack, onAck }: { conflicts: Plan['conflicts']; ack: boolean; onAck: (v: boolean) => void }) {
+  const { rows, pager } = usePaged(conflicts, { label: '欄位不一致分頁', pageSize: 10, pageSizeOptions: [10, 20, 50] });
+  return (
+    <Alert tone="warning" title={`同一個檢查裡有 ${conflicts.length} 項欄位不一致，請確認`}>
+      <p>
+        同一個檢查（Study Instance UID）的影像，病歷號、性別、檢查編號、檢查日期應該相同。
+        病歷號或檢查編號不同的影像，只有與先匯入的值相同的會匯入、其他會被拒收；性別或檢查日期不同時，檢查資料沿用先匯入那張的值。
+        請先確認是否選錯檔案或資料來源有誤。
+      </p>
+      <ul aria-label="欄位不一致明細">
+        {rows.map((c) => (
+          <li key={`${c.studyUid}-${c.field}`}>
+            檢查 <span className="mono">{c.studyUid}</span> 的{c.label}
+            {c.rejects ? '（不同的會被拒收）' : '（以先匯入的值為準）'}：
+            <ul>
+              {c.values.map((v) => (
+                <li key={v.value}>
+                  「{v.value || '（空白）'}」：
+                  {v.existing ? '專案內既有的檢查' : ''}
+                  {v.existing && v.files.length ? '；' : ''}
+                  {v.files.length ? `${v.files.length} 個檔案（${v.files.slice(0, 3).join('、')}${v.files.length > 3 ? ' 等' : ''}）` : ''}
+                </li>
+              ))}
+            </ul>
+          </li>
+        ))}
+      </ul>
+      {pager}
+      <label className="checkbox">
+        <input type="checkbox" checked={ack} onChange={(e) => onAck(e.target.checked)} />
+        我已確認上述不一致，仍要上傳
+      </label>
+    </Alert>
   );
 }
 

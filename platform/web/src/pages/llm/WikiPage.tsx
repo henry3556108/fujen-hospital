@@ -30,6 +30,11 @@ export function WikiPage() {
   const [saveError, setSaveError] = useState<unknown>(null);
   const [auto, setAuto] = useState(true);
   const editor = useRef<HTMLTextAreaElement>(null);
+  // 「以這頁提問」的回答出現在送出鈕下方：回答回來時捲到看得到回答
+  const answerRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (answer) answerRef.current?.scrollIntoView?.({ block: 'nearest' });
+  }, [answer]);
 
   async function guard(work: () => Promise<void>) {
     setError(null);
@@ -296,9 +301,11 @@ export function WikiPage() {
             </button>
             <ApiErrorAlert error={error} />
             {answer && (
-              <Alert tone="info" title={`回答（脈絡來源 ${answer.context_source}）`}>
-                {answer.answer}
-              </Alert>
+              <div ref={answerRef}>
+                <Alert tone="info" title={`回答（脈絡來源 ${answer.context_source}）`}>
+                  {answer.answer}
+                </Alert>
+              </div>
             )}
           </form>
         )}

@@ -211,12 +211,20 @@ export const TASK_LABELS: Record<AnnotationKind, string> = {
   detection: '物件偵測',
 };
 
+/** 模型對輸入的要求（API autolabel_models 的 requirements）：volume＝要整個序列組成立體影像 */
+export interface ModelRequirements {
+  volume: boolean;
+  min_slices: number;
+  modalities: string[];
+}
 export interface AutolabelModel {
   name: string;
   type: 'segmentation' | 'detection';
   labels: string[];
   dimension: number;
   description: string;
+  /** 舊版 API 沒有：視為逐張 2D 模型，不限制 */
+  requirements?: ModelRequirements;
 }
 export interface AutolabelRun {
   id: number;

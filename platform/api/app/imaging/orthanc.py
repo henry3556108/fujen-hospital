@@ -35,7 +35,8 @@ class OrthancClient(Protocol):
     def pacs_find(self, query: Mapping[str, str]) -> list[dict]: ...
     def pacs_move(self, study_uid: str) -> None: ...
     def study_instances(self, study_uid: str) -> list[bytes]: ...
-    def delete(self, sop_instance_uid: str) -> None: ...
+    # timeout：這次呼叫每個 HTTP 請求的逾時秒數（刪除影像的請求有時間上限）；None＝用客戶端預設
+    def delete(self, sop_instance_uid: str, *, timeout: float | None = None) -> None: ...
     # 平台節點裡這個 Study Instance UID 的（PatientID, AccessionNumber）；匯入前比對，避免冒用他人研究的 UID
     def study_identities(self, study_uid: str) -> set[tuple[str, str]]: ...
 
@@ -188,7 +189,7 @@ class InMemoryOrthanc:
     def study_instances(self, study_uid: str) -> list[bytes]:
         return [d for d in self.instances.values() if parse_dicom(d).study_instance_uid == study_uid]
 
-    def delete(self, sop_instance_uid: str) -> None:
+    def delete(self, sop_instance_uid: str, *, timeout: float | None = None) -> None:
         self.instances.pop(sop_instance_uid, None)
 
 
@@ -245,12 +246,13 @@ class HttpOrthanc:
                          json={"Level": "Instance", "Query": {"StudyInstanceUID": study_uid}}).json()
         return [self._call("GET", f"/instances/{i}/file").content for i in ids]
 
-    def delete(self, sop_instance_uid: str) -> None:
-        """從平台節點刪除一張影像；找不到視為已刪除。"""
+    def delete(self, sop_instance_uid: str, *, timeout: float | None = None) -> None:
+        """從平台節點刪除一張影像；找不到視為已刪除。timeout：每個請求的逾時（不改客戶端預設的 30 秒）。"""
+        extra = {"timeout": timeout} if timeout is not None else {}
         ids = self._call("POST", "/tools/find",
-                         json={"Level": "Instance", "Query": {"SOPInstanceUID": sop_instance_uid}}).json()
+                         json={"Level": "Instance", "Query": {"SOPInstanceUID": sop_instance_uid}}, **extra).json()
         for i in ids:
-            self._call("DELETE", f"/instances/{i}")
+            self._call("DELETE", f"/instances/{i}", **extra)
 
 
     # --- ReceiveNode ---

@@ -450,7 +450,9 @@ def execute_download(session: Session, *, services, actor: str, is_admin: bool, 
     if download.status not in ("approved", "downloading"):
         raise Conflict(f"下載申請 {download_id} 目前是 {download.status}，需先經管理者核准")
     entry = _whitelisted(session, download.name)
-    if entry.requires_token and not token:
+    # 沒有設定這個來源（例：安裝包以 LLM_MODEL_SOURCE=none 只從離線預載登錄）時不會連到來源、Token 也不會送出，
+    # 所以不要求 Token；離線預載的檔案一樣要核對 commit 與 hash
+    if entry.requires_token and not token and entry.source in services.sources:
         raise Invalid("這個模型需要 Token")
 
     usage = {"used": False, "fingerprint": None, "purpose": "download", "source": entry.source,

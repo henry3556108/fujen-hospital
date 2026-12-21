@@ -25,7 +25,7 @@ from sqlalchemy.orm import Mapped, Session, mapped_column
 
 from app.audit import AuditCategory, record
 from app.fhir.client import fhir_from_env
-from app.imaging.models import (AccessionAllowlist, ImagingFile, ImagingInstance, ImagingInstanceSource,
+from app.imaging.models import (AccessionAllowlist, DicomReceivedInstance, ImagingFile, ImagingInstance, ImagingInstanceSource,
                                 ImagingScope, ImagingSeries, ImagingStudy, ImportFileResult, ImportJob)
 from app.labeling.models import LabelDataset, LabelDatasetVersion
 from app.llm.models import (ChatMessage, ChatSession, GenerationSettings, KbChunk, KbDocument, KnowledgeBase,
@@ -209,6 +209,9 @@ def _run_one(session: Session, task: StorageCleanupTask, store, orthanc, fhir, j
         return "objects_deleted", len(keys)
     if task.kind == ORTHANC_INSTANCE:
         in_use = session.scalar(select(ImagingInstance.id).where(ImagingInstance.sop_instance_uid == task.ref).limit(1))
+        if in_use is None:   # DICOM 接收「待指派」的影像還沒進任何專案，也要留著
+            in_use = session.scalar(select(DicomReceivedInstance.id).where(
+                DicomReceivedInstance.sop_instance_uid == task.ref, DicomReceivedInstance.status == "pending").limit(1))
         if in_use is not None:
             return "orthanc_deleted", 0
         if orthanc is None:

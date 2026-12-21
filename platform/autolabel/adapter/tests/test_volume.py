@@ -113,3 +113,22 @@ def test_color_or_multiframe_series_is_rejected_with_a_code():
     with pytest.raises(VolumeError) as info:
         build_volume(datasets)
     assert info.value.code == "no_usable_images"
+
+
+def test_undecodable_pixel_data_is_a_decode_error():
+    from autolabel_adapter.volume import DecodeError
+    datasets = make_series()
+    datasets[2].PixelData = b"\x00"            # 長度不對，pydicom 解不出來
+    with pytest.raises(DecodeError, match="解碼"):
+        build_volume(datasets)
+
+
+def test_memory_error_while_decoding_is_not_a_decode_error(monkeypatch):
+    import pydicom
+    datasets = make_series()
+
+    def boom(self):
+        raise MemoryError()
+    monkeypatch.setattr(pydicom.dataset.Dataset, "pixel_array", property(boom))
+    with pytest.raises(MemoryError):
+        build_volume(datasets)

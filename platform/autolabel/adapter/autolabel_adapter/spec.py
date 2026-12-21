@@ -49,10 +49,12 @@ def models_from_info(info: dict, allowed: set[str] | None = None) -> dict[str, d
     return out
 
 
-def info_response(info: dict, models: dict[str, dict]) -> dict:
+def info_response(info: dict, models: dict[str, dict], *, min_slices: int = 8,
+                  modalities: frozenset[str] | set[str] = frozenset({"CT"})) -> dict:
     """規格 §2：name、description、version、labels、models{type, labels, dimension, description}。
 
     dimension 固定為 2：MONAI Label 以整個序列（3D）推論，但這個服務依規格 1.0 對單張影像回傳 2D 遮罩。
+    另帶（選用欄位，平台用來在送出前擋下不適用的序列）：input="volume"、min_slices、modalities。
     """
     labels: list[str] = []
     for meta in models.values():
@@ -68,6 +70,9 @@ def info_response(info: dict, models: dict[str, dict]) -> dict:
                 "type": meta["type"],
                 "labels": list(meta["labels"]),
                 "dimension": 2,
+                "input": "volume",
+                "min_slices": int(min_slices),
+                "modalities": sorted(modalities),
                 **({"description": meta["description"]} if meta["description"] else {}),
             }
             for name, meta in models.items()

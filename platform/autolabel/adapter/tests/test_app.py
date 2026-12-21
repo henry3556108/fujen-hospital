@@ -237,3 +237,23 @@ def test_infer_asks_monai_label_to_restore_configured_label_values():
     m = MonaiLabel("http://monai", client=httpx.Client(base_url="http://monai", transport=httpx.MockTransport(handler)))
     m.infer_volume("segmentation", b"x")
     assert b'"restore_label_idx": true' in seen["body"]
+
+
+def test_series_transcode_failure_says_transcode():
+    """要求轉成未壓縮格式、DICOM 節點轉不了：說明帶「轉碼」（平台據此說是影像格式問題，不是連不到服務）。"""
+    for status, body in ((400, ""), (406, ""), (415, ""), (500, "Cannot transcode DICOM instance")):
+        c = DicomwebClient("http://o", client=httpx.Client(
+            base_url="http://o", transport=httpx.MockTransport(lambda r, s=status, b=body: httpx.Response(s, text=b))))
+        with pytest.raises(DicomwebUnavailable, match="轉碼"):
+            c.series("1.2", "1.2.3")
+    # 其他 5xx 是節點本身的錯誤，不說成轉碼
+    for status, body in ((500, "Internal error"), (503, "")):
+        c = DicomwebClient("http://o", client=httpx.Client(
+            base_url="http://o", transport=httpx.MockTransport(lambda r, s=status, b=body: httpx.Response(s, text=b))))
+        with pytest.raises(DicomwebUnavailable, match=f"DICOM 節點回應 HTTP {status}"):
+            c.series("1.2", "1.2.3")
+    c = DicomwebClient("http://o", client=httpx.Client(
+        base_url="http://o", transport=httpx.MockTransport(lambda r: httpx.Response(401))))
+    with pytest.raises(DicomwebUnavailable) as info:
+        c.series("1.2", "1.2.3")
+    assert "轉碼" not in str(info.value)          # 帳號問題不是轉碼

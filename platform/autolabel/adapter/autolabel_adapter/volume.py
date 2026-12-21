@@ -35,6 +35,10 @@ class VolumeError(ValueError):
         self.code = code
 
 
+class DecodeError(ValueError):
+    """影像的像素資料無法解碼（對平台回 502，說明帶「解碼」）。"""
+
+
 class LabelError(ValueError):
     """MONAI Label 回傳的標籤體積與影像不符（大小、座標、標籤值）。"""
 
@@ -123,7 +127,12 @@ def build_volume(datasets: list[Dataset], *, max_gap_ratio: float = 0.2) -> Volu
         photometric = str(ds.get("PhotometricInterpretation") or "MONOCHROME2").upper()
         if int(ds.get("SamplesPerPixel", 1) or 1) != 1 or photometric not in ("MONOCHROME1", "MONOCHROME2"):
             raise VolumeError(f"只支援單色（灰階）影像，這個序列是 {photometric}", "not_grayscale")
-        pixels = ds.pixel_array
+        try:
+            pixels = ds.pixel_array
+        except MemoryError:        # 記憶體不足不是影像格式問題，照原樣往上丟
+            raise
+        except Exception as exc:   # noqa: BLE001  pydicom 對壓縮或損壞的像素資料會丟各種例外
+            raise DecodeError(f"影像的像素資料無法解碼（{type(exc).__name__}）") from exc
         if pixels.ndim != 2:
             raise VolumeError("只支援單色（灰階）影像", "not_grayscale")
         slope = float(ds.get("RescaleSlope", 1) or 1)

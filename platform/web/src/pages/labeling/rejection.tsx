@@ -1,7 +1,8 @@
 // 自動影像標注被服務拒絕時的白話說明（API 端 platform/api/app/labeling/rejections.py 產生的多行文字）：
 //   這份資料格式不允許：…／原因：…／建議做法：…／技術代碼：…
 // 單張送出的錯誤與批次每張結果的「說明」都用這裡顯示；技術代碼放最後、字較小。
-// 另外提供批次送出前的檢查：選到的序列切面太少或不是 CT 時先提醒（不擋送出）。
+// 另外提供送出前的檢查：3D 模型不收切面太少或類型不符的序列（單張送出時擋下、批次送出時排除並列出原因）。
+import type { ModelRequirements } from './types';
 
 export const HEAD = '這份資料格式不允許：';
 const WHY = '原因：';
@@ -98,15 +99,52 @@ export interface SeriesCheck {
   images: number;
 }
 
-/** 送出前檢查：切面數少於 MIN_SLICES 或 Modality 不是 CT 的序列，各回一句提醒。 */
-export function seriesWarnings(list: SeriesCheck[]): string[] {
-  const out: string[] = [];
-  for (const s of list) {
-    const problems: string[] = [];
-    const modality = s.modality.trim().toUpperCase();
-    if (modality && modality !== 'CT') problems.push(`不是 CT（${modality}）`);
-    if (s.images < MIN_SLICES) problems.push(`只有 ${s.images} 張切面（至少要 ${MIN_SLICES} 張）`);
-    if (problems.length) out.push(`${s.name}：${problems.join('、')}`);
-  }
-  return out;
+/** 目前轉接服務的 3D CT 模型（API 沒帶 requirements 的舊資料、輔助函式的預設值） */
+export const VOLUME_CT: ModelRequirements = { volume: true, min_slices: MIN_SLICES, modalities: ['CT'] };
+
+export interface SeriesProblem {
+  code: 'not_ct' | 'too_few_slices';
+  /** 一句話（清單用），例如「不是 CT（CR）、只有 1 張切面（至少要 8 張）」 */
+  short: string;
+  /** 多行說明（RejectionText 顯示：不允許什麼／為什麼／怎麼辦／技術代碼），與 API 送出前檢查的說明同一套格式 */
+  text: string;
+}
+
+/**
+ * 送出前檢查（與 API labeling/service.series_eligibility 相同規則）：3D 模型不收單張、切面不足或類型不符的序列。
+ * 2D 模型（requirements.volume=false 或沒有 requirements）一律可以送。
+ */
+export function seriesProblem(req: ModelRequirements | undefined, s: { modality: string; images: number }): SeriesProblem | null {
+  if (!req?.volume) return null;
+  const modality = s.modality.trim().toUpperCase();
+  // API 一律帶 modalities：沒宣告時預設 ['CT']；明確的空陣列＝不限制影像類型（轉接服務 AUTOLABEL_MODALITIES 留空）
+  const mods = req.modalities ?? ['CT'];
+  const kinds = mods.join('／');
+  const problems: string[] = [];
+  const wrongType = Boolean(modality) && mods.length > 0 && !mods.includes(modality);
+  if (wrongType) problems.push(`不是 ${kinds}（${modality}）`);
+  if (s.images < req.min_slices) problems.push(`只有 ${s.images} 張切面（至少要 ${req.min_slices} 張）`);
+  if (!problems.length) return null;
+  const code = wrongType ? 'not_ct' : 'too_few_slices';
+  const lines =
+    code === 'not_ct'
+      ? [
+          `${HEAD}影像類型是 ${modality}，不是 ${kinds}`,
+          `${WHY}目前的自動影像標注模型是 3D ${kinds} 模型，只用 ${kinds} 影像訓練；其他儀器的影像亮度意義不同，結果不可信`,
+          `${TODO}請改選同一檢查中的 ${kinds} 序列；X 光、病理切片等其他類型的影像請改用人工標註`,
+        ]
+      : [
+          `${HEAD}序列只有 ${s.images} 張影像，組不成 3D 立體影像（單張影像、X 光、病理切片、只有幾張的定位片都屬於這種）`,
+          `${WHY}目前的自動影像標注模型是 3D 模型，要把同一序列至少 ${req.min_slices} 張連續切面依位置疊成立體影像才能推論`,
+          `${TODO}請改選切面數 ≥ ${req.min_slices} 張的${kinds ? ` ${kinds} ` : ''}序列（一般是數十到數百張的軸切面）；單張 2D 影像目前沒有適用的自動影像標注模型，請改用人工標註`,
+        ];
+  return { code, short: problems.join('、'), text: [...lines, `${TECH}${code}（平台送出前檢查）`].join('\n') };
+}
+
+/** 清單用：每個不適用的序列一句「名稱：問題」。req 預設為目前的 3D CT 模型。 */
+export function seriesWarnings(list: SeriesCheck[], req: ModelRequirements = VOLUME_CT): string[] {
+  return list.flatMap((s) => {
+    const p = seriesProblem(req, s);
+    return p ? [`${s.name}：${p.short}`] : [];
+  });
 }

@@ -11,6 +11,11 @@
 #   ./ai-platform.sh load-trainer     重新把訓練映像載入叢集（安裝時這一步失敗才需要）
 #   ./ai-platform.sh smoke            跑一次短訓練，確認訓練映像、佇列、節點都正常（安裝最後也會跑）
 #   ./ai-platform.sh shortcuts        重建桌面圖示「AI 平台入口」與 AI平台入口.html（install、start、host 會自動做）
+#   ./ai-platform.sh trust            這台主機信任平台根憑證（系統憑證庫需要 sudo；Firefox、Chrome 不需要）
+#   ./ai-platform.sh models [pull|register|export|import|clean]
+#                                     LLM 模型（不在安裝包裡）：狀態、平行下載（可續傳、核對 hash）、離線匯出／匯入（見安裝說明）
+#   ./ai-platform.sh migrate import <匯出檔|資料夾> [--force] [--yes] [--keep-source-gpu-settings]
+#                                     匯入舊平台（k3s）匯出的資料（說明：migrate/遷移步驟.md）
 #
 # 點兩下開啟：桌面「AI 平台入口」或安裝包根目錄的「開啟平台.sh」（沒在執行就先啟動，再開網址總覽頁）。
 # 升級：解開新版安裝包後在新目錄執行 ./ai-platform.sh install（或 start），會載入新映像、保留資料。
@@ -32,6 +37,8 @@ export PATH="$PKG/bin:$PATH"
 export KUEUE_MANIFEST="$PKG/deploy/kueue-manifests.yaml"
 # shellcheck source=gpu/gpu.sh
 . "$PKG/lib/gpu.sh"
+# shellcheck source=models.sh
+. "$PKG/lib/models.sh"
 
 say() { printf '\n== %s %s\n' "$(date '+%H:%M:%S')" "$*"; }
 die() { printf '\n!! %s\n' "$*" >&2; exit 1; }
@@ -393,6 +400,7 @@ cmd_install() {
   load_trainer || trainer_ok=0
   if [ "$mode" = real ]; then gpu_bringup_post || gpu_ok=0; fi
 
+  host_trust_system
   record_install
   say "桌面圖示"
   make_shortcuts || true
@@ -451,6 +459,7 @@ cmd_start() {
   # 升級要載入新版訓練映像；平常啟動時若節點上沒有（例如上次載入失敗）也補載入
   if [ "$upgrade" = 1 ] || ! trainer_loaded; then load_trainer || trainer_ok=0; fi
   if [ "$mode" = real ]; then gpu_bringup_post || gpu_ok=0; fi
+  [ "$upgrade" = 1 ] && host_trust_system
   [ "$upgrade" = 1 ] && record_install
   printf '%s\n' "$PKG" > "$PKG_RECORD"
   make_shortcuts >/dev/null || true
@@ -503,10 +512,48 @@ cmd_status() {
 
 平台網址：${web:-https://localhost:9443}
 網址總覽：${web:-https://localhost:9443}/services.html
-其他電腦不想看到憑證警告：匯入一次平台根憑證 ${web:-https://localhost:9443}/ai-platform-ca.crt（見網址總覽頁）
+其他電腦不想看到憑證警告：每台執行一次「信任平台」程式（網址總覽頁最上方）
+  Windows       ${web:-https://localhost:9443}/trust/install-ca-windows.cmd（下載後點兩下）
+  Ubuntu／Mac   ${web:-https://localhost:9443}/trust/install-ca.sh（下載後 bash install-ca.sh）
+  根憑證指紋    SHA-256 $( (cd "$LOCAL" && ./platform-host.sh fingerprint) 2>/dev/null || echo '（還沒建立）')
+                SHA-1   $( (cd "$LOCAL" && ./platform-host.sh fingerprint --sha1) 2>/dev/null || echo '（還沒建立）')（Windows「安全性警告」視窗顯示這個）
 平台 IP：${ip:-（未設定）}
 EOF
   gpu_banner
+  models_banner
+}
+
+# 安裝、升級時：這台主機的系統憑證庫也信任平台根憑證（curl、Python 等程式用；瀏覽器另由 make_shortcuts 處理）。
+# 要 sudo：在終端機才詢問密碼；不是終端機（例如從桌面圖示啟動）就略過，之後可執行 ./ai-platform.sh trust
+host_trust_system() {
+  [ -t 0 ] || return 0
+  say "這台主機信任平台根憑證（系統憑證庫會詢問登入密碼；按 Ctrl-C 可略過，不影響安裝）"
+  # 在密碼提示按 Ctrl-C 只略過這一步：安裝流程本身這段期間不理會 Ctrl-C；失敗也不中斷安裝
+  trap '' INT
+  (trap - INT; cd "$LOCAL" && ./platform-host.sh trust --system) || echo "  （沒有完成，不影響平台；之後可執行 ./ai-platform.sh trust）"
+  trap - INT
+  return 0
+}
+
+# 資料遷移（工具在安裝包的 migrate/，說明見 migrate/遷移步驟.md）：
+#   ./ai-platform.sh migrate import <匯出檔.tar|資料夾> [--force] [--yes] [--keep-source-gpu-settings]
+# 不持有 launcher.lock（import-to-compose.sh 自己用 flock 取得）；結束代碼原樣傳回（0 成功、3 完成但有注意事項、其他失敗）
+cmd_migrate() {
+  local dir="$PKG/migrate" sub=${1:-}
+  [ -d "$dir" ] || die "這個安裝包沒有資料遷移工具（migrate/）"
+  case "$sub" in
+    import)
+      shift
+      [ -f "$dir/import-to-compose.sh" ] || die "找不到 $dir/import-to-compose.sh"
+      exec bash "$dir/import-to-compose.sh" --package-dir "$PKG" "$@" ;;
+    *)
+      cat <<EOF
+用法：./ai-platform.sh migrate import <匯出檔.tar|資料夾> [--force] [--yes] [--keep-source-gpu-settings]
+  把舊平台（k3s）用 export-from-k8s.sh 匯出的資料匯入這台已安裝好的平台。步驟見 $dir/遷移步驟.md
+  匯入後執行 ./ai-platform.sh models pull（沒有網路時 models import）讓 LLM 模型在這台的 Ollama 就緒。
+EOF
+      [ -z "$sub" ] || [ "$sub" = help ] || return 1 ;;
+  esac
 }
 
 cmd_host() {
@@ -538,5 +585,8 @@ case "${1:-}" in
   demo-reject) shift; cmd_demo_reject "$@" ;;
   shortcuts) make_shortcuts ;;
   is-running) command -v docker >/dev/null && docker info >/dev/null 2>&1 && [ -f "$STATE" ] && running ;;   # 開啟平台.sh 用
-  *) sed -n '2,16p' "$0" | sed 's/^# \{0,1\}//'; exit 1 ;;
+  trust) (cd "$LOCAL" && ./platform-host.sh trust --system) ;;
+  models) shift; cmd_models "$@" ;;
+  migrate) shift; cmd_migrate "$@" ;;
+  *) sed -n '2,22p' "$0" | sed 's/^# \{0,1\}//'; exit 1 ;;
 esac

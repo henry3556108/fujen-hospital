@@ -55,6 +55,9 @@
 | labels | array<string> | 是 | 這個模型輸出的標籤 |
 | dimension | integer | 是 | 2 或 3 |
 | description | string | 否 | 說明文字 |
+| input | string | 否 | `volume`：要把同一序列的切面組成立體影像才能推論（平台送出前會檢查切面數與 Modality） |
+| min_slices | integer | 否 | `input = volume` 時，序列最少要幾張切面（預設 8） |
+| modalities | array<string> | 否 | `input = volume` 時，允許的 Modality（預設 `CT`） |
 <!-- /spec:model -->
 
 ## 3. 分割模型的回應（`type = segmentation`）

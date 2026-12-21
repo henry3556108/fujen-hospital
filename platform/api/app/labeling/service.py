@@ -1,8 +1,9 @@
 """標註服務：CRUD、評分、摘要、CSV 自動分類、自動影像標注。寫入與 dataset 稽核同一個交易。"""
+import os
 import time
 from datetime import datetime, timezone
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app import audit
@@ -456,15 +457,170 @@ class AutolabelFailed(Exception):
         self.status, self.message, self.reason, self.code = status, message, reason, code
 
 
+# 服務 5xx／逾時的原因 → （HTTP 狀態, 稽核與批次用的原因, 給使用者的說明：發生什麼事、怎麼辦）。
+# 只有真的連不到服務才說「無法連線」（2026-12 演示：推論逾時、GPU 記憶體不足都被說成無法連線）。
+UNAVAILABLE: dict[str, tuple[int, str, str]] = {
+    "unreachable": (503, "unavailable",
+                    "自動影像標注服務目前無法連線（連不到服務）。請稍後再試；持續發生請系統管理員確認自動影像標注服務是否啟動。"),
+    "timeout": (504, "timeout",
+                "自動影像標注還在推論，超過平台的等候時間（約 25 秒）。影像較大或模型第一次載入時常見，推論會在背景繼續；"
+                "請約 1 分鐘後重新送出同一張（會直接取用結果），或改用批次送出（逾時會自動重試一次）。"),
+    "in_progress": (504, "in_progress",
+                    "這個序列的推論仍在進行中（影像較大或模型剛載入）。請約 1 分鐘後重新送出同一張，或改用批次送出（會自動重試一次）。"),
+    "gpu_oom": (503, "gpu_oom",
+                "GPU 記憶體不足，這次推論沒有完成。可能同時有訓練或其他推論占用 GPU，或序列太大；"
+                "請稍後再試或改選切面較少的序列，持續發生請系統管理員調整 GPU 配置。"),
+    "decode": (502, "decode",
+               "自動影像標注服務無法解讀這個序列的影像（壓縮格式或像素資料無法解碼／轉碼）。"
+               "請改選其他序列，或請 PACS 管理者以未壓縮格式重新傳送後再試。"),
+    "bad_output": (502, "bad_format",
+                   "自動影像標注模型的輸出不合規格（大小、座標或標籤值不符），未建立標註。請改選其他影像或模型，並通知系統管理員檢查模型。"),
+    "bad_config": (502, "bad_config",
+                   "自動影像標注服務的模型設定不合規格（例如標籤定義有誤），目前無法使用這個服務。請通知系統管理員檢查模型設定。"),
+    "upstream": (503, "upstream_unavailable",
+                 "自動影像標注服務連不到後端的推論引擎或影像節點，這次沒有完成。請稍後再試；持續發生請洽系統管理員。"),
+    "engine_error": (502, "engine_error",
+                     "推論引擎（MONAI Label）處理這個序列時發生內部錯誤，未建立標註。請改選其他序列或稍後再試；"
+                     "持續發生請系統管理員查看推論引擎的紀錄。"),
+    "server_error": (502, "server_error",
+                     "自動影像標注服務處理這張影像時發生錯誤，未建立標註。請改選其他影像或稍後再試；持續發生請洽系統管理員。"),
+}
+
+
+class ImageDeleted(NotFound):
+    """影像已從本專案刪除（例如推論期間被刪除）：不寫標註與執行紀錄。"""
+
+
+IMAGE_DELETED = "影像已刪除"
+
+
+def image_exists(session: Session, project_id: int, study_uid: str, sop_uid: str) -> bool:
+    return bool(_image_rows(session, project_id, study_uid, sop_uid))
+
+
+def _image_rows(session: Session, project_id: int, study_uid: str, sop_uid: str, *, lock: bool = False):
+    q = (select(ImagingInstance.id).join(ImagingSeries, ImagingSeries.id == ImagingInstance.series_id)
+         .join(ImagingStudy, ImagingStudy.id == ImagingSeries.study_id)
+         .where(ImagingStudy.project_id == project_id, ImagingStudy.study_instance_uid == study_uid,
+                ImagingInstance.sop_instance_uid == sop_uid))
+    if lock:    # 鎖住影像列到 commit：刪除影像（imaging/deletion.py 也先鎖影像列）要等這次寫完，或這次看到已刪除
+        q = q.with_for_update(of=ImagingInstance)
+    return session.scalars(q).all()
+
+
+def _resolve_or_deleted(session: Session, project_id: int, study_uid: str, sop_uid: str, *, lock: bool = False):
+    """resolve_target；影像已不在本專案（被刪除）時拋 ImageDeleted，其他不可存取的情形照舊拋 NotFound。"""
+    if not _image_rows(session, project_id, study_uid, sop_uid, lock=lock):
+        raise ImageDeleted(f"{IMAGE_DELETED}（不在本專案），未建立標註")
+    return resolve_target(session, project_id, study_uid, None, sop_uid)
+
+
+def unavailable_failure(exc: AutolabelUnavailable) -> "AutolabelFailed":
+    status, reason, message = UNAVAILABLE.get(getattr(exc, "kind", "unreachable"), UNAVAILABLE["unreachable"])
+    tech = getattr(exc, "status", "") or str(exc)
+    detail = getattr(exc, "detail", "")
+    if tech or detail:
+        message += f"\n{rejections.TECH}{reason}（{tech}）" + (f"；服務訊息：{detail[:200]}" if detail else "")
+    return AutolabelFailed(status, message, reason)
+
+
+# ---------- 送出前檢查：3D 模型需要多切面序列（2026-12-21：單張 2D 影像送出後畫面異常） ----------
+
+DEFAULT_MIN_SLICES = 8          # 與轉接服務（platform/autolabel/adapter）MIN_SLICES 預設相同
+_VOLUME_HINT = ("3D", "3d", "立體")
+
+
+def _min_slices() -> int:
+    try:
+        return max(1, int(os.environ.get("AUTOLABEL_MIN_SLICES") or DEFAULT_MIN_SLICES))
+    except ValueError:
+        return DEFAULT_MIN_SLICES
+
+
+def model_requirements(meta: dict, service_description: str = "") -> dict:
+    """模型對輸入的要求：{"volume": 是否要整個序列組成立體影像, "min_slices": 最少切面, "modalities": 允許的 Modality}。
+    依序：模型自己宣告 input（轉接服務 1.1 起會帶；"volume"＝3D，其他值＝逐張）→ 模型說明提到 3D →
+    模型沒有任何說明時才看服務說明（舊版轉接服務：「以整個序列做 3D 推論」）→ 都沒有就當成逐張 2D 模型（假服務、測試用），不限制。
+    modalities：模型有宣告就照用，明確的空陣列＝不限制（轉接服務 AUTOLABEL_MODALITIES 留空）；沒宣告才預設 CT。"""
+    description = str(meta.get("description") or "")
+    if "input" in meta:
+        volume = meta.get("input") == "volume"
+    elif description:
+        volume = any(h in description for h in _VOLUME_HINT)
+    else:
+        volume = any(h in (service_description or "") for h in _VOLUME_HINT)
+    if not volume:
+        return {"volume": False, "min_slices": 1, "modalities": []}
+    mins = meta.get("min_slices")
+    mods = meta.get("modalities")
+    return {"volume": True,
+            "min_slices": int(mins) if isinstance(mins, int) and not isinstance(mins, bool) and mins > 0
+            else _min_slices(),
+            "modalities": [str(m).upper() for m in mods] if isinstance(mods, list) else ["CT"]}
+
+
+def series_eligibility(series: list[tuple[str, str, int]], req: dict) -> dict[str, tuple[str, str] | None]:
+    """series：[(Series Instance UID, Modality, 影像張數)]。回傳 序列 → None（可送）或（原因代碼, 多行說明）。"""
+    out: dict[str, tuple[str, str] | None] = {}
+    for uid, modality, count in series:
+        if not req["volume"]:
+            out[uid] = None
+            continue
+        mod = (modality or "").strip().upper()
+        if req["modalities"] and mod and mod not in req["modalities"]:
+            out[uid] = rejections.explain("平台送出前檢查", "not_ct",
+                                          f"序列的 Modality 是 {mod}，只支援 {'、'.join(req['modalities'])}")
+        elif count < req["min_slices"]:
+            out[uid] = rejections.explain("平台送出前檢查", "too_few_slices",
+                                          f"序列只有 {count} 張切面，至少要 {req['min_slices']} 張才能做 3D 推論")
+        else:
+            out[uid] = None
+    return out
+
+
+def study_series(session: Session, project_id: int, study_uid: str) -> list[tuple[str, str, int]]:
+    study = find_accessible_study(session, project_id, study_uid)
+    if study is None:
+        raise NotFound("找不到研究，或不在本專案的檢查編號（Accession）清單內")
+    rows = session.execute(select(ImagingSeries.series_instance_uid, ImagingSeries.modality,
+                                  func.count(ImagingInstance.id))
+                           .join(ImagingInstance, ImagingInstance.series_id == ImagingSeries.id, isouter=True)
+                           .where(ImagingSeries.study_id == study.id).group_by(ImagingSeries.id)
+                           .order_by(ImagingSeries.id)).all()
+    return [(u, m or "", int(n)) for u, m, n in rows]
+
+
+def eligibility(session: Session, client: AutolabelClient, *, project_id: int, model: str,
+                study_uid: str) -> dict:
+    """畫面用：這個研究每個序列能不能送給這個模型、為什麼。"""
+    models = {m["name"]: m for m in autolabel_models(client)}
+    if model not in models:
+        raise AutolabelFailed(404, f"自動影像標注服務沒有模型 {model}", "unknown_model")
+    req = models[model]["requirements"]
+    series = study_series(session, project_id, study_uid)
+    checked = series_eligibility(series, req)
+    return {"model": model, "requirements": req, "series": [
+        {"series_instance_uid": u, "modality": m, "instances": n, "eligible": checked[u] is None,
+         "code": checked[u][0] if checked[u] else None, "message": checked[u][1] if checked[u] else None}
+        for u, m, n in series]}
+
+
 def autolabel_models(client: AutolabelClient) -> list[dict]:
     try:
-        models = formats.validate_info(client.info())
-    except (AutolabelUnavailable, AutolabelRejected):
-        raise AutolabelFailed(503, "自動影像標注服務目前無法連線，請稍後再試", "unavailable")
+        info = client.info()
+        models = formats.validate_info(info)
+    except AutolabelUnavailable as exc:
+        if exc.kind == "timeout":       # 查模型清單就逾時＝服務沒有回應（不是推論太久）
+            exc.kind = "unreachable"
+        raise unavailable_failure(exc)
+    except AutolabelRejected:
+        raise AutolabelFailed(503, UNAVAILABLE["unreachable"][2], "unavailable")
     except formats.FormatError as exc:
         raise AutolabelFailed(502, f"自動影像標注服務的回應不合規格：{exc}", "bad_format")
+    service_description = str(info.get("description") or "") if isinstance(info, dict) else ""
     return [{"name": name, "type": m["type"], "labels": m["labels"], "dimension": m["dimension"],
-             "description": m.get("description", "")} for name, m in sorted(models.items())]
+             "description": m.get("description", ""), "requirements": model_requirements(m, service_description)}
+            for name, m in sorted(models.items())]
 
 
 def run_out(run: AutolabelRun, *, superseded_ids: list[int] | None = None,
@@ -537,7 +693,8 @@ def submit_autolabel(session: Session, client: AutolabelClient, *, project_id: i
                      source_ip: str | None, model: str, study_uid: str, sop_uid: str,
                      replace: bool = True) -> tuple[AutolabelRun, Annotation]:
     """送出 → 驗證格式 → 標註、執行紀錄、稽核同一個交易寫入。
-    任何一步失敗都不寫標註與執行紀錄，只留一筆 result=failure 的稽核。"""
+    任何一步失敗都不寫標註與執行紀錄，只留一筆 result=failure 的稽核。
+    推論可能要幾十秒：寫入前重新確認影像還在（鎖住影像列），推論期間影像被刪除就拋 ImageDeleted，不寫回標註。"""
     _, series_uid, _ = resolve_target(session, project_id, study_uid, None, sop_uid)
     target = f"project:{project_id}/image:{sop_uid}"
     started = time.monotonic()
@@ -546,10 +703,15 @@ def submit_autolabel(session: Session, client: AutolabelClient, *, project_id: i
         if model not in models:
             raise AutolabelFailed(404, f"自動影像標注服務沒有模型 {model}", "unknown_model")
         model_type = models[model]["type"]
+        # 送出前檢查：3D 模型不收單張／切面不足／非 CT 的序列（不必等服務拒絕，也不會送出去）
+        series_list = [s for s in study_series(session, project_id, study_uid) if s[0] == series_uid]
+        blocked = series_eligibility(series_list, models[model]["requirements"]).get(series_uid)
+        if blocked:
+            raise AutolabelFailed(422, blocked[1], "ineligible", code=blocked[0])
         try:
             body = client.infer(model, sop_uid)
-        except AutolabelUnavailable:
-            raise AutolabelFailed(503, "自動影像標注服務目前無法連線，請稍後再試", "unavailable")
+        except AutolabelUnavailable as exc:
+            raise unavailable_failure(exc)
         except AutolabelRejected as exc:
             # 服務拒絕（例如切面不足、無法組成 3D 體積）是這張影像不適用，不是服務故障：回 422，畫面不顯示「服務暫時無法使用」
             if rejections.is_format_rejection(exc.status, exc.code):
@@ -573,6 +735,16 @@ def submit_autolabel(session: Session, client: AutolabelClient, *, project_id: i
         session.commit()
         raise
     duration_ms = int((time.monotonic() - started) * 1000)
+    # 推論期間影像可能被刪除（imaging/deletion.py）：同一個交易內重新確認並鎖住影像列，刪掉了就不寫回標註
+    try:
+        _resolve_or_deleted(session, project_id, study_uid, sop_uid, lock=True)
+    except ImageDeleted:
+        session.rollback()
+        audit.record(session, actor=actor, category=AuditCategory.DATASET, action="autolabel.submit", target=target,
+                     result="failure", source_ip=source_ip,
+                     detail={"model": model, "study_instance_uid": study_uid, "reason": "image_deleted"})
+        session.commit()
+        raise
     # 同一張影像、同一個模型重跑（replace=True，預設）：還沒有人動過的舊草稿（version 1、待確認）標成「已取代」，
     # 不刪除、可還原。有人改過（version > 1）或已確認的不動。replace=False：保留舊草稿，另存一筆。
     # 已取代與待確認都不進資料集與訓練（datasets.py／training/labels.py 只取已確認）。

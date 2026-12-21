@@ -156,6 +156,9 @@ gpu_configure_env() {
     case ":$cf:" in *":$f:"*) ;; *) cf="$cf:$f" ;; esac
   done
   env_put COMPOSE_FILE "$cf"
+  # LLM 模型暫存目錄（models.sh）：放在安裝包目錄以外，升級沿用；compose up 前先建立（否則 Docker 會以 root 建立）
+  grep -q '^LLM_PRELOAD_HOST_DIR=' "$LOCAL/.env" || env_put LLM_PRELOAD_HOST_DIR "$STATE_DIR/llm-models"
+  mkdir -p "$(models_dir)" && chmod 755 "$(models_dir)"
   echo "  GPU：$(nvidia-smi -L | wc -l) 張（GPU_CARDS=$cards）；常駐服務（Ollama、MONAI Label）放在 GPU $resident"
   if [ "$(nvidia-smi -L | wc -l)" = 1 ] && [ "$(nvidia-smi --query-gpu=memory.total --format=csv,noheader,nounits | head -1)" -lt "$GPU_SINGLE_CARD_MIN_MIB" ]; then
     echo "  注意：只有 1 張卡且 VRAM 小於 80 GB，預設的區塊配置（獨佔 24 GB × 2＋共享）放不下；"
@@ -278,12 +281,13 @@ gpu_reset_custom_blocks() {  # 原本的區塊設定是對模擬的 3 張卡做�
   fi
 }
 
-gpu_models() {  # LLM 模型（Hugging Face 公開模型，不需要 token），背景執行
+gpu_models() {  # LLM 模型：主機上平行下載（可續傳、核對 hash）後登錄到平台並載入，背景執行（models.sh 的 models pull）
+  # 必要的是 gemma-3-4b-it、embeddinggemma-300m（公開，不需要 Token）；27B 只在找得到 Hugging Face Token 時一起下載
   local d; d=$(GPU_DL_DIR); rm -f "$d/models.status"
-  ( if compose exec -T api /app/.venv/bin/python -m app.llm.model_setup /opt/llm-models.json > "$d/models.log" 2>&1
+  ( if "$PKG/ai-platform.sh" models pull --installer > "$d/models.log" 2>&1
     then echo ok > "$d/models.status"; else echo fail > "$d/models.status"; fi ) 9>&- &
   echo $! > "$d/models.pid"
-  echo "  開始：models（LLM 模型下載與載入）"
+  echo "  開始：models（LLM 模型下載與登錄；紀錄 $d/models.log）"
 }
 
 gpu_running_downloads() {  # 還在跑的背景下載名稱
