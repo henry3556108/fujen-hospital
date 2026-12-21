@@ -2,6 +2,8 @@
 
 平台 API 以 X-Admin-Token 推送模型（PUT /admin/models/{id}）與呼叫預測。模型只放在記憶體與本機暫存，
 服務重啟後由平台 API 重新推送（查無模型時回 404 model_not_loaded）。
+記憶體只留最近用過的 INFERENCE_MAX_MODELS 個模型（預設 4）：超過時移出最久沒用的，
+被移出的模型下次預測時一樣回 model_not_loaded，平台 API 會重新推送。避免模型越部署越多、記憶體不足被系統終止。
 """
 from __future__ import annotations
 
@@ -10,6 +12,7 @@ import json
 import os
 import tempfile
 import threading
+from collections import OrderedDict
 from pathlib import Path
 from typing import Any
 
@@ -18,8 +21,9 @@ from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, Request
 from trainer.predict import ImagePredictor, InputError, TabularPredictor
 
 app = FastAPI(title="Platform inference service")
-_models: dict[int, Any] = {}
+_models: OrderedDict[int, Any] = OrderedDict()
 _lock = threading.Lock()
+MAX_MODELS = max(1, int(os.environ.get("INFERENCE_MAX_MODELS", "4") or 4))
 _dir = Path(tempfile.mkdtemp(prefix="models-"))
 
 
@@ -32,6 +36,8 @@ def check_token(x_admin_token: str | None = Header(default=None)) -> None:
 def _model(model_id: int):
     with _lock:
         model = _models.get(model_id)
+        if model is not None:
+            _models.move_to_end(model_id)
     if model is None:
         raise HTTPException(404, {"code": "model_not_loaded", "message": f"模型 {model_id} 尚未載入"})
     return model
@@ -63,6 +69,11 @@ def load(model_id: int, model: UploadFile = File(...), card: str = Form(...), sc
         raise HTTPException(422, f"模型無法載入：{type(exc).__name__}: {exc}") from exc
     with _lock:
         _models[model_id] = predictor
+        _models.move_to_end(model_id)
+        while len(_models) > MAX_MODELS:
+            old, _ = _models.popitem(last=False)
+            if old != model_id:
+                (_dir / f"{old}.h5").unlink(missing_ok=True)
     return {"model_id": model_id, "kind": card_data["kind"]}
 
 
@@ -70,6 +81,7 @@ def load(model_id: int, model: UploadFile = File(...), card: str = Form(...), sc
 def unload(model_id: int) -> dict:
     with _lock:
         _models.pop(model_id, None)
+    (_dir / f"{model_id}.h5").unlink(missing_ok=True)
     return {"model_id": model_id}
 
 

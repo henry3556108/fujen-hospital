@@ -76,8 +76,8 @@ test('demo-02 建立研究專案與成員權限', async ({ browser }) => {
   if (!/\/admin\/projects\/\d+/.test(p.url())) {
     const row = p.getByRole('table', { name: '專案列表' }).getByRole('row').filter({ hasText: NAME });
     if ((await row.count()) === 0) {
-      // 新專案不在第一頁時，切到每頁 50 筆
-      await p.getByLabel('每頁顯示').selectOption('50');
+      // 新專案不在第一頁時，用搜尋找（專案多於一頁時，每頁 50 筆也可能找不到）
+      await p.getByLabel('搜尋專案名稱或說明').fill(NAME);
     }
     await expect(row.first()).toBeVisible();
     await s.step(C[5], row.first().getByRole('link', { name: '成員與權限' }), 'click');

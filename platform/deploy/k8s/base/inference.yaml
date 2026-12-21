@@ -49,5 +49,5 @@ spec:
             failureThreshold: 6
           resources:
             requests: {cpu: 50m, memory: 256Mi}
-            limits: {cpu: 750m, memory: 1536Mi}
+            limits: {cpu: 750m, memory: 4Gi}
           securityContext: {allowPrivilegeEscalation: false, capabilities: {drop: [ALL]}}

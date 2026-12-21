@@ -185,3 +185,21 @@ def test_overlay_colours_foreground_and_skips_empty_masks():
     assert png.mode == "RGBA" and pixels.shape == (4, 4, 4)
     assert tuple(pixels[0, 0]) == OVERLAY_COLORS[0] and tuple(pixels[1, 1]) == OVERLAY_COLORS[1]
     assert pixels[3, 3, 3] == 0
+
+
+def test_only_recent_models_stay_loaded_and_evicted_reports_not_loaded(client, tabular_dataset, synth, tmp_path, monkeypatch):
+    """超過上限時移出最久沒用的模型；被移出的模型回 model_not_loaded（平台 API 會重新推送）。"""
+    monkeypatch.setattr(serve, "MAX_MODELS", 2)
+    config = {"version": 1, "kind": "tabular_classification", "seed": 1, "split": SPLIT, "hyperparameters": {},
+              "tabular": {"target": "diagnosis", "features": ["age", "bmi", "glucose"], "steps": [],
+                          "algorithm": "random_forest"}}
+    run_template("tabular_classification", config, tabular_dataset, tmp_path / "out")
+    schema = (synth / "tabular" / "schema.json").read_text()
+    csv = (synth / "tabular" / "cohort_02.csv").read_bytes()
+    push(client, 1, tmp_path / "out", schema=schema)
+    push(client, 2, tmp_path / "out", schema=schema)
+    assert client.post("/models/1/predict/tabular", headers=TOKEN, content=csv).status_code == 200  # 1 變成最近用過
+    push(client, 3, tmp_path / "out", schema=schema)  # 移出最久沒用的 2
+    assert sorted(serve._models) == [1, 3]
+    gone = client.post("/models/2/predict/tabular", headers=TOKEN, content=csv)
+    assert gone.status_code == 404 and gone.json()["detail"]["code"] == "model_not_loaded"
