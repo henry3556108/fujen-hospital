@@ -372,7 +372,7 @@ export function AutoLabelBatchForm({
       ) : null}
       {warnings.length ? (
         <Alert tone="warning" title={`${warnings.length} 個研究不適用自動影像標注，不會送出`}>
-          {[...new Map(warnings.map((w) => [w.code, w.text])).values()].map((text) => (
+          {groupedTexts(warnings).map((text) => (
             <p key={text}>
               <RejectionText text={text} />
             </p>
@@ -627,4 +627,14 @@ export function BatchPanel({ labeling, id, onClose, onChange }: { labeling: Labe
       ) : null}
     </SlideOver>
   );
+}
+
+// 同一種原因只說明一次；同原因但各研究張數不同時，把「只有 N 張」換成通用說法，張數看下方清單
+function groupedTexts(warnings: { code: string; text: string }[]): string[] {
+  const by = new Map<string, Set<string>>();
+  for (const w of warnings) (by.get(w.code) ?? by.set(w.code, new Set()).get(w.code)!).add(w.text);
+  return [...by.values()].map((set) => {
+    const [first] = set;
+    return set.size === 1 ? first : first.replace(/只有\s*\d+\s*張(切面|影像)?/g, '張數不足');
+  });
 }

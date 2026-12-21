@@ -24,6 +24,12 @@ describe('renderMarkdown：LLM 回答', () => {
     expect(out).toContain('margin-inline-start:1.25em');
     expect(out).not.toContain('*   ');
   });
+  it('編號清單每點之間空一行時，號碼照模型寫的接續（不會全部變成 1.）', () => {
+    const out = html('1. 疼痛\n\n2. 發燒\n\n3. 噁心');
+    expect(out).toContain('<ol><li>疼痛</li></ol>');
+    expect(out).toContain('<ol start="2"><li>發燒</li></ol>');
+    expect(out).toContain('<ol start="3"><li>噁心</li></ol>');
+  });
   it('只有直線、沒有分隔列的文字不當表格', () => {
     const out = html('A | B 兩者都可');
     expect(out).not.toContain('<table');

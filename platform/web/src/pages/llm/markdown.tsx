@@ -98,9 +98,11 @@ export function renderMarkdown(source: string): ReactNode[] {
       continue;
     }
     if (/^\s*\d+[.)]\s+/.test(line)) {
+      // 從模型寫的號碼開始編：模型常在每點之間空一行，每點會各自成一個清單，不設 start 就會全部顯示「1.」
+      const start = Number(/^\s*(\d+)/.exec(line)?.[1] ?? 1);
       const items: string[] = [];
       while (i < lines.length && /^\s*\d+[.)]\s+/.test(lines[i])) items.push(lines[i++].replace(/^\s*\d+[.)]\s+/, ''));
-      blocks.push(<ol key={key}>{items.map((t, j) => <li key={j}>{inline(t, `${key}-${j}`)}</li>)}</ol>);
+      blocks.push(<ol key={key} start={start !== 1 ? start : undefined}>{items.map((t, j) => <li key={j}>{inline(t, `${key}-${j}`)}</li>)}</ol>);
       continue;
     }
     const para: string[] = [];

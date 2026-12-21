@@ -401,6 +401,8 @@ function UploadForm({ onDirty }: { onDirty?: (dirty: boolean) => void }) {
               {plan ? `開始上傳（${plan.send.length} 個檔案，分 ${batches.length} 批）` : items.length ? '預檢中…' : '開始上傳'}
             </button>
           </div>
+          {/* 預檢就能點開看每個略過檔案的原因，不必等上傳完 */}
+          {plan && plan.skipped.length > 0 && <Skipped skipped={plan.skipped} />}
         </>
       )}
       {phase === 'uploading' && progress && (
