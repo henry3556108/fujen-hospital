@@ -130,6 +130,7 @@
  "按上方分頁「內部服務」": "Open the \"Internal services\" tab",
  "按右上角「發布為內部服務」": "Click \"Publish as internal service\"",
  "「服務代號」輸入 g4-timeline": "Service code: g4-timeline",
+ "「服務代號」輸入 tace-timeline": "Service code: tace-timeline",
  "「名稱」輸入 治療歷程時間軸": "Name: \"Treatment timeline\"",
  "「RAG 知識庫」選 病人紀錄": "Knowledge base: \"Patient records\"",
  "「Prompt Template」選 治療歷程時間軸": "Prompt Template: \"Treatment timeline\"",

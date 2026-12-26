@@ -95,7 +95,7 @@ test('demo-01 平台入口與登入', async ({ browser }) => {
   s.opts.role = 'pi01';
   // 鏡頭外：王醫師停在自己的肝癌研究專案（他還有別的測試專案；smoke G1-05）
   const switcher = p.locator('#project-switcher');
-  if ((await switcher.count()) && (await switcher.locator('option', { hasText: PROJECT }).count())) {
+  if ((await switcher.count()) && (await switcher.locator('option').filter({ hasText: new RegExp(`^\\s*${PROJECT.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\s*$`) }).count())) {
     if ((await switcher.locator('option:checked').innerText()).trim() !== PROJECT) {
       await switcher.selectOption({ label: PROJECT });
       await p.waitForLoadState('networkidle').catch(() => undefined);

@@ -14,7 +14,7 @@ const KB_DOCS = 'TACE 研究文件';
 const KB_REC = '病人紀錄';
 const PROMPT = '治療歷程時間軸';
 // 服務代號全平台唯一：smoke 專案用自己的代號，免得和正式專案或上一輪 smoke 撞名
-const SLUG = process.env.DEMO_SMOKE === '1' ? `smoke-timeline-${Date.now().toString(36)}` : 'g4-timeline';
+const SLUG = process.env.DEMO_TIMELINE_SLUG || (process.env.DEMO_SMOKE === '1' ? `smoke-timeline-${Date.now().toString(36)}` : 'g4-timeline');
 const SERVICE = '治療歷程時間軸';
 const PATIENT = 'SYN-42-1003';
 const RESEARCH_DIR = path.join(LLM_DATA, '研究文件');

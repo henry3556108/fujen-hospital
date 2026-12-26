@@ -157,9 +157,11 @@ test('demo-06 自動影像標注與人工確認', async ({ browser }) => {
   const seg = (await series.locator('option').allInnerTexts()).find((t) => /^SEG/.test(t));
   if (seg) {
     await s.step('序列選 SEG（不是 CT）', series, { select: { label: seg } });
-    await s.step('按「送出自動影像標注」', one.getByRole('button', { name: '送出自動影像標注' }), 'click');
+    // 選到不適用的序列時，畫面直接說明原因，送出鈕停用（不必送出才被擋）
     const why = one.getByRole('status').filter({ hasText: '這份資料格式不允許' });
     await expect(why).toBeVisible({ timeout: 120_000 });
+    await expect(one.getByRole('button', { name: '送出自動影像標注' })).toBeDisabled();
+    await s.step('「送出自動影像標注」不能按', one.getByRole('button', { name: '送出自動影像標注' }), undefined);
     console.log(`[demo-06] 拒絕說明：${flat(await why.innerText())}`);
     await s.step(SUBS[5].zh, why, undefined);
   } else console.log('[demo-06] ACC1020 沒有 SEG 序列，略過不合格示範');
